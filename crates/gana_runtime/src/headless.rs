@@ -48,10 +48,28 @@ pub struct RigidHeadlessReport {
     pub peak_distance_limit_error: f32,
     pub distance_limit_iterations: usize,
     pub worst_distance_limit: Option<RigidLimitPeak>,
+    /// Largest sampled total kinetic energy and its tick, including tick zero.
+    pub peak_kinetic_energy: RigidEnergyPeak,
+    /// Highest-energy dynamic body at the total-energy peak, if one exists.
+    pub peak_energy_body: Option<(u64, crate::RigidKineticEnergy)>,
     pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
+}
+
+/// Linear and angular energy at the tick with the greatest total energy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RigidEnergyPeak {
+    pub tick: u64,
+    pub linear: f64,
+    pub angular: f64,
+}
+
+impl RigidEnergyPeak {
+    pub fn total(self) -> f64 {
+        self.linear + self.angular
+    }
 }
 
 /// The largest sampled rigid distance-limit violation, with its body pair and tick.
@@ -64,6 +82,40 @@ pub struct RigidLimitPeak {
 }
 
 impl RigidHeadlessReport {
+    fn sample_world_energy(
+        &mut self,
+        tick: u64,
+        world: &crate::RigidBoxWorld,
+    ) -> Result<(), String> {
+        let energy = world.kinetic_energy();
+        let is_peak =
+            tick == 0 || energy.linear + energy.angular > self.peak_kinetic_energy.total();
+        self.sample_energy(tick, energy)?;
+        if is_peak {
+            self.peak_energy_body = world.highest_kinetic_energy_body();
+        }
+        Ok(())
+    }
+
+    fn sample_energy(
+        &mut self,
+        tick: u64,
+        energy: crate::RigidKineticEnergy,
+    ) -> Result<(), String> {
+        let sample = RigidEnergyPeak {
+            tick,
+            linear: energy.linear,
+            angular: energy.angular,
+        };
+        if !sample.total().is_finite() || sample.linear < 0. || sample.angular < 0. {
+            return Err("Rigid kinetic energy is invalid".into());
+        }
+        if sample.total() > self.peak_kinetic_energy.total() {
+            self.peak_kinetic_energy = sample;
+        }
+        Ok(())
+    }
+
     fn sample_distance_limits(
         &mut self,
         tick: u64,
@@ -146,6 +198,7 @@ pub fn run_rigid_headless(
         ..Default::default()
     };
     report.sample_distance_limits(0, &preview.world().distance_limit_diagnostics());
+    report.sample_world_energy(0, preview.world())?;
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
     fingerprint.bytes(b"gana-rigid-headless-v3");
     fingerprint.bytes(&[
@@ -169,6 +222,7 @@ pub fn run_rigid_headless(
             return Err("Rigid headless simulation did not advance exactly one tick".into());
         }
         report.stats.accumulate(stats);
+        report.sample_world_energy(tick + 1, preview.world())?;
         report.sample_distance_limits(tick + 1, &preview.world().distance_limit_diagnostics());
         report.changed_pose_updates += changed.len() as u64;
         fingerprint.number(tick);
@@ -306,6 +360,56 @@ pub fn run_headless(scene: &Scene, ticks: u64) -> Result<HeadlessReport, String>
 mod tests {
     use super::*;
     use crate::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+
+    #[test]
+    fn energy_peak_retains_first_tie_and_rejects_invalid_samples() {
+        let mut report = RigidHeadlessReport::default();
+        report
+            .sample_energy(
+                1,
+                crate::RigidKineticEnergy {
+                    linear: 3.,
+                    angular: 2.,
+                },
+            )
+            .unwrap();
+        report
+            .sample_energy(
+                2,
+                crate::RigidKineticEnergy {
+                    linear: 5.,
+                    angular: 0.,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            report.peak_kinetic_energy,
+            RigidEnergyPeak {
+                tick: 1,
+                linear: 3.,
+                angular: 2.
+            }
+        );
+        assert!(report
+            .sample_energy(
+                3,
+                crate::RigidKineticEnergy {
+                    linear: f64::NAN,
+                    angular: 0.
+                }
+            )
+            .is_err());
+        assert!(report
+            .sample_energy(
+                3,
+                crate::RigidKineticEnergy {
+                    linear: -1.,
+                    angular: 2.
+                }
+            )
+            .is_err());
+        assert_eq!(report.peak_kinetic_energy.tick, 1);
+    }
 
     #[test]
     fn rigid_headless_replays_saved_scene_without_mutation() {

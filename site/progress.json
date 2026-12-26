@@ -3469,6 +3469,26 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Solve rigid distance limits with a fixed anchor",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#rigid_distance_limit_can_use_either_fixed_anchor"
+          },
+          {
+            "name": "Report peak rigid kinetic energy and contributing body",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"
+          },
+          {
+            "name": "Enforce headless kinetic energy budgets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/bin/gana_rigid_headless.rs#--max-kinetic-energy"
+          },
+          {
+            "name": "Select the highest-energy dynamic body deterministically",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/rigid_box.rs#highest_energy_body_uses_dynamic_bodies_and_stable_ties"
+          },
+          {
             "name": "Verify saved rigid replay fingerprints in the CLI",
             "status": "done",
             "evidence": "crates/gana_runtime/tests/rigid_headless_cli.rs#rigid_cli_loads_scene_and_verifies_repeat"

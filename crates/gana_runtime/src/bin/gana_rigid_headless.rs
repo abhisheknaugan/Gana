@@ -5,7 +5,7 @@ use gana_runtime::{
 };
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--max-kinetic-energy ENERGY] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -16,6 +16,7 @@ fn run() -> Result<(), String> {
     let mut json = false;
     let mut expected = None;
     let mut max_distance_error: Option<f32> = None;
+    let mut max_kinetic_energy: Option<f64> = None;
     while let Some(arg) = args.next() {
         if arg == "--mesh-surfaces" && !options.mesh_surfaces {
             options.mesh_surfaces = true;
@@ -45,6 +46,15 @@ fn run() -> Result<(), String> {
                     .and_then(|s| s.parse::<f32>().ok())
                     .filter(|v| v.is_finite() && *v >= 0.)
                     .ok_or("Invalid distance error budget")?,
+            );
+        } else if arg == "--max-kinetic-energy" && max_kinetic_energy.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            max_kinetic_energy = Some(
+                value
+                    .to_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.)
+                    .ok_or("Invalid kinetic energy budget")?,
             );
         } else if arg == "--verify-repeat" && !repeat {
             repeat = true;
@@ -96,7 +106,12 @@ fn run() -> Result<(), String> {
     let stats = report.stats;
     let distance_budget_passed =
         max_distance_error.is_none_or(|limit| report.peak_distance_limit_error <= limit);
+    let energy_budget_passed =
+        max_kinetic_energy.is_none_or(|limit| report.peak_kinetic_energy.total() <= limit);
     if json {
+        let energy_body = report.peak_energy_body.map_or(json::Null, |(id, energy)| {
+            json::object! { id: id, linear: energy.linear, angular: energy.angular, total: energy.linear + energy.angular }
+        });
         let worst_limit = report.worst_distance_limit.map_or(json::Null, |peak| {
             json::object! { a: peak.a, b: peak.b, tick: peak.tick, signed_error: peak.signed_error }
         });
@@ -122,6 +137,14 @@ fn run() -> Result<(), String> {
             worst_distance_limit: worst_limit,
             distance_limit_iterations: report.distance_limit_iterations,
             distance_limit_budget_passed: distance_budget_passed,
+            peak_kinetic_energy: json::object! {
+                tick: report.peak_kinetic_energy.tick,
+                linear: report.peak_kinetic_energy.linear,
+                angular: report.peak_kinetic_energy.angular,
+                total: report.peak_kinetic_energy.total(),
+                highest_body: energy_body
+            },
+            kinetic_energy_budget_passed: energy_budget_passed,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
             contact_events: options.contact_events,
             debug_snapshot: debug,
@@ -175,9 +198,25 @@ fn run() -> Result<(), String> {
             "Peak distance limit error: {}",
             report.peak_distance_limit_error
         );
+        println!(
+            "Peak kinetic energy: {} (linear {}, angular {}, tick {})",
+            report.peak_kinetic_energy.total(),
+            report.peak_kinetic_energy.linear,
+            report.peak_kinetic_energy.angular,
+            report.peak_kinetic_energy.tick
+        );
+        if let Some((id, energy)) = report.peak_energy_body {
+            println!(
+                "Highest-energy body at peak: {id} (linear {}, angular {})",
+                energy.linear, energy.angular
+            );
+        }
     }
     if !distance_budget_passed {
         return Err("Distance limit error budget exceeded".into());
+    }
+    if !energy_budget_passed {
+        return Err("Kinetic energy budget exceeded".into());
     }
     Ok(())
 }

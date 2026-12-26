@@ -21,6 +21,14 @@ Play sessions can resolve a render camera from the active cinematic or the
 configured camera rig. Cinematic cuts retain the authored lens and roll.
 The smoothed variant preserves follow history if camera validation fails.
 
+The rigid headless runner samples linear and angular kinetic energy at fixed
+ticks. It records the first peak and the largest contributing dynamic body.
+The optional energy budget is a scenario-specific limit and excludes potential
+energy.
+Rigid world distance limits can use one fixed anchor. The solver assigns it
+zero inverse mass and leaves its pose and velocity unchanged. Scene-authored
+limits currently retain their two-dynamic-body restriction.
+
 ## System boundaries
 
 The experimental `SceneRigidBoxes` adapter exposes dynamic velocity, impulse,

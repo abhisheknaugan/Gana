@@ -1973,20 +1973,22 @@ impl RigidBoxWorld {
             .map(|i| &self.bodies[i].body)
     }
 
-    /// Constrain the centers of two dynamic bodies to a distance interval.
+    /// Constrain body centers to a distance interval. One body may be fixed.
     pub fn add_distance_limit(
         &mut self,
         mut joint: crate::DistanceLimitJoint,
     ) -> Result<(), String> {
-        let dynamic = |id| {
+        let fixed = |id| {
             self.bodies
                 .binary_search_by_key(&id, |b| b.id)
                 .ok()
-                .is_some_and(|i| !self.bodies[i].fixed)
+                .map(|i| self.bodies[i].fixed)
+        };
+        let (Some(a_fixed), Some(b_fixed)) = (fixed(joint.a), fixed(joint.b)) else {
+            return Err("Invalid rigid distance limit".into());
         };
         if joint.a == joint.b
-            || !dynamic(joint.a)
-            || !dynamic(joint.b)
+            || (a_fixed && b_fixed)
             || !(0.001..=1e6).contains(&joint.min_distance)
             || !(joint.min_distance..=1e6).contains(&joint.max_distance)
             || self.distance_limits.len() >= 1024
@@ -2067,6 +2069,21 @@ impl RigidBoxWorld {
                     angular: sum.angular + energy.angular,
                 }
             })
+    }
+
+    /// Dynamic body with the largest total kinetic energy. Ties use the
+    /// lowest body ID, matching the world's deterministic body ordering.
+    pub fn highest_kinetic_energy_body(&self) -> Option<(u64, RigidKineticEnergy)> {
+        let mut highest: Option<(u64, RigidKineticEnergy)> = None;
+        for body in self.bodies.iter().filter(|body| !body.fixed) {
+            let energy = body.body.kinetic_energy();
+            if highest
+                .is_none_or(|(_, old)| energy.linear + energy.angular > old.linear + old.angular)
+            {
+                highest = Some((body.id, energy));
+            }
+        }
+        highest
     }
 
     /// Snapshot current overlapping contact patches in body-ID order.
@@ -2876,7 +2893,8 @@ impl RigidBoxWorld {
                     .binary_search_by_key(&joint.b, |b| b.id)
                     .unwrap();
                 let (left, right) = self.bodies.split_at_mut(j);
-                let (a, b) = (&mut left[i].body, &mut right[0].body);
+                let (a_entry, b_entry) = (&mut left[i], &mut right[0]);
+                let (a, b) = (&mut a_entry.body, &mut b_entry.body);
                 let delta = sub(a.position, b.position);
                 let length = dot(delta, delta).sqrt();
                 let normal = if length > 1e-6 {
@@ -2884,8 +2902,8 @@ impl RigidBoxWorld {
                 } else {
                     [1., 0., 0.]
                 };
-                let ia = 1. / a.mass;
-                let ib = 1. / b.mass;
+                let ia = if a_entry.fixed { 0. } else { 1. / a.mass };
+                let ib = if b_entry.fixed { 0. } else { 1. / b.mass };
                 let correction =
                     (length - length.clamp(joint.min_distance, joint.max_distance)) / (ia + ib);
                 let speed = dot(sub(a.velocity, b.velocity), normal);
@@ -2900,17 +2918,25 @@ impl RigidBoxWorld {
                     stats.distance_limit_solves += 1;
                 }
                 if correction != 0. {
-                    a.position = sub(a.position, scale(normal, correction * ia));
-                    b.position = add(b.position, scale(normal, correction * ib));
+                    if !a_entry.fixed {
+                        a.position = sub(a.position, scale(normal, correction * ia));
+                    }
+                    if !b_entry.fixed {
+                        b.position = add(b.position, scale(normal, correction * ib));
+                    }
                     if !bounded(a.position, 1e6) || !bounded(b.position, 1e6) {
                         return Err("Rigid distance correction exceeds limits".into());
                     }
-                    moved_by_correction[i] = true;
-                    moved_by_correction[j] = true;
+                    moved_by_correction[i] |= !a_entry.fixed;
+                    moved_by_correction[j] |= !b_entry.fixed;
                 }
                 if impulse != 0. {
-                    a.set_velocity(add(a.velocity, scale(normal, impulse * ia)))?;
-                    b.set_velocity(sub(b.velocity, scale(normal, impulse * ib)))?;
+                    if !a_entry.fixed {
+                        a.set_velocity(add(a.velocity, scale(normal, impulse * ia)))?;
+                    }
+                    if !b_entry.fixed {
+                        b.set_velocity(sub(b.velocity, scale(normal, impulse * ib)))?;
+                    }
                 }
             }
         }
@@ -3088,7 +3114,7 @@ mod tests {
             max_distance: 2.,
         };
         assert!(world
-            .add_distance_limit(crate::DistanceLimitJoint { b: 3, ..joint })
+            .add_distance_limit(crate::DistanceLimitJoint { b: 4, ..joint })
             .is_err());
         let before = world.state_fingerprint();
         world.add_distance_limit(joint).unwrap();
@@ -3878,6 +3904,77 @@ mod tests {
         assert_eq!(a.state_fingerprint(), b.state_fingerprint());
         b.set_body_velocity(1, [1., 0., 0.]).unwrap();
         assert_ne!(a.state_fingerprint(), b.state_fingerprint());
+    }
+
+    #[test]
+    fn rigid_distance_limit_can_use_either_fixed_anchor() {
+        for anchor_id in [1, 2] {
+            let dynamic_id = 3 - anchor_id;
+            let mut world = RigidBoxWorld::default();
+            world.set_gravity([0.; 3]).unwrap();
+            world
+                .insert(anchor_id, body([0.; 3], [0.1; 3]), true, Default::default())
+                .unwrap();
+            let mut moving = body([4., 0., 0.], [0.1; 3]);
+            moving.set_velocity([2., 0., 0.]).unwrap();
+            world
+                .insert(dynamic_id, moving, false, Default::default())
+                .unwrap();
+            world
+                .add_distance_limit(crate::DistanceLimitJoint {
+                    a: 1,
+                    b: 2,
+                    min_distance: 1.,
+                    max_distance: 2.,
+                })
+                .unwrap();
+            world.step(1. / 60.).unwrap();
+            assert_eq!(world.body(anchor_id).unwrap().position(), [0.; 3]);
+            assert!((world.body(dynamic_id).unwrap().position()[0] - 2.).abs() < 0.0001);
+            assert!(world.body(dynamic_id).unwrap().velocity()[0].abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn rigid_distance_limit_rejects_two_fixed_anchors() {
+        let mut world = RigidBoxWorld::default();
+        for id in [1, 2] {
+            world
+                .insert(
+                    id,
+                    body([id as f32 * 10., 0., 0.], [0.1; 3]),
+                    true,
+                    Default::default(),
+                )
+                .unwrap();
+        }
+        assert!(world
+            .add_distance_limit(crate::DistanceLimitJoint {
+                a: 1,
+                b: 2,
+                min_distance: 1.,
+                max_distance: 2.,
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn highest_energy_body_uses_dynamic_bodies_and_stable_ties() {
+        let mut world = RigidBoxWorld::default();
+        let material = RigidBoxMaterial::default();
+        assert!(world.highest_kinetic_energy_body().is_none());
+        for id in [3, 2, 1] {
+            let mut moving = body([id as f32 * 10., 0., 0.], [1.; 3]);
+            if id != 1 {
+                moving.set_velocity([2., 0., 0.]).unwrap();
+            }
+            world.insert(id, moving, id == 1, material).unwrap();
+        }
+        let (id, energy) = world.highest_kinetic_energy_body().unwrap();
+        assert_eq!(id, 2);
+        assert!(energy.total() > 0.);
+        world.set_body_velocity(3, [4., 0., 0.]).unwrap();
+        assert_eq!(world.highest_kinetic_energy_body().unwrap().0, 3);
     }
 
     #[test]

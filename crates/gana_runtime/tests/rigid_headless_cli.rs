@@ -70,6 +70,29 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    assert!(report["peak_kinetic_energy"]["total"].as_f64().unwrap() > 0.);
+    assert_eq!(
+        report["peak_kinetic_energy"]["highest_body"]["id"].as_u64(),
+        Some(1)
+    );
+    assert_eq!(report["kinetic_energy_budget_passed"].as_bool(), Some(true));
+    let over_budget = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["120", "--max-kinetic-energy", "0", "--json"])
+        .output()
+        .unwrap();
+    assert!(!over_budget.status.success());
+    let failed_report = json::parse(std::str::from_utf8(&over_budget.stdout).unwrap()).unwrap();
+    assert_eq!(
+        failed_report["kinetic_energy_budget_passed"].as_bool(),
+        Some(false)
+    );
+    let invalid_energy = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
+        .arg(&path)
+        .args(["--max-kinetic-energy", "NaN"])
+        .output()
+        .unwrap();
+    assert!(!invalid_energy.status.success());
     let debug = Command::new(env!("CARGO_BIN_EXE_gana_rigid_headless"))
         .arg(&path)
         .args(["120", "--debug-contacts", "1", "--verify-repeat", "--json"])

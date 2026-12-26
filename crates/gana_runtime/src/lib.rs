@@ -221,8 +221,8 @@ pub use graph::{
     GraphState, NodeKind, Program, Value, ValueType, GRAPH_VARIABLES, MAX_GRAPH_NODES,
 };
 pub use headless::{
-    run_headless, run_rigid_headless, HeadlessReport, RigidHeadlessOptions, RigidHeadlessReport,
-    RigidLimitPeak, MAX_HEADLESS_TICKS,
+    run_headless, run_rigid_headless, HeadlessReport, RigidEnergyPeak, RigidHeadlessOptions,
+    RigidHeadlessReport, RigidLimitPeak, MAX_HEADLESS_TICKS,
 };
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
