@@ -694,7 +694,7 @@ fn read_bundle_manifest_cancellable(
         bytes.extend_from_slice(&chunk[..count]);
     }
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    if text.lines().next() != Some("gana-scene 54") {
+    if !matches!(text.lines().next(), Some("gana-scene 54" | "gana-scene 56")) {
         return Err("Unsupported scene bundle".into());
     }
     if text.len() > MAX_SCENE_BYTES {
@@ -856,6 +856,7 @@ fn encode_with_terrain_refs(
     scene.validate_assets()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
+    scene.validate_box_distance_limits()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
     scene.validate_particles()?;
@@ -874,7 +875,11 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if terrain_refs.is_some() {
+    let mut out = if !scene.box_distance_limits.is_empty() && terrain_refs.is_some() {
+        String::from("gana-scene 56\n")
+    } else if !scene.box_distance_limits.is_empty() {
+        String::from("gana-scene 55\n")
+    } else if terrain_refs.is_some() {
         String::from("gana-scene 54\n")
     } else {
         format!("{HEADER}\n")
@@ -1063,6 +1068,14 @@ fn encode_with_terrain_refs(
             }
         }
     }
+    for limit in &scene.box_distance_limits {
+        writeln!(
+            &mut out,
+            "box-distance-limit {} {} {} {}",
+            limit.a, limit.b, limit.min_distance, limit.max_distance
+        )
+        .map_err(|e| e.to_string())?;
+    }
     for asset in &scene.assets {
         if scene.terrain(asset.id).is_some() {
             encode_terrain_mesh_reference(asset, &mut out)?;
@@ -1166,6 +1179,8 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 56") => 56,
+        Some("gana-scene 55") => 55,
         Some("gana-scene 54") => 54,
         Some(HEADER) => 53,
         Some("gana-scene 52") => 52,
@@ -1622,6 +1637,19 @@ fn decode_with_terrains(
                 .push(crate::SpotLight::from_values(values)?);
             continue;
         }
+        if version >= 55 && line.starts_with("box-distance-limit ") {
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 4 || scene.box_distance_limits.len() >= 1024 {
+                return Err("Invalid box distance limit".into());
+            }
+            scene.box_distance_limits.push(crate::BoxDistanceLimit {
+                a: parts[0].parse().map_err(|_| "Invalid box distance limit")?,
+                b: parts[1].parse().map_err(|_| "Invalid box distance limit")?,
+                min_distance: parts[2].parse().map_err(|_| "Invalid box distance limit")?,
+                max_distance: parts[3].parse().map_err(|_| "Invalid box distance limit")?,
+            });
+            continue;
+        }
         if version >= 20 && line.starts_with("box-collider ") {
             let parts: Vec<_> = line.split_whitespace().skip(1).collect();
             if parts.len() != 5 || scene.box_colliders.len() >= 4096 {
@@ -1991,6 +2019,7 @@ fn decode_with_terrains(
         scene.validate_terrains()?;
     }
     scene.validate_box_colliders()?;
+    scene.validate_box_distance_limits()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
     scene.validate_particles()?;

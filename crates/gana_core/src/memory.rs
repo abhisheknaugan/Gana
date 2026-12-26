@@ -62,6 +62,7 @@ impl Scene {
             terrain.field.account_heap(&mut h);
         }
         h.vec(&self.box_colliders);
+        h.vec(&self.box_distance_limits);
         h.vec(&self.mesh_ray_colliders);
         h.vec(&self.audio_clips);
         for clip in &self.audio_clips {

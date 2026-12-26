@@ -10,6 +10,42 @@ pub struct BoxCollider {
     pub body: Option<BoxBody>,
 }
 
+/// Authored center-distance interval between two dynamic box colliders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxDistanceLimit {
+    pub a: u64,
+    pub b: u64,
+    pub min_distance: f32,
+    pub max_distance: f32,
+}
+
+impl Scene {
+    pub fn validate_box_distance_limits(&self) -> Result<(), String> {
+        if self.box_distance_limits.len() > 1024 {
+            return Err("Too many box distance limits".into());
+        }
+        let bodies: HashSet<_> = self
+            .box_colliders
+            .iter()
+            .filter(|c| c.body.is_some())
+            .map(|c| c.object)
+            .collect();
+        let mut pairs = HashSet::new();
+        for limit in &self.box_distance_limits {
+            if limit.a == limit.b
+                || !bodies.contains(&limit.a)
+                || !bodies.contains(&limit.b)
+                || !(0.001..=1e6).contains(&limit.min_distance)
+                || !(limit.min_distance..=1e6).contains(&limit.max_distance)
+                || !pairs.insert((limit.a.min(limit.b), limit.a.max(limit.b)))
+            {
+                return Err("Invalid or duplicate box distance limit".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Approximate vertical displacement and drag for an axis-aligned box in water.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Buoyancy {
@@ -125,6 +161,80 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::{prefab::Prefab, scene_io, SceneObject, Transform};
+
+    fn limited_scene() -> Scene {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 1.), (2, 4.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Box {id}"),
+                transform: Transform {
+                    position: [x, 0., 1.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            });
+        }
+        scene.box_distance_limits.push(BoxDistanceLimit {
+            a: 1,
+            b: 2,
+            min_distance: 2.,
+            max_distance: 5.,
+        });
+        scene
+    }
+
+    #[test]
+    fn authored_distance_limits_round_trip_and_validate() {
+        let mut scene = limited_scene();
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 55\n"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let bundle =
+            std::env::temp_dir().join(format!("gana-limit-bundle-{}-{nonce}", std::process::id()));
+        scene_io::save_bundle(&bundle, &scene).unwrap();
+        assert_eq!(scene_io::load_bundle(&bundle).unwrap(), scene);
+        std::fs::remove_file(bundle.join("scene.gana-scene")).unwrap();
+        std::fs::remove_dir(bundle).unwrap();
+        assert!(scene_io::decode(
+            &encoded.replace("box-distance-limit 1 2 2 5", "box-distance-limit 1 2 NaN 5")
+        )
+        .is_err());
+        scene.box_distance_limits.push(BoxDistanceLimit {
+            a: 2,
+            b: 1,
+            min_distance: 2.,
+            max_distance: 5.,
+        });
+        assert!(scene_io::encode(&scene).is_err());
+        scene.box_distance_limits.pop();
+        scene.box_colliders[1].body = None;
+        assert!(scene.validate_box_distance_limits().is_err());
+    }
+
+    #[test]
+    fn authored_distance_limits_survive_partitioning_and_reject_cross_cell_links() {
+        let mut scene = limited_scene();
+        let split = crate::WorldSceneCells::split(&scene, 10.).unwrap();
+        let combined =
+            crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.box_distance_limits, scene.box_distance_limits);
+        assert!(Prefab::from_scene(&scene, 1).is_err());
+        scene.objects[1].transform.position[0] = 12.;
+        assert!(crate::WorldSceneCells::split(&scene, 10.).is_err());
+    }
 
     #[test]
     fn buoyancy_round_trips_and_legacy_bodies_remain_dry() {

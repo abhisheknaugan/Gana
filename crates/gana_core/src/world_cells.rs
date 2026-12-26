@@ -20,6 +20,7 @@ impl WorldSceneCells {
         if !global.objects.is_empty()
             || !global.assets.is_empty()
             || !global.box_colliders.is_empty()
+            || !global.box_distance_limits.is_empty()
             || !global.prefab_links.is_empty()
             || !global.terrains.is_empty()
             || !global.lod_chains.is_empty()
@@ -66,6 +67,9 @@ impl WorldSceneCells {
                 .box_colliders
                 .extend(cell.box_colliders.iter().copied());
             result
+                .box_distance_limits
+                .extend(cell.box_distance_limits.iter().copied());
+            result
                 .prefab_links
                 .extend(cell.prefab_links.iter().cloned());
             for asset in &cell.assets {
@@ -109,6 +113,7 @@ impl WorldSceneCells {
         result.validate_assets()?;
         result.validate_terrains()?;
         result.validate_box_colliders()?;
+        result.validate_box_distance_limits()?;
         result.validate_mesh_ray_colliders()?;
         result.validate_audio()?;
         result.validate_particles()?;
@@ -129,6 +134,7 @@ impl WorldSceneCells {
     ) -> Result<Option<PartitionBounds>, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;
+        scene.validate_box_distance_limits()?;
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
         scene.validate_particles()?;
@@ -200,6 +206,18 @@ impl WorldSceneCells {
                 .ok_or("Missing world cell")?
                 .box_colliders
                 .push(*collider);
+        }
+        for limit in &scene.box_distance_limits {
+            let a = owners.get(&limit.a).ok_or("Missing distance limit owner")?;
+            let b = owners.get(&limit.b).ok_or("Missing distance limit owner")?;
+            if a != b {
+                return Err("Box distance limit crosses world cells".into());
+            }
+            cells
+                .get_mut(a)
+                .ok_or("Missing world cell")?
+                .box_distance_limits
+                .push(*limit);
         }
         for &object in &scene.mesh_ray_colliders {
             let cell = owners.get(&object).ok_or("Missing mesh collider owner")?;
@@ -290,6 +308,7 @@ impl WorldSceneCells {
             cell.world_transforms()?;
             cell.validate_assets()?;
             cell.validate_box_colliders()?;
+            cell.validate_box_distance_limits()?;
             cell.validate_mesh_ray_colliders()?;
             cell.validate_audio()?;
             cell.validate_particles()?;

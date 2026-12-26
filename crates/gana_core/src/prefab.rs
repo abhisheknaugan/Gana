@@ -379,6 +379,9 @@ pub struct Prefab {
 
 impl Prefab {
     fn validate(&self) -> Result<(), String> {
+        if !self.scene.box_distance_limits.is_empty() {
+            return Err("Prefab distance limits are not supported".into());
+        }
         if !self.scene.prefab_links.is_empty() {
             return Err("Nested prefab links are not supported".into());
         }
@@ -416,6 +419,14 @@ impl Prefab {
     /// Capture current values as independent objects, discarding any included links.
     pub fn from_scene_flattened(scene: &Scene, root: u64) -> Result<Self, String> {
         let indices = scene.subtree(root)?;
+        let objects: HashSet<_> = indices.iter().map(|&i| scene.objects[i].id).collect();
+        if scene
+            .box_distance_limits
+            .iter()
+            .any(|j| objects.contains(&j.a) || objects.contains(&j.b))
+        {
+            return Err("Prefab capture does not yet support box distance limits".into());
+        }
         let mut result = Scene::default();
         let mut meshes = HashSet::new();
         let mut clips = HashSet::new();
@@ -1074,6 +1085,13 @@ impl Prefab {
             .collect();
         let owned: HashSet<_> = link.members.iter().map(|m| m.object).collect();
         if scene
+            .box_distance_limits
+            .iter()
+            .any(|j| owned.contains(&j.a) || owned.contains(&j.b))
+        {
+            return Err("Prefab distance limits cannot be applied".into());
+        }
+        if scene
             .objects
             .iter()
             .any(|o| !owned.contains(&o.id) && o.parent.is_some_and(|p| owned.contains(&p)))
@@ -1087,6 +1105,7 @@ impl Prefab {
         captured.prefab_links.clear();
         captured.objects.clear();
         captured.box_colliders.clear();
+        captured.box_distance_limits.clear();
         captured.particle_emitters.clear();
         captured.audio_emitters.clear();
         captured.audio_zones.clear();

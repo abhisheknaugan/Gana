@@ -52,7 +52,7 @@ pub use audio::{
     MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,
 };
 pub use character_take::{CharacterTake, CharacterTakePose};
-pub use collider::{BoxBody, BoxCollider, Buoyancy};
+pub use collider::{BoxBody, BoxCollider, BoxDistanceLimit, Buoyancy};
 pub use decal::{
     bake_decal, bake_decal_transformed, project_decal, DecalBakeSettings, DecalGeometry,
 };
@@ -209,6 +209,7 @@ pub struct Scene {
     pub spot_lights: Vec<SpotLight>,
     pub terrains: Vec<TerrainAsset>,
     pub box_colliders: Vec<BoxCollider>,
+    pub box_distance_limits: Vec<BoxDistanceLimit>,
     /// Use continuous impacts between translating dynamic boxes in play sessions.
     pub continuous_box_collisions: bool,
     /// Static mesh objects used for ray queries.
