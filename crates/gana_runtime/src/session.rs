@@ -494,16 +494,49 @@ impl PlaySession {
             .map_or_else(Vec::new, BoxDynamics::distance_joint_diagnostics)
     }
 
-    /// Add or remove a runtime-only distance interval between dynamic boxes.
+    /// Add a runtime-only distance interval. One endpoint may be a solid
+    /// stationary scene box. Failed additions leave the session unchanged.
     pub fn add_distance_limit(&mut self, joint: crate::DistanceLimitJoint) -> Result<(), String> {
-        self.dynamics
-            .as_mut()
+        let mut next = self
+            .dynamics
+            .as_ref()
             .ok_or("Session has no dynamic boxes")?
-            .add_distance_limit(joint)
+            .clone();
+        let mut transforms = None;
+        for id in [joint.a, joint.b] {
+            if next.body(id).is_some() || next.has_distance_anchor(id) {
+                continue;
+            }
+            if !self
+                .scene
+                .box_colliders
+                .iter()
+                .any(|c| c.object == id && c.body.is_none() && !c.trigger)
+                || !self.box_objects.contains(&id)
+            {
+                return Err("Missing solid distance anchor".into());
+            }
+            if transforms.is_none() {
+                transforms = Some(self.scene.world_transforms()?);
+            }
+            let index = self
+                .scene
+                .objects
+                .iter()
+                .position(|o| o.id == id)
+                .ok_or("Missing distance anchor object")?;
+            next.insert_distance_anchor(id, transforms.as_ref().unwrap()[index].translation)?;
+        }
+        next.add_distance_limit(joint)?;
+        self.dynamics = Some(next);
+        Ok(())
     }
 
     pub fn remove_distance_limit(&mut self, a: u64, b: u64) -> Option<crate::DistanceLimitJoint> {
-        self.dynamics.as_mut()?.remove_distance_limit(a, b)
+        let dynamics = self.dynamics.as_mut()?;
+        let removed = dynamics.remove_distance_limit(a, b)?;
+        dynamics.prune_distance_anchors();
+        Some(removed)
     }
 
     pub fn distance_limit_diagnostics(&self) -> Vec<crate::DistanceLimitDiagnostic> {
@@ -2401,6 +2434,16 @@ mod tests {
         let after = play.distance_limit_diagnostics()[0];
         assert!((before.current_distance - after.current_distance).abs() < 0.001);
         play.advance(1. / 60.).unwrap();
+        assert!(play.distance_limit_diagnostics()[0].error.abs() < 0.001);
+        let removed = play.remove_distance_limit(1, 2).unwrap();
+        assert!(play.distance_limit_diagnostics().is_empty());
+        let invalid = crate::DistanceLimitJoint {
+            max_distance: f32::NAN,
+            ..removed
+        };
+        assert!(play.add_distance_limit(invalid).is_err());
+        assert!(play.distance_limit_diagnostics().is_empty());
+        play.add_distance_limit(removed).unwrap();
         assert!(play.distance_limit_diagnostics()[0].error.abs() < 0.001);
     }
 

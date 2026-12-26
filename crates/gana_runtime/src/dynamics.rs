@@ -619,6 +619,15 @@ impl BoxDynamics {
         Some(position)
     }
 
+    pub(crate) fn has_distance_anchor(&self, id: u64) -> bool {
+        self.distance_anchors.contains_key(&id)
+    }
+
+    pub(crate) fn prune_distance_anchors(&mut self) {
+        self.distance_anchors
+            .retain(|&id, _| self.limit_joints.keys().any(|&(a, b)| a == id || b == id));
+    }
+
     pub fn add_distance_joint(&mut self, mut joint: DistanceJoint) -> Result<(), String> {
         if joint.a == joint.b
             || !self.bodies.contains_key(&joint.a)

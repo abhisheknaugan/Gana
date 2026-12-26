@@ -30,6 +30,8 @@ zero inverse mass and leaves its pose and velocity unchanged. Scene-authored
 limits also support a solid stationary box as an anchor in play sessions and
 rigid previews. Play sessions resolve anchor centers through the scene
 hierarchy and shift them with the origin.
+Runtime-added play-session limits resolve stationary anchors transactionally.
+Removing a limit releases anchors that no remaining limit references.
 
 ## System boundaries
 
