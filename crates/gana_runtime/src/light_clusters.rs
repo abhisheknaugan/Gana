@@ -14,6 +14,14 @@ pub struct PackedLightClusters {
     pub indices: Vec<u32>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LightGridStats {
+    pub cells: usize,
+    pub occupied_cells: usize,
+    pub light_references: usize,
+    pub max_lights_per_cell: usize,
+}
+
 /// Four RGBA texels in the order used by clustered light buffer uploads.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -168,6 +176,21 @@ impl ClusteredLightFrame {
     }
     pub fn spots(&self) -> &[ClusterLightRecord] {
         &self.spots
+    }
+
+    /// Summarize grid density for diagnostics and cell-size tuning.
+    pub fn stats(&self) -> LightGridStats {
+        let mut stats = LightGridStats {
+            cells: self.clusters.offsets.len().saturating_sub(1),
+            light_references: self.clusters.indices.len(),
+            ..Default::default()
+        };
+        for pair in self.clusters.offsets.windows(2) {
+            let count = (pair[1] - pair[0]) as usize;
+            stats.occupied_cells += usize::from(count > 0);
+            stats.max_lights_per_cell = stats.max_lights_per_cell.max(count);
+        }
+        stats
     }
 
     /// Return the conservative candidate records for a world-space point.
@@ -488,6 +511,84 @@ impl SpotCellCone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "synthetic CPU benchmark"]
+    fn benchmark_cluster_rebuild_and_shading_refresh() {
+        use std::{hint::black_box, time::Instant};
+        let points: Vec<_> = (0..256)
+            .map(|i| PointLight {
+                position: [(i % 16) as f32 * 3. - 24., 1., (i / 16) as f32 * 3. - 24.],
+                radius: 6.,
+                ..Default::default()
+            })
+            .collect();
+        let spots: Vec<_> = points
+            .iter()
+            .take(64)
+            .map(|&point| SpotLight {
+                point,
+                ..Default::default()
+            })
+            .collect();
+        let mut frame =
+            ClusteredLightFrame::build([-32., -8., -32.], 4., [16, 4, 16], &points, &spots)
+                .unwrap();
+        let mut rebuild = Vec::new();
+        let mut refresh = Vec::new();
+        for _ in 0..15 {
+            let start = Instant::now();
+            black_box(
+                ClusteredLightFrame::build(
+                    [-32., -8., -32.],
+                    4.,
+                    [16, 4, 16],
+                    black_box(&points),
+                    black_box(&spots),
+                )
+                .unwrap(),
+            );
+            rebuild.push(start.elapsed());
+            let start = Instant::now();
+            frame
+                .refresh_records(black_box(&points), black_box(&spots))
+                .unwrap();
+            black_box(frame.points());
+            refresh.push(start.elapsed());
+        }
+        rebuild.sort_unstable();
+        refresh.sort_unstable();
+        eprintln!(
+            "cluster CPU median rebuild {:?}, record refresh {:?}, grid {:?}",
+            rebuild[7],
+            refresh[7],
+            frame.stats()
+        );
+    }
+
+    #[test]
+    fn grid_stats_report_occupancy_and_reference_density() {
+        let point = PointLight {
+            position: [0.5; 3],
+            radius: 0.4,
+            ..Default::default()
+        };
+        let other = PointLight {
+            position: [1.5, 0.5, 0.5],
+            ..point
+        };
+        let frame = ClusteredLightFrame::build([0.; 3], 1., [3, 1, 1], &[point, point, other], &[])
+            .unwrap();
+        assert_eq!(
+            frame.stats(),
+            LightGridStats {
+                cells: 3,
+                occupied_cells: 2,
+                light_references: 3,
+                max_lights_per_cell: 2
+            }
+        );
+    }
     #[test]
     fn assigns_intersecting_lights_and_rejects_outside_queries() {
         let point = PointLight {

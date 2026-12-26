@@ -233,7 +233,7 @@ pub use interpolation::{PoseInterpolator, RemotePose};
 pub use jobs::{CancelToken, Job, JobError, JobPool};
 pub use light_clusters::{
     ClusterLight, ClusterLightRecord, ClusteredLightFrame, LightClusters, LightGridLayout,
-    PackedLightClusters,
+    LightGridStats, PackedLightClusters,
 };
 pub use local_light_selection::{select_local_lights, LocalLightSelection, MAX_SELECTED_LIGHTS};
 pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};

@@ -185,7 +185,12 @@ unsafe fn clustered_light_smoke(
                 12 => stats.action != GlCameraClusterAction::Reused,
                 _ => stats.action == GlCameraClusterAction::Allocated,
             };
-            if !expected || stats.payload_bytes == 0 {
+            if !expected
+                || stats.payload_bytes == 0
+                || stats.grid.cells != 64
+                || stats.grid.occupied_cells == 0
+                || stats.grid.max_lights_per_cell != 6
+            {
                 return Err(format!("Unexpected camera cluster preparation: {stats:?}"));
             }
         }

@@ -2644,3 +2644,10 @@ and temporary replacement allocations require additional memory.
 Budgeted grid construction checks fixed payload sizes before allocating cells
 and limits light references while building. The budget describes GPU payload
 bytes, excluding CPU grid storage and driver overhead.
+
+Camera-grid statistics report occupied cells, total light references and peak
+lights per cell. The cached statistics are reused with the grid.
+A synthetic Windows release test with 256 points, 64 spots and 1,024 cells
+measured 423.8 microseconds for grid build and disposal and 1.9 microseconds
+for record validation and refresh on one run. It excludes GPU work.
+Repeat with cargo test --release -p gana_runtime --lib benchmark_cluster_rebuild_and_shading_refresh -- --ignored --nocapture.

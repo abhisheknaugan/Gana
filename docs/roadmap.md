@@ -985,3 +985,6 @@ The editor and player still need to choose when to enable this path.
 
 Camera-grid preparation enforces the payload budget during grid construction.
 Tests cover exact budget boundaries and oversized dimensions.
+
+Camera light preparation reports grid occupancy and peak cell density.
+A synthetic CPU benchmark compares grid rebuilding with record refresh.

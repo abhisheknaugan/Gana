@@ -1624,6 +1624,11 @@
         "name": "Preview local light selection",
         "checks": [
           {
+            "name": "Report clustered light grid occupancy and density",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#grid_stats_report_occupancy_and_reference_density"
+          },
+          {
             "name": "Limit clustered light references during grid construction",
             "status": "done",
             "evidence": "crates/gana_runtime/src/light_clusters.rs#payload_budget_limits_grid_references_before_packing"

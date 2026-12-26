@@ -1,5 +1,7 @@
 //! Opt-in camera-centered clustered lighting preparation.
-use crate::{ClusteredLightFrame, GlClusterApi, GlClusteredLights, LightGridLayout};
+use crate::{
+    ClusteredLightFrame, GlClusterApi, GlClusteredLights, LightGridLayout, LightGridStats,
+};
 use gana_core::{PointLight, SpotLight};
 
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +24,7 @@ pub enum GlCameraClusterAction {
 pub struct GlCameraClusterStats {
     pub action: GlCameraClusterAction,
     pub payload_bytes: usize,
+    pub grid: LightGridStats,
 }
 
 struct Inputs {
@@ -29,6 +32,7 @@ struct Inputs {
     points: Vec<PointLight>,
     spots: Vec<SpotLight>,
     frame: ClusteredLightFrame,
+    grid_stats: LightGridStats,
 }
 
 fn same_point_geometry(a: PointLight, b: PointLight) -> bool {
@@ -98,6 +102,7 @@ impl CameraClusters {
                 return Ok(GlCameraClusterStats {
                     action: GlCameraClusterAction::Reused,
                     payload_bytes: existing.bytes(),
+                    grid: last.grid_stats,
                 });
             }
             if last.layout == layout && same_geometry(last, points, spots) {
@@ -108,6 +113,7 @@ impl CameraClusters {
                 return Ok(GlCameraClusterStats {
                     action: GlCameraClusterAction::ShadingUpdated,
                     payload_bytes: existing.bytes(),
+                    grid: last.grid_stats,
                 });
             }
         }
@@ -119,6 +125,7 @@ impl CameraClusters {
             spots,
             self.config.byte_budget,
         )?;
+        let grid_stats = frame.stats();
         let action = if let Some(existing) = gpu.as_mut().filter(|g| g.can_update(&frame)) {
             existing.update(&frame)?;
             GlCameraClusterAction::Updated
@@ -135,10 +142,12 @@ impl CameraClusters {
             points: points.to_vec(),
             spots: spots.to_vec(),
             frame,
+            grid_stats,
         });
         Ok(GlCameraClusterStats {
             action,
             payload_bytes: gpu.as_ref().unwrap().bytes(),
+            grid: grid_stats,
         })
     }
 }
@@ -156,6 +165,7 @@ mod tests {
             layout: frame.layout(),
             points: vec![point],
             spots: vec![spot],
+            grid_stats: frame.stats(),
             frame,
         };
         assert!(same_geometry(
