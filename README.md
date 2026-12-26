@@ -10,6 +10,8 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 
 [![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
 
+For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md).
+
 ## Why Gana?
 
 Gana is being built for creators who want to build beautiful, massive worlds with approachable tools. The goal is to bring realistic graphics, scalable performance and visual game development together in one open-source engine.

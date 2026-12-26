@@ -64,6 +64,7 @@ pub fn title(kind: NodeKind) -> String {
         NodeKind::Branch => "Branch".into(),
         NodeKind::Emit(v) => format!("Signal {v}"),
         NodeKind::SetVisible(v) => format!("Set visible {v}"),
+        NodeKind::SetSunIntensity => "Set sun intensity".into(),
         NodeKind::SetUiVisible(v) => format!("Set UI visible {v}"),
         NodeKind::SetLocale(v) => format!("Set locale {v}"),
         NodeKind::PlaySceneCinematic => "Play scene cinematic".into(),

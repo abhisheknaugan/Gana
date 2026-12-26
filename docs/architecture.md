@@ -4,6 +4,15 @@ Gana is a Rust-first, open-source game engine for realistic open worlds. The edi
 
 This document describes the intended architecture. The current implementation is tracked in the README and roadmap. Planned systems are not claims of completed features.
 
+The Windows editor owns its custom frame and OpenGL interface. Shared menu
+geometry, settings and color conversion live in the editor chrome module.
+Scene data and runtime behavior remain independent of the window frame.
+Project defaults and local editor preferences are stored separately.
+Tool workspaces share the editor chrome layout and reuse the existing property
+editors. Scene graph actions execute in the runtime and update the play
+snapshot. The sun intensity action is serialized with the graph and bounded
+to the scene lighting range.
+
 The runtime `RenderCamera` builds a validated OpenGL perspective projection
 and view matrix from an orthonormal camera basis. It can produce matching
 terrain, material and ordered world inputs. The Windows editor uses its

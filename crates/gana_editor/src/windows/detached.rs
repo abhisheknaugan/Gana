@@ -252,7 +252,7 @@ unsafe extern "system" fn panel_proc(hwnd: Handle, msg: u32, wp: usize, lp: isiz
                             win.main_hwnd,
                             &mut win.editor,
                             320 + x,
-                            y + 54,
+                            y + 54 + crate::editor::PANEL_SHIFT,
                             320 + width,
                             780,
                         );

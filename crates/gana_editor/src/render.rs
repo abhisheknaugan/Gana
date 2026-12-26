@@ -347,6 +347,153 @@ fn rect(x: f32, y: f32, w: f32, h: f32, c: f32) {
         glEnd();
     }
 }
+fn rgb_rect(x: f32, y: f32, w: f32, h: f32, rgb: [f32; 3]) {
+    unsafe {
+        glColor3f(rgb[0], rgb[1], rgb[2]);
+        glBegin(QUADS);
+        for (a, b) in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)] {
+            glVertex3f(a, b, 0.);
+        }
+        glEnd();
+    }
+}
+
+fn rounded_rect(x: f32, y: f32, w: f32, h: f32, radius: f32, rgb: [f32; 3]) {
+    rounded_rect_alpha(x, y, w, h, radius, rgb, 1.);
+}
+
+fn rounded_rect_alpha(x: f32, y: f32, w: f32, h: f32, radius: f32, rgb: [f32; 3], alpha: f32) {
+    let r = radius.min(w * 0.5).min(h * 0.5).max(0.5);
+    let corners = [
+        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2),
+        (x + w - r, y + h - r, 0.),
+        (x + r, y + h - r, std::f32::consts::FRAC_PI_2),
+        (x + r, y + r, std::f32::consts::PI),
+    ];
+    let perimeter = || {
+        corners.into_iter().flat_map(|(cx, cy, start)| {
+            (0..=8).map(move |step| {
+                let a = start + step as f32 * std::f32::consts::FRAC_PI_2 / 8.;
+                (cx, cy, a.cos(), a.sin())
+            })
+        })
+    };
+    unsafe {
+        let blend = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        glColor4f(rgb[0], rgb[1], rgb[2], alpha);
+        glBegin(0x0006);
+        glVertex3f(x + w * 0.5, y + h * 0.5, 0.);
+        for (cx, cy, dx, dy) in perimeter().chain(perimeter().take(1)) {
+            glVertex3f(cx + r * dx, cy + r * dy, 0.);
+        }
+        glEnd();
+        glBegin(0x0008);
+        for (cx, cy, dx, dy) in perimeter().chain(perimeter().take(1)) {
+            glColor4f(rgb[0], rgb[1], rgb[2], alpha);
+            glVertex3f(cx + r * dx, cy + r * dy, 0.);
+            glColor4f(rgb[0], rgb[1], rgb[2], 0.);
+            glVertex3f(cx + (r + 0.8) * dx, cy + (r + 0.8) * dy, 0.);
+        }
+        glEnd();
+        glColor4f(1., 1., 1., 1.);
+        if !blend {
+            glDisable(0x0be2);
+        }
+    }
+}
+
+fn floating_surface(x: f32, y: f32, w: f32, h: f32) {
+    rounded_rect(x, y, w, h, 8., [0.17, 0.18, 0.19]);
+    rounded_rect(x + 1., y + 1., w - 2., h - 2., 7., [0.095, 0.10, 0.11]);
+}
+fn graph_wire(a: [f32; 2], b: [f32; 2], rgb: [f32; 3]) {
+    let reach = ((b[0] - a[0]).abs() * 0.5).max(40.);
+    let point = |t: f32| {
+        let u = 1. - t;
+        [
+            u.powi(3) * a[0]
+                + 3. * u * u * t * (a[0] + reach)
+                + 3. * u * t * t * (b[0] - reach)
+                + t.powi(3) * b[0],
+            u.powi(3) * a[1] + 3. * u * u * t * a[1] + 3. * u * t * t * b[1] + t.powi(3) * b[1],
+        ]
+    };
+    unsafe {
+        let blend = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        for side in [-1., 1.] {
+            glBegin(0x0008);
+            for i in 0..=32 {
+                let t = i as f32 / 32.;
+                let p = point(t);
+                let q = point((t + 0.001).min(1.));
+                let prev = point((t - 0.001).max(0.));
+                let (dx, dy) = (q[0] - prev[0], q[1] - prev[1]);
+                let len = (dx * dx + dy * dy).sqrt().max(0.0001);
+                glColor4f(rgb[0], rgb[1], rgb[2], 1.);
+                glVertex3f(p[0], p[1], 0.);
+                glColor4f(rgb[0], rgb[1], rgb[2], 0.);
+                glVertex3f(p[0] - side * dy / len * 2., p[1] + side * dx / len * 2., 0.);
+            }
+            glEnd();
+        }
+        glColor4f(1., 1., 1., 1.);
+        if !blend {
+            glDisable(0x0be2);
+        }
+    }
+}
+
+fn toolbar_icon(index: usize, x: f32, y: f32) {
+    crate::toolbar_icons::draw(index, x, y);
+}
+
+fn scene_item_icon(x: f32, y: f32, terrain: bool) {
+    rounded_rect(x, y, 15., 15., 4., [0.15, 0.18, 0.20]);
+    unsafe {
+        if terrain {
+            glColor3f(0.39, 0.68, 0.57);
+            glBegin(0x0004);
+            for (dx, dy) in [
+                (2., 12.),
+                (6., 5.),
+                (10., 12.),
+                (7., 12.),
+                (11., 7.),
+                (14., 12.),
+            ] {
+                glVertex3f(x + dx, y + dy, 0.);
+            }
+            glEnd();
+        } else {
+            for (color, points) in [
+                (
+                    [0.55, 0.70, 0.80],
+                    [(7.5, 2.), (13., 5.), (7.5, 8.), (2., 5.)],
+                ),
+                (
+                    [0.34, 0.49, 0.60],
+                    [(2., 5.), (7.5, 8.), (7.5, 14.), (2., 11.)],
+                ),
+                (
+                    [0.42, 0.59, 0.70],
+                    [(7.5, 8.), (13., 5.), (13., 11.), (7.5, 14.)],
+                ),
+            ] {
+                glColor3f(color[0], color[1], color[2]);
+                glBegin(QUADS);
+                for (dx, dy) in points {
+                    glVertex3f(x + dx, y + dy, 0.);
+                }
+                glEnd();
+            }
+        }
+    }
+}
+
 fn border(x: f32, y: f32, w: f32, h: f32, c: f32) {
     line(x, y, x + w, y, c);
     line(x + w, y, x + w, y + h, c);
@@ -357,6 +504,20 @@ fn label(base: u32, x: f32, y: f32, s: &str, c: f32) {
     label_rgba(base, x, y, s, [c, c, c, 1.]);
 }
 fn label_rgba(base: u32, x: f32, y: f32, s: &str, color: [f32; 4]) {
+    let display = s.replace(" -- ", " ");
+    let s = display.as_str();
+    unsafe {
+        let blending = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        let drawn = crate::ui_text::draw(s, x, y, 21., color);
+        if !blending {
+            glDisable(0x0be2);
+        }
+        if drawn {
+            return;
+        }
+    }
     if base == 0 {
         return;
     }
@@ -484,13 +645,6 @@ fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32)
         glDisable(0x0be2);
     }
 }
-fn button(base: u32, x: f32, w: f32, text: &str, active: bool) {
-    if active {
-        rect(x, 10., w, 31., 0.19);
-    }
-    border(x, 10., w, 31., if active { 0.85 } else { 0.24 });
-    label(base, x + 8., 16., text, 0.95);
-}
 fn vertex(p: [f32; 3]) {
     unsafe {
         glVertex3f(p[0], p[1], p[2]);
@@ -533,22 +687,34 @@ const EDGES: [[usize; 2]; 12] = [
 fn cube_asset() -> &'static gana_core::MeshAsset {
     static CUBE: std::sync::OnceLock<gana_core::MeshAsset> = std::sync::OnceLock::new();
     CUBE.get_or_init(|| {
-        let normals = [
-            [0., 0., -1.],
-            [0., 0., 1.],
-            [-1., 0., 0.],
-            [1., 0., 0.],
-            [0., 1., 0.],
-            [0., -1., 0.],
-        ];
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
         let mut vertex_normals = Vec::new();
-        for (face, normal) in FACES.into_iter().zip(normals) {
+        let samples = [0., 0.01, 0.025, 0.975, 0.99, 1.];
+        let radius = 0.025_f32;
+        for face in FACES {
             let start = vertices.len() as u32;
-            vertices.extend(face.map(|i| P[i]));
-            vertex_normals.extend([normal; 4]);
-            triangles.extend([[start, start + 1, start + 2], [start, start + 2, start + 3]]);
+            for v in samples {
+                for u in samples {
+                    let raw: [f32; 3] = std::array::from_fn(|axis| {
+                        let top = P[face[0]][axis] * (1. - u) + P[face[1]][axis] * u;
+                        let bottom = P[face[3]][axis] * (1. - u) + P[face[2]][axis] * u;
+                        top * (1. - v) + bottom * v
+                    });
+                    let inner = raw.map(|n| n.clamp(-0.5 + radius, 0.5 - radius));
+                    let delta: [f32; 3] = std::array::from_fn(|i| raw[i] - inner[i]);
+                    let length = delta.iter().map(|n| n * n).sum::<f32>().sqrt();
+                    let normal = delta.map(|n| n / length);
+                    vertices.push(std::array::from_fn(|i| inner[i] + normal[i] * radius));
+                    vertex_normals.push(normal);
+                }
+            }
+            for row in 0..5 {
+                for col in 0..5 {
+                    let a = start + row * 6 + col;
+                    triangles.extend([[a, a + 1, a + 7], [a, a + 7, a + 6]]);
+                }
+            }
         }
         let mesh = gana_core::Mesh::new(vertices, triangles)
             .and_then(|mesh| mesh.with_vertex_normals(vertex_normals))
@@ -955,6 +1121,16 @@ fn draw_instances(
 }
 
 // Camera-oriented, translation-independent gradient matching the PBR environment.
+fn cloud_noise(x: f32, y: f32) -> f32 {
+    let hash = |a: f32, b: f32| ((a * 127.1 + b * 311.7).sin() * 43_758.547).fract().abs();
+    let (ix, iy) = (x.floor(), y.floor());
+    let smooth = |v: f32| v * v * (3. - 2. * v);
+    let (u, v) = (smooth(x - ix), smooth(y - iy));
+    let a = hash(ix, iy) * (1. - u) + hash(ix + 1., iy) * u;
+    let b = hash(ix, iy + 1.) * (1. - u) + hash(ix + 1., iy + 1.) * u;
+    a * (1. - v) + b * v
+}
+
 fn sky_background(camera: crate::math::Camera, width: i32, height: i32, light: SceneLighting) {
     let (right, up, forward) = camera.basis();
     let t = (45.0_f32.to_radians() * 0.5).tan();
@@ -971,16 +1147,29 @@ fn sky_background(camera: crate::math::Camera, width: i32, height: i32, light: S
         glMatrixMode(MODELVIEW);
         glPushMatrix();
         glLoadIdentity();
-        for row in 0..12 {
+        for row in 0..40 {
             glBegin(0x0005);
-            for col in 0..=16 {
+            for col in 0..=64 {
                 for r in [row, row + 1] {
-                    let x = col as f32 / 8. - 1.;
-                    let y = r as f32 / 6. - 1.;
+                    let x = col as f32 / 32. - 1.;
+                    let y = r as f32 / 20. - 1.;
                     let direction = (forward + right * (x * t * aspect) + up * (y * t)).unit();
                     let blend = (direction.1 * 0.5 + 0.5).clamp(0., 1.);
+                    let clouds = if direction.1 > 0.025 {
+                        let scale = 1. / direction.1.max(0.08);
+                        let (cx, cy) = (direction.0 * scale * 1.8, direction.2 * scale * 1.8);
+                        let noise =
+                            cloud_noise(cx, cy) * 0.7 + cloud_noise(cx * 2.1 + 9., cy * 2.1) * 0.3;
+                        ((noise - 0.55) * 3.5).clamp(0., 0.7)
+                            * ((direction.1 - 0.025) * 12.).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
                     let rgb: [f32; 3] = std::array::from_fn(|i| {
-                        let c = ((env.ground[i] * (1. - blend) + env.sky[i] * blend) * exposure)
+                        let sky = env.ground[i] * (1. - blend) + env.sky[i] * blend;
+                        let c = ((sky * (1. - clouds)
+                            + env.sky[i].max(env.ground[i]) * clouds * 1.5)
+                            * exposure)
                             .min(1.);
                         if hdr {
                             c
@@ -993,6 +1182,22 @@ fn sky_background(camera: crate::math::Camera, width: i32, height: i32, light: S
                     glColor3f(rgb[0], rgb[1], rgb[2]);
                     glVertex3f(x, y, 0.);
                 }
+            }
+            glEnd();
+        }
+        let sun = V3::from(light.direction).unit();
+        if let Some((sx, sy)) =
+            camera.project(camera.position + sun * 100., width as f32, height as f32)
+        {
+            let cx = sx / width as f32 * 2. - 1.;
+            let cy = 1. - sy / height as f32 * 2.;
+            let radius = 0.018 / t;
+            glColor3f(1., 0.93, 0.75);
+            glBegin(0x0006);
+            glVertex3f(cx, cy, 0.);
+            for i in 0..=32 {
+                let a = i as f32 * std::f32::consts::TAU / 32.;
+                glVertex3f(cx + a.cos() * radius / aspect, cy + a.sin() * radius, 0.);
             }
             glEnd();
         }
@@ -1087,7 +1292,7 @@ fn world(
             }
         }
     }
-    if !e.player_mode {
+    if !e.player_mode && e.grid_visible {
         unsafe {
             glBegin(LINES);
         }
@@ -1315,7 +1520,11 @@ fn world(
                 glDisable(0x0be2);
             }
         }
-        if e.play.is_none() && !e.player_mode && e.selected == Some(i) {
+        if e.play.is_none()
+            && !e.player_mode
+            && e.selected == Some(i)
+            && asset.is_none_or(|a| e.scene.terrain(a.id).is_none())
+        {
             unsafe {
                 glPushMatrix();
             }
@@ -1331,11 +1540,15 @@ fn world(
                 }
             }
             unsafe {
-                glDisable(DEPTH_TEST);
-                glLineWidth(1.5);
+                glScalef(1.008, 1.008, 1.008);
+                glDepthMask(0);
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+                glEnable(0x0b20);
+                glLineWidth(1.);
+                glColor4f(0.46, 0.73, 0.88, 0.72);
                 glBegin(LINES);
             }
-            color(0.95);
             for edge in EDGES {
                 vertex(P[edge[0]]);
                 vertex(P[edge[1]]);
@@ -1343,7 +1556,9 @@ fn world(
             unsafe {
                 glEnd();
                 glLineWidth(1.);
-                glEnable(DEPTH_TEST);
+                glDisable(0x0b20);
+                glDisable(0x0be2);
+                glDepthMask(1);
                 glPopMatrix();
             }
         }
@@ -1824,8 +2039,25 @@ fn draw_navigation(e: &Editor, transforms: &[gana_core::Affine]) {
 }
 fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) {
     use crate::graph_editor::{ports, title, Port, HEIGHT, WIDTH};
+    use gana_runtime::NodeKind;
     let graph = &e.graph;
-    rect(x, y, width, height, 0.025);
+    rgb_rect(x, y, width, height, [0.045, 0.05, 0.06]);
+    unsafe {
+        glColor3f(0.14, 0.15, 0.17);
+        glBegin(0x0000);
+        let ox = (-graph.pan[0]).rem_euclid(24.);
+        let oy = (-graph.pan[1]).rem_euclid(24.);
+        let mut py = oy;
+        while py < height {
+            let mut px = ox;
+            while px < width {
+                glVertex3f(x + px, y + py, 0.);
+                px += 24.;
+            }
+            py += 24.;
+        }
+        glEnd();
+    }
     let point = |id: u32, offset: [f32; 2]| {
         graph.positions.get(&id).map(|p| {
             [
@@ -1844,7 +2076,7 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
             port_point(link.from, Port::ExecOut(link.port)),
             port_point(link.to, Port::ExecIn),
         ) {
-            line(a[0], a[1], b[0], b[1], 0.85);
+            graph_wire(a, b, [0.78, 0.70, 0.54]);
         }
     }
     for link in &graph.graph.data {
@@ -1852,28 +2084,48 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
             port_point(link.from, Port::DataOut),
             port_point(link.to, Port::DataIn(link.input)),
         ) {
-            line(a[0], a[1], b[0], b[1], 0.5);
+            graph_wire(a, b, [0.36, 0.65, 0.85]);
         }
     }
     for node in &graph.graph.nodes {
         let Some([nx, ny]) = point(node.id, [0.; 2]) else {
             continue;
         };
-        rect(nx, ny, WIDTH, HEIGHT, 0.055);
-        border(
-            nx,
-            ny,
-            WIDTH,
-            HEIGHT,
-            if graph.selected == Some(node.id) {
-                1.
-            } else if graph.trace.contains(&node.id) {
-                0.75
-            } else {
-                0.32
-            },
+        let accent = match node.kind {
+            NodeKind::Start
+            | NodeKind::Tick
+            | NodeKind::Interact
+            | NodeKind::InteractObject(_)
+            | NodeKind::UiClick(_)
+            | NodeKind::CinematicMarker
+            | NodeKind::NamedCinematicMarker(_)
+            | NodeKind::EveryTicks(_)
+            | NodeKind::AfterTicks(_) => [0.76, 0.34, 0.31],
+            NodeKind::Branch | NodeKind::Greater | NodeKind::Not | NodeKind::And | NodeKind::Or => {
+                [0.57, 0.43, 0.78]
+            }
+            kind if kind.output().is_some() => [0.28, 0.55, 0.78],
+            _ => [0.24, 0.60, 0.51],
+        };
+        let selected = graph.selected == Some(node.id) || graph.trace.contains(&node.id);
+        let edge = if selected { accent } else { [0.22, 0.24, 0.28] };
+        rounded_rect(nx, ny, WIDTH, HEIGHT, 7., edge);
+        rounded_rect(
+            nx + 1.5,
+            ny + 1.5,
+            WIDTH - 3.,
+            HEIGHT - 3.,
+            6.,
+            [0.095, 0.105, 0.12],
         );
-        rect(nx + 1., ny + 1., WIDTH - 2., 23., 0.11);
+        rounded_rect(
+            nx + 2.,
+            ny + 2.,
+            WIDTH - 4.,
+            23.,
+            5.,
+            [accent[0] * 0.55, accent[1] * 0.55, accent[2] * 0.55],
+        );
         let name: String = title(node.kind).chars().take(21).collect();
         label(base, nx + 8., ny + 5., &name, 0.95);
         for (port, at) in ports(node.kind) {
@@ -1887,17 +2139,14 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
                 Port::DataIn(i) => format!("Input {}", i + 1),
                 Port::DataOut => "Value".into(),
             };
-            rect(
-                px - 4.,
-                py - 4.,
-                8.,
-                8.,
-                if graph.pending == Some((node.id, port)) {
-                    1.
-                } else {
-                    0.65
-                },
-            );
+            let port_color = if graph.pending == Some((node.id, port)) {
+                [1., 1., 1.]
+            } else if matches!(port, Port::ExecIn | Port::ExecOut(_)) {
+                [0.80, 0.72, 0.57]
+            } else {
+                [0.37, 0.67, 0.87]
+            };
+            rounded_rect(px - 4., py - 4., 8., 8., 4., port_color);
             label(
                 base,
                 if at[0] == 0. { px + 9. } else { px - 48. },
@@ -1907,13 +2156,15 @@ fn graph_canvas(e: &Editor, x: f32, y: f32, width: f32, height: f32, base: u32) 
             );
         }
     }
-    label(
-        base,
-        x + 14.,
-        y + 10.,
-        "Graph editor  /  Ctrl+P to add nodes  /  Drag headers  /  Click ports to connect",
-        0.8,
-    );
+    if e.workspace != crate::editor_chrome::Workspace::Scripting {
+        label(
+            base,
+            x + 14.,
+            y + 10.,
+            "Graph editor  /  Ctrl+P to add nodes  /  Drag headers  /  Click ports to connect",
+            0.8,
+        );
+    }
 }
 
 fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>) {
@@ -2297,23 +2548,23 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     let bottom = (h - BOTTOM) as f32;
     rect(0., 0., w as f32, TOP as f32, 0.025);
     if geometry.panel_x.is_some() {
-        rect(
+        rgb_rect(
             x,
             TOP as f32,
             geometry.panel_width as f32,
             (h - TOP - BOTTOM).max(0) as f32,
-            0.035,
+            [0.085, 0.09, 0.10],
         );
         if let Some(ix) = geometry
             .inspector_x
             .filter(|&ix| ix as f32 != x && geometry.floating.is_none())
         {
-            rect(
+            rgb_rect(
                 ix as f32,
                 TOP as f32,
                 geometry.panel_width as f32,
                 (h - TOP - BOTTOM).max(0) as f32,
-                0.035,
+                [0.085, 0.09, 0.10],
             );
         }
         if vx > 0 {
@@ -2326,8 +2577,58 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     rect(0., bottom, w as f32, BOTTOM as f32, 0.025);
     line(0., 51., w as f32, 51., 0.20);
     line(0., bottom, w as f32, bottom, 0.20);
-    label(base, 14., 16., "gana", 1.);
-    for tool in &tooltip::TOOLS {
+    rgb_rect(0., 0., w as f32, 26., [0.055, 0.06, 0.07]);
+    rgb_rect(0., 26., w as f32, 26., [0.085, 0.09, 0.10]);
+    rgb_rect(0., 52., w as f32, 47., [0.10, 0.105, 0.115]);
+    label(base, 12., 3., "GANA", 0.95);
+    let scene_name = e
+        .path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled scene".into());
+    label(
+        base,
+        76.,
+        3.,
+        &format!("{}{}", scene_name, if e.dirty { " *" } else { "" }),
+        0.70,
+    );
+    for i in 0..3 {
+        let left = w as f32 - (3 - i) as f32 * crate::editor_chrome::BUTTON_WIDTH as f32;
+        rgb_rect(left, 0., 42., 25., [0.055, 0.06, 0.07]);
+        let cx = left + 21.;
+        match i {
+            0 => line(cx - 5., 15., cx + 5., 15., 0.8),
+            1 => {
+                border(cx - 5., 8., 10., 10., 0.8);
+                if e.window_maximized {
+                    line(cx - 3., 6., cx + 7., 6., 0.8);
+                }
+            }
+            _ => {
+                line(cx - 5., 8., cx + 5., 18., 0.8);
+                line(cx + 5., 8., cx - 5., 18., 0.8);
+            }
+        }
+    }
+    for (i, (name, _)) in crate::editor_chrome::MENUS.iter().enumerate() {
+        let left = crate::editor_chrome::menu_x(i);
+        if e.open_menu == Some(i) || e.chrome_hover == Some(crate::editor_chrome::Hover::Menu(i)) {
+            rgb_rect(
+                left as f32,
+                27.,
+                crate::editor_chrome::MENU_WIDTHS[i] as f32,
+                24.,
+                [0.14, 0.15, 0.17],
+            );
+        }
+        label(base, left as f32 + 5., 29., name, 0.9);
+    }
+    rounded_rect(8., 55., 208., 38., 8., [0.12, 0.13, 0.14]);
+    rounded_rect(222., 55., 290., 38., 8., [0.12, 0.13, 0.14]);
+    rounded_rect(518., 55., 144., 38., 8., [0.12, 0.13, 0.14]);
+    for (index, tool) in tooltip::TOOLS.iter().enumerate() {
         let active = match tool.command {
             Some(crate::editor::Command::Move) => e.terrain_brush.is_none() && e.mode == Mode::Move,
             Some(crate::editor::Command::Rotate) => {
@@ -2346,23 +2647,50 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         } else {
             tool.label
         };
-        button(base, tool.x as f32, tool.width as f32, label, active);
+        let x = tool.x as f32;
+        if active || e.chrome_hover == Some(crate::editor_chrome::Hover::Tool(index)) {
+            rounded_rect(
+                x + 1.,
+                58.,
+                tool.width as f32 - 2.,
+                30.,
+                5.,
+                if active {
+                    [0.15, 0.17, 0.19]
+                } else {
+                    [0.14, 0.15, 0.16]
+                },
+            );
+        }
+        toolbar_icon(index, x + 5., 65.);
+        self::label(base, x + 25., 64., label, 0.95);
     }
-    label(
-        base,
-        vx as f32 + 14.,
-        57.,
-        &if let Some(play) = &e.play {
-            if play.paused() {
-                "Play paused  /  P resume  /  Esc stop".into()
+    if e.play.is_none() {
+        workspace_bar(e, vx, vw, base);
+    } else {
+        rgb_rect(
+            vx as f32 + 8.,
+            TOP as f32 + 3.,
+            340.,
+            24.,
+            [0.08, 0.09, 0.10],
+        );
+        label(
+            base,
+            vx as f32 + 14.,
+            TOP as f32 + 5.,
+            &if let Some(play) = &e.play {
+                if play.paused() {
+                    "Play paused  /  P resume  /  Esc stop".into()
+                } else {
+                    "Play  /  WASD move  /  Space jump  /  V camera  /  P pause  /  Esc stop".into()
+                }
             } else {
-                "Play  /  WASD move  /  Space jump  /  V camera  /  P pause  /  Esc stop".into()
-            }
-        } else {
-            format!("Viewport  {}/{} visible", target.4, transforms.len())
-        },
-        0.65,
-    );
+                format!("Viewport  {}/{} visible", target.4, transforms.len())
+            },
+            0.65,
+        );
+    }
     if let Some((snapshot, width, height, bytes, fallback)) = diagnostics {
         let left = vx as f32 + 14.;
         let top = (h - BOTTOM - 147).max(TOP + 30) as f32;
@@ -2459,71 +2787,6 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             0.65,
         );
     }
-    if crate::terrain_toolbar::visible(e) {
-        let title = if let Some(path) = &e.terrain_path {
-            format!(
-                "Terrain path  /  {} points  /  Width {:.1}",
-                path.points.len(),
-                e.path_half_width * 2.
-            )
-        } else {
-            e.terrain_brush.map_or_else(
-                || "Terrain sculpt".to_string(),
-                |brush| {
-                    let tiles = e
-                        .selected
-                        .and_then(|i| e.scene.objects.get(i))
-                        .and_then(|o| o.mesh)
-                        .and_then(|id| e.scene.terrain(id))
-                        .filter(|field| (0..4).any(|i| field.layer_texture(i).is_some()))
-                        .filter(|_| e.terrain_paint.is_some())
-                        .map_or(String::new(), |field| {
-                            format!("  /  Tiles {}", field.layer_tiles())
-                        });
-                    format!(
-                        "Terrain {}  /  Radius {:.1}{}",
-                        if e.terrain_paint.is_some() {
-                            "paint"
-                        } else {
-                            "sculpt"
-                        },
-                        brush.radius,
-                        tiles
-                    )
-                },
-            )
-        };
-        label(base, vx as f32 + 14., 96., &title, 0.85);
-        for item in crate::terrain_toolbar::layout(
-            vx,
-            vw,
-            e.terrain_brush.is_some(),
-            e.terrain_paint.is_some(),
-        ) {
-            let active = crate::terrain_toolbar::active(item.command, e);
-            rect(
-                item.x as f32,
-                item.y as f32,
-                item.width as f32,
-                crate::terrain_toolbar::HEIGHT as f32,
-                if active { 0.19 } else { 0.045 },
-            );
-            border(
-                item.x as f32,
-                item.y as f32,
-                item.width as f32,
-                crate::terrain_toolbar::HEIGHT as f32,
-                if active { 0.85 } else { 0.3 },
-            );
-            label(
-                base,
-                item.x as f32 + 8.,
-                item.y as f32 + 5.,
-                item.label,
-                0.95,
-            );
-        }
-    }
     if e.scene.point_lights.len() > light_selection::PREVIEW_LIGHTS
         || e.scene.spot_lights.len() > light_selection::PREVIEW_LIGHTS
     {
@@ -2532,7 +2795,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             label(
                 base,
                 vx as f32 + 14.,
-                73.,
+                TOP as f32 + 21.,
                 &format!(
                     "Preview lights  {} / {} point   {} / {} spot",
                     history.0.indices().len(),
@@ -2598,6 +2861,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         unsafe {
             glDisable(SCISSOR);
         }
+        if e.workspace == crate::editor_chrome::Workspace::Scripting {
+            workspace_bar(e, vx, vw, base);
+            script_browser(e, vx, vw, h, base);
+        }
+    }
+    if e.workspace == crate::editor_chrome::Workspace::Scene
+        && e.play.is_none()
+        && !e.player_mode
+        && !e.graph.active
+        && !e.ui.active
+        && vw >= 180
+    {
+        orientation_widget(e, vx, vw, base);
     }
     if geometry.panel_x.is_some() || geometry.floating.is_some() {
         unsafe {
@@ -2609,7 +2885,19 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 (h - TOP - BOTTOM).max(0),
             );
         }
+        unsafe {
+            glPushMatrix();
+            glTranslatef(0., crate::editor::PANEL_SHIFT as f32, 0.);
+        }
         if e.dock.scene_visible {
+            rounded_rect(
+                if e.asset_view { x + 82. } else { x + 8. },
+                56.,
+                if e.asset_view { 66. } else { 54. },
+                25.,
+                5.,
+                [0.15, 0.16, 0.17],
+            );
             label(
                 base,
                 x + 12.,
@@ -2631,13 +2919,6 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             label(base, x + 156., 60., "::", 0.55);
             label(base, x + 190., 60., "Import", 0.9);
             label(base, x + geometry.panel_width as f32 - 16., 60., "x", 0.65);
-            line(
-                if e.asset_view { x + 88. } else { x + 12. },
-                84.,
-                if e.asset_view { x + 140. } else { x + 56. },
-                84.,
-                0.8,
-            );
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
             }
@@ -2717,20 +2998,33 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 let y = 88. + row as f32 * 24.;
                 if let Some(o) = e.scene.objects.get(idx) {
                     if e.selected == Some(idx) {
-                        rect(x + 8., y, (geometry.panel_width - 16) as f32, 23., 0.18);
+                        rounded_rect(
+                            x + 8.,
+                            y,
+                            (geometry.panel_width - 16) as f32,
+                            23.,
+                            4.,
+                            [0.15, 0.16, 0.17],
+                        );
                     }
                     let indent = depth.min(6) as f32 * 12.;
                     if depth > 0 {
                         label(base, x + 12. + indent - 8., y + 3., ">", 0.55);
                     }
+                    let icon_x = x + 16. + indent;
+                    let terrain = o.mesh.is_some_and(|id| e.scene.terrain(id).is_some());
+                    scene_item_icon(icon_x, y + 4., terrain);
                     let name: String = o
                         .name
                         .chars()
                         .take(28usize.saturating_sub(depth.min(6) * 2))
                         .collect();
-                    label(base, x + 16. + indent, y + 3., &name, 0.94);
+                    label(base, icon_x + 21., y + 3., &name, 0.94);
                 }
             }
+        }
+        unsafe {
+            glPopMatrix();
         }
         if geometry.inspector_x.is_some() {
             draw_inspector(e, geometry, x, h, base);
@@ -2744,6 +3038,204 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         e.status
     );
     label(base, 12., bottom + 4., &status, 0.68);
+    if !matches!(
+        e.workspace,
+        crate::editor_chrome::Workspace::Scene | crate::editor_chrome::Workspace::Scripting
+    ) && e.play.is_none()
+    {
+        use crate::editor_chrome::sections;
+        let panel = crate::editor_chrome::positioned_panel(e, vx, vw, h);
+        let section_names = sections(e.workspace);
+        let floating = e.workspace_positions[e.workspace as usize].is_some();
+        if floating {
+            let extra = if section_names.is_empty() { 0. } else { 32. };
+            floating_surface(
+                panel.x as f32,
+                panel.y as f32 - extra,
+                panel.width as f32,
+                panel.height as f32 + extra,
+            );
+        } else {
+            rgb_rect(
+                panel.x as f32,
+                panel.y as f32,
+                panel.width as f32,
+                panel.height as f32,
+                [0.095, 0.10, 0.11],
+            );
+        }
+        if !section_names.is_empty() {
+            if !floating {
+                rgb_rect(
+                    panel.x as f32,
+                    (panel.y - 32) as f32,
+                    panel.width as f32,
+                    32.,
+                    [0.10, 0.105, 0.115],
+                );
+            }
+            for (i, name) in section_names.iter().enumerate() {
+                let left = panel.x as f32 + 8. + i as f32 * 82.;
+                if e.workspace_section == i {
+                    rounded_rect(
+                        left,
+                        (panel.y - 29) as f32,
+                        80.,
+                        26.,
+                        4.,
+                        [0.15, 0.16, 0.17],
+                    );
+                }
+                label(base, left + 5., (panel.y - 27) as f32, name, 0.9);
+            }
+        }
+        if let Some((message, action)) = crate::editor_chrome::workspace_empty(e) {
+            label(
+                base,
+                panel.x as f32 + 14.,
+                panel.y as f32 + 14.,
+                message,
+                0.8,
+            );
+            if let Some(action) = action {
+                label(base, panel.x as f32 + 14., panel.y as f32 + 48., action, 1.);
+            }
+        } else if e.workspace == crate::editor_chrome::Workspace::Terrain {
+            terrain_workspace(e, panel, base);
+        } else if e.workspace == crate::editor_chrome::Workspace::Materials {
+            material_workspace(e, panel, base);
+        } else {
+            let geometry = crate::dock::Geometry {
+                viewport_x: vx,
+                viewport_width: vw,
+                panel_x: None,
+                panel_width: panel.width,
+                inspector_x: Some(panel.x),
+                inspector_offset: panel.y - 264,
+                floating: Some(panel),
+            };
+            draw_inspector(e, geometry, panel.x as f32, h, base);
+            unsafe {
+                glDisable(SCISSOR);
+            }
+        }
+        label(
+            base,
+            (panel.x + panel.width - 22) as f32,
+            (panel.y + 8) as f32,
+            "×",
+            0.72,
+        );
+    }
+    if let Some(menu) = e.open_menu {
+        let left = crate::editor_chrome::popup_x(menu, w) as f32;
+        let items = crate::editor_chrome::MENUS[menu].1;
+        let height = items.len() as f32 * crate::editor_chrome::ROW_HEIGHT as f32;
+        rect(
+            left,
+            52.,
+            crate::editor_chrome::POPUP_WIDTH as f32,
+            height,
+            0.075,
+        );
+        for (row, item) in items.iter().enumerate() {
+            if e.chrome_hover == Some(crate::editor_chrome::Hover::Item(row))
+                || e.menu_selected == Some(row)
+            {
+                rgb_rect(
+                    left + 3.,
+                    52. + row as f32 * 27.,
+                    crate::editor_chrome::POPUP_WIDTH as f32 - 6.,
+                    27.,
+                    [0.15, 0.20, 0.24],
+                );
+            }
+            label(base, left + 12., 56. + row as f32 * 27., item.label, 0.92);
+        }
+    }
+    if e.settings.page != crate::editor_chrome::SettingsPage::Closed {
+        use crate::editor_chrome::SettingsPage;
+        let (left, top, width, height) = crate::editor_chrome::settings_rect(w, h);
+        let (x, y) = (left as f32, top as f32);
+        rect(x, y, width as f32, height as f32, 0.075);
+        let (title, setting, value) = match e.settings.page {
+            SettingsPage::Project => (
+                "Project settings",
+                "New scene environment",
+                e.settings.new_scene_environment.label().to_owned(),
+            ),
+            SettingsPage::Editor => (
+                "Editor preferences",
+                "Camera speed",
+                format!("{:.2}x", e.settings.camera_speed),
+            ),
+            SettingsPage::Closed => unreachable!(),
+        };
+        label(base, x + 16., y + 10., title, 1.);
+        label(base, x + width as f32 - 24., y + 10., "X", 0.85);
+        label(base, x + 16., y + 56., setting, 0.8);
+        label(base, x + 20., y + 90., "<", 0.85);
+        label(
+            base,
+            x + 16.,
+            y + 128.,
+            "Changes are saved automatically",
+            0.65,
+        );
+        label(base, x + 46., y + 90., &value, 0.95);
+        label(base, x + 150., y + 90., ">", 0.85);
+    }
+    if let Some([hue, saturation, value]) = e.color_picker {
+        use crate::editor_chrome::{hsv_to_rgb, picker_rect};
+        let (left, top, width, height) = picker_rect(w, h);
+        let (x, y) = (left as f32, top as f32);
+        rect(x, y, width as f32, height as f32, 0.075);
+        border(x, y, width as f32, height as f32, 0.4);
+        label(base, x + 14., y + 8., "Material base color", 0.95);
+        unsafe {
+            for row in 0..16 {
+                glBegin(0x0005);
+                for col in 0..=24 {
+                    for r in [row, row + 1] {
+                        let s = col as f32 / 24.;
+                        let v = 1. - r as f32 / 16.;
+                        let rgb = hsv_to_rgb([hue, s, v]);
+                        glColor3f(rgb[0], rgb[1], rgb[2]);
+                        glVertex3f(x + 14. + s * 256., y + 38. + r as f32 / 16. * 180., 0.);
+                    }
+                }
+                glEnd();
+            }
+        }
+        for i in 0..120 {
+            rgb_rect(
+                x + 282.,
+                y + 38. + i as f32 * 1.5,
+                24.,
+                1.6,
+                hsv_to_rgb([i as f32 / 120., 1., 1.]),
+            );
+        }
+        border(
+            x + 14. + saturation * 256. - 3.,
+            y + 38. + (1. - value) * 180. - 3.,
+            6.,
+            6.,
+            1.,
+        );
+        border(x + 280., y + 38. + hue * 180. - 2., 28., 4., 1.);
+        rgb_rect(
+            x + 14.,
+            y + 232.,
+            64.,
+            26.,
+            hsv_to_rgb([hue, saturation, value]),
+        );
+        rect(x + 164., y + 270., 82., 28., 0.15);
+        rect(x + 254., y + 270., 92., 28., 0.22);
+        label(base, x + 176., y + 274., "Cancel", 0.9);
+        label(base, x + 274., y + 274., "Apply", 1.);
+    }
     if let Some(palette) = &e.palette {
         let mut layout = PaletteLayout::new(vw as f32);
         layout.x += vx as f32;
@@ -2806,6 +3298,163 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
 }
 
+fn script_browser(e: &Editor, vx: i32, vw: i32, h: i32, base: u32) {
+    use crate::editor_chrome::{script_browser as bounds, SCRIPT_CATEGORIES, SCRIPT_NODES};
+    let panel = bounds(vx, vw, h);
+    let (x, y, w) = (panel.x as f32, panel.y as f32, panel.width as f32);
+    rgb_rect(x, y, w, panel.height as f32, [0.09, 0.095, 0.105]);
+    label(base, x + 12., y + 7., "Node library", 1.);
+    for (i, name) in SCRIPT_CATEGORIES.iter().enumerate() {
+        let left = x + i as f32 * w / 4.;
+        if e.workspace_section == i {
+            rounded_rect(left + 2., y + 32., w / 4. - 4., 28., 4., [0.15, 0.16, 0.17]);
+        }
+        label(base, left + 4., y + 37., name, 0.8);
+    }
+    for (i, (name, _)) in SCRIPT_NODES[e.workspace_section].iter().enumerate() {
+        let top = y + 76. + i as f32 * 28.;
+        if top + 26. > y + panel.height as f32 {
+            break;
+        }
+        label(base, x + 12., top + 4., name, 0.9);
+    }
+}
+
+fn orientation_widget(e: &Editor, vx: i32, vw: i32, base: u32) {
+    let (center, axes) = crate::editor_chrome::orientation_axes(e.camera, vx, vw);
+    let colors = [[0.76, 0.36, 0.34], [0.35, 0.65, 0.45], [0.33, 0.56, 0.79]];
+    for (i, point) in axes.iter().enumerate() {
+        unsafe {
+            glColor3f(colors[i][0], colors[i][1], colors[i][2]);
+            glBegin(LINES);
+            glVertex3f(center[0], center[1], 0.);
+            glVertex3f(point[0], point[1], 0.);
+            glEnd();
+        }
+    }
+    rounded_rect(
+        center[0] - 3.,
+        center[1] - 3.,
+        6.,
+        6.,
+        3.,
+        [0.65, 0.67, 0.70],
+    );
+    for (i, point) in axes.iter().enumerate() {
+        rounded_rect(point[0] - 7., point[1] - 7., 14., 14., 7., colors[i]);
+        label(
+            base,
+            point[0] - 4.,
+            point[1] - 10.,
+            ["X", "Y", "Z"][i],
+            0.95,
+        );
+    }
+}
+
+fn terrain_workspace(e: &Editor, panel: crate::dock::FloatRect, base: u32) {
+    label(
+        base,
+        panel.x as f32 + 14.,
+        panel.y as f32 + 8.,
+        "Terrain tools",
+        1.,
+    );
+    if let Some(brush) = e.terrain_brush {
+        label(
+            base,
+            panel.x as f32 + 14.,
+            panel.y as f32 + 28.,
+            &format!("Brush radius {:.1}", brush.radius),
+            0.75,
+        );
+    }
+    for item in crate::terrain_toolbar::layout(
+        panel.x,
+        panel.width,
+        e.terrain_brush.is_some(),
+        e.terrain_paint.is_some(),
+    ) {
+        let y = item.y + panel.y + 44 - (TOP + 64);
+        let active = crate::terrain_toolbar::active(item.command, e);
+        rounded_rect(
+            item.x as f32,
+            y as f32,
+            item.width as f32,
+            crate::terrain_toolbar::HEIGHT as f32,
+            5.,
+            if active {
+                [0.19, 0.22, 0.24]
+            } else {
+                [0.14, 0.15, 0.16]
+            },
+        );
+        label(base, item.x as f32 + 7., y as f32 + 4., item.label, 0.92);
+    }
+}
+
+fn workspace_bar(e: &Editor, vx: i32, vw: i32, base: u32) {
+    rgb_rect(vx as f32, TOP as f32, vw as f32, 36., [0.085, 0.09, 0.10]);
+    let mut left = vx + 8;
+    for &(workspace, name, width) in crate::editor_chrome::workspace_tabs(vw) {
+        if e.workspace == workspace {
+            rounded_rect(
+                left as f32,
+                TOP as f32 + 4.,
+                width as f32,
+                28.,
+                4.,
+                [0.15, 0.16, 0.17],
+            );
+        }
+        label(
+            base,
+            left as f32 + 7.,
+            TOP as f32 + 7.,
+            name,
+            if e.workspace == workspace { 1. } else { 0.78 },
+        );
+        left += width;
+    }
+}
+
+fn material_workspace(e: &Editor, panel: crate::dock::FloatRect, base: u32) {
+    let (x, y, w) = (panel.x as f32, panel.y as f32, panel.width as f32);
+    label(base, x + 14., y + 8., "Material properties", 1.);
+    label(base, x + w - 92., y + 8., "Reset", 0.75);
+    let Some(material) = e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .map(|o| e.object_material(o))
+    else {
+        return;
+    };
+    label(base, x + 14., y + 40., "Base color", 0.85);
+    rounded_rect(
+        x + w - 132.,
+        y + 42.,
+        116.,
+        24.,
+        5.,
+        material.base_color[..3].try_into().unwrap(),
+    );
+    label(base, x + 14., y + 118., "Surface", 0.7);
+    label(base, x + 14., y + 220., "Emission", 0.7);
+    let factors = material.all_factors();
+    for (index, top, name) in crate::editor_chrome::MATERIAL_FIELDS {
+        let top = y + top as f32;
+        label(base, x + 14., top + 2., name, 0.85);
+        rounded_rect(x + w - 132., top, 116., 26., 5., [0.14, 0.15, 0.16]);
+        let value = format!("{:.3}", factors[index]);
+        let value = e
+            .edit
+            .as_ref()
+            .filter(|edit| edit.field == Field::Material(index))
+            .map_or(value.as_str(), |edit| edit.text.as_str());
+        label(base, x + w - 124., top + 2., value, 0.95);
+    }
+}
+
 fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, base: u32) {
     let offset = geometry.inspector_offset;
     let inspector_x = geometry.inspector_x.unwrap_or(x as i32);
@@ -2813,20 +3462,16 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         unsafe {
             glScissor(r.x, h - r.y - r.height, r.width, r.height);
         }
-        rect(
-            r.x as f32,
-            r.y as f32,
-            r.width as f32,
-            r.height as f32,
-            0.035,
-        );
-        border(
-            r.x as f32,
-            r.y as f32,
-            r.width as f32,
-            r.height as f32,
-            0.42,
-        );
+        if e.workspace == crate::editor_chrome::Workspace::Scene {
+            rounded_rect(
+                r.x as f32,
+                r.y as f32,
+                r.width as f32,
+                r.height as f32,
+                8.,
+                [0.095, 0.10, 0.11],
+            );
+        }
     }
     unsafe {
         if let Some(r) = geometry.floating {
@@ -2840,7 +3485,16 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             );
         }
         glPushMatrix();
-        glTranslatef(inspector_x as f32 - x, offset as f32, 0.);
+        glTranslatef(
+            inspector_x as f32 - x,
+            (offset
+                + if geometry.floating.is_none() {
+                    crate::editor::PANEL_SHIFT
+                } else {
+                    0
+                }) as f32,
+            0.,
+        );
     }
     if e.dock.scene_visible && geometry.inspector_offset == 0 && geometry.floating.is_none() {
         line(
@@ -2851,97 +3505,126 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             0.20,
         );
     }
-    label(base, x + geometry.panel_width as f32 - 16., 272., "x", 0.65);
-    let inspector = if e
-        .selected
-        .and_then(|i| e.scene.objects.get(i))
-        .is_some_and(|o| o.parent.is_some())
-    {
-        "Inspector -- local"
-    } else {
-        "Inspector"
-    };
-    if e.water_view {
-        label(base, x + 12., 272., "Water waves", 1.);
-        label(base, x + 194., 272., "Back", 0.8);
-    } else if e.particle_page.is_some() {
-        label(base, x + 12., 272., "Particles", 1.);
-        label(base, x + 194., 272., "Back", 0.8);
-    } else if e.audio_view {
-        label(base, x + 12., 272., "Audio emitter", 1.);
-        label(base, x + 194., 272., "Back", 0.8);
-    } else if e.lighting_view {
-        label(
-            base,
-            x + 12.,
-            272.,
-            if e.post_view {
-                "Post processing"
-            } else if e.environment_view {
-                "Environment"
-            } else if e
-                .spot_light_index
-                .is_some_and(|i| i < e.scene.spot_lights.len())
-            {
-                "Spot light"
-            } else if e
-                .point_light_index
-                .is_some_and(|i| i < e.scene.point_lights.len())
-            {
-                "Point light"
-            } else {
-                "Scene light"
+    if e.workspace != crate::editor_chrome::Workspace::Scene {
+        use crate::editor_chrome::Workspace;
+        let title = match e.workspace {
+            Workspace::Materials => "Material properties",
+            Workspace::Lighting => match e.workspace_section {
+                1 => "Environment lighting",
+                2 => "Point light",
+                3 => "Spot light",
+                _ => "Scene lighting",
             },
-            1.,
-        );
-        label(base, x + 120., 272., "Back", 0.6);
-        label(
-            base,
-            x + 194.,
-            272.,
-            if e.spot_light_index.is_some()
-                || e.point_light_index
-                    .is_some_and(|i| i < e.scene.point_lights.len())
-            {
-                "Lights"
-            } else {
-                "Reset"
+            Workspace::Audio => "Audio properties",
+            Workspace::Effects => match e.workspace_section {
+                1 => "Particle effects",
+                2 => "Water effects",
+                _ => "Post processing",
             },
-            0.8,
-        );
-    } else if e.material_view {
-        label(base, x + 12., 272., inspector, 0.6);
-        label(base, x + 120., 272., "Material", 1.);
-        label(base, x + 194., 272., "Reset", 0.8);
+            Workspace::Scene | Workspace::Scripting | Workspace::Terrain => unreachable!(),
+        };
+        label(base, x + 12., 272., title, 1.);
+        if e.workspace == Workspace::Materials
+            || (e.workspace == Workspace::Lighting && e.workspace_section < 2)
+            || (e.workspace == Workspace::Effects && e.workspace_section == 0)
+        {
+            label(
+                base,
+                x + geometry.panel_width as f32 - 90.,
+                272.,
+                "Reset",
+                0.75,
+            );
+        }
     } else {
-        label(base, x + 12., 272., "Object", 1.);
-        label(base, x + 76., 272., "Mat", 0.6);
-        label(base, x + 112., 272., "Light", 0.8);
-        label(base, x + 156., 272., "Audio", 0.8);
-        let water = e
+        label(base, x + geometry.panel_width as f32 - 16., 272., "x", 0.65);
+        let inspector = if e
             .selected
             .and_then(|i| e.scene.objects.get(i))
-            .is_some_and(|o| o.mesh == Some(gana_core::water_mesh_id()));
-        label(
-            base,
-            x + 208.,
-            272.,
-            if water { "Water" } else { "FX" },
-            0.8,
-        );
+            .is_some_and(|o| o.parent.is_some())
+        {
+            "Inspector -- local"
+        } else {
+            "Inspector"
+        };
+        if e.water_view {
+            label(base, x + 12., 272., "Water waves", 1.);
+            label(base, x + 194., 272., "Back", 0.8);
+        } else if e.particle_page.is_some() {
+            label(base, x + 12., 272., "Particles", 1.);
+            label(base, x + 194., 272., "Back", 0.8);
+        } else if e.audio_view {
+            label(base, x + 12., 272., "Audio emitter", 1.);
+            label(base, x + 194., 272., "Back", 0.8);
+        } else if e.lighting_view {
+            label(
+                base,
+                x + 12.,
+                272.,
+                if e.post_view {
+                    "Post processing"
+                } else if e.environment_view {
+                    "Environment"
+                } else if e
+                    .spot_light_index
+                    .is_some_and(|i| i < e.scene.spot_lights.len())
+                {
+                    "Spot light"
+                } else if e
+                    .point_light_index
+                    .is_some_and(|i| i < e.scene.point_lights.len())
+                {
+                    "Point light"
+                } else {
+                    "Scene light"
+                },
+                1.,
+            );
+            label(base, x + 120., 272., "Back", 0.6);
+            label(
+                base,
+                x + 194.,
+                272.,
+                if e.spot_light_index.is_some()
+                    || e.point_light_index
+                        .is_some_and(|i| i < e.scene.point_lights.len())
+                {
+                    "Lights"
+                } else {
+                    "Reset"
+                },
+                0.8,
+            );
+        } else if e.material_view {
+            label(base, x + 12., 272., inspector, 0.6);
+            label(base, x + 120., 272., "Material", 1.);
+            label(base, x + 194., 272., "Reset", 0.8);
+        } else {
+            label(base, x + 12., 272., "Object", 1.);
+        }
     }
     let field = |fx: f32, fy: f32, fw: f32, value: String, id: Field| {
         let editing = e.edit.as_ref().filter(|v| v.field == id);
-        rect(fx, fy, fw, 26., 0.06);
-        border(fx, fy, fw, 26., if editing.is_some() { 0.9 } else { 0.25 });
+        rounded_rect(
+            fx,
+            fy,
+            fw,
+            26.,
+            5.,
+            if editing.is_some() {
+                [0.25, 0.39, 0.47]
+            } else {
+                [0.16, 0.17, 0.18]
+            },
+        );
+        rounded_rect(fx + 1., fy + 1., fw - 2., 24., 4., [0.105, 0.115, 0.125]);
         let text = editing.map_or(value.as_str(), |v| v.text.as_str());
         let clipped: String = text.chars().take((fw / 8.) as usize).collect();
         label(base, fx + 5., fy + 5., &clipped, 0.95);
     };
     if e.water_view {
         let button = |bx: f32, by: f32, width: f32, title: &str| {
-            rect(bx, by, width, 26., 0.06);
-            border(bx, by, width, 26., 0.25);
+            rounded_rect(bx, by, width, 26., 5., [0.15, 0.16, 0.17]);
             label(base, bx + 5., by + 5., title, 0.95);
         };
         let width = (geometry.panel_width - 28) as f32 / 2.;
@@ -3404,8 +4087,18 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
     } else if let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) {
         if let Some(page) = e.particle_page {
             let button = |bx: f32, by: f32, width: f32, text: &str, active: bool| {
-                rect(bx, by, width, 26., 0.06);
-                border(bx, by, width, 26., if active { 0.8 } else { 0.25 });
+                rounded_rect(
+                    bx,
+                    by,
+                    width,
+                    26.,
+                    5.,
+                    if active {
+                        [0.20, 0.21, 0.22]
+                    } else {
+                        [0.15, 0.16, 0.17]
+                    },
+                );
                 label(base, bx + 5., by + 5., text, 0.95);
             };
             let width = (geometry.panel_width - 32) as f32 / 3.;
@@ -3662,7 +4355,14 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
                     Field::Material(index),
                 );
             }
-            label(base, x + 12., 644., "Edits override all slots", 0.6);
+            rgb_rect(
+                x + 12.,
+                644.,
+                52.,
+                24.,
+                material.base_color[..3].try_into().unwrap(),
+            );
+            label(base, x + 74., 647., "Choose color", 0.85);
         } else {
             label(base, x + 12., 290., "Name", 0.65);
             field(
@@ -4314,13 +5014,25 @@ pub fn draw_dock_preview(side: crate::dock::Side, w: i32, h: i32, panel_width: i
         crate::dock::Side::Left => 0.,
         crate::dock::Side::Right => (w - panel_width).max(0) as f32,
     };
-    border(
-        x + 2.,
-        TOP as f32 + 2.,
-        (panel_width - 4).max(1) as f32,
-        (h - TOP - BOTTOM - 4).max(1) as f32,
-        0.95,
-    );
+    unsafe {
+        let blending = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        glColor4f(0.20, 0.36, 0.46, 0.18);
+        glBegin(QUADS);
+        for (px, py) in [
+            (x, TOP as f32),
+            (x + panel_width as f32, TOP as f32),
+            (x + panel_width as f32, (h - BOTTOM) as f32),
+            (x, (h - BOTTOM) as f32),
+        ] {
+            glVertex3f(px, py, 0.);
+        }
+        glEnd();
+        if !blending {
+            glDisable(0x0be2);
+        }
+    }
 }
 
 #[cfg(test)]

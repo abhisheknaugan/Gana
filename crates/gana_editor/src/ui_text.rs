@@ -1,9 +1,21 @@
 use crate::native::*;
+use std::sync::OnceLock;
 use std::{cell::RefCell, collections::HashMap, ffi::c_void};
 
+const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+static FONT_INSTALLED: OnceLock<bool> = OnceLock::new();
+
+pub fn install_font() -> bool {
+    *FONT_INSTALLED.get_or_init(|| unsafe {
+        let mut count = 0;
+        AddFontMemResourceEx(INTER.as_ptr().cast(), INTER.len() as u32, 0, &mut count) != 0
+            && count > 0
+    })
+}
+
 const TEXTURE: u32 = 0x0de1;
-const BUDGET: usize = 16 * 1024 * 1024;
-const MAX_ENTRIES: usize = 128;
+const BUDGET: usize = 32 * 1024 * 1024;
+const MAX_ENTRIES: usize = 512;
 
 pub fn decode_char(pending: &mut Option<u16>, unit: u16) -> Option<char> {
     match unit {
@@ -39,6 +51,12 @@ struct BitmapHeader {
 
 #[link(name = "gdi32")]
 extern "system" {
+    fn AddFontMemResourceEx(
+        data: *const c_void,
+        size: u32,
+        reserved: Handle,
+        count: *mut u32,
+    ) -> Handle;
     fn CreateCompatibleDC(dc: Handle) -> Handle;
     fn DeleteDC(dc: Handle) -> i32;
     fn CreateDIBSection(
@@ -93,8 +111,11 @@ fn rasterize(text: &str) -> Option<(i32, i32, Vec<u8>)> {
         if dc == 0 {
             return None;
         }
-        let face: Vec<u16> = "Segoe UI".encode_utf16().chain(Some(0)).collect();
-        let font = CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
+        let face: Vec<u16> = if install_font() { "Inter" } else { "Arial" }
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
         if font == 0 {
             DeleteDC(dc);
             return None;
@@ -200,8 +221,8 @@ fn entry(text: &str) -> Option<Entry> {
                 return None;
             }
             glBindTexture(TEXTURE, texture);
-            glTexParameteri(TEXTURE, 0x2801, 0x2601);
-            glTexParameteri(TEXTURE, 0x2800, 0x2601);
+            glTexParameteri(TEXTURE, 0x2801, 0x2600);
+            glTexParameteri(TEXTURE, 0x2800, 0x2600);
             glTexParameteri(TEXTURE, 0x2802, 0x812f);
             glTexParameteri(TEXTURE, 0x2803, 0x812f);
             glTexImage2D(
@@ -237,7 +258,8 @@ pub fn draw(text: &str, x: f32, y: f32, height: f32, color: [f32; 4]) -> bool {
     };
     let w = entry.width as f32;
     let h = entry.height as f32;
-    let y = y + (height - h) * 0.5;
+    let x = x.round();
+    let y = (y + (height - h) * 0.5).round();
     unsafe {
         glEnable(TEXTURE);
         glBindTexture(TEXTURE, entry.texture);

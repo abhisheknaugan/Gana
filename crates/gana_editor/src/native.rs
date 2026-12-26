@@ -4,6 +4,16 @@ use std::ffi::c_void;
 pub type Handle = isize;
 pub type WndProc = unsafe extern "system" fn(Handle, u32, usize, isize) -> isize;
 
+#[link(name = "dwmapi")]
+extern "system" {
+    pub fn DwmSetWindowAttribute(
+        hwnd: Handle,
+        attribute: u32,
+        value: *const c_void,
+        size: u32,
+    ) -> i32;
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Point {
@@ -124,6 +134,7 @@ pub struct OpenFileName {
 
 #[link(name = "user32")]
 extern "system" {
+    pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     pub fn RegisterClassW(class: *const WndClass) -> u16;
     pub fn CreateWindowExW(
         ex: u32,
@@ -155,6 +166,16 @@ extern "system" {
     pub fn EndPaint(hwnd: Handle, paint: *const Paint) -> i32;
     pub fn GetClientRect(hwnd: Handle, rect: *mut Rect) -> i32;
     pub fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
+    pub fn IsZoomed(hwnd: Handle) -> i32;
+    pub fn SetWindowPos(
+        hwnd: Handle,
+        after: Handle,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
     pub fn GetSystemMetrics(index: i32) -> i32;
     pub fn InvalidateRect(hwnd: Handle, rect: *const Rect, erase: i32) -> i32;
     pub fn SetCapture(hwnd: Handle) -> Handle;
@@ -175,6 +196,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> Handle;
+    pub fn AttachConsole(process_id: u32) -> i32;
 }
 #[link(name = "gdi32")]
 extern "system" {

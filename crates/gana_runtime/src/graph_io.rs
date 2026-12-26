@@ -37,6 +37,7 @@ impl Graph {
                 NodeKind::Or => "or".into(),
                 NodeKind::SetNumber(v) => format!("set {v}"),
                 NodeKind::SetVisible(v) => format!("set-visible {v}"),
+                NodeKind::SetSunIntensity => "set-sun-intensity".into(),
                 NodeKind::SetUiVisible(v) => format!("set-ui-visible {v}"),
                 NodeKind::SetLocale(v) => format!("set-locale {v}"),
                 NodeKind::PlaySceneCinematic => "play-scene-cinematic".into(),
@@ -104,6 +105,7 @@ impl Graph {
                         ["set-visible", v] => {
                             NodeKind::SetVisible(v.parse().map_err(|_| invalid())?)
                         }
+                        ["set-sun-intensity"] => NodeKind::SetSunIntensity,
                         ["set-ui-visible", v] => {
                             NodeKind::SetUiVisible(v.parse().map_err(|_| invalid())?)
                         }

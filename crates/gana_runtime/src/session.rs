@@ -1282,6 +1282,9 @@ impl PlaySession {
         }
         self.ui = ui;
         self.locale = locale;
+        if let Some(intensity) = state.sun_intensity() {
+            self.scene.lighting.intensity = intensity;
+        }
         self.graph = Some((program, state));
         self.graph_signals = signals;
         self.pending_ui_clicks.clear();
@@ -2265,6 +2268,9 @@ impl PlaySession {
         self.dynamics = dynamics;
         self.trigger_overlaps = overlaps;
         self.trigger_events = events;
+        if let Some(intensity) = graph_state.as_ref().and_then(GraphState::sun_intensity) {
+            self.scene.lighting.intensity = intensity;
+        }
         if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
             *state = next;
         }
@@ -2364,6 +2370,9 @@ impl PlaySession {
         self.dynamics = dynamics;
         self.trigger_overlaps = overlaps;
         self.trigger_events = events;
+        if let Some(intensity) = graph_state.as_ref().and_then(GraphState::sun_intensity) {
+            self.scene.lighting.intensity = intensity;
+        }
         if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
             *state = next;
         }
@@ -4000,6 +4009,44 @@ mod tests {
         play.input().set_key(69, true);
         play.advance(1. / 60.).unwrap();
         assert_eq!(play.drain_graph_signals(), vec![17]);
+    }
+
+    #[test]
+    fn graph_sun_intensity_updates_play_snapshot() {
+        use crate::{DataLink, ExecLink, ExecPort, GraphNode, NodeKind};
+        let scene = Scene::default();
+        let graph = Graph {
+            nodes: [
+                (1, NodeKind::Start),
+                (2, NodeKind::Number(12.)),
+                (3, NodeKind::SetSunIntensity),
+                (4, NodeKind::Tick),
+                (5, NodeKind::Number(0.25)),
+                (6, NodeKind::SetSunIntensity),
+            ]
+            .into_iter()
+            .map(|(id, kind)| GraphNode { id, kind })
+            .collect(),
+            exec: [(1, 3), (4, 6)]
+                .into_iter()
+                .map(|(from, to)| ExecLink {
+                    from,
+                    to,
+                    port: ExecPort::Next,
+                })
+                .collect(),
+            data: [(2, 3), (5, 6)]
+                .into_iter()
+                .map(|(from, to)| DataLink { from, to, input: 0 })
+                .collect(),
+        };
+        let graph = Graph::decode(&graph.encode().unwrap()).unwrap();
+        let mut play = PlaySession::new_with_colliders(&scene, [0.; 3], &[]).unwrap();
+        play.attach_graph(&graph).unwrap();
+        assert_eq!(play.scene().lighting.intensity, 8.);
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.scene().lighting.intensity, 0.25);
+        assert_ne!(scene.lighting.intensity, 0.25);
     }
 
     #[test]

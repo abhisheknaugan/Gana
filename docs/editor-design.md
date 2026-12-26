@@ -62,9 +62,21 @@ Save selection as prefab captures the selected object and its children. Place pr
 
 Select any linked member and search Sync prefab to refresh it. Local name, child transform, mesh, material and collider changes are preserved. Revert prefab overrides restores those properties from the file. Apply prefab overrides to file writes the selected instance's changes after confirmation. Scene undo cannot reverse the file write. The editor also checks files automatically while idle. Toggle prefab auto sync disables or enables this for the session.
 
-The top bar contains scene actions and transform tools. The viewport occupies the remaining workspace beside a scene list and inspector. The bottom bar shows the current action and navigation shortcuts.
+The Windows main editor prototype draws its own title bar, window controls, menu bar and compact toolbar. The frame supports dragging, resizing and maximizing through Windows window management. The viewport sits between the Scene and Inspector panels when space permits. Existing dock layouts can still be saved.
 
-The prototype uses grayscale controls and flat backgrounds. The text renderer currently displays characters outside printable ASCII as question marks, although scene names are stored as UTF-8. A broader text system is still needed.
+File contains scene operations. Add contains lights, terrain, water and scene camera creation from the current view. View controls panel visibility and the grid. Tools opens lighting, visual scripting, project assets and the full command search. Window controls inspector docking. Edit contains project settings and editor preferences. Press F10 to navigate menus with the arrow keys and Enter.
+
+Project settings currently choose the environment for new scenes and are saved under `.gana/project-settings` in the working directory. Editor preferences save camera movement speed under the user's local application data. Scene lighting remains independently editable and is saved with each scene.
+
+The workspace bar separates Scene, Materials, Lighting, Audio, Effects, Scripting and Terrain. Scene keeps object properties in the inspector. Tool workspaces open compact panels that can be dragged by their headers, closed or docked at the viewport edge. Lighting has Scene, Sky, Points and Spots sections. Effects has Rendering, Particles and Water sections. Select an object in Scene to edit its material, audio or particle properties. Terrain sculpting and painting controls live in the Terrain workspace.
+
+The Scripting workspace exposes a categorized node library beside the graph. Select a node in the library to add it, drag node headers to arrange the graph and click ports to connect them. The graph currently belongs to the scene. Object interaction and visibility nodes can reference selected scene objects. The sun intensity action accepts a number from 0 to 8 during play. Per-object graphs and dedicated audio and local-light actions remain open.
+
+Controls and graph nodes use rounded corners and pixel-aligned text. The Windows process uses per-monitor DPI awareness to avoid bitmap scaling. Full interface scaling across monitors remains open. The viewport axis control aligns the camera to an axis when clicked.
+
+Choose the material color swatch to use the hue and saturation picker. Apply creates an undoable material override. Numeric fields remain available for precise values. The text renderer uses the bundled Inter 4.1 regular font through Windows text rasterization and supports Unicode. The font is distributed under the SIL Open Font License in `crates/gana_editor/assets/fonts/Inter-LICENSE.txt`. The font file comes from the Inter 4.1 release and has SHA256 `40D692FCE188E4471E2B3CBA937BE967878F631AD3EBBBDCD587687C7EBE0C82`.
+
+The initial editor scene contains a small editable terrain with a procedural sky, clouds and sun. The grid can be enabled from View. The launcher, splash screen, project browser, full keyboard focus traversal and display scaling remain future work.
 
 Command search opens a compact panel over the viewport. Results match command names and shortcuts. Arrow keys, Enter, Escape and clicking a result are supported. Snapping is a visible toolbar toggle with a keyboard shortcut.
 

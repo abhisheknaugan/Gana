@@ -47,6 +47,7 @@ pub enum NodeKind {
     Or,
     SetNumber(u16),
     SetVisible(u64),
+    SetSunIntensity,
     SetUiVisible(u64),
     SetLocale(u64),
     PlaySceneCinematic,
@@ -78,7 +79,7 @@ impl NodeKind {
             }
             Self::Not => &[Bool],
             Self::And | Self::Or => &[Bool, Bool],
-            Self::SetNumber(_) => &[Number],
+            Self::SetNumber(_) | Self::SetSunIntensity => &[Number],
             Self::Branch | Self::SetVisible(_) | Self::SetUiVisible(_) => &[Bool],
             _ => &[],
         }
@@ -88,6 +89,7 @@ impl NodeKind {
             self,
             Self::SetNumber(_)
                 | Self::SetVisible(_)
+                | Self::SetSunIntensity
                 | Self::SetUiVisible(_)
                 | Self::SetLocale(_)
                 | Self::PlaySceneCinematic
@@ -108,6 +110,7 @@ impl NodeKind {
             | Self::NamedCinematicMarker(_)
             | Self::SetNumber(_)
             | Self::SetVisible(_)
+            | Self::SetSunIntensity
             | Self::SetUiVisible(_)
             | Self::SetLocale(_)
             | Self::PlaySceneCinematic
@@ -180,6 +183,7 @@ pub struct GraphState {
     numbers: [f32; GRAPH_VARIABLES],
     ticks: u64,
     visibility: BTreeMap<u64, bool>,
+    sun_intensity: Option<f32>,
     ui_visibility: BTreeMap<u64, bool>,
     cinematic_requested: bool,
     locale_requested: Option<u64>,
@@ -191,6 +195,7 @@ impl Default for GraphState {
             numbers: [0.; GRAPH_VARIABLES],
             ticks: 0,
             visibility: BTreeMap::new(),
+            sun_intensity: None,
             ui_visibility: BTreeMap::new(),
             cinematic_requested: false,
             locale_requested: None,
@@ -207,6 +212,9 @@ impl GraphState {
     }
     pub fn object_visible(&self, id: u64) -> bool {
         self.visibility.get(&id).copied().unwrap_or(true)
+    }
+    pub fn sun_intensity(&self) -> Option<f32> {
+        self.sun_intensity
     }
     pub(crate) fn ui_visibility(&self) -> &BTreeMap<u64, bool> {
         &self.ui_visibility

@@ -3,7 +3,8 @@ use gana_core::{Affine, Material, MeshAsset, Scene, SceneObject, Transform};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-pub const TOP: i32 = 52;
+pub const PANEL_SHIFT: i32 = 48;
+pub const TOP: i32 = 52 + PANEL_SHIFT;
 pub const BOTTOM: i32 = 28;
 pub const PANEL: i32 = 260;
 pub type ScreenPoint = (f32, f32);
@@ -170,6 +171,7 @@ pub enum Command {
     TogglePhysicsDebug,
     ToggleBloom,
     ToggleViewportDiagnostics,
+    ToggleGrid,
     ToggleAdaptiveResolution,
     CycleAdaptiveTarget,
     ToggleContactShading,
@@ -222,6 +224,7 @@ pub enum Command {
     GraphAddBranch,
     GraphAddEmit,
     GraphAddVisible,
+    GraphAddSunIntensity,
     GraphDelete,
     GraphIncrease,
     GraphDecrease,
@@ -381,7 +384,8 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 413] = [
+pub static COMMANDS: [(Command, &str, &str); 415] = [
+    (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
         "Add graph selected cinematic marker event",
@@ -1070,6 +1074,11 @@ pub static COMMANDS: [(Command, &str, &str); 413] = [
     (Command::GraphAddBranch, "Add graph branch", ""),
     (Command::GraphAddEmit, "Add graph signal", ""),
     (Command::GraphAddVisible, "Add graph set visibility", ""),
+    (
+        Command::GraphAddSunIntensity,
+        "Add graph set sun intensity",
+        "",
+    ),
     (Command::GraphDelete, "Delete graph node", ""),
     (Command::GraphIncrease, "Increase graph value", ""),
     (Command::GraphDecrease, "Decrease graph value", ""),
@@ -1512,6 +1521,17 @@ pub struct CameraPlayback {
 }
 
 pub struct Editor {
+    pub workspace: crate::editor_chrome::Workspace,
+    pub workspace_section: usize,
+    pub workspace_positions: [Option<(i32, i32)>; 7],
+    pub workspace_dock: Option<crate::dock::Dock>,
+    pub grid_visible: bool,
+    pub open_menu: Option<usize>,
+    pub menu_selected: Option<usize>,
+    pub chrome_hover: Option<crate::editor_chrome::Hover>,
+    pub window_maximized: bool,
+    pub settings: crate::editor_chrome::Settings,
+    pub color_picker: Option<[f32; 3]>,
     pub camera_playback: Option<CameraPlayback>,
     pub player_mode: bool,
     pub hlod_groups: Vec<gana_runtime::HlodGroup>,
@@ -1633,6 +1653,25 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            workspace: Default::default(),
+            workspace_section: 0,
+            workspace_positions: [
+                None,
+                Some((16, 8)),
+                Some((16, 8)),
+                Some((16, 8)),
+                Some((16, 8)),
+                None,
+                Some((16, 8)),
+            ],
+            workspace_dock: None,
+            grid_visible: true,
+            open_menu: None,
+            menu_selected: None,
+            chrome_hover: None,
+            window_maximized: false,
+            settings: Default::default(),
+            color_picker: None,
             player_mode: false,
             hlod_groups: Vec::new(),
             hlod_preview: false,
@@ -6084,6 +6123,24 @@ impl Editor {
             })
             .unwrap_or_default()
     }
+    pub fn set_material_color(&mut self, rgb: [f32; 3]) {
+        let Some(index) = self.selected.filter(|&i| i < self.scene.objects.len()) else {
+            return;
+        };
+        let mut material = self.object_material(&self.scene.objects[index]);
+        if rgb
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+        {
+            return;
+        }
+        if material.base_color[..3] != rgb {
+            material.base_color[..3].copy_from_slice(&rgb);
+            self.checkpoint();
+            self.scene.objects[index].material = Some(material);
+            self.status = "Material color updated".into();
+        }
+    }
     pub fn reset_material(&mut self) {
         if let Some(i) = self
             .selected
@@ -7519,7 +7576,8 @@ impl Editor {
     pub fn move_camera(&mut self, local: V3, dt: f32, fast: bool) {
         let (r, _, f) = self.camera.basis();
         let v = r * local.0 + V3(0., 1., 0.) * local.1 + f * local.2;
-        self.camera.position = self.camera.position + v.unit() * (dt * if fast { 18. } else { 6. });
+        self.camera.position = self.camera.position
+            + v.unit() * (dt * if fast { 18. } else { 6. } * self.settings.camera_speed);
     }
     pub fn focus(&mut self) {
         if let Some(world) = self
@@ -10142,6 +10200,19 @@ mod tests {
         e.edit_char('1');
         e.commit_edit();
         assert_eq!(e.scene.objects[0].transform.scale[0], 1.);
+    }
+    #[test]
+    fn material_picker_color_is_validated_and_undoable() {
+        let mut e = Editor::default();
+        e.set_material_color([0.2, 0.4, 0.6]);
+        assert_eq!(
+            e.scene.objects[0].material.unwrap().base_color,
+            [0.2, 0.4, 0.6, 1.]
+        );
+        e.set_material_color([f32::NAN, 0., 0.]);
+        assert_eq!(e.scene.objects[0].material.unwrap().base_color[0], 0.2);
+        e.undo();
+        assert!(e.scene.objects[0].material.is_none());
     }
     #[test]
     fn material_override_can_be_edited_reset_and_undone() {

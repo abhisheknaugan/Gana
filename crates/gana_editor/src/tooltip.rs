@@ -8,80 +8,66 @@ pub struct Tool {
     pub command: Option<Command>,
 }
 
-pub const TOOLS: [Tool; 11] = [
+pub const TOOLS: [Tool; 9] = [
     Tool {
-        x: 100,
-        width: 48,
+        x: 10,
+        width: 64,
         label: "New",
         hint: "New scene  --  Ctrl+N",
         command: Some(Command::New),
     },
     Tool {
-        x: 154,
-        width: 48,
+        x: 78,
+        width: 68,
         label: "Open",
         hint: "Open scene  --  Ctrl+O",
         command: Some(Command::Open),
     },
     Tool {
-        x: 208,
-        width: 48,
+        x: 150,
+        width: 62,
         label: "Save",
         hint: "Save scene  --  Ctrl+S",
         command: Some(Command::Save),
     },
     Tool {
-        x: 268,
-        width: 76,
-        label: "+ Cube",
-        hint: "Add a cube to the scene",
-        command: Some(Command::AddCube),
-    },
-    Tool {
-        x: 349,
-        width: 86,
-        label: "+ Terrain",
-        hint: "Add a terrain to the scene",
-        command: Some(Command::AddTerrain),
-    },
-    Tool {
-        x: 442,
-        width: 58,
+        x: 224,
+        width: 66,
         label: "Move",
         hint: "Move selection  --  1",
         command: Some(Command::Move),
     },
     Tool {
-        x: 505,
-        width: 64,
+        x: 294,
+        width: 76,
         label: "Rotate",
         hint: "Rotate selection  --  2",
         command: Some(Command::Rotate),
     },
     Tool {
-        x: 574,
-        width: 59,
+        x: 374,
+        width: 66,
         label: "Scale",
         hint: "Scale selection  --  3",
         command: Some(Command::Scale),
     },
     Tool {
-        x: 640,
-        width: 58,
+        x: 444,
+        width: 64,
         label: "Snap",
         hint: "Toggle snapping  --  G",
         command: Some(Command::ToggleSnap),
     },
     Tool {
-        x: 705,
-        width: 82,
+        x: 520,
+        width: 76,
         label: "Search",
         hint: "Find a command  --  Ctrl+P",
         command: None,
     },
     Tool {
-        x: 793,
-        width: 56,
+        x: 600,
+        width: 60,
         label: "Play",
         hint: "Play the scene on terrain",
         command: Some(Command::PlayScene),
@@ -89,7 +75,7 @@ pub const TOOLS: [Tool; 11] = [
 ];
 
 pub fn hit(x: i32, y: i32) -> Option<usize> {
-    if !(10..41).contains(&y) || y >= TOP {
+    if !(58..89).contains(&y) {
         return None;
     }
     TOOLS
@@ -112,7 +98,7 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         let tool = &TOOLS[index];
         return Some(Hint {
             x: tool.x,
-            y: 10,
+            y: 58,
             text: if editor.play.is_some() && tool.command == Some(Command::PlayScene) {
                 "Stop play"
             } else {
@@ -121,22 +107,30 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         });
     }
     let geometry = editor.dock.geometry_in(w, h);
-    if editor.palette.is_none()
+    if editor.workspace == crate::editor_chrome::Workspace::Terrain
         && crate::terrain_toolbar::visible(editor)
-        && !geometry.floating.is_some_and(|r| r.contains(x, y))
     {
-        let items = crate::terrain_toolbar::layout(
+        let panel = crate::editor_chrome::positioned_panel(
+            editor,
             geometry.viewport_x,
             geometry.viewport_width,
-            editor.terrain_brush.is_some(),
-            editor.terrain_paint.is_some(),
+            h,
         );
-        if let Some(item) = crate::terrain_toolbar::hit(&items, x, y) {
-            return Some(Hint {
-                x: item.x,
-                y: item.y,
-                text: item.hint,
-            });
+        if panel.contains(x, y) {
+            let items = crate::terrain_toolbar::layout(
+                panel.x,
+                panel.width,
+                editor.terrain_brush.is_some(),
+                editor.terrain_paint.is_some(),
+            );
+            let local_y = y - panel.y - 44 + crate::editor::TOP + 64;
+            if let Some(item) = crate::terrain_toolbar::hit(&items, x, local_y) {
+                return Some(Hint {
+                    x: item.x,
+                    y: item.y + panel.y + 44 - (crate::editor::TOP + 64),
+                    text: item.hint,
+                });
+            }
         }
     }
     if !geometry.floating.is_some_and(|r| r.contains(x, y))
@@ -165,10 +159,17 @@ pub fn target_at(x: i32, y: i32, w: i32, h: i32, editor: &Editor) -> Option<Hint
         primary
     };
     let actual_y = y;
-    let y = if on_inspector || (editor.dock.inspector_visible && !editor.dock.scene_visible) {
+    let y = if geometry.floating.is_none() {
+        y - crate::editor::PANEL_SHIFT
+            - if on_inspector || (editor.dock.inspector_visible && !editor.dock.scene_visible) {
+                geometry.inspector_offset
+            } else {
+                0
+            }
+    } else if on_inspector {
         y - geometry.inspector_offset
     } else {
-        y
+        y - crate::editor::PANEL_SHIFT
     };
     let local = x - left;
     if !(0..geometry.panel_width).contains(&local) || actual_y < TOP || actual_y >= h - BOTTOM {
@@ -441,27 +442,27 @@ mod tests {
     #[test]
     fn toolbar_hit_testing_respects_gaps_and_edges() {
         for (index, tool) in TOOLS.iter().enumerate() {
-            assert_eq!(hit(tool.x, 10), Some(index));
-            assert_eq!(hit(tool.x + tool.width - 1, 40), Some(index));
-            assert_eq!(hit(tool.x + tool.width, 20), None);
-            assert_eq!(hit(tool.x, 41), None);
+            assert_eq!(hit(tool.x, 58), Some(index));
+            assert_eq!(hit(tool.x + tool.width - 1, 88), Some(index));
+            assert_eq!(hit(tool.x + tool.width, 70), None);
+            assert_eq!(hit(tool.x, 89), None);
         }
     }
 
     #[test]
     fn hover_reveals_only_the_current_tool() {
         let editor = Editor::default();
-        let target = |x| target_at(x, 20, 1000, 700, &editor);
+        let target = |x| target_at(x, 70, 1000, 700, &editor);
         let mut hover = Hover::default();
-        assert!(hover.update(target(110)));
+        assert!(hover.update(target(12)));
         assert!(hover.current().is_none());
-        hover.reveal(target(110));
+        hover.reveal(target(12));
         assert_eq!(hover.current().unwrap().text, TOOLS[0].hint);
-        assert!(!hover.update(target(120)));
-        assert!(hover.update(target(160)));
-        hover.reveal(target(110));
+        assert!(!hover.update(target(20)));
+        assert!(hover.update(target(80)));
+        hover.reveal(target(12));
         assert!(hover.current().is_none());
-        hover.reveal(target(160));
+        hover.reveal(target(80));
         assert_eq!(hover.current().unwrap().text, TOOLS[1].hint);
         hover.clear();
         assert!(hover.current().is_none());
@@ -470,7 +471,9 @@ mod tests {
     #[test]
     fn panel_hints_follow_visible_controls() {
         let mut editor = Editor::default();
-        let at = |x, y, e: &Editor| target_at(740 + x, y, 1000, 700, e).map(|h| h.text);
+        let at = |x, y, e: &Editor| {
+            target_at(740 + x, y + crate::editor::PANEL_SHIFT, 1000, 700, e).map(|h| h.text)
+        };
         assert_eq!(
             at(190, 70, &editor),
             Some("Import a glTF or GLB mesh  --  Ctrl+I")
@@ -495,24 +498,24 @@ mod tests {
         let mut editor = Editor::default();
         editor.dock.move_to(crate::dock::Side::Left);
         assert_eq!(
-            target_at(246, 70, 1000, 700, &editor).unwrap().text,
+            target_at(246, 118, 1000, 700, &editor).unwrap().text,
             "Hide the scene panel"
         );
         assert_eq!(
-            target_at(246, 280, 1000, 700, &editor).unwrap().text,
+            target_at(246, 328, 1000, 700, &editor).unwrap().text,
             "Hide the inspector"
         );
         editor.dock.toggle_scene();
         assert_eq!(
-            target_at(20, 110, 1000, 700, &editor).unwrap().text,
+            target_at(20, 158, 1000, 700, &editor).unwrap().text,
             "Edit the object name"
         );
         assert_eq!(
-            target_at(246, 70, 1000, 700, &editor).unwrap().text,
+            target_at(246, 118, 1000, 700, &editor).unwrap().text,
             "Hide the inspector"
         );
         editor.dock.toggle_inspector();
-        assert!(target_at(20, 110, 1000, 700, &editor).is_none());
+        assert!(target_at(20, 158, 1000, 700, &editor).is_none());
     }
 
     #[test]
@@ -525,7 +528,7 @@ mod tests {
             "Drag to move the floating inspector"
         );
         assert_eq!(
-            target_at(320, 140, 1200, 780, &editor).unwrap().text,
+            target_at(320, 150, 1200, 780, &editor).unwrap().text,
             "Edit the object name"
         );
         assert!(target_at(320, 450, 1200, 780, &editor).is_none());
@@ -536,20 +539,20 @@ mod tests {
         let mut editor = Editor::default();
         editor.dock.dock_inspector(crate::dock::Side::Left);
         assert_eq!(
-            target_at(20, 110, 1200, 700, &editor).unwrap().text,
+            target_at(20, 158, 1200, 700, &editor).unwrap().text,
             "Edit the object name"
         );
         assert_eq!(
-            target_at(246, 70, 1200, 700, &editor).unwrap().text,
+            target_at(246, 118, 1200, 700, &editor).unwrap().text,
             "Hide the inspector"
         );
         assert_eq!(
-            target_at(1186, 70, 1200, 700, &editor).unwrap().text,
+            target_at(1186, 118, 1200, 700, &editor).unwrap().text,
             "Hide the scene panel"
         );
-        assert!(target_at(1150, 320, 1200, 700, &editor).is_none());
+        assert!(target_at(1150, 368, 1200, 700, &editor).is_none());
         assert_eq!(
-            target_at(260, 100, 1200, 700, &editor).unwrap().text,
+            target_at(260, 148, 1200, 700, &editor).unwrap().text,
             "Drag to resize the panel dock"
         );
     }
@@ -559,14 +562,14 @@ mod tests {
         let mut editor = Editor::default();
         editor.dock.move_to(crate::dock::Side::Left);
         assert_eq!(
-            target_at(160, 70, 1000, 700, &editor).unwrap().text,
+            target_at(160, 118, 1000, 700, &editor).unwrap().text,
             "Drag to move the panel dock"
         );
         assert_eq!(
-            target_at(20, 320, 1000, 700, &editor).unwrap().text,
+            target_at(20, 368, 1000, 700, &editor).unwrap().text,
             "Edit the object name"
         );
         editor.dock.visible = false;
-        assert!(target_at(20, 320, 1000, 700, &editor).is_none());
+        assert!(target_at(20, 368, 1000, 700, &editor).is_none());
     }
 }

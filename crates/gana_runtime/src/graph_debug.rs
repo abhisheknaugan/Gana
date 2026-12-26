@@ -28,6 +28,7 @@ pub struct GraphDebugStep {
 #[derive(Debug, PartialEq)]
 pub enum GraphDebugValue {
     Number(f32),
+    OptionalNumber(Option<f32>),
     Visibility(Option<bool>),
     Locale(Option<u64>),
     Cinematic(bool),
@@ -42,6 +43,7 @@ pub struct GraphDebugChange {
 fn action_value(kind: NodeKind, state: &GraphState) -> Option<GraphDebugValue> {
     match kind {
         NodeKind::SetNumber(slot) => state.number(slot).map(GraphDebugValue::Number),
+        NodeKind::SetSunIntensity => Some(GraphDebugValue::OptionalNumber(state.sun_intensity)),
         NodeKind::SetVisible(id) => Some(GraphDebugValue::Visibility(
             state.visibility.get(&id).copied(),
         )),
@@ -300,6 +302,15 @@ impl GraphDebugSession<'_> {
                     return Err("Expected boolean".into());
                 };
                 self.state.visibility.insert(object, value);
+            }
+            NodeKind::SetSunIntensity => {
+                let Value::Number(value) =
+                    self.program
+                        .evaluate(self.program.data[&(id, 0)], &self.state, &mut cache)?
+                else {
+                    return Err("Expected number".into());
+                };
+                self.state.sun_intensity = Some(value.clamp(0., 8.));
             }
             NodeKind::SetUiVisible(node) => {
                 let Value::Bool(value) =

@@ -391,7 +391,7 @@ impl Dock {
 
 pub fn layout_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout.txt"))
+        .map(|p| PathBuf::from(p).join("Gana").join("editor-layout-v2.txt"))
 }
 
 pub fn load_layout(path: &Path) -> Dock {
@@ -419,9 +419,10 @@ pub fn side_at(x: i32, width: i32) -> Side {
 }
 
 pub fn grip_at(x: i32, y: i32, geometry: Geometry) -> bool {
-    geometry
-        .panel_x
-        .is_some_and(|left| (152..180).contains(&(x - left)) && (56..86).contains(&y))
+    geometry.panel_x.is_some_and(|left| {
+        (152..180).contains(&(x - left))
+            && (56 + crate::editor::PANEL_SHIFT..86 + crate::editor::PANEL_SHIFT).contains(&y)
+    })
 }
 
 pub fn divider_side_at(x: i32, y: i32, geometry: Geometry, height: i32) -> Option<Side> {
@@ -487,13 +488,13 @@ mod tests {
     #[test]
     fn grip_and_drop_zones_follow_the_dock() {
         let mut dock = Dock::default();
-        assert!(grip_at(900, 70, dock.geometry(1000)));
+        assert!(grip_at(900, 118, dock.geometry(1000)));
         assert!(divider_at(740, 100, dock.geometry(1000), 800));
         dock.move_to(Side::Left);
-        assert!(grip_at(160, 70, dock.geometry(1000)));
+        assert!(grip_at(160, 118, dock.geometry(1000)));
         assert!(divider_at(260, 100, dock.geometry(1000), 800));
         dock.toggle();
-        assert!(!grip_at(160, 70, dock.geometry(1000)));
+        assert!(!grip_at(160, 118, dock.geometry(1000)));
         assert_eq!(side_at(100, 1000), Side::Left);
         assert_eq!(side_at(900, 1000), Side::Right);
     }

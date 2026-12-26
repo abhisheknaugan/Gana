@@ -347,6 +347,46 @@
     "reference": "crates/gana_editor/src/editor.rs",
     "features": [
       {
+        "name": "Main editor interface prototype",
+        "checks": [
+          {
+            "name": "Menu drawing and hit geometry share tested coordinates",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor_chrome.rs#menus_share_hit_geometry"
+          },
+          {
+            "name": "Workspace tabs and sections share tested hit geometry",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor_chrome.rs#workspace_tabs_and_sections_share_hit_geometry"
+          },
+          {
+            "name": "Color conversion and material edits support validation and undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#material_picker_color_is_validated_and_undoable"
+          },
+          {
+            "name": "Project defaults and editor preferences persist independently",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor_chrome.rs#settings_persist_independently"
+          },
+          {
+            "name": "Viewport axis alignment preserves the camera focus",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor_chrome.rs#camera_axis_alignment_preserves_focus"
+          },
+          {
+            "name": "Scene graphs update sun intensity during play",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#graph_sun_intensity_updates_play_snapshot"
+          },
+          {
+            "name": "Complete keyboard focus traversal and display scaling",
+            "status": "todo",
+            "evidence": "docs/editor-design.md"
+          }
+        ]
+      },
+      {
         "name": "Object selection",
         "checks": [
           {

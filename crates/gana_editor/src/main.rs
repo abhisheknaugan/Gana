@@ -1,4 +1,5 @@
 #![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(any(windows, test))]
 mod adaptive_resolution;
@@ -11,6 +12,8 @@ mod character_preview;
 mod dock;
 #[cfg(any(windows, test))]
 mod editor;
+#[cfg(any(windows, test))]
+mod editor_chrome;
 #[cfg(any(windows, test))]
 mod gpu_timing;
 #[cfg(any(windows, test))]
@@ -59,11 +62,12 @@ mod terrain_viewport;
 mod texture_upload;
 #[cfg(windows)]
 mod tone_map_smoke;
+#[cfg(windows)]
+mod toolbar_icons;
 #[cfg(any(windows, test))]
 mod tooltip;
 #[cfg(any(windows, test))]
 mod ui_editor;
-#[cfg(windows)]
 mod ui_text;
 #[cfg(any(windows, test))]
 mod viewport_profile;
@@ -79,6 +83,17 @@ mod windows;
 mod world_preview;
 
 fn main() {
+    #[cfg(windows)]
+    unsafe {
+        // Use physical pixels so Windows does not bitmap-scale the editor.
+        native::SetProcessDpiAwarenessContext(-4);
+    }
+    #[cfg(windows)]
+    if std::env::args().skip(1).any(|arg| arg.starts_with("--")) {
+        unsafe {
+            native::AttachConsole(u32::MAX);
+        }
+    }
     if let Some(root) = std::env::var_os("GANA_CRASH_REPORT_DIR") {
         let backtrace = std::env::var_os("GANA_CRASH_BACKTRACE").is_some_and(|v| v == "1");
         if let Err(error) = gana_runtime::install_crash_report_hook(

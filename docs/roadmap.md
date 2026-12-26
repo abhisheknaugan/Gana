@@ -55,7 +55,7 @@ Static glTF materials preserve emissive RGB factors and emissive and occlusion t
 
 Inspect source dependencies in the Windows editor to see static glTF compatibility notices for material features, extensions and animated geometry. Inspection reads the document without converting it. Notices cover declared content, including unused materials, and do not guarantee a successful import.
 
-The Windows editor prototype has a native viewport, grid, camera, cube selection, transform tools with snapping, command search, an inspector, scene parenting, undo and redo, and versioned scene save and load. The graphics smoke test checks context initialization and one rendered frame.
+The Windows editor prototype has a custom window frame, compact menus and toolbar, a native viewport, transform tools with snapping, command search, an inspector with a material color picker, scene parenting, undo and redo, and versioned scene save and load. Basic project settings and editor preferences are available. The graphics smoke test checks context initialization and one rendered frame.
 
 Toolbar and contextual panel tooltips are available. The Scene and Inspector dock can move between sides or be hidden. The shared dock supports resizing, independent panel visibility and layout restoration across sessions. Inspector can dock opposite Scene, with layout restoration across sessions. Inspector can float inside the editor and save its position. Inspector can open in a native window and return to the dock. Detailed profiling and the production renderer remain open. Parenting preserves world poses by default, with explicit keep-local commands. Unrepresentable transforms are rejected without changing the scene. The prototype draws simple geometry using the system OpenGL interface.
 
@@ -84,6 +84,13 @@ Scene audio can be attached to objects from WAV files, played at scene start or 
 - Automated tests and performance measurements
 
 ## 2. Basic editor
+
+The Windows main editor has a custom frame and menu prototype with a compact
+icon toolbar, dedicated material, lighting, audio, effects, scripting and
+terrain workspaces, draggable tool panels, a material color picker and basic
+settings. The scene graph supports a sun intensity action.
+The project launcher, complete workspace management, display scaling and
+keyboard focus traversal remain open.
 
 - Selection, move, rotate and scale controls
 - Hierarchy, inspector, parenting, duplication and deletion

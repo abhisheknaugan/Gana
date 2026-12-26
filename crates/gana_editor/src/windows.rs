@@ -44,6 +44,12 @@ const CAPTURE_CHANGED: u32 = 0x0215;
 const KILL_FOCUS: u32 = 0x0008;
 const RAW_INPUT: u32 = 0x00ff;
 
+#[derive(Clone, Copy)]
+struct WorkspaceDrag {
+    offset: (i32, i32),
+    original: Option<(i32, i32)>,
+}
+
 struct Window {
     main_hwnd: Handle,
     mouse_look: Option<mouse_look::MouseLook>,
@@ -60,6 +66,7 @@ struct Window {
     dock_drag: Option<Side>,
     dock_resize: Option<(i32, Side)>,
     float_drag: Option<((i32, i32), i32, i32)>,
+    workspace_drag: Option<WorkspaceDrag>,
     terrain_stroke: Option<(i32, i32, Instant, bool)>,
     smoke: bool,
     painted: bool,
@@ -91,6 +98,7 @@ struct Window {
     prefab_files: HashMap<String, Option<(SystemTime, u64)>>,
 }
 thread_local! { static WINDOW:RefCell<Option<Window>>=const { RefCell::new(None) }; }
+thread_local! { static CUSTOM_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static LISTENER_MOTION: RefCell<gana_runtime::ListenerMotion> = RefCell::new(Default::default()); }
 thread_local! { static SCENE_AUDIO: RefCell<Option<Result<audio_output::SceneOutput, String>>> = const { RefCell::new(None) }; }
 thread_local! { static AUDIO_PREVIEW: RefCell<Option<audio_output::AudioPreview>> = const { RefCell::new(None) }; }
@@ -1908,8 +1916,373 @@ fn inspect_dependencies(hwnd: Handle, e: &mut Editor) {
 }
 fn new_scene(hwnd: Handle, e: &mut Editor) {
     if can_discard(hwnd, e) {
-        e.replace_scene(Scene::default(), None);
+        let mut scene = Scene::default();
+        scene.lighting.environment = e.settings.new_scene_environment.lighting();
+        e.replace_scene(scene, None);
         e.status = "New scene".into();
+    }
+}
+
+fn settings_paths() -> (PathBuf, PathBuf) {
+    let project = PathBuf::from(".gana").join("project-settings");
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".gana"));
+    (project, local.join("Gana").join("editor-preferences"))
+}
+
+fn chrome_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -> bool {
+    use crate::editor_chrome::{self as chrome, SettingsPage};
+    if e.color_picker.is_some() {
+        let (left, top, width, height) = chrome::picker_rect(w, h);
+        let (dx, dy) = (x - left, y - top);
+        if ((14..=270).contains(&dx) || (282..=306).contains(&dx)) && (38..=218).contains(&dy) {
+            picker_update(e, x, y, w, h);
+        } else if (270..=298).contains(&dy) && (254..=width).contains(&dx) {
+            let rgb = chrome::hsv_to_rgb(e.color_picker.take().unwrap());
+            e.set_material_color(rgb);
+        } else if !(0..width).contains(&dx)
+            || !(0..height).contains(&dy)
+            || ((270..=298).contains(&dy) && (164..246).contains(&dx))
+        {
+            e.color_picker = None;
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if e.settings.page != SettingsPage::Closed {
+        let (left, top, width, height) = chrome::settings_rect(w, h);
+        let inside = (left..left + width).contains(&x) && (top..top + height).contains(&y);
+        if !inside || ((top..top + 38).contains(&y) && x >= left + width - 40) {
+            e.settings.page = SettingsPage::Closed;
+        } else if (top + 82..top + 122).contains(&y) {
+            let forward = if (left + 132..left + 180).contains(&x) {
+                Some(true)
+            } else if (left + 12..left + 42).contains(&x) {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(forward) = forward {
+                let (project, preferences) = settings_paths();
+                let saved = match e.settings.page {
+                    SettingsPage::Project => {
+                        e.settings.new_scene_environment =
+                            e.settings.new_scene_environment.next(forward);
+                        e.settings.save_project(&project)
+                    }
+                    SettingsPage::Editor => {
+                        e.settings.change_speed(forward);
+                        e.settings.save_preferences(&preferences)
+                    }
+                    SettingsPage::Closed => unreachable!(),
+                };
+                if let Err(error) = saved {
+                    e.status = format!("Could not save settings: {error}");
+                }
+            }
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if y < chrome::TITLE_HEIGHT && x >= w - 3 * chrome::BUTTON_WIDTH {
+        let command = if x >= w - chrome::BUTTON_WIDTH {
+            0
+        } else if x >= w - 2 * chrome::BUTTON_WIDTH {
+            if e.window_maximized {
+                0xf120
+            } else {
+                0xf030
+            }
+        } else {
+            0xf020
+        };
+        unsafe {
+            if command == 0 {
+                PostMessageW(hwnd, CLOSE, 0, 0);
+            } else {
+                PostMessageW(hwnd, 0x0112, command, 0);
+            }
+        }
+        return true;
+    }
+    if let Some(menu) = chrome::menu_at(x, y) {
+        e.palette = None;
+        e.open_menu = if e.open_menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        };
+        e.menu_selected = None;
+        invalidate(hwnd);
+        return true;
+    }
+    if let Some(menu) = e.open_menu.take() {
+        if let Some(action) = chrome::item_at(menu, x, y, w) {
+            chrome_action(hwnd, e, action);
+        }
+        e.menu_selected = None;
+        invalidate(hwnd);
+        return true;
+    }
+    false
+}
+
+fn chrome_action(hwnd: Handle, e: &mut Editor, action: crate::editor_chrome::Action) {
+    use crate::editor_chrome::{Action, SettingsPage};
+    match action {
+        Action::Command(command) => execute(hwnd, e, command),
+        Action::Commands => e.palette = Some(Palette::default()),
+        Action::Workspace(workspace) => open_workspace(e, workspace, 0),
+        Action::ProjectSettings => e.settings.page = SettingsPage::Project,
+        Action::EditorPreferences => e.settings.page = SettingsPage::Editor,
+    }
+}
+
+fn open_workspace(e: &mut Editor, workspace: crate::editor_chrome::Workspace, section: usize) {
+    use crate::editor_chrome::Workspace;
+    e.commit_edit();
+    if e.workspace == Workspace::Terrain && workspace != Workspace::Terrain {
+        e.terrain_brush = None;
+        e.terrain_paint = None;
+        e.terrain_hover = None;
+    }
+    if e.workspace == Workspace::Scripting && workspace != Workspace::Scripting {
+        e.graph.active = false;
+        e.graph.pending = None;
+        e.graph.end_drag();
+    }
+    if workspace == Workspace::Scene {
+        if let Some(dock) = e.workspace_dock.take() {
+            e.dock = dock;
+        }
+    } else if e.workspace_dock.is_none() {
+        e.workspace_dock = Some(e.dock);
+        e.dock.inspector_visible = false;
+    }
+    e.workspace = workspace;
+    e.workspace_section = section;
+    e.material_view = false;
+    e.lighting_view = false;
+    e.environment_view = false;
+    e.post_view = false;
+    e.audio_view = false;
+    e.water_view = false;
+    e.particle_page = None;
+    match workspace {
+        Workspace::Scene => {}
+        Workspace::Terrain => {}
+        Workspace::Scripting => {
+            e.graph.active = true;
+            e.ui.active = false;
+        }
+        Workspace::Materials => e.material_view = true,
+        Workspace::Audio => e.show_audio_inspector(),
+        Workspace::Lighting => match section {
+            1 => e.show_environment(),
+            2 if !e.scene.point_lights.is_empty() => e.show_point_lights(),
+            3 if !e.scene.spot_lights.is_empty() => e.show_spot_lights(),
+            _ => e.show_lighting(),
+        },
+        Workspace::Effects => match section {
+            1 => e.show_particle_inspector(),
+            2 => e.show_water_inspector(),
+            _ => e.show_post_processing(),
+        },
+    }
+}
+
+fn workspace_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -> bool {
+    use crate::editor_chrome::{self as chrome, Workspace};
+    if e.play.is_some() {
+        return false;
+    }
+    let geometry = e.dock.geometry_in(w, h);
+    if let Some(workspace) =
+        chrome::workspace_at(x, y, geometry.viewport_x, geometry.viewport_width)
+    {
+        open_workspace(e, workspace, 0);
+        invalidate(hwnd);
+        return true;
+    }
+    if e.workspace == Workspace::Scene {
+        if e.graph.active || e.ui.active || geometry.viewport_width < 180 {
+            return false;
+        }
+        let (_, axes) =
+            chrome::orientation_axes(e.camera, geometry.viewport_x, geometry.viewport_width);
+        if let Some((axis, _)) = axes
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i, (p[0] - x as f32).hypot(p[1] - y as f32)))
+            .filter(|(_, distance)| *distance <= 8.)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        {
+            chrome::align_camera(&mut e.camera, axis);
+            invalidate(hwnd);
+            return true;
+        }
+        return false;
+    }
+    if e.workspace == Workspace::Scripting {
+        let browser = chrome::script_browser(geometry.viewport_x, geometry.viewport_width, h);
+        if !browser.contains(x, y) {
+            return false;
+        }
+        let local_y = y - browser.y;
+        if (30..62).contains(&local_y) {
+            let category = ((x - browser.x) / 55).clamp(0, 3) as usize;
+            e.workspace_section = category;
+        } else if local_y >= 76 {
+            let index = ((local_y - 76) / 28) as usize;
+            if let Some((_, command)) = chrome::SCRIPT_NODES[e.workspace_section].get(index) {
+                graph_command(hwnd, e, *command);
+            }
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    let panel = chrome::positioned_panel(e, geometry.viewport_x, geometry.viewport_width, h);
+    let base =
+        chrome::workspace_panel(e.workspace, geometry.viewport_x, geometry.viewport_width, h);
+    if let Some(section) = chrome::section_at(e.workspace, x, y - (panel.y - base.y), panel.x) {
+        open_workspace(e, e.workspace, section);
+        invalidate(hwnd);
+        return true;
+    }
+    if !panel.contains(x, y) {
+        return false;
+    }
+    if y < panel.y + 34 && x >= panel.x + panel.width - 28 {
+        open_workspace(e, Workspace::Scene, 0);
+        invalidate(hwnd);
+        return true;
+    }
+    if e.workspace == Workspace::Terrain {
+        if chrome::workspace_empty(e).is_none() {
+            let items = crate::terrain_toolbar::layout(
+                panel.x,
+                panel.width,
+                e.terrain_brush.is_some(),
+                e.terrain_paint.is_some(),
+            );
+            let local_y = y - panel.y - 44 + TOP + 64;
+            if let Some(item) = crate::terrain_toolbar::hit(&items, x, local_y) {
+                execute(hwnd, e, item.command);
+            }
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if chrome::workspace_empty(e).is_some() {
+        if (panel.y + 42..panel.y + 76).contains(&y) {
+            if e.workspace == Workspace::Lighting && e.workspace_section == 2 {
+                e.add_point_light();
+                open_workspace(e, Workspace::Lighting, 2);
+            } else if e.workspace == Workspace::Lighting && e.workspace_section == 3 {
+                e.add_spot_light();
+                open_workspace(e, Workspace::Lighting, 3);
+            }
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if e.workspace == Workspace::Materials {
+        e.commit_edit();
+        let local_y = y - panel.y;
+        if (40..72).contains(&local_y) {
+            if let Some(object) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+                let color = e.object_material(object).base_color;
+                e.color_picker = Some(chrome::rgb_to_hsv([color[0], color[1], color[2]]));
+            }
+        } else if x >= panel.x + panel.width - 132 {
+            for (field, top, _) in chrome::MATERIAL_FIELDS {
+                if (top..top + 26).contains(&local_y) {
+                    e.begin_edit(Field::Material(field));
+                }
+            }
+        }
+        if local_y < 38 && x >= panel.x + panel.width - 108 {
+            e.reset_material();
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if y < panel.y + 38 {
+        if x >= panel.x + panel.width - 108 {
+            match e.workspace {
+                Workspace::Materials => e.reset_material(),
+                Workspace::Lighting if e.workspace_section == 1 => {
+                    e.set_environment(Default::default())
+                }
+                Workspace::Lighting if e.workspace_section == 0 => e.reset_lighting(),
+                Workspace::Effects if e.workspace_section == 0 => {
+                    e.set_post_processing(Default::default())
+                }
+                _ => {}
+            }
+        }
+        invalidate(hwnd);
+        return true;
+    }
+    if e.workspace == Workspace::Lighting
+        && e.workspace_section == 2
+        && e.scene.point_lights.is_empty()
+    {
+        if y < panel.y + 80 {
+            e.add_point_light();
+            open_workspace(e, Workspace::Lighting, 2);
+        }
+    } else if e.workspace == Workspace::Lighting
+        && e.workspace_section == 3
+        && e.scene.spot_lights.is_empty()
+    {
+        if y < panel.y + 80 {
+            e.add_spot_light();
+            open_workspace(e, Workspace::Lighting, 3);
+        }
+    } else {
+        let saved = e.dock;
+        e.dock = dock::Dock {
+            side: Side::Right,
+            visible: true,
+            width: panel.width,
+            scene_visible: false,
+            inspector_visible: true,
+            inspector_side: None,
+            floating: None,
+            detached: false,
+            native_bounds: None,
+        };
+        let local_x = x - panel.x;
+        let virtual_y = y - (panel.y - (TOP + 2));
+        click(hwnd, e, 1000 - panel.width + local_x, virtual_y, 1000, h);
+        e.dock = saved;
+        let closed = match e.workspace {
+            Workspace::Materials => !e.material_view,
+            Workspace::Audio => !e.audio_view,
+            Workspace::Lighting => !e.lighting_view,
+            Workspace::Effects => !e.post_view && e.particle_page.is_none() && !e.water_view,
+            Workspace::Scene | Workspace::Scripting | Workspace::Terrain => false,
+        };
+        if closed {
+            open_workspace(e, Workspace::Scene, 0);
+        }
+    }
+    invalidate(hwnd);
+    true
+}
+
+fn picker_update(e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
+    let (left, top, _, _) = crate::editor_chrome::picker_rect(w, h);
+    if let Some(hsv) = e.color_picker.as_mut() {
+        let (dx, dy) = (x - left, y - top);
+        if (14..=270).contains(&dx) {
+            hsv[1] = ((dx - 14) as f32 / 256.).clamp(0., 1.);
+            hsv[2] = (1. - (dy - 38) as f32 / 180.).clamp(0., 1.);
+        } else if (282..=306).contains(&dx) {
+            hsv[0] = ((dy - 38) as f32 / 180.).clamp(0., 0.99999);
+        }
     }
 }
 fn title(hwnd: Handle, e: &Editor) {
@@ -2258,6 +2631,7 @@ fn graph_command(hwnd: Handle, e: &mut Editor, command: Command) {
                 .and_then(|i| e.scene.objects.get(i))
                 .map_or(1, |o| o.id),
         )),
+        Command::GraphAddSunIntensity => Some(NodeKind::SetSunIntensity),
         _ => None,
     };
     if let Some(kind) = kind {
@@ -2396,6 +2770,15 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         e.terrain_hover = None;
     }
     match command {
+        Command::ToggleGrid => {
+            e.grid_visible = !e.grid_visible;
+            e.status = if e.grid_visible {
+                "Viewport grid on"
+            } else {
+                "Viewport grid off"
+            }
+            .into();
+        }
         Command::UiPreview => {
             e.ui.active = !e.ui.active;
             if e.ui.active {
@@ -2587,6 +2970,15 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::WorldLargerCells => e.resize_world_cells(true),
         Command::WorldSmallerCells => e.resize_world_cells(false),
         Command::GraphEditor => {
+            if e.workspace == crate::editor_chrome::Workspace::Scripting {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                return;
+            }
+            if !e.graph.active {
+                open_workspace(e, crate::editor_chrome::Workspace::Scripting, 0);
+                e.graph.pending = None;
+                return;
+            }
             e.graph.active = !e.graph.active;
             if e.graph.active {
                 e.ui.active = false;
@@ -2683,6 +3075,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         | Command::GraphAddGreater
         | Command::GraphAddBranch
         | Command::GraphAddVisible
+        | Command::GraphAddSunIntensity
         | Command::GraphAddEmit
         | Command::GraphBind
         | Command::GraphEditScene
@@ -2779,7 +3172,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 }
             }
         }
-        Command::ShowAudioInspector => e.show_audio_inspector(),
+        Command::ShowAudioInspector => open_workspace(e, crate::editor_chrome::Workspace::Audio, 0),
         Command::NextEmbeddedAudio => e.next_embedded_audio(),
         Command::BakeTopDecal => e.bake_top_decal(),
         Command::BakeViewDecal => e.bake_view_decal(),
@@ -2815,7 +3208,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ResetDecalTint => e.reset_decal_tint(),
         Command::EditDecalSurface(channel) => e.begin_edit(Field::DecalSurface(channel)),
         Command::ResetDecalSurface => e.reset_decal_surface(),
-        Command::ShowParticleInspector => e.show_particle_inspector(),
+        Command::ShowParticleInspector => {
+            open_workspace(e, crate::editor_chrome::Workspace::Effects, 1)
+        }
         Command::ToggleParticleEmitter => e.toggle_particle_emitter(),
         Command::ToggleParticleSprite => e.toggle_particle_sprite(),
         Command::ClearParticleSprite => e.clear_particle_sprite_texture(),
@@ -2996,7 +3391,9 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::AddWaterWave => e.change_water_wave_count(true),
         Command::RemoveWaterWave => e.change_water_wave_count(false),
         Command::EditWaterWave(channel) => e.begin_edit(Field::WaterWave(channel)),
-        Command::ShowWaterInspector => e.show_water_inspector(),
+        Command::ShowWaterInspector => {
+            open_workspace(e, crate::editor_chrome::Workspace::Effects, 2)
+        }
         Command::PauseWaterPreview => {
             e.toggle_water_preview_pause();
             unsafe {
@@ -3022,11 +3419,22 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::ImportHeightmap => import_heightmap(hwnd, e),
         Command::ExportHeightmap => export_heightmap(hwnd, e),
-        Command::SculptRaise => e.start_terrain_sculpt(gana_core::BrushMode::Raise),
-        Command::SculptLower => e.start_terrain_sculpt(gana_core::BrushMode::Lower),
-        Command::SculptSmooth => e.start_terrain_sculpt(gana_core::BrushMode::Smooth),
-        Command::SculptFlatten => e.start_terrain_sculpt(gana_core::BrushMode::Flatten),
-        Command::PaintTerrain => e.start_terrain_paint(1),
+        Command::SculptRaise
+        | Command::SculptLower
+        | Command::SculptSmooth
+        | Command::SculptFlatten
+        | Command::PaintTerrain => {
+            if e.workspace != crate::editor_chrome::Workspace::Terrain {
+                open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0);
+            }
+            match command {
+                Command::SculptRaise => e.start_terrain_sculpt(gana_core::BrushMode::Raise),
+                Command::SculptLower => e.start_terrain_sculpt(gana_core::BrushMode::Lower),
+                Command::SculptSmooth => e.start_terrain_sculpt(gana_core::BrushMode::Smooth),
+                Command::SculptFlatten => e.start_terrain_sculpt(gana_core::BrushMode::Flatten),
+                _ => e.start_terrain_paint(1),
+            }
+        }
         Command::PaintBase => e.start_terrain_paint(0),
         Command::PaintGrass => e.start_terrain_paint(1),
         Command::PaintSoil => e.start_terrain_paint(2),
@@ -3228,15 +3636,23 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 e.status = "No scene reimport is running".into();
             }
         }
-        Command::SceneLighting => e.show_lighting(),
-        Command::EnvironmentLighting => e.show_environment(),
-        Command::PostProcessing => e.show_post_processing(),
-        Command::AddPointLight => e.add_point_light(),
-        Command::EditPointLights => e.show_point_lights(),
+        Command::SceneLighting => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 0),
+        Command::EnvironmentLighting => {
+            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 1)
+        }
+        Command::PostProcessing => open_workspace(e, crate::editor_chrome::Workspace::Effects, 0),
+        Command::AddPointLight => {
+            e.add_point_light();
+            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2);
+        }
+        Command::EditPointLights => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2),
         Command::NextPointLight => e.next_point_light(),
         Command::DeletePointLight => e.delete_point_light(),
-        Command::AddSpotLight => e.add_spot_light(),
-        Command::EditSpotLights => e.show_spot_lights(),
+        Command::AddSpotLight => {
+            e.add_spot_light();
+            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3);
+        }
+        Command::EditSpotLights => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3),
         Command::NextSpotLight => e.next_spot_light(),
         Command::DeleteSpotLight => e.delete_spot_light(),
         Command::AimSpotLight => e.aim_spot_at_selection(),
@@ -3334,7 +3750,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             && geometry
                 .inspector_x
                 .is_some_and(|ix| (ix..ix + geometry.panel_width).contains(&x)));
-    let (x, y) = if on_inspector {
+    let (x, mut y) = if on_inspector {
         (
             vw + x - geometry.inspector_x.unwrap(),
             y - geometry.inspector_offset,
@@ -3342,6 +3758,15 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     } else {
         (x, y)
     };
+    if y >= TOP
+        && ((geometry.floating.is_none() && on_inspector)
+            || (!on_inspector
+                && geometry
+                    .panel_x
+                    .is_some_and(|left| (left..left + geometry.panel_width).contains(&x))))
+    {
+        y -= crate::editor::PANEL_SHIFT;
+    }
     if e.parenting.is_some() {
         if e.dock.scene_visible && geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
@@ -3456,6 +3881,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.terrain_paint = None;
                 e.terrain_hover = None;
                 e.status = "Object selected".into();
+                if e.workspace != crate::editor_chrome::Workspace::Scene {
+                    open_workspace(e, e.workspace, e.workspace_section);
+                }
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
@@ -3492,21 +3920,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         _ => {}
                     }
                 } else {
-                    match x - vw {
-                        0..=75 => {}
-                        76..=111 => e.material_view = true,
-                        112..=155 => e.show_lighting(),
-                        156..=203 => e.show_audio_inspector(),
-                        204..=259
-                            if e.selected
-                                .and_then(|i| e.scene.objects.get(i))
-                                .is_some_and(|o| o.mesh == Some(gana_core::water_mesh_id())) =>
-                        {
-                            e.show_water_inspector()
-                        }
-                        204..=259 => e.show_particle_inspector(),
-                        _ => {}
-                    }
+                    // Object properties stay in the inspector. Other tools have workspace tabs.
                 }
             } else if e.water_view {
                 let local = x - vw;
@@ -3794,6 +4208,14 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                 }
             } else if e.material_view {
+                if (644..670).contains(&y) && x >= vw + 12 {
+                    if let Some(object) = e.selected.and_then(|i| e.scene.objects.get(i)) {
+                        let color = e.object_material(object).base_color;
+                        e.color_picker = Some(crate::editor_chrome::rgb_to_hsv([
+                            color[0], color[1], color[2],
+                        ]));
+                    }
+                }
                 for channel in 0..9 {
                     let top = 326 + channel as i32 * 34;
                     if (top..top + 26).contains(&y) && x >= vw + 136 {
@@ -3837,10 +4259,79 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         } else if !e.pick_point_light(p, geometry.viewport_width as f32, vh as f32) {
             e.pick(p, geometry.viewport_width as f32, vh as f32);
             e.lighting_view = false;
+            if e.workspace != crate::editor_chrome::Workspace::Scene {
+                open_workspace(e, e.workspace, e.workspace_section);
+            }
         }
     }
 }
 unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    if msg == 0x02e0 && lp != 0 {
+        let bounds = *(lp as *const Rect);
+        SetWindowPos(
+            hwnd,
+            0,
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
+            0x0014,
+        );
+        invalidate(hwnd);
+        return 0;
+    }
+    if CUSTOM_FRAME.with(|enabled| enabled.get()) {
+        if msg == 0x0083 && wp != 0 && lp != 0 {
+            if IsZoomed(hwnd) != 0 {
+                let rect = &mut *(lp as *mut Rect);
+                let padding = GetSystemMetrics(92);
+                let x = GetSystemMetrics(32) + padding;
+                let y = GetSystemMetrics(33) + padding;
+                rect.left += x;
+                rect.right -= x;
+                rect.top += y;
+                rect.bottom -= y;
+            }
+            return 0;
+        }
+        if msg == 0x0084 {
+            let (sx, sy) = xy(lp);
+            let mut rect = Rect::default();
+            GetWindowRect(hwnd, &mut rect);
+            let border_x = GetSystemMetrics(32) + GetSystemMetrics(92);
+            let border_y = GetSystemMetrics(33) + GetSystemMetrics(92);
+            if IsZoomed(hwnd) == 0 {
+                let left = sx < rect.left + border_x;
+                let right = sx >= rect.right - border_x;
+                let top = sy < rect.top + border_y;
+                let bottom = sy >= rect.bottom - border_y;
+                let hit = match (left, right, top, bottom) {
+                    (true, _, true, _) => 13,
+                    (_, true, true, _) => 14,
+                    (true, _, _, true) => 16,
+                    (_, true, _, true) => 17,
+                    (true, _, _, _) => 10,
+                    (_, true, _, _) => 11,
+                    (_, _, true, _) => 12,
+                    (_, _, _, true) => 15,
+                    _ => 0,
+                };
+                if hit != 0 {
+                    return hit;
+                }
+            }
+            let mut point = Point { x: sx, y: sy };
+            ScreenToClient(hwnd, &mut point);
+            let mut client = Rect::default();
+            GetClientRect(hwnd, &mut client);
+            if (0..crate::editor_chrome::TITLE_HEIGHT).contains(&point.y)
+                && point.x < client.right - 3 * crate::editor_chrome::BUTTON_WIDTH
+            {
+                return 2;
+            }
+            return 1;
+        }
+    }
     if msg == DESTROY {
         stop_scene_audio();
         AUDIO_PREVIEW.with(|slot| {
@@ -5840,6 +6331,121 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             return false;
         };
         let e = &mut win.editor;
+        if msg == MOVE {
+            if let Some(WorkspaceDrag {
+                offset: (dx, dy), ..
+            }) = win.workspace_drag
+            {
+                let (x, y) = xy(lp);
+                let (w, h) = dimensions(hwnd);
+                let geometry = e.dock.geometry_in(w, h);
+                let bounds = crate::editor_chrome::workspace_panel(
+                    e.workspace,
+                    geometry.viewport_x,
+                    geometry.viewport_width,
+                    h,
+                );
+                e.workspace_positions[e.workspace as usize] =
+                    Some((x - bounds.x - dx, y - bounds.y - dy));
+                invalidate(hwnd);
+                return true;
+            }
+        }
+        if msg == MOVE && !e.player_mode {
+            let (x, y) = xy(lp);
+            let (w, _) = dimensions(hwnd);
+            let hover = crate::editor_chrome::hover_at(x, y, w, e.open_menu);
+            if hover != e.chrome_hover {
+                e.chrome_hover = hover;
+                e.menu_selected = None;
+                if let Some(crate::editor_chrome::Hover::Menu(menu)) = hover {
+                    if e.open_menu.is_some() {
+                        e.open_menu = Some(menu);
+                    }
+                }
+                invalidate(hwnd);
+            }
+        }
+        if !e.player_mode && (msg == KEY || msg == 0x0104) {
+            use crate::editor_chrome::{SettingsPage, MENUS};
+            if wp == 121 && e.settings.page == SettingsPage::Closed && e.color_picker.is_none() {
+                if lp & (1 << 30) == 0 {
+                    e.palette = None;
+                    e.open_menu = if e.open_menu.is_some() { None } else { Some(0) };
+                    e.menu_selected = e.open_menu.map(|_| 0);
+                    e.chrome_hover = None;
+                    invalidate(hwnd);
+                }
+                return true;
+            }
+            if let Some(menu) = e.open_menu {
+                let count = MENUS[menu].1.len();
+                match wp {
+                    37 | 39 => {
+                        e.open_menu = Some(if wp == 37 {
+                            (menu + MENUS.len() - 1) % MENUS.len()
+                        } else {
+                            (menu + 1) % MENUS.len()
+                        });
+                        e.menu_selected = Some(0);
+                    }
+                    38 | 40 => {
+                        let row = e.menu_selected.unwrap_or(0);
+                        e.menu_selected = Some(if wp == 38 {
+                            (row + count - 1) % count
+                        } else {
+                            (row + 1) % count
+                        });
+                    }
+                    13 => {
+                        let action = MENUS[menu].1[e.menu_selected.unwrap_or(0)].action;
+                        e.open_menu = None;
+                        e.menu_selected = None;
+                        chrome_action(hwnd, e, action);
+                    }
+                    27 => {
+                        e.open_menu = None;
+                        e.menu_selected = None;
+                    }
+                    _ => return true,
+                }
+                e.chrome_hover = None;
+                invalidate(hwnd);
+                return true;
+            }
+            if (e.color_picker.is_some() || e.settings.page != SettingsPage::Closed) && wp != 27 {
+                return true;
+            }
+        }
+        if msg == 0x0105 && wp == 121 {
+            return true;
+        }
+        if (msg == CHAR || msg == 0x0106)
+            && (e.open_menu.is_some()
+                || e.color_picker.is_some()
+                || e.settings.page != crate::editor_chrome::SettingsPage::Closed)
+        {
+            return true;
+        }
+        if e.color_picker.is_some() && msg == MOVE && GetKeyState(1) < 0 {
+            let (x, y) = xy(lp);
+            let (w, h) = dimensions(hwnd);
+            picker_update(e, x, y, w, h);
+            invalidate(hwnd);
+            return true;
+        }
+        if msg == KEY
+            && wp == 27
+            && (e.color_picker.is_some()
+                || e.open_menu.is_some()
+                || e.settings.page != crate::editor_chrome::SettingsPage::Closed)
+        {
+            e.color_picker = None;
+            e.open_menu = None;
+            e.settings.page = crate::editor_chrome::SettingsPage::Closed;
+            invalidate(hwnd);
+            return true;
+        }
         if e.character_preview.is_some() {
             if e.character_preview
                 .as_ref()
@@ -6586,7 +7192,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.dock.visible = true;
                 e.status = "Inspector returned to dock".into();
             }
-            SIZE => {}
+            SIZE => {
+                e.window_maximized = wp == 2;
+            }
             CLOSE => {
                 if can_discard_project_registry(hwnd, e) && can_discard(hwnd, e) {
                     detached::close(win);
@@ -6599,6 +7207,39 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if !e.player_mode && chrome_click(hwnd, e, x, y, w, h) {
+                    return true;
+                }
+                if !e.player_mode
+                    && !matches!(
+                        e.workspace,
+                        crate::editor_chrome::Workspace::Scene
+                            | crate::editor_chrome::Workspace::Scripting
+                    )
+                    && e.play.is_none()
+                {
+                    let geometry = e.dock.geometry_in(w, h);
+                    let panel = crate::editor_chrome::positioned_panel(
+                        e,
+                        geometry.viewport_x,
+                        geometry.viewport_width,
+                        h,
+                    );
+                    if panel.contains(x, y)
+                        && y < panel.y + 34
+                        && !(x >= panel.x + panel.width - 108)
+                    {
+                        win.workspace_drag = Some(WorkspaceDrag {
+                            offset: (x - panel.x, y - panel.y),
+                            original: e.workspace_positions[e.workspace as usize],
+                        });
+                        SetCapture(hwnd);
+                        return true;
+                    }
+                }
+                if !e.player_mode && workspace_click(hwnd, e, x, y, w, h) {
+                    return true;
+                }
                 let geometry = e.dock.geometry_in(w, h);
                 if e.ui.active
                     && e.palette.is_none()
@@ -6661,38 +7302,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     if e.graph.dragging() {
                         SetCapture(hwnd);
                     }
-                } else if let Some(item) = crate::terrain_toolbar::hit(
-                    &crate::terrain_toolbar::layout(
-                        geometry.viewport_x,
-                        geometry.viewport_width,
-                        e.terrain_brush.is_some(),
-                        e.terrain_paint.is_some(),
-                    ),
-                    x,
-                    y,
-                )
-                .filter(|_| {
-                    e.palette.is_none()
-                        && e.parenting.is_none()
-                        && crate::terrain_toolbar::visible(e)
-                }) {
-                    execute(hwnd, e, item.command);
-                } else if crate::terrain_toolbar::visible(e)
-                    && e.palette.is_none()
-                    && e.parenting.is_none()
-                    && crate::terrain_toolbar::contains(
-                        &crate::terrain_toolbar::layout(
-                            geometry.viewport_x,
-                            geometry.viewport_width,
-                            e.terrain_brush.is_some(),
-                            e.terrain_paint.is_some(),
-                        ),
-                        geometry.viewport_x,
-                        x,
-                        y,
-                    )
-                {
-                    // Toolbar headers and gaps do not receive viewport clicks.
                 } else if e.terrain_path.is_some()
                     && e.palette.is_none()
                     && e.parenting.is_none()
@@ -6727,6 +7336,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             UP => {
+                if win.workspace_drag.take().is_some() {
+                    let position = &mut e.workspace_positions[e.workspace as usize];
+                    if position.is_some_and(|(x, _)| x <= 12) {
+                        *position = None;
+                    }
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
                 if e.ui.dragging() {
                     e.ui.end_drag(false);
                     ReleaseCapture();
@@ -6873,17 +7491,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         && x < geometry.viewport_x + geometry.viewport_width
                         && y >= TOP
                         && y < h - BOTTOM
-                        && !crate::terrain_toolbar::contains(
-                            &crate::terrain_toolbar::layout(
+                        && !(e.workspace == crate::editor_chrome::Workspace::Terrain
+                            && crate::editor_chrome::positioned_panel(
+                                e,
                                 geometry.viewport_x,
                                 geometry.viewport_width,
-                                true,
-                                e.terrain_paint.is_some(),
-                            ),
-                            geometry.viewport_x,
-                            x,
-                            y,
-                        );
+                                h,
+                            )
+                            .contains(x, y));
                     e.terrain_hover = if inside && e.right_drag.is_none() {
                         e.terrain_hit(
                             ((x - geometry.viewport_x) as f32, (y - TOP) as f32),
@@ -6915,6 +7530,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             MOUSE_LEAVE => {
                 win.hover.clear();
+                e.chrome_hover = None;
                 e.terrain_hover = None;
                 KillTimer(hwnd, 2);
             }
@@ -6930,6 +7546,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
             }
             CAPTURE_CHANGED | KILL_FOCUS => {
+                if let Some(WorkspaceDrag { original, .. }) = win.workspace_drag.take() {
+                    e.workspace_positions[e.workspace as usize] = original;
+                }
                 e.ui.end_drag(true);
                 e.graph.end_drag();
                 win.terrain_stroke = None;
@@ -7139,7 +7758,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     .panel_x
                     .is_some_and(|left| (left..left + geometry.panel_width).contains(&point.x))
                     && e.dock.scene_visible
-                    && point.y < 262
+                    && point.y < 262 + crate::editor::PANEL_SHIFT
                 {
                     if e.asset_view {
                         let count = e.asset_indices().count();
@@ -7167,6 +7786,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 win.hover.clear();
                 KillTimer(hwnd, 2);
                 if wp == 27 {
+                    if let Some(WorkspaceDrag { original, .. }) = win.workspace_drag.take() {
+                        e.workspace_positions[e.workspace as usize] = original;
+                        ReleaseCapture();
+                        invalidate(hwnd);
+                        return true;
+                    }
                     if let Some((original, _, _)) = win.float_drag.take() {
                         e.dock.floating = Some(original);
                         ReleaseCapture();
@@ -7388,7 +8013,12 @@ fn init_gl(hwnd: Handle) -> Result<(Handle, Handle, u32), String> {
             0,
             0,
             0,
-            wide("Segoe UI").as_ptr(),
+            wide(if crate::ui_text::install_font() {
+                "Inter"
+            } else {
+                "Arial"
+            })
+            .as_ptr(),
         );
         let mut base = 0;
         if font != 0 {
@@ -7531,6 +8161,8 @@ pub fn run() -> Result<(), String> {
     let shadow_smoke = std::env::args().any(|a| a == "--shadow-smoke-test");
     let shadow_bench = std::env::args().any(|a| a == "--shadow-bench");
     let mut editor = Editor::default();
+    let (project_settings, preferences) = settings_paths();
+    editor.settings.load(&project_settings, &preferences);
     if hlod_smoke {
         let mesh = gana_core::Mesh::new(
             vec![[-2., 0., 0.], [2., 0., 0.], [0., 3., 0.]],
@@ -7607,6 +8239,7 @@ pub fn run() -> Result<(), String> {
         );
     }
     let player_mode = player_path.is_some() || player_smoke;
+    CUSTOM_FRAME.with(|enabled| enabled.set(!player_mode));
     if player_mode {
         if ui_text_smoke {
             use gana_runtime::{UiContent, UiDocument, UiLength, UiNode};
@@ -7843,13 +8476,48 @@ pub fn run() -> Result<(), String> {
     let float_smoke = std::env::args().any(|a| a == "--floating-inspector-smoke-test");
     let scene_smoke = std::env::args().any(|a| a == "--scene-only-smoke-test");
     let interactive = !editor.player_mode && !std::env::args().skip(1).any(|a| a.starts_with("--"));
+    if interactive && std::env::args().len() == 1 {
+        editor.scene = Scene::default();
+        editor.selected = None;
+        editor.grid_visible = false;
+        editor.scene.lighting.shadows = false;
+        editor.scene.lighting.environment = editor.settings.new_scene_environment.lighting();
+        editor.scene.lighting.direction = [-0.5, 0.16, -0.85];
+        editor.terrain_amplitude = 2.;
+        editor.terrain_wavelength = 18.;
+        editor.add_terrain();
+        editor.generate_terrain_hills();
+        if let Some(object) = editor
+            .selected
+            .and_then(|i| editor.scene.objects.get_mut(i))
+        {
+            object.material = Some(gana_core::Material {
+                base_color: [0.20, 0.32, 0.13, 1.],
+                roughness: 0.9,
+                ..Default::default()
+            });
+        }
+        let scene = editor.scene.clone();
+        editor.replace_scene(scene, None);
+        editor.selected = Some(0);
+        editor.camera.position = V3(12., 6., 16.);
+        let direction = (V3(0., 3., 0.) - editor.camera.position).unit();
+        editor.camera.yaw = direction.0.atan2(direction.2);
+        editor.camera.pitch = direction.1.asin();
+        editor.status = "Ready".into();
+    }
     let layout_path = if interactive {
         dock::layout_path()
     } else {
         None
     };
     if let Some(path) = &layout_path {
-        editor.dock = dock::load_layout(path);
+        if path.exists() {
+            editor.dock = dock::load_layout(path);
+        } else {
+            editor.dock.side = Side::Left;
+            editor.dock.dock_inspector(Side::Right);
+        }
     }
     if dock_smoke {
         editor.dock.move_to(Side::Left);
@@ -8426,6 +9094,15 @@ pub fn run() -> Result<(), String> {
         if hwnd == 0 {
             return Err("Could not create editor window".into());
         }
+        if !player_mode {
+            SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037);
+            let dark: u32 = 1;
+            let border: u32 = 0x00101010;
+            let rounded: u32 = 2;
+            DwmSetWindowAttribute(hwnd, 20, (&dark as *const u32).cast(), 4);
+            DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
+            DwmSetWindowAttribute(hwnd, 33, (&rounded as *const u32).cast(), 4);
+        }
         let (dc, rc, font) = match init_gl(hwnd) {
             Ok(v) => v,
             Err(e) => {
@@ -8516,6 +9193,7 @@ pub fn run() -> Result<(), String> {
                 dock_drag: None,
                 dock_resize: None,
                 float_drag: None,
+                workspace_drag: None,
                 terrain_stroke: None,
                 smoke,
                 painted: false,

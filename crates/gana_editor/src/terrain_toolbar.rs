@@ -47,20 +47,26 @@ pub fn active(command: Command, editor: &Editor) -> bool {
     )
 }
 
-/// Coordinates are in window space, shared by drawing, input and hints.
-pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: bool) -> Vec<Item> {
+fn actions(editing: bool, painting: bool) -> Vec<(Command, &'static str, &'static str)> {
     use Command::*;
-    let mut actions = vec![
-        (SculptRaise, "Raise", "Raise terrain with the brush"),
-        (SculptLower, "Lower", "Lower terrain with the brush"),
-        (SculptSmooth, "Smooth", "Smooth nearby heights"),
-        (
-            SculptFlatten,
-            "Flatten",
-            "Flatten toward the height under the brush",
-        ),
-        (PaintTerrain, "Paint", "Paint terrain layers"),
-    ];
+    let mut actions = if editing {
+        vec![
+            (SculptRaise, "Raise", "Raise terrain with the brush"),
+            (SculptLower, "Lower", "Lower terrain with the brush"),
+            (SculptSmooth, "Smooth", "Smooth nearby heights"),
+            (
+                SculptFlatten,
+                "Flatten",
+                "Flatten toward the height under the brush",
+            ),
+            (PaintTerrain, "Paint", "Paint terrain layers"),
+        ]
+    } else {
+        vec![
+            (SculptRaise, "Sculpt terrain", "Open terrain sculpting"),
+            (PaintTerrain, "Paint terrain", "Open terrain painting"),
+        ]
+    };
     if painting {
         actions.extend([
             (PaintBase, "Base", "Paint the base color"),
@@ -88,42 +94,73 @@ pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: boo
             (SculptExit, "Done", "Leave terrain editing"),
         ]);
     }
-    let mut x = viewport_x + 12;
-    let mut y = crate::editor::TOP + 64;
-    let right = viewport_x + viewport_width - 8;
     actions
-        .into_iter()
-        .map(|(command, label, hint)| {
-            let width = label.len() as i32 * 8 + 18;
-            if x > viewport_x + 12 && x + width > right {
-                x = viewport_x + 12;
-                y += HEIGHT + 5;
-            }
-            let item = Item {
-                command,
-                label,
-                hint,
-                x,
-                y,
-                width,
-            };
-            x += width + 5;
-            item
-        })
-        .collect()
 }
 
+pub fn panel_width(editing: bool, painting: bool) -> i32 {
+    let actions = actions(editing, painting);
+    let mut widths = [64; 2];
+    for (index, (_, label, _)) in actions.iter().enumerate() {
+        widths[index % 2] = widths[index % 2].max(label.len() as i32 * 7 + 18);
+    }
+    (widths.iter().sum::<i32>() + 29).max(240)
+}
+
+/// Coordinates are shared by drawing, input and hints.
+pub fn layout(viewport_x: i32, viewport_width: i32, editing: bool, painting: bool) -> Vec<Item> {
+    let actions = actions(editing, painting);
+    let columns = if viewport_width >= 220 { 2 } else { 1 };
+    let gap = 5;
+    let width = (viewport_width - 24 - gap * (columns - 1)) / columns;
+    let mut column = 0;
+    let mut y = crate::editor::TOP + 64;
+    let mut items = Vec::with_capacity(actions.len());
+    for (command, label, hint) in actions {
+        let starts_group = editing
+            && matches!(
+                command,
+                Command::PaintTerrain
+                    | Command::PaintBase
+                    | Command::BrushSmaller
+                    | Command::SculptExit
+            );
+        if starts_group && column != 0 {
+            column = 0;
+            y += HEIGHT + gap;
+        }
+        if starts_group && !items.is_empty() {
+            y += 4;
+        }
+        items.push(Item {
+            command,
+            label,
+            hint,
+            x: viewport_x + 12 + column * (width + gap),
+            y,
+            width,
+        });
+        column += 1;
+        if column == columns {
+            column = 0;
+            y += HEIGHT + gap;
+        }
+    }
+    items
+}
+
+pub fn panel_height(width: i32, editing: bool, painting: bool) -> i32 {
+    let items = layout(0, width, editing, painting);
+    let bottom = items
+        .iter()
+        .map(|item| item.y + HEIGHT)
+        .max()
+        .unwrap_or(crate::editor::TOP + 64);
+    44 + bottom - (crate::editor::TOP + 64) + 12
+}
 pub fn hit(items: &[Item], x: i32, y: i32) -> Option<Item> {
     items.iter().copied().find(|item| {
         (item.x..item.x + item.width).contains(&x) && (item.y..item.y + HEIGHT).contains(&y)
     })
-}
-
-pub fn contains(items: &[Item], viewport_x: i32, x: i32, y: i32) -> bool {
-    ((viewport_x + 12..viewport_x + 180).contains(&x) && (94..114).contains(&y))
-        || items.iter().any(|item| {
-            (item.x..item.x + item.width + 5).contains(&x) && (item.y..item.y + HEIGHT).contains(&y)
-        })
 }
 
 #[cfg(test)]
@@ -146,9 +183,12 @@ mod tests {
                 item.command
             );
         }
-        assert_eq!(layout(0, 800, false, false).len(), 5);
-        assert!(contains(&items, 260, 275, 100));
-        assert!(!contains(&items, 260, 480, 350));
+        assert_eq!(layout(0, 800, false, false).len(), 2);
+        assert!(hit(&items, 480, 1000).is_none());
+        let height = panel_height(230, true, true);
+        assert!(items
+            .iter()
+            .all(|item| 44 + item.y - (crate::editor::TOP + 64) + HEIGHT < height));
         editor.start_terrain_sculpt(BrushMode::Smooth);
         assert!(active(Command::SculptSmooth, &editor));
         assert!(!active(Command::SculptRaise, &editor));
