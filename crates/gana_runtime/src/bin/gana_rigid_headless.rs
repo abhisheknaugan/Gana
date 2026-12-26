@@ -97,6 +97,9 @@ fn run() -> Result<(), String> {
     let distance_budget_passed =
         max_distance_error.is_none_or(|limit| report.peak_distance_limit_error <= limit);
     if json {
+        let worst_limit = report.worst_distance_limit.map_or(json::Null, |peak| {
+            json::object! { a: peak.a, b: peak.b, tick: peak.tick, signed_error: peak.signed_error }
+        });
         let debug = report.debug_snapshot.as_ref().map_or(json::Null, |snapshot| {
             let contacts: Vec<_> = snapshot.contacts.iter().map(|contact| {
                 let source = match contact.source {
@@ -116,6 +119,7 @@ fn run() -> Result<(), String> {
             changed_pose_updates: report.changed_pose_updates,
             contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
             peak_distance_limit_error: report.peak_distance_limit_error,
+            worst_distance_limit: worst_limit,
             distance_limit_iterations: report.distance_limit_iterations,
             distance_limit_budget_passed: distance_budget_passed,
             mesh_surfaces: options.mesh_surfaces, sweeps: options.sweeps,
@@ -147,6 +151,12 @@ fn run() -> Result<(), String> {
             "Distance limit passes: {}",
             report.distance_limit_iterations
         );
+        if let Some(peak) = report.worst_distance_limit {
+            println!(
+                "Worst distance limit: {} / {} at tick {} (signed error {})",
+                peak.a, peak.b, peak.tick, peak.signed_error
+            );
+        }
         println!("Ticks: {}\nDynamic bodies: {}\nChanged pose updates: {}\nSolver: {:?}\nFingerprint: {:016x}",
             report.ticks, report.dynamic_bodies, report.changed_pose_updates, stats, report.fingerprint);
         if options.contact_events {

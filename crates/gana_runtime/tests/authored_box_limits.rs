@@ -131,6 +131,13 @@ fn authored_limits_load_into_play_sessions() {
     let failed = rigid("2");
     assert_eq!(failed.status.code(), Some(1));
     let report = json::parse(std::str::from_utf8(&failed.stdout).unwrap()).unwrap();
+    assert_eq!(report["worst_distance_limit"]["a"].as_u64(), Some(1));
+    assert_eq!(report["worst_distance_limit"]["b"].as_u64(), Some(2));
+    assert_eq!(report["worst_distance_limit"]["tick"].as_u64(), Some(0));
+    assert_eq!(
+        report["worst_distance_limit"]["signed_error"].as_f32(),
+        Some(3.)
+    );
     assert_eq!(report["peak_distance_limit_error"].as_f32(), Some(3.));
     assert_eq!(
         report["distance_limit_budget_passed"].as_bool(),

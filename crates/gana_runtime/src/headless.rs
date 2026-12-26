@@ -47,10 +47,45 @@ pub struct RigidHeadlessReport {
     /// Peak absolute center-distance limit error, sampled at start and each tick.
     pub peak_distance_limit_error: f32,
     pub distance_limit_iterations: usize,
+    pub worst_distance_limit: Option<RigidLimitPeak>,
     pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
     /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
+}
+
+/// The largest sampled rigid distance-limit violation, with its body pair and tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidLimitPeak {
+    pub a: u64,
+    pub b: u64,
+    pub tick: u64,
+    pub signed_error: f32,
+}
+
+impl RigidHeadlessReport {
+    fn sample_distance_limits(
+        &mut self,
+        tick: u64,
+        diagnostics: &[crate::DistanceLimitDiagnostic],
+    ) {
+        for diagnostic in diagnostics {
+            let peak = RigidLimitPeak {
+                a: diagnostic.joint.a,
+                b: diagnostic.joint.b,
+                tick,
+                signed_error: diagnostic.error,
+            };
+            let error = peak.signed_error.abs();
+            if self
+                .worst_distance_limit
+                .is_none_or(|old| error > old.signed_error.abs())
+            {
+                self.worst_distance_limit = Some(peak);
+            }
+            self.peak_distance_limit_error = self.peak_distance_limit_error.max(error);
+        }
+    }
 }
 
 struct Fingerprint(u64);
@@ -108,14 +143,9 @@ pub fn run_rigid_headless(
         ticks,
         dynamic_bodies: preview.interpolated_poses(1.)?.len(),
         distance_limit_iterations: preview.world().distance_limit_iterations(),
-        peak_distance_limit_error: preview
-            .world()
-            .distance_limit_diagnostics()
-            .iter()
-            .map(|d| d.error.abs())
-            .fold(0., f32::max),
         ..Default::default()
     };
+    report.sample_distance_limits(0, &preview.world().distance_limit_diagnostics());
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
     fingerprint.bytes(b"gana-rigid-headless-v3");
     fingerprint.bytes(&[
@@ -139,12 +169,7 @@ pub fn run_rigid_headless(
             return Err("Rigid headless simulation did not advance exactly one tick".into());
         }
         report.stats.accumulate(stats);
-        report.peak_distance_limit_error = preview
-            .world()
-            .distance_limit_diagnostics()
-            .iter()
-            .map(|d| d.error.abs())
-            .fold(report.peak_distance_limit_error, f32::max);
+        report.sample_distance_limits(tick + 1, &preview.world().distance_limit_diagnostics());
         report.changed_pose_updates += changed.len() as u64;
         fingerprint.number(tick);
         fingerprint.number(preview.world().state_fingerprint());
