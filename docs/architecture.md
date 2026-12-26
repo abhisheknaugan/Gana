@@ -626,8 +626,9 @@ Recovery and sequential migrations are explicit and leave stored data unchanged
 until requested. World transform overlays bind to a stable world ID and validate
 catalog references. Play checkpoints combine those overlays with player, graph
 and scene behavior state. Restoration validates a candidate before committing
-it to the live session. Dynamic bodies, active cinematics and external systems
-remain separate. See [local save games](save-games.md) for limits and failure behavior.
+it to the live session. Dynamic box state and cinematic playback are included
+in version 2 play checkpoints. External systems and the world-origin frame
+remain caller-owned. See [local save games](save-games.md) for limits and failure behavior.
 
 ## Localization
 

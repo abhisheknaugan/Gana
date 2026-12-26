@@ -22,6 +22,97 @@ struct SessionCinematic {
     events: Vec<crate::TimelineEvent>,
 }
 
+impl SessionCinematic {
+    fn encode_checkpoint(
+        &self,
+        scene: Option<&Arc<crate::CinematicTimeline>>,
+    ) -> Result<String, String> {
+        use std::{collections::BTreeMap, fmt::Write};
+        let timeline = self.timeline.encode()?;
+        let player = self.player.encode_checkpoint();
+        let indices: BTreeMap<_, _> = self
+            .timeline
+            .events()
+            .iter()
+            .enumerate()
+            .map(|(i, event)| ((event.time.to_bits(), event.name.as_str()), i))
+            .collect();
+        let mut events = String::new();
+        if self.events.len() > MAX_PENDING_TRIGGERS {
+            return Err("Too many cinematic events".into());
+        }
+        for event in &self.events {
+            let index = indices
+                .get(&(event.time.to_bits(), event.name.as_str()))
+                .ok_or("Unknown pending cinematic event")?;
+            writeln!(&mut events, "{index}").map_err(|e| e.to_string())?;
+        }
+        let is_scene = scene.is_some_and(|s| Arc::ptr_eq(s, &self.timeline));
+        let mut out = format!("gana-session-cinematic 1\nscene {}\n", u8::from(is_scene));
+        for (label, data) in [
+            ("timeline", timeline),
+            ("player", player),
+            ("events", events),
+        ] {
+            writeln!(&mut out, "{label} {}", data.len()).map_err(|e| e.to_string())?;
+            out.push_str(&data);
+        }
+        Ok(out)
+    }
+
+    fn decode_checkpoint(
+        text: &str,
+        scene: Option<&Arc<crate::CinematicTimeline>>,
+    ) -> Result<Self, String> {
+        let rest = text
+            .strip_prefix("gana-session-cinematic 1\n")
+            .ok_or("Invalid cinematic checkpoint")?;
+        let (source, mut rest) = rest.split_once('\n').ok_or("Missing cinematic source")?;
+        let is_scene = match source {
+            "scene 0" => false,
+            "scene 1" => true,
+            _ => return Err("Invalid cinematic source".into()),
+        };
+        let timeline = crate::save_game::session_section(&mut rest, "timeline")?;
+        let timeline = if is_scene {
+            let scene = scene.ok_or("Missing scene cinematic")?;
+            if scene.encode()? != timeline {
+                return Err("Scene cinematic differs".into());
+            }
+            scene.clone()
+        } else {
+            Arc::new(crate::CinematicTimeline::decode(timeline)?)
+        };
+        let player = crate::TimelinePlayer::decode_checkpoint(
+            crate::save_game::session_section(&mut rest, "player")?,
+            &timeline,
+        )?;
+        let event_data = crate::save_game::session_section(&mut rest, "events")?;
+        if !rest.is_empty() {
+            return Err("Unexpected cinematic checkpoint data".into());
+        }
+        let mut events = Vec::new();
+        for line in event_data.lines() {
+            if events.len() >= MAX_PENDING_TRIGGERS {
+                return Err("Too many cinematic events".into());
+            }
+            let index: usize = line.parse().map_err(|_| "Invalid cinematic event index")?;
+            events.push(
+                timeline
+                    .events()
+                    .get(index)
+                    .ok_or("Unknown cinematic event index")?
+                    .clone(),
+            );
+        }
+        Ok(Self {
+            timeline,
+            player,
+            events,
+        })
+    }
+}
+
 /// A play session owns a scene snapshot and never changes the editor scene.
 pub struct PlaySession {
     scene: Scene,
@@ -62,7 +153,7 @@ pub struct PlaySession {
 
 impl PlaySession {
     /// Save player, graph, behavior and world-overlay state in one slot.
-    /// Dynamic rigid bodies and active cinematics are not yet supported.
+    /// Includes dynamic boxes and active cinematic playback.
     pub fn save_game_checkpoint(
         &self,
         store: &crate::SaveStore,
@@ -71,9 +162,6 @@ impl PlaySession {
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<(), String> {
-        if self.dynamics.is_some() || self.cinematic.is_some() {
-            return Err("Dynamic bodies and active cinematics cannot be checkpointed".into());
-        }
         self.scene.lighting.validate()?;
         if !self.character.position.iter().all(|v| v.is_finite())
             || !self.character.vertical_velocity.is_finite()
@@ -95,12 +183,23 @@ impl PlaySession {
             .map(|(_, state)| state.encode_runtime_state())
             .transpose()?
             .unwrap_or_default();
+        let dynamics = self
+            .dynamics
+            .as_ref()
+            .map(BoxDynamics::encode_checkpoint)
+            .unwrap_or_default();
+        let cinematic = self
+            .cinematic
+            .as_ref()
+            .map(|c| c.encode_checkpoint(self.scene_cinematic.as_ref()))
+            .transpose()?
+            .unwrap_or_default();
         let [x, y, z] = self.character.position;
         let yaw = self
             .view_yaw
             .map_or_else(|| "-".into(), |v| format!("{:08x}", v.to_bits()));
         let mut payload = format!(
-            "gana-play-checkpoint 1\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
+            "gana-play-checkpoint 2\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
             x.to_bits(), y.to_bits(), z.to_bits(), self.character.vertical_velocity.to_bits(),
             u8::from(self.character.grounded), yaw, self.view_pitch.to_bits(),
             self.scene.lighting.intensity.to_bits(), self.clock.tick(), self.water_ticks
@@ -114,6 +213,8 @@ impl PlaySession {
             ),
             ("graph-state", graph.as_str()),
             ("locale", self.locale.as_deref().unwrap_or("")),
+            ("dynamics", dynamics.as_str()),
+            ("cinematic", cinematic.as_str()),
         ] {
             writeln!(&mut payload, "{label} {}", data.len()).map_err(|e| e.to_string())?;
             payload.push_str(data);
@@ -132,14 +233,18 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
-        if self.dynamics.is_some() || self.cinematic.is_some() {
-            return Err("Dynamic bodies and active cinematics cannot be restored".into());
-        }
         let loaded = store.load_migrated(slot, recovery, migrate)?;
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
-        let body = text
-            .strip_prefix("gana-play-checkpoint 1\n")
-            .ok_or("Invalid play checkpoint")?;
+        let (body, version_two) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 2\n")
+        {
+            (body, true)
+        } else {
+            (
+                text.strip_prefix("gana-play-checkpoint 1\n")
+                    .ok_or("Invalid play checkpoint")?,
+                false,
+            )
+        };
         let (player, mut rest) = body
             .split_once('\n')
             .ok_or("Incomplete player checkpoint")?;
@@ -183,6 +288,13 @@ impl PlaySession {
         let definition = crate::save_game::session_section(&mut rest, "graph-definition")?;
         let graph = crate::save_game::session_section(&mut rest, "graph-state")?;
         let locale = crate::save_game::session_section(&mut rest, "locale")?;
+        let (dynamics, cinematic) = if version_two {
+            let dynamics = crate::save_game::session_section(&mut rest, "dynamics")?;
+            let cinematic = crate::save_game::session_section(&mut rest, "cinematic")?;
+            (dynamics, cinematic)
+        } else {
+            ("", "")
+        };
         if !rest.is_empty() || definition != self.graph_definition.as_deref().unwrap_or("") {
             return Err("Play checkpoint graph configuration differs".into());
         }
@@ -193,6 +305,54 @@ impl PlaySession {
             )?),
             None if graph.is_empty() => None,
             None => return Err("Unexpected graph state".into()),
+        };
+        let dynamics = match (&self.dynamics, dynamics.is_empty()) {
+            (Some(current), false) => Some(current.decode_checkpoint(dynamics)?),
+            (None, true) => None,
+            _ => return Err("Play checkpoint dynamic body configuration differs".into()),
+        };
+        let mut restored_scene = None;
+        if let Some(bodies) = &dynamics {
+            let mut scene = self.scene.clone();
+            let transforms = scene.world_transforms()?;
+            let indices: std::collections::HashMap<_, _> = scene
+                .objects
+                .iter()
+                .enumerate()
+                .map(|(index, object)| (object.id, index))
+                .collect();
+            let anchors: HashSet<_> = scene
+                .box_colliders
+                .iter()
+                .filter(|c| c.body.is_none() && !c.trigger)
+                .map(|c| c.object)
+                .collect();
+            for (id, position) in bodies.distance_anchors() {
+                let index = *indices.get(&id).ok_or("Missing distance anchor")?;
+                if !self.box_objects.contains(&id)
+                    || !anchors.contains(&id)
+                    || transforms[index].translation != position
+                {
+                    return Err("Distance anchor differs from scene".into());
+                }
+            }
+            for &(index, id) in &self.body_objects {
+                if scene.objects.get(index).is_none_or(|o| o.id != id) {
+                    return Err("Dynamic body scene mapping differs".into());
+                }
+                scene.objects[index].transform.position =
+                    bodies.body(id).ok_or("Missing dynamic body")?.position;
+            }
+            scene.world_transforms()?;
+            restored_scene = Some(scene);
+        }
+        let cinematic = if cinematic.is_empty() {
+            None
+        } else {
+            Some(SessionCinematic::decode_checkpoint(
+                cinematic,
+                self.scene_cinematic.as_ref(),
+            )?)
         };
         let locale = if locale.is_empty() {
             None
@@ -234,7 +394,12 @@ impl PlaySession {
         self.view_pitch = pitch;
         self.clock.restore_tick(tick);
         self.water_ticks = water;
+        if let Some(scene) = restored_scene {
+            self.scene = scene;
+        }
         self.scene.lighting = lighting;
+        self.dynamics = dynamics;
+        self.cinematic = cinematic;
         self.behaviors = behaviors;
         if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
             *state = next;
@@ -4316,7 +4481,191 @@ mod tests {
     }
 
     #[test]
-    fn play_checkpoint_without_graph_and_with_unsupported_bodies() {
+    fn play_checkpoint_restores_distance_anchors_and_rejects_moved_anchors() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject, Transform, WorldSceneCells};
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 0.), (2, 5.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 2., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene.box_colliders = vec![
+            BoxCollider {
+                object: 1,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            },
+            BoxCollider {
+                object: 2,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            },
+        ];
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let mut play =
+            PlaySession::new_with_colliders(&scene, [20., 3., 0.], &scene.box_colliders).unwrap();
+        let limit = crate::DistanceLimitJoint {
+            a: 1,
+            b: 2,
+            min_distance: 1.,
+            max_distance: 6.,
+        };
+        play.add_distance_limit(limit).unwrap();
+        let root = std::env::temp_dir().join(format!("gana-play-anchors-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        play.save_game_checkpoint(
+            &store,
+            "anchor",
+            1,
+            &crate::WorldChanges::default(),
+            &catalog,
+        )
+        .unwrap();
+        play.remove_distance_limit(1, 2).unwrap();
+        play.scene.objects[1].transform.position[0] = 7.;
+        assert!(play
+            .load_game_checkpoint(
+                &store,
+                "anchor",
+                1,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        assert!(play.distance_limit_diagnostics().is_empty());
+        play.scene.objects[1].transform.position[0] = 5.;
+        play.load_game_checkpoint(
+            &store,
+            "anchor",
+            1,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        assert_eq!(play.distance_limit_diagnostics()[0].joint, limit);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn play_checkpoint_restores_cinematic_events_and_scene_binding() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, TimelineEvent,
+        };
+        use gana_core::{Rotation, WorldSceneCells};
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [1., 2., 3.],
+                rotation: Rotation::default(),
+                vertical_fov: 60.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![
+                TimelineEvent {
+                    time: 0.,
+                    name: "start".into(),
+                },
+                TimelineEvent {
+                    time: 2. / 60.,
+                    name: "next".into(),
+                },
+            ],
+            1.,
+        )
+        .unwrap();
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("gana-play-cinematic-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let mut play = PlaySession::new(&scene, [0.; 3]).unwrap();
+        play.start_scene_cinematic(true).unwrap();
+        play.advance(1. / 60.).unwrap();
+        play.save_game_checkpoint(
+            &store,
+            "scene",
+            1,
+            &crate::WorldChanges::default(),
+            &catalog,
+        )
+        .unwrap();
+        play.advance(1. / 60.).unwrap();
+        play.stop_cinematic();
+        play.load_game_checkpoint(
+            &store,
+            "scene",
+            1,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        let active = play.cinematic.as_ref().unwrap();
+        assert!(Arc::ptr_eq(
+            &active.timeline,
+            play.scene_cinematic.as_ref().unwrap()
+        ));
+        assert!(active.player.looping);
+        assert_eq!(play.drain_cinematic_events()[0].name, "start");
+        play.advance(1. / 60.).unwrap();
+        assert_eq!(play.drain_cinematic_events()[0].name, "next");
+        play.start_cinematic(timeline, false);
+        play.set_cinematic_playing(false).unwrap();
+        play.seek_cinematic(0.4).unwrap();
+        play.save_game_checkpoint(
+            &store,
+            "custom",
+            1,
+            &crate::WorldChanges::default(),
+            &catalog,
+        )
+        .unwrap();
+        play.stop_cinematic();
+        play.load_game_checkpoint(
+            &store,
+            "custom",
+            1,
+            crate::SaveRecovery::PrimaryOnly,
+            &catalog,
+            |_, b| Ok(b.to_vec()),
+        )
+        .unwrap();
+        let active = play.cinematic.as_ref().unwrap();
+        assert!(!active.player.playing && !active.player.looping);
+        assert_eq!(active.player.time(), 0.4);
+        assert!(!Arc::ptr_eq(
+            &active.timeline,
+            play.scene_cinematic.as_ref().unwrap()
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn play_checkpoint_restores_dynamic_bodies_and_rejects_topology_mismatch() {
         use gana_core::{BoxBody, BoxCollider, SceneObject, Transform, WorldSceneCells};
         let scene = Scene {
             objects: vec![SceneObject {
@@ -4345,10 +4694,23 @@ mod tests {
             &catalog,
         )
         .unwrap();
+        let (_, bytes) = store.load("simple").unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let (header, rest) = text.split_once('\n').unwrap();
+        assert_eq!(header, "gana-play-checkpoint 2");
+        let (player, mut sections) = rest.split_once('\n').unwrap();
+        let mut legacy = format!("gana-play-checkpoint 1\n{player}\n");
+        for label in ["game", "graph-definition", "graph-state", "locale"] {
+            let section = crate::save_game::session_section(&mut sections, label).unwrap();
+            use std::fmt::Write as _;
+            writeln!(&mut legacy, "{label} {}", section.len()).unwrap();
+            legacy.push_str(section);
+        }
+        store.save("legacy", legacy.as_bytes()).unwrap();
         play.advance(1. / 60.).unwrap();
         play.load_game_checkpoint(
             &store,
-            "simple",
+            "legacy",
             1,
             crate::SaveRecovery::PrimaryOnly,
             &catalog,
@@ -4362,14 +4724,60 @@ mod tests {
             trigger: false,
             body: Some(BoxBody::default()),
         };
-        let dynamic = PlaySession::new_with_colliders(&scene, [3., 3., 0.], &[collider]).unwrap();
-        assert!(dynamic
+        let mut dynamic =
+            PlaySession::new_with_colliders(&scene, [3., 3., 0.], &[collider]).unwrap();
+        dynamic.set_box_velocity(1, [2., 3., 4.]).unwrap();
+        dynamic.set_box_solver_iterations(8).unwrap();
+        dynamic.set_continuous_box_pairs(true).unwrap();
+        dynamic.advance(1. / 60.).unwrap();
+        let body = *dynamic.dynamics.as_ref().unwrap().body(1).unwrap();
+        dynamic
             .save_game_checkpoint(
                 &store,
                 "dynamic",
                 1,
                 &crate::WorldChanges::default(),
-                &catalog
+                &catalog,
+            )
+            .unwrap();
+        dynamic.apply_box_impulse(1, [5., 0., 0.]).unwrap();
+        dynamic.advance(1. / 60.).unwrap();
+        assert!(dynamic
+            .load_game_checkpoint(
+                &store,
+                "simple",
+                1,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
+            )
+            .is_err());
+        dynamic
+            .load_game_checkpoint(
+                &store,
+                "dynamic",
+                1,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(dynamic.dynamics.as_ref().unwrap().body(1), Some(&body));
+        assert_eq!(dynamic.scene.objects[0].transform.position, body.position);
+        assert_eq!(dynamic.dynamics.as_ref().unwrap().solver_iterations(), 8);
+        assert!(dynamic
+            .dynamics
+            .as_ref()
+            .unwrap()
+            .continuous_pairs_enabled());
+        assert!(play
+            .load_game_checkpoint(
+                &store,
+                "dynamic",
+                1,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, b| Ok(b.to_vec())
             )
             .is_err());
         std::fs::remove_dir_all(root).unwrap();
@@ -4474,8 +4882,8 @@ mod tests {
         assert_eq!(play.graph_state().unwrap(), &before);
         let (_, bytes) = store.load("slot").unwrap();
         let malformed = String::from_utf8(bytes).unwrap().replace(
-            "gana-play-checkpoint 1\nplayer ",
-            "gana-play-checkpoint 1\nplayer ffffffff ",
+            "gana-play-checkpoint 2\nplayer ",
+            "gana-play-checkpoint 2\nplayer ffffffff ",
         );
         store.save("malformed", malformed.as_bytes()).unwrap();
         assert!(play

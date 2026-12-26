@@ -478,6 +478,164 @@ impl Default for BoxDynamics {
 }
 
 impl BoxDynamics {
+    pub(crate) fn encode_checkpoint(&self) -> String {
+        use std::fmt::Write;
+        let [x, y, z] = self.gravity;
+        let mut out = format!(
+            "gana-box-dynamics 1\nsettings {x} {y} {z} {} {}\n",
+            self.solver_iterations,
+            u8::from(self.continuous_pairs)
+        );
+        for body in self.bodies.values() {
+            write!(&mut out, "body {}", body.id).unwrap();
+            for value in body
+                .position
+                .iter()
+                .chain(&body.velocity)
+                .chain(&body.half_extents)
+            {
+                write!(&mut out, " {value}").unwrap();
+            }
+            writeln!(
+                &mut out,
+                " {} {} {}",
+                body.mass, body.restitution, body.friction
+            )
+            .unwrap();
+        }
+        for (id, [x, y, z]) in &self.distance_anchors {
+            writeln!(&mut out, "anchor {id} {x} {y} {z}").unwrap();
+        }
+        for joint in self.joints.values() {
+            writeln!(&mut out, "joint {} {} {}", joint.a, joint.b, joint.distance).unwrap();
+        }
+        for joint in self.limit_joints.values() {
+            writeln!(
+                &mut out,
+                "limit {} {} {} {}",
+                joint.a, joint.b, joint.min_distance, joint.max_distance
+            )
+            .unwrap();
+        }
+        for (id, settings) in &self.buoyancy {
+            writeln!(
+                &mut out,
+                "buoyancy {id} {} {}",
+                settings.density_ratio, settings.drag
+            )
+            .unwrap();
+        }
+        out
+    }
+
+    /// Decode into a new solver, retaining the current scene's body topology.
+    pub(crate) fn decode_checkpoint(&self, text: &str) -> Result<Self, String> {
+        if text.len() > 2 * 1024 * 1024 {
+            return Err("Box dynamics checkpoint is too large".into());
+        }
+        fn number(s: &str) -> Result<f32, String> {
+            s.parse::<f32>()
+                .map_err(|_| "Invalid dynamics number".into())
+        }
+        fn id(s: &str) -> Result<u64, String> {
+            s.parse().map_err(|_| "Invalid dynamics ID".into())
+        }
+        fn vector(s: &[&str]) -> Result<V, String> {
+            Ok([number(s[0])?, number(s[1])?, number(s[2])?])
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-box-dynamics 1") {
+            return Err("Unsupported box dynamics checkpoint".into());
+        }
+        let settings: Vec<_> = lines
+            .next()
+            .ok_or("Missing dynamics settings")?
+            .split_whitespace()
+            .collect();
+        let ["settings", x, y, z, iterations, continuous] = settings.as_slice() else {
+            return Err("Invalid dynamics settings".into());
+        };
+        let mut next = Self::default();
+        next.set_gravity(vector(&[x, y, z])?)?;
+        next.set_solver_iterations(
+            iterations
+                .parse()
+                .map_err(|_| "Invalid solver iterations")?,
+        )?;
+        next.continuous_pairs = match *continuous {
+            "0" => false,
+            "1" => true,
+            _ => return Err("Invalid continuous setting".into()),
+        };
+        let mut buoyancy_ids = std::collections::BTreeSet::new();
+        for (index, line) in lines.enumerate() {
+            if index >= 5120 {
+                return Err("Too many dynamics records".into());
+            }
+            let fields: Vec<_> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                ["body", body_id, values @ ..] if values.len() == 12 => {
+                    next.insert(DynamicBox {
+                        id: id(body_id)?,
+                        position: vector(&values[0..3])?,
+                        velocity: vector(&values[3..6])?,
+                        half_extents: vector(&values[6..9])?,
+                        mass: number(values[9])?,
+                        restitution: number(values[10])?,
+                        friction: number(values[11])?,
+                    })?;
+                }
+                ["anchor", anchor, x, y, z] => {
+                    next.insert_distance_anchor(id(anchor)?, vector(&[x, y, z])?)?
+                }
+                ["joint", a, b, distance] => next.add_distance_joint(DistanceJoint {
+                    a: id(a)?,
+                    b: id(b)?,
+                    distance: number(distance)?,
+                })?,
+                ["limit", a, b, min, max] => next.add_distance_limit(DistanceLimitJoint {
+                    a: id(a)?,
+                    b: id(b)?,
+                    min_distance: number(min)?,
+                    max_distance: number(max)?,
+                })?,
+                ["buoyancy", body, density, drag] => {
+                    let body = id(body)?;
+                    if !buoyancy_ids.insert(body) {
+                        return Err("Duplicate buoyancy record".into());
+                    }
+                    next.set_buoyancy(
+                        body,
+                        Some(Buoyancy {
+                            density_ratio: number(density)?,
+                            drag: number(drag)?,
+                        }),
+                    )?;
+                }
+                _ => return Err("Invalid dynamics record".into()),
+            }
+        }
+        if next.bodies.len() != self.bodies.len()
+            || next.bodies.iter().any(|(id, body)| {
+                self.bodies.get(id).is_none_or(|original| {
+                    original.half_extents != body.half_extents
+                        || original.mass != body.mass
+                        || original.restitution != body.restitution
+                        || original.friction != body.friction
+                })
+            })
+        {
+            return Err("Dynamic body configuration differs".into());
+        }
+        Ok(next)
+    }
+
+    pub(crate) fn distance_anchors(&self) -> impl Iterator<Item = (u64, V)> + '_ {
+        self.distance_anchors
+            .iter()
+            .map(|(&id, &position)| (id, position))
+    }
+
     /// Set the number of pair and distance-constraint correction passes per step.
     /// Higher values can improve chains at additional collision-query cost.
     pub fn set_solver_iterations(&mut self, iterations: u8) -> Result<(), String> {
@@ -1010,6 +1168,47 @@ impl BoxDynamics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamics_checkpoint_preserves_constraints_and_rejects_invalid_topology() {
+        let mut dynamics = BoxDynamics::default();
+        dynamics
+            .insert(body(1, [0., 2., 0.], [1., 0., 0.]))
+            .unwrap();
+        dynamics.insert(body(2, [2., 2., 0.], [0.; 3])).unwrap();
+        dynamics.insert_distance_anchor(3, [5., 2., 0.]).unwrap();
+        dynamics
+            .add_distance_joint(DistanceJoint {
+                a: 1,
+                b: 2,
+                distance: 2.,
+            })
+            .unwrap();
+        dynamics
+            .add_distance_limit(DistanceLimitJoint {
+                a: 2,
+                b: 3,
+                min_distance: 1.,
+                max_distance: 4.,
+            })
+            .unwrap();
+        dynamics.set_buoyancy(1, Some(Buoyancy::default())).unwrap();
+        dynamics.set_gravity([0., -9.8, 0.]).unwrap();
+        let saved = dynamics.encode_checkpoint();
+        dynamics.set_velocity(1, [9., 0., 0.]).unwrap();
+        let restored = dynamics.decode_checkpoint(&saved).unwrap();
+        assert_eq!(restored.encode_checkpoint(), saved);
+        assert!(restored
+            .decode_checkpoint(&saved.replace("body 1 ", "body 9 "))
+            .is_err());
+        assert!(restored
+            .decode_checkpoint(&format!("{saved}buoyancy 1 1 2\n"))
+            .is_err());
+        assert!(restored
+            .decode_checkpoint(&saved.replace("settings 0 -9.8", "settings NaN -9.8"))
+            .is_err());
+        assert_ne!(dynamics.body(1), restored.body(1));
+    }
     use crate::BoxCollider;
     use gana_core::{Scene, SceneObject, Transform};
 

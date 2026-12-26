@@ -7557,6 +7557,31 @@
             "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_player_graph_and_behavior_as_one_unit"
           },
           {
+            "name": "Round-trip dynamic constraints and solver settings",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/dynamics.rs#dynamics_checkpoint_preserves_constraints_and_rejects_invalid_topology"
+          },
+          {
+            "name": "Restore dynamic bodies with matching topology",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_dynamic_bodies_and_rejects_topology_mismatch"
+          },
+          {
+            "name": "Validate stationary distance anchors on restore",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_distance_anchors_and_rejects_moved_anchors"
+          },
+          {
+            "name": "Preserve cinematic marker boundaries and playback flags",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/timeline.rs#timeline_checkpoint_preserves_marker_boundaries_and_playback_flags"
+          },
+          {
+            "name": "Restore cinematic timelines and pending events",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#play_checkpoint_restores_cinematic_events_and_scene_binding"
+          },
+          {
             "name": "Implement, test and document Save games",
             "status": "todo"
           }

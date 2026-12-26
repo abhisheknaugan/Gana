@@ -176,6 +176,66 @@ impl Default for TimelinePlayer {
     }
 }
 impl TimelinePlayer {
+    pub(crate) fn encode_checkpoint(&self) -> String {
+        format!(
+            "gana-timeline-player 1\n{} {} {} {} {}\n",
+            self.time.to_bits(),
+            self.compensation.to_bits(),
+            u8::from(self.initial_markers_pending),
+            u8::from(self.playing),
+            u8::from(self.looping)
+        )
+    }
+
+    pub(crate) fn decode_checkpoint(
+        text: &str,
+        timeline: &CinematicTimeline,
+    ) -> Result<Self, String> {
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-timeline-player 1") {
+            return Err("Unsupported timeline player checkpoint".into());
+        }
+        let fields: Vec<_> = lines
+            .next()
+            .ok_or("Missing timeline player state")?
+            .split_whitespace()
+            .collect();
+        let [time, compensation, initial, playing, looping] = fields.as_slice() else {
+            return Err("Invalid timeline player state".into());
+        };
+        if lines.next().is_some() {
+            return Err("Unexpected timeline player data".into());
+        }
+        let float = |s: &str| -> Result<f64, String> {
+            Ok(f64::from_bits(
+                s.parse().map_err(|_| "Invalid timeline number")?,
+            ))
+        };
+        let boolean = |s: &str| match s {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            _ => Err("Invalid timeline flag".to_string()),
+        };
+        let time = float(time)?;
+        let compensation = float(compensation)?;
+        let initial_markers_pending = boolean(initial)?;
+        if !time.is_finite()
+            || !(0.0..=timeline.duration()).contains(&time)
+            || !compensation.is_finite()
+            || compensation.abs() > time.max(1.) * f64::EPSILON * 2.
+            || (initial_markers_pending && (time != 0. || compensation != 0.))
+        {
+            return Err("Invalid timeline player time".into());
+        }
+        Ok(Self {
+            time,
+            compensation,
+            initial_markers_pending,
+            playing: boolean(playing)?,
+            looping: boolean(looping)?,
+        })
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }
@@ -260,6 +320,56 @@ mod tests {
     use super::*;
     use crate::{CameraInterpolation, CameraKey};
     use gana_core::Rotation;
+
+    #[test]
+    fn timeline_checkpoint_preserves_marker_boundaries_and_playback_flags() {
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [0.; 3],
+                rotation: Rotation::default(),
+                vertical_fov: 45.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![
+                TimelineEvent {
+                    time: 0.,
+                    name: "start".into(),
+                },
+                TimelineEvent {
+                    time: 0.5,
+                    name: "middle".into(),
+                },
+            ],
+            1.,
+        )
+        .unwrap();
+        let player = TimelinePlayer {
+            playing: true,
+            looping: true,
+            ..Default::default()
+        };
+        let initial = player.encode_checkpoint();
+        let mut restored = TimelinePlayer::decode_checkpoint(&initial, &timeline).unwrap();
+        assert_eq!(restored.advance(0.25, &timeline).unwrap()[0].name, "start");
+        let saved = restored.encode_checkpoint();
+        let mut resumed = TimelinePlayer::decode_checkpoint(&saved, &timeline).unwrap();
+        assert!(resumed.looping && resumed.playing);
+        assert_eq!(resumed.advance(0.25, &timeline).unwrap()[0].name, "middle");
+        resumed.playing = false;
+        let paused =
+            TimelinePlayer::decode_checkpoint(&resumed.encode_checkpoint(), &timeline).unwrap();
+        assert!(!paused.playing);
+        assert!(TimelinePlayer::decode_checkpoint(
+            "gana-timeline-player 1\n18446744073709551615 0 0 1 0\n",
+            &timeline
+        )
+        .is_err());
+    }
 
     #[test]
     fn timeline_emits_initial_markers_once_and_seek_suppresses_them() {
