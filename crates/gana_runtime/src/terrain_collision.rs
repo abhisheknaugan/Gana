@@ -20,7 +20,136 @@ pub struct TerrainCollision {
     terrain: Vec<Terrain>,
 }
 
+/// A bounded contact patch between an oriented rigid box and one terrain object.
+/// The normal points toward the box and points lie on the terrain surface.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigidTerrainContact {
+    pub object: u64,
+    pub normal: [f32; 3],
+    pub penetration: f32,
+    pub points: Vec<[f32; 3]>,
+}
+
+// Clip a triangle in box-local coordinates to the six box planes.
+fn clipped_box_triangle(triangle: [[f32; 3]; 3], half: [f32; 3]) -> Vec<[f32; 3]> {
+    let mut polygon = triangle.to_vec();
+    for axis in 0..3 {
+        for sign in [-1., 1.] {
+            let input = std::mem::take(&mut polygon);
+            if input.is_empty() {
+                return polygon;
+            }
+            let limit = half[axis] + 1e-5;
+            let mut a = *input.last().unwrap();
+            let mut da = sign * a[axis] - limit;
+            for b in input {
+                let db = sign * b[axis] - limit;
+                if (da <= 0.) != (db <= 0.) {
+                    let t = da / (da - db);
+                    polygon.push(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t));
+                }
+                if db <= 0. {
+                    polygon.push(b);
+                }
+                a = b;
+                da = db;
+            }
+        }
+    }
+    polygon
+}
+
 impl TerrainCollision {
+    /// Query rotated boxes against actual heightfield triangles. Contacts are
+    /// grouped by terrain and reduced to at most four spread-out points.
+    pub fn rigid_box_contacts(
+        &self,
+        body: &crate::RigidBox,
+        exclude: Option<u64>,
+    ) -> Result<Vec<RigidTerrainContact>, String> {
+        let center = body.position();
+        let rotation = body.rotation();
+        let inverse = rotation.inverse();
+        let half = body.half_extents();
+        let (min, max) = body.bounds();
+        let bounds_half = std::array::from_fn(|i| (max[i] - center[i]).max(center[i] - min[i]));
+        let mut patches =
+            std::collections::BTreeMap::<u64, Vec<(f32, [f32; 3], Vec<[f32; 3]>)>>::new();
+        let mut count = 0usize;
+        self.visit_box_triangles(center, bounds_half, center, exclude, |object, triangle| {
+            let local =
+                triangle.map(|p| inverse.rotate_vector(std::array::from_fn(|i| p[i] - center[i])));
+            if let Some((depth, normal)) = box_triangle_overlap([0.; 3], half, local) {
+                count += 1;
+                if count > 4096 {
+                    return;
+                }
+                let points = clipped_box_triangle(local, half)
+                    .into_iter()
+                    .map(|p| {
+                        let p = rotation.rotate_vector(p);
+                        std::array::from_fn(|i| p[i] + center[i])
+                    })
+                    .collect();
+                patches.entry(object).or_default().push((
+                    depth,
+                    rotation.rotate_vector(normal),
+                    points,
+                ));
+            }
+        })?;
+        if count > 4096 {
+            return Err("Rigid terrain contact triangle budget exceeded".into());
+        }
+        let mut result = Vec::new();
+        for (object, patch) in patches {
+            let (depth, normal, _) = patch.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            let mut candidates = Vec::<[f32; 3]>::new();
+            for (_, n, points) in &patch {
+                if (0..3).map(|i| n[i] * normal[i]).sum::<f32>() < 0.95 {
+                    continue;
+                }
+                candidates.extend(points.iter().copied());
+            }
+            let mut points = Vec::<[f32; 3]>::new();
+            while !candidates.is_empty() && points.len() < 4 {
+                let index = (0..candidates.len())
+                    .max_by(|&a, &b| {
+                        let distance = |p: [f32; 3]| -> f32 {
+                            if points.is_empty() {
+                                (0..3).map(|i| (p[i] - center[i]).powi(2)).sum()
+                            } else {
+                                points
+                                    .iter()
+                                    .map(|q| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>())
+                                    .fold(f32::INFINITY, f32::min)
+                            }
+                        };
+                        distance(candidates[a])
+                            .total_cmp(&distance(candidates[b]))
+                            .then(b.cmp(&a))
+                    })
+                    .unwrap();
+                let candidate = candidates.swap_remove(index);
+                if points
+                    .iter()
+                    .any(|q| (0..3).map(|i| (candidate[i] - q[i]).powi(2)).sum::<f32>() < 1e-8)
+                {
+                    break;
+                }
+                points.push(candidate);
+            }
+            if !points.is_empty() {
+                result.push(RigidTerrainContact {
+                    object,
+                    normal: *normal,
+                    penetration: *depth,
+                    points,
+                });
+            }
+        }
+        Ok(result)
+    }
     /// Shift terrain transforms and bounds while retaining heightfield storage.
     pub fn shift_origin(&mut self, delta: [f32; 3]) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
@@ -727,6 +856,188 @@ impl TerrainCollision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rigid_contacts_follow_transformed_terrain_normals() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform {
+                rotation: [0., 0., 30.],
+                scale: [1.5, 1., 1.],
+                ..Default::default()
+            },
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rotation =
+            gana_core::Rotation::from_scaled_axis([0., 0., 30_f32.to_radians()]).unwrap();
+        let normal = rotation.rotate_vector([0., 1., 0.]);
+        let body = crate::RigidBox::new(normal.map(|v| v * 0.45), [0.5; 3], 1., rotation).unwrap();
+        let contacts = terrain.rigid_box_contacts(&body, None).unwrap();
+        assert_eq!(contacts.len(), 1);
+        assert!((contacts[0].penetration - 0.05).abs() < 0.001);
+        assert!(
+            (0..3)
+                .map(|i| contacts[0].normal[i] * normal[i])
+                .sum::<f32>()
+                > 0.999
+        );
+    }
+
+    #[test]
+    fn scene_rigid_terrain_fixed_clock_preserves_history_on_failure() {
+        let mut scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        scene.objects.push(gana_core::SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "body".into(),
+            transform: Transform {
+                position: [0.1, 0.51, 0.2],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(gana_core::BoxCollider {
+            object: 2,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(Default::default()),
+        });
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut preview = crate::SceneRigidBoxes::from_scene_boxes(&scene).unwrap();
+        let mut clock = crate::FixedClock::new(60., 4).unwrap();
+        let fingerprint = preview.world().state_fingerprint();
+        let before = preview.interpolated_pose(2, 0.5).unwrap();
+        assert!(preview
+            .advance_frame_with_terrain(
+                &mut clock,
+                0.,
+                &terrain,
+                crate::RigidBoxMaterial {
+                    restitution: f32::NAN,
+                    ..Default::default()
+                }
+            )
+            .is_err());
+        assert_eq!(preview.world().state_fingerprint(), fingerprint);
+        assert_eq!(preview.interpolated_pose(2, 0.5).unwrap(), before);
+        for _ in 0..60 {
+            preview
+                .advance_frame_with_terrain(&mut clock, 1. / 60., &terrain, Default::default())
+                .unwrap();
+        }
+        assert!((preview.world().body(2).unwrap().position()[1] - 0.5).abs() < 0.03);
+        assert!(preview.interpolated_pose(2, 0.5).unwrap().is_some());
+    }
+
+    #[test]
+    fn rigid_terrain_contacts_respect_rotation_and_exclusion() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rotation =
+            gana_core::Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_4]).unwrap();
+        let body = crate::RigidBox::new([0.1, 0.6, 0.2], [0.5; 3], 1., rotation).unwrap();
+        let contacts = terrain.rigid_box_contacts(&body, None).unwrap();
+        assert_eq!(contacts.len(), 1);
+        let contact = &contacts[0];
+        assert_eq!(contact.object, 1);
+        assert!(contact.normal[1] > 0.99);
+        assert!((contact.penetration - (0.5 * 2_f32.sqrt() - 0.6)).abs() < 0.001);
+        assert!(!contact.points.is_empty() && contact.points.len() <= 4);
+        assert!(contact.points.iter().all(|p| p[1].abs() < 0.0001));
+        assert!(terrain
+            .rigid_box_contacts(&body, Some(1))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn rigid_world_lands_on_terrain_and_rejects_invalid_material_atomically() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        world
+            .insert(
+                2,
+                crate::RigidBox::new([0.1, 2., 0.2], [0.5; 3], 1., gana_core::Rotation::default())
+                    .unwrap(),
+                false,
+                Default::default(),
+            )
+            .unwrap();
+        let before = world.body(2).unwrap().clone();
+        assert!(world
+            .step_with_terrain(
+                0.01,
+                &terrain,
+                crate::RigidBoxMaterial {
+                    friction: f32::NAN,
+                    ..Default::default()
+                }
+            )
+            .is_err());
+        assert_eq!(world.body(2).unwrap(), &before);
+        let mut contacts = 0;
+        for _ in 0..240 {
+            contacts += world
+                .step_with_terrain(1. / 120., &terrain, Default::default())
+                .unwrap()
+                .contact_point_solves;
+        }
+        let body = world.body(2).unwrap();
+        assert!(contacts > 0);
+        assert!(
+            (body.position()[1] - 0.5).abs() < 0.03,
+            "{:?}",
+            body.position()
+        );
+        assert!(body.velocity()[1].abs() < 0.1, "{:?}", body.velocity());
+    }
+
+    #[test]
+    fn rigid_terrain_respects_material_and_collision_masks() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let material = crate::RigidBoxMaterial {
+            restitution: 1.,
+            friction: 0.,
+        };
+        let mut world = crate::RigidBoxWorld::default();
+        let mut body =
+            crate::RigidBox::new([0.1, 0.51, 0.2], [0.5; 3], 1., Default::default()).unwrap();
+        body.set_velocity([0., -3., 0.]).unwrap();
+        world.insert(2, body, false, material).unwrap();
+        let mut filtered = world.clone();
+        filtered
+            .set_collision_filter(
+                2,
+                crate::RigidCollisionFilter {
+                    membership: 1,
+                    mask: 0,
+                },
+            )
+            .unwrap();
+        let stats = world.step_with_terrain(0.01, &terrain, material).unwrap();
+        let no_contacts = filtered
+            .step_with_terrain(0.01, &terrain, material)
+            .unwrap();
+        assert!(stats.terrain_manifold_solves > 0 && stats.terrain_contact_point_solves > 0);
+        assert_eq!(no_contacts.terrain_manifold_solves, 0);
+        assert!(world.body(2).unwrap().velocity()[1] > 0.);
+        assert!(filtered.body(2).unwrap().position()[1] < 0.5);
+    }
 
     #[test]
     fn collision_caches_rebase_together_without_rebuilding_geometry() {

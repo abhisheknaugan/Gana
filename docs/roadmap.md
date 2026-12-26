@@ -988,3 +988,8 @@ Tests cover exact budget boundaries and oversized dimensions.
 
 Camera light preparation reports grid occupancy and peak cell density.
 A synthetic CPU benchmark compares grid rebuilding with record refresh.
+
+The experimental rigid-box solver can opt into heightfield triangle contacts.
+Tests cover rotated boxes, transformed terrain, landing, restitution, masks
+and fixed-clock failure handling. Terrain contact counters are available.
+General rigid shapes, mesh contacts and continuous collision remain open.

@@ -113,8 +113,29 @@ impl SceneRigidBoxes {
 
     /// Step the preview and report solver work. Failed steps preserve pose history.
     pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
+        self.step_internal(dt, None)
+    }
+
+    /// Step against a static terrain snapshot while retaining pose history.
+    pub fn step_with_terrain(
+        &mut self,
+        dt: f32,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<RigidStepStats, String> {
+        self.step_internal(dt, Some((terrain, material)))
+    }
+
+    fn step_internal(
+        &mut self,
+        dt: f32,
+        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+    ) -> Result<RigidStepStats, String> {
         if dt == 0. {
-            return Ok(RigidStepStats::default());
+            return match terrain {
+                Some((terrain, material)) => self.world.step_with_terrain(dt, terrain, material),
+                None => Ok(RigidStepStats::default()),
+            };
         }
         let previous = self
             .dynamic_scales
@@ -124,7 +145,10 @@ impl SceneRigidBoxes {
                 Ok((id, (body.position(), body.rotation())))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
-        let stats = self.world.step_with_stats(dt)?;
+        let stats = match terrain {
+            Some((terrain, material)) => self.world.step_with_terrain(dt, terrain, material)?,
+            None => self.world.step_with_stats(dt)?,
+        };
         self.previous = previous;
         Ok(stats)
     }
@@ -136,6 +160,29 @@ impl SceneRigidBoxes {
         clock: &mut FixedClock,
         elapsed: f64,
     ) -> Result<StepPlan, String> {
+        self.advance_frame_internal(clock, elapsed, None)
+    }
+
+    /// Advance the fixed clock and preview atomically against terrain.
+    pub fn advance_frame_with_terrain(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<StepPlan, String> {
+        self.advance_frame_internal(clock, elapsed, Some((terrain, material)))
+    }
+
+    fn advance_frame_internal(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+    ) -> Result<StepPlan, String> {
+        if let Some((_, material)) = terrain {
+            material.validate()?;
+        }
         let mut next_clock = clock.clone();
         let plan = next_clock.advance(elapsed)?;
         if plan.step_seconds > 0.1 {
@@ -147,7 +194,7 @@ impl SceneRigidBoxes {
         }
         let mut next = self.clone();
         for _ in 0..plan.steps {
-            next.step(plan.step_seconds as f32)?;
+            next.step_internal(plan.step_seconds as f32, terrain)?;
         }
         *self = next;
         *clock = next_clock;

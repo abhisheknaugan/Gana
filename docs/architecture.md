@@ -2651,3 +2651,13 @@ A synthetic Windows release test with 256 points, 64 spots and 1,024 cells
 measured 423.8 microseconds for grid build and disposal and 1.9 microseconds
 for record validation and refresh on one run. It excludes GPU work.
 Repeat with cargo test --release -p gana_runtime --lib benchmark_cluster_rebuild_and_shading_refresh -- --ignored --nocapture.
+
+The experimental rigid-box world can opt into static heightfield contacts.
+The terrain query transforms triangles into box space and reduces aligned
+contacts to four surface points per terrain object. The solver applies
+restitution, friction and positional correction using the terrain material
+and default collision group. Scene previews can advance a fixed clock with
+this path while preserving pose history on failure.
+Contacts are discrete and two-sided. Fast bodies can tunnel. A query rejects
+more than 4096 intersecting triangles per body. General shapes and mesh
+contact solving remain open.

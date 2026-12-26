@@ -3084,6 +3084,26 @@
         "name": "Terrain collision",
         "checks": [
           {
+            "name": "Query oriented rigid boxes against heightfield triangles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_terrain_contacts_respect_rotation_and_exclusion"
+          },
+          {
+            "name": "Resolve rigid box landing and terrain material contacts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_world_lands_on_terrain_and_rejects_invalid_material_atomically"
+          },
+          {
+            "name": "Apply terrain restitution and collision masks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_terrain_respects_material_and_collision_masks"
+          },
+          {
+            "name": "Advance scene rigid boxes against terrain with fixed-clock recovery",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#scene_rigid_terrain_fixed_clock_preserves_history_on_failure"
+          },
+          {
             "name": "Query exact terrain triangles and surface normals",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain.rs#terrain_world_hits_follow_triangles_and_transforms"

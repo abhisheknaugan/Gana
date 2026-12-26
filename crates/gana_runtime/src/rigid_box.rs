@@ -189,6 +189,9 @@ pub struct RigidStepStats {
     pub candidate_pairs: usize,
     pub manifold_solves: usize,
     pub contact_point_solves: usize,
+    /// Terrain patches and points processed across solver iterations.
+    pub terrain_manifold_solves: usize,
+    pub terrain_contact_point_solves: usize,
 }
 
 /// Collision groups for solid rigid-body pairs. Both masks must accept the
@@ -389,6 +392,10 @@ impl RigidBox {
 
     pub fn rotation(&self) -> Rotation {
         self.rotation
+    }
+
+    pub fn half_extents(&self) -> V {
+        self.half_extents
     }
 
     pub fn velocity(&self) -> V {
@@ -1544,6 +1551,15 @@ impl Default for RigidBoxMaterial {
     }
 }
 
+impl RigidBoxMaterial {
+    pub fn validate(self) -> Result<(), String> {
+        if !(0. ..=1.).contains(&self.restitution) || !(0. ..=2.).contains(&self.friction) {
+            return Err("Invalid rigid contact material".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 struct WorldBody {
     id: u64,
@@ -2345,7 +2361,12 @@ impl RigidBoxWorld {
         pairs
     }
 
-    fn substep(&mut self, dt: f32, stats: &mut RigidStepStats) -> Result<(), String> {
+    fn substep(
+        &mut self,
+        dt: f32,
+        stats: &mut RigidStepStats,
+        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+    ) -> Result<(), String> {
         stats.substeps += 1;
         for entry in &mut self.bodies {
             if !entry.fixed {
@@ -2359,6 +2380,19 @@ impl RigidBoxWorld {
         }
         let pairs = self.candidates();
         stats.candidate_pairs += pairs.len();
+        let terrain_contacts = if let Some((terrain, _)) = terrain {
+            self.bodies
+                .iter()
+                .map(|entry| {
+                    if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
+                        return Ok(Vec::new());
+                    }
+                    terrain.rigid_box_contacts(&entry.body, Some(entry.id))
+                })
+                .collect::<Result<Vec<_>, String>>()?
+        } else {
+            Vec::new()
+        };
         for _ in 0..4 {
             for &(i, j) in &pairs {
                 let (left, right) = self.bodies.split_at_mut(j);
@@ -2397,6 +2431,24 @@ impl RigidBoxWorld {
                     }
                 }
             }
+            if let Some((_, material)) = terrain {
+                for (entry, contacts) in self.bodies.iter_mut().zip(&terrain_contacts) {
+                    for contact in contacts {
+                        stats.manifold_solves += 1;
+                        stats.contact_point_solves += contact.points.len();
+                        stats.terrain_manifold_solves += 1;
+                        stats.terrain_contact_point_solves += contact.points.len();
+                        for &point in &contact.points {
+                            entry.body.resolve_static_contact(
+                                point,
+                                contact.normal,
+                                entry.material.restitution.min(material.restitution),
+                                entry.material.friction.min(material.friction),
+                            )?;
+                        }
+                    }
+                }
+            }
         }
         // Correct a fraction of the penetration after impulses, with a small slop.
         for (i, j) in pairs {
@@ -2415,6 +2467,26 @@ impl RigidBoxWorld {
                 return Err("Rigid world correction exceeds limits".into());
             }
         }
+        if let Some((terrain, _)) = terrain {
+            for entry in &mut self.bodies {
+                if entry.fixed || !entry.filter.allows(RigidCollisionFilter::default()) {
+                    continue;
+                }
+                let contacts = terrain.rigid_box_contacts(&entry.body, Some(entry.id))?;
+                if let Some(contact) = contacts
+                    .iter()
+                    .max_by(|a, b| a.penetration.total_cmp(&b.penetration))
+                {
+                    entry.body.position = add(
+                        entry.body.position,
+                        scale(contact.normal, 0.5 * (contact.penetration - 0.001).max(0.)),
+                    );
+                    if !bounded(entry.body.position, 1e6) {
+                        return Err("Rigid terrain correction exceeds limits".into());
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2426,6 +2498,26 @@ impl RigidBoxWorld {
 
     /// Advance atomically and return deterministic solver work counters.
     pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
+        self.step_internal(dt, None)
+    }
+
+    /// Step against static heightfield triangles with a shared terrain material.
+    /// Terrain uses the default collision group. Contacts are discrete.
+    pub fn step_with_terrain(
+        &mut self,
+        dt: f32,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<RigidStepStats, String> {
+        material.validate()?;
+        self.step_internal(dt, Some((terrain, material)))
+    }
+
+    fn step_internal(
+        &mut self,
+        dt: f32,
+        terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+    ) -> Result<RigidStepStats, String> {
         if !(0. ..=0.1).contains(&dt) {
             return Err("Invalid rigid world timestep".into());
         }
@@ -2436,7 +2528,7 @@ impl RigidBoxWorld {
         let mut next = self.clone();
         let mut stats = RigidStepStats::default();
         for _ in 0..steps {
-            next.substep(dt / steps as f32, &mut stats)?;
+            next.substep(dt / steps as f32, &mut stats, terrain)?;
         }
         for entry in &mut next.bodies {
             entry.force = [0.; 3];
