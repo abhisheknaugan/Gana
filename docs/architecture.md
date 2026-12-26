@@ -2696,6 +2696,9 @@ orientation before advancing it. The solver resolves the first surface hit
 and can repeat up to four times per substep. Bodies with angular momentum
 use discrete movement, including after an impact introduces rotation.
 This does not provide rotational CCD or continuous box-to-box contacts.
+The rigid scene adapter and headless runner reject scenes that enable
+continuous box-to-box collisions. The regular play-session box solver
+supports that setting independently.
 
 The rigid-box solver reuses initial terrain contacts when impulses leave
 the pose unchanged. It refreshes queries for bodies moved by box-pair

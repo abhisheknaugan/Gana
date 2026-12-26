@@ -412,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn rigid_headless_rejects_continuous_pair_scenes() {
+        let scene = Scene {
+            continuous_box_collisions: true,
+            ..Default::default()
+        };
+        let error = run_rigid_headless(&scene, 0, RigidHeadlessOptions::default()).unwrap_err();
+        assert!(error.contains("continuous box-to-box"));
+        assert!(scene.continuous_box_collisions);
+    }
+
+    #[test]
     fn rigid_headless_replays_saved_scene_without_mutation() {
         use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
         let mut scene = Scene::default();

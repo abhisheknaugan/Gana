@@ -26,9 +26,14 @@ pub struct SceneRigidPoseBindings {
 }
 
 impl SceneRigidBoxes {
-    /// Import box colliders only. Reject unsupported triggers and buoyancy
-    /// rather than silently treating them as ordinary solid boxes.
+    /// Import box colliders only. Reject unsupported scene physics settings
+    /// rather than silently changing their behavior in the rigid preview.
     pub fn from_scene_boxes(scene: &Scene) -> Result<Self, String> {
+        if scene.continuous_box_collisions {
+            return Err(
+                "Rigid box preview does not support continuous box-to-box collisions".into(),
+            );
+        }
         scene.validate_box_colliders()?;
         scene.validate_box_distance_limits()?;
         let transforms = scene.world_transforms()?;
@@ -1061,6 +1066,17 @@ mod tests {
             "10k objects, 128 dynamic poses, median reuse {:?}, bound {:?}, clone {:?}",
             reuse[7], bound[7], copy[7]
         );
+    }
+
+    #[test]
+    fn scene_adapter_rejects_unsupported_continuous_pair_setting() {
+        let mut source = scene();
+        source.continuous_box_collisions = true;
+        let error = SceneRigidBoxes::from_scene_boxes(&source).unwrap_err();
+        assert!(error.contains("continuous box-to-box"));
+        assert!(source.continuous_box_collisions);
+        source.continuous_box_collisions = false;
+        assert!(SceneRigidBoxes::from_scene_boxes(&source).is_ok());
     }
 
     #[test]
