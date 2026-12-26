@@ -975,3 +975,6 @@ local shadows remain open.
 Clustered lights can update existing GPU buffers for equal-size payloads.
 Tests cover size rejection, device failure and retry. GPU smoke coverage
 checks updated lighting through the shared material program.
+
+A camera-centered grid helper keeps the layout stable within a cell and
+rejects unrepresentable coordinates. Automatic renderer scheduling remains open.

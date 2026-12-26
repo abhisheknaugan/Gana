@@ -1624,6 +1624,11 @@
         "name": "Preview local light selection",
         "checks": [
           {
+            "name": "Snap camera light grids to stable cell boundaries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/light_clusters.rs#camera_grid_moves_only_when_crossing_cell_boundaries"
+          },
+          {
             "name": "Update clustered buffers and recover after a device failure",
             "status": "done",
             "evidence": "crates/gana_runtime/src/gl_clustered_lights.rs#cluster_update_rejects_size_changes_and_recovers_from_device_failure"

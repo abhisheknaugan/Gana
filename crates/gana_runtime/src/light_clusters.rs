@@ -35,6 +35,24 @@ pub struct ClusteredLightFrame {
 }
 
 impl ClusteredLightFrame {
+    /// Build a camera-centered snapshot using a cell-aligned world origin.
+    pub fn around(
+        camera: [f32; 3],
+        cell_size: f32,
+        dimensions: [usize; 3],
+        points: &[PointLight],
+        spots: &[SpotLight],
+    ) -> Result<Self, String> {
+        let layout = LightGridLayout::around(camera, cell_size, dimensions)?;
+        Self::build(
+            layout.origin,
+            layout.cell_size,
+            layout.dimensions,
+            points,
+            spots,
+        )
+    }
+
     pub fn build(
         origin: [f32; 3],
         cell_size: f32,
@@ -113,6 +131,47 @@ pub struct LightGridLayout {
 }
 
 impl LightGridLayout {
+    /// Center a grid on the camera's world-space cell. The origin stays fixed
+    /// until the camera crosses a cell boundary. Rebase very large coordinates
+    /// before calling when adjacent cells cannot be represented in f32.
+    pub fn around(
+        camera: [f32; 3],
+        cell_size: f32,
+        dimensions: [usize; 3],
+    ) -> Result<Self, String> {
+        let count = dimensions.iter().try_fold(1usize, |a, &b| a.checked_mul(b));
+        if !camera.iter().all(|v| v.is_finite())
+            || !cell_size.is_finite()
+            || cell_size <= 0.
+            || !matches!(count, Some(1..=1_000_000))
+        {
+            return Err("Invalid camera light grid settings".into());
+        }
+        let mut origin = [0.; 3];
+        for i in 0..3 {
+            let size = f64::from(cell_size);
+            let start = ((f64::from(camera[i]) / size).floor() - (dimensions[i] / 2) as f64) * size;
+            let end = start + dimensions[i] as f64 * size;
+            origin[i] = start as f32;
+            let end_f32 = end as f32;
+            if !origin[i].is_finite()
+                || !end_f32.is_finite()
+                || (f64::from(origin[i]) - start).abs() > size * 0.0001
+                || origin[i] + cell_size == origin[i]
+                || end_f32 - cell_size == end_f32
+            {
+                return Err(
+                    "Light grid cells exceed world-coordinate precision; rebase the origin".into(),
+                );
+            }
+        }
+        Ok(Self {
+            origin,
+            cell_size,
+            dimensions,
+        })
+    }
+
     /// Return the x-major cell index, or None outside the grid.
     pub fn cell_index(self, position: [f32; 3]) -> Option<usize> {
         if !self.cell_size.is_finite() || self.cell_size <= 0. {
@@ -508,5 +567,27 @@ mod tests {
         assert_eq!(candidates[7].1.position_radius, [0.5, 0.5, 0.5, 0.4]);
         assert_eq!(frame.candidates([1.5, 0.5, 0.5]).unwrap().count(), 0);
         assert!(frame.candidates([f32::NAN; 3]).is_none());
+    }
+
+    #[test]
+    fn camera_grid_moves_only_when_crossing_cell_boundaries() {
+        let a = LightGridLayout::around([-0.1, 2.1, 5.9], 2., [4, 3, 2]).unwrap();
+        let b = LightGridLayout::around([-1.9, 3.9, 4.1], 2., [4, 3, 2]).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.origin, [-6., 0., 2.]);
+        let c = LightGridLayout::around([0., 2.1, 5.9], 2., [4, 3, 2]).unwrap();
+        assert_eq!(c.origin, [-4., 0., 2.]);
+        let frame = ClusteredLightFrame::around([-0.1, 2.1, 5.9], 2., [4, 3, 2], &[], &[]).unwrap();
+        assert_eq!(frame.layout(), a);
+        assert!(frame.candidates([-0.1, 2.1, 5.9]).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn camera_grid_rejects_invalid_or_unrepresentable_layouts() {
+        assert!(LightGridLayout::around([f32::NAN; 3], 1., [1; 3]).is_err());
+        assert!(LightGridLayout::around([0.; 3], 0., [1; 3]).is_err());
+        assert!(LightGridLayout::around([0.; 3], 1., [0, 1, 1]).is_err());
+        assert!(LightGridLayout::around([0.; 3], 1., [usize::MAX, 2, 2]).is_err());
+        assert!(LightGridLayout::around([100_000_000.; 3], 0.01, [2; 3]).is_err());
     }
 }

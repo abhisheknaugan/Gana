@@ -2627,3 +2627,8 @@ Clustered snapshots can update existing texture buffers when payload sizes
 match. Size changes require a new snapshot. A device error during an update
 prevents binding until a successful retry. Updates can synchronize with GPU
 work using those buffers.
+
+The camera-centered grid helper snaps its origin to cell boundaries so small
+camera movements keep the same layout. It rejects invalid sizes and coordinates
+that cannot represent adjacent cells. Callers choose the grid dimensions and
+when to rebuild the light lists.

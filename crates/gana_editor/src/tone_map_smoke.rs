@@ -106,7 +106,11 @@ unsafe fn clustered_light_smoke(
             } else {
                 vec![point]
             };
-            let snapshot = ClusteredLightFrame::build(origin, 1., [4; 3], &points, &[spot])?;
+            let snapshot = if pass == 5 {
+                ClusteredLightFrame::build(origin, 1., [4; 3], &points, &[spot])?
+            } else {
+                ClusteredLightFrame::around([0.; 3], 1., [4; 3], &points, &[spot])?
+            };
             if pass == 1 && unsafe { GlClusteredLights::with_budget(api, &snapshot, 0) }.is_ok() {
                 return Err("Cluster light upload accepted an insufficient budget".into());
             }
