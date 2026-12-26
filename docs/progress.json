@@ -3084,6 +3084,16 @@
         "name": "Terrain collision",
         "checks": [
           {
+            "name": "Sweep oriented rigid boxes against terrain triangles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_terrain_sweep_handles_rotation_and_initial_motion"
+          },
+          {
+            "name": "Prevent fast translating boxes tunneling through terrain",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/terrain_collision.rs#terrain_sweeps_prevent_fast_translating_boxes_from_tunneling"
+          },
+          {
             "name": "Query oriented rigid boxes against heightfield triangles",
             "status": "done",
             "evidence": "crates/gana_runtime/src/terrain_collision.rs#rigid_terrain_contacts_respect_rotation_and_exclusion"

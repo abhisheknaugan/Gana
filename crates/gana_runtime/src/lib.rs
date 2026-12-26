@@ -327,7 +327,7 @@ pub use snapshot_channel::{SnapshotReceiver, SnapshotSender};
 pub use spatial_origin::{rebase_collision_caches, rebase_physics_state};
 pub use surface_mip_stream::SurfaceMipStream;
 pub use surface_textures::{SurfaceTextureKey, SurfaceTextureSet};
-pub use terrain_collision::{RigidTerrainContact, TerrainCollision};
+pub use terrain_collision::{RigidTerrainContact, RigidTerrainSweepHit, TerrainCollision};
 pub use terrain_residency::{
     BundleTerrainResidency, TerrainResidencyRefresh, TerrainResidencyStatus, TerrainResidencyStep,
 };

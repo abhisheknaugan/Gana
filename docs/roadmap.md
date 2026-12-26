@@ -993,3 +993,7 @@ The experimental rigid-box solver can opt into heightfield triangle contacts.
 Tests cover rotated boxes, transformed terrain, landing, restitution, masks
 and fixed-clock failure handling. Terrain contact counters are available.
 General rigid shapes, mesh contacts and continuous collision remain open.
+
+Opt-in terrain sweeps prevent tested fast translating boxes from tunneling.
+The scene preview supports the same path with a fixed clock. Rotation and
+box-to-box continuous collision remain open.

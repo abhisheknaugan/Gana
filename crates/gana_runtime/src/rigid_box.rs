@@ -192,6 +192,8 @@ pub struct RigidStepStats {
     /// Terrain patches and points processed across solver iterations.
     pub terrain_manifold_solves: usize,
     pub terrain_contact_point_solves: usize,
+    pub terrain_sweeps: usize,
+    pub terrain_sweep_hits: usize,
 }
 
 /// Collision groups for solid rigid-body pairs. Both masks must accept the
@@ -1571,6 +1573,54 @@ struct WorldBody {
     torque: V,
 }
 
+// Translational terrain CCD for boxes with no angular momentum. After an
+// impact introduces rotation, the remaining time uses the discrete path.
+fn advance_with_terrain_sweeps(
+    entry: &mut WorldBody,
+    dt: f32,
+    terrain: &crate::TerrainCollision,
+    material: RigidBoxMaterial,
+) -> Result<(usize, usize), String> {
+    let mut remaining = dt;
+    let (mut sweeps, mut hits) = (0, 0);
+    for _ in 0..4 {
+        let velocity = entry.body.velocity;
+        let speed = dot(velocity, velocity).sqrt();
+        if remaining <= 1e-8
+            || speed < 1e-8
+            || entry.body.angular_momentum != [0.; 3]
+            || !entry.filter.allows(RigidCollisionFilter::default())
+        {
+            entry.body.advance(remaining)?;
+            return Ok((sweeps, hits));
+        }
+        sweeps += 1;
+        let Some(hit) =
+            terrain.sweep_rigid_box(&entry.body, velocity, speed * remaining, Some(entry.id))?
+        else {
+            entry.body.advance(remaining)?;
+            return Ok((sweeps, hits));
+        };
+        hits += 1;
+        let elapsed = (hit.distance / speed).clamp(0., remaining);
+        entry.body.advance(elapsed)?;
+        remaining -= elapsed;
+        let resolved = entry.body.resolve_static_contact(
+            hit.point,
+            hit.normal,
+            entry.material.restitution.min(material.restitution),
+            entry.material.friction.min(material.friction),
+        )?;
+        if !resolved {
+            // Avoid repeatedly selecting the same zero-distance contact.
+            entry.body.advance(remaining)?;
+            return Ok((sweeps, hits));
+        }
+    }
+    // Stop at the last contact if the sweep iteration budget is exhausted.
+    Ok((sweeps, hits))
+}
+
 /// Experimental discrete rigid-box world. It is not yet a scene physics backend.
 #[derive(Clone, Debug)]
 pub struct RigidBoxWorld {
@@ -2366,6 +2416,7 @@ impl RigidBoxWorld {
         dt: f32,
         stats: &mut RigidStepStats,
         terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        sweep_terrain: bool,
     ) -> Result<(), String> {
         stats.substeps += 1;
         for entry in &mut self.bodies {
@@ -2375,7 +2426,13 @@ impl RigidBoxWorld {
                     .body
                     .set_velocity(add(entry.body.velocity, scale(acceleration, dt)))?;
                 entry.body.apply_angular_impulse(scale(entry.torque, dt))?;
-                entry.body.advance(dt)?;
+                if let Some((terrain, material)) = terrain.filter(|_| sweep_terrain) {
+                    let (sweeps, hits) = advance_with_terrain_sweeps(entry, dt, terrain, material)?;
+                    stats.terrain_sweeps += sweeps;
+                    stats.terrain_sweep_hits += hits;
+                } else {
+                    entry.body.advance(dt)?;
+                }
             }
         }
         let pairs = self.candidates();
@@ -2498,7 +2555,7 @@ impl RigidBoxWorld {
 
     /// Advance atomically and return deterministic solver work counters.
     pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
-        self.step_internal(dt, None)
+        self.step_internal(dt, None, false)
     }
 
     /// Step against static heightfield triangles with a shared terrain material.
@@ -2510,13 +2567,26 @@ impl RigidBoxWorld {
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
         material.validate()?;
-        self.step_internal(dt, Some((terrain, material)))
+        self.step_internal(dt, Some((terrain, material)), false)
+    }
+
+    /// Also sweep translating boxes against terrain. Rotation is not swept.
+    /// Bodies with angular motion use the discrete contact path.
+    pub fn step_with_terrain_sweeps(
+        &mut self,
+        dt: f32,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<RigidStepStats, String> {
+        material.validate()?;
+        self.step_internal(dt, Some((terrain, material)), true)
     }
 
     fn step_internal(
         &mut self,
         dt: f32,
         terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        sweep_terrain: bool,
     ) -> Result<RigidStepStats, String> {
         if !(0. ..=0.1).contains(&dt) {
             return Err("Invalid rigid world timestep".into());
@@ -2528,7 +2598,7 @@ impl RigidBoxWorld {
         let mut next = self.clone();
         let mut stats = RigidStepStats::default();
         for _ in 0..steps {
-            next.substep(dt / steps as f32, &mut stats, terrain)?;
+            next.substep(dt / steps as f32, &mut stats, terrain, sweep_terrain)?;
         }
         for entry in &mut next.bodies {
             entry.force = [0.; 3];

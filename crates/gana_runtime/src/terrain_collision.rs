@@ -30,6 +30,16 @@ pub struct RigidTerrainContact {
     pub points: Vec<[f32; 3]>,
 }
 
+/// First contact for a translating rigid box with fixed orientation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidTerrainSweepHit {
+    pub object: u64,
+    pub distance: f32,
+    pub center: [f32; 3],
+    pub normal: [f32; 3],
+    pub point: [f32; 3],
+}
+
 // Clip a triangle in box-local coordinates to the six box planes.
 fn clipped_box_triangle(triangle: [[f32; 3]; 3], half: [f32; 3]) -> Vec<[f32; 3]> {
     let mut polygon = triangle.to_vec();
@@ -60,6 +70,80 @@ fn clipped_box_triangle(triangle: [[f32; 3]; 3], half: [f32; 3]) -> Vec<[f32; 3]
 }
 
 impl TerrainCollision {
+    /// Sweep an oriented box through heightfield triangles without rotating it.
+    /// Initial overlaps are reported only when moving into the contact surface.
+    pub fn sweep_rigid_box(
+        &self,
+        body: &crate::RigidBox,
+        direction: [f32; 3],
+        max: f32,
+        exclude: Option<u64>,
+    ) -> Result<Option<RigidTerrainSweepHit>, String> {
+        let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !length.is_finite() || length < 1e-8 || !max.is_finite() || max < 0. {
+            return Err("Invalid rigid terrain sweep".into());
+        }
+        let direction = direction.map(|v| v / length);
+        let center = body.position();
+        let end = std::array::from_fn(|i| center[i] + direction[i] * max);
+        if !end.iter().all(|v| v.is_finite()) {
+            return Err("Rigid terrain sweep overflow".into());
+        }
+        let rotation = body.rotation();
+        let inverse = rotation.inverse();
+        let local_direction = inverse.rotate_vector(direction);
+        let half = body.half_extents();
+        let (min, max_bounds) = body.bounds();
+        let bounds_half =
+            std::array::from_fn(|i| (max_bounds[i] - center[i]).max(center[i] - min[i]));
+        let mut best: Option<RigidTerrainSweepHit> = None;
+        let mut best_witness_error = f32::INFINITY;
+        self.visit_box_triangles(center, bounds_half, end, exclude, |object, triangle| {
+            let local =
+                triangle.map(|p| inverse.rotate_vector(std::array::from_fn(|i| p[i] - center[i])));
+            if let Some((distance, normal)) = sweep_box_triangle(
+                [0.; 3],
+                half,
+                local_direction,
+                local,
+                best.map_or(max, |h| h.distance),
+            ) {
+                let local_center = local_direction.map(|v| v * distance);
+                let support = std::array::from_fn(|i| {
+                    local_center[i]
+                        - if normal[i] > 1e-5 {
+                            half[i]
+                        } else if normal[i] < -1e-5 {
+                            -half[i]
+                        } else {
+                            0.
+                        }
+                });
+                let witness = closest_triangle(support, local);
+                let witness_error = (0..3)
+                    .map(|i| (witness[i] - support[i]).powi(2))
+                    .sum::<f32>();
+                if best.is_some_and(|h| {
+                    distance > h.distance
+                        || (distance == h.distance
+                            && (object > h.object
+                                || (object == h.object && witness_error >= best_witness_error)))
+                }) {
+                    return;
+                }
+                best_witness_error = witness_error;
+                let point = rotation.rotate_vector(witness);
+                best = Some(RigidTerrainSweepHit {
+                    object,
+                    distance,
+                    normal: rotation.rotate_vector(normal),
+                    center: std::array::from_fn(|i| center[i] + direction[i] * distance),
+                    point: std::array::from_fn(|i| center[i] + point[i]),
+                });
+            }
+        })?;
+        Ok(best)
+    }
     /// Query rotated boxes against actual heightfield triangles. Contacts are
     /// grouped by terrain and reduced to at most four spread-out points.
     pub fn rigid_box_contacts(
@@ -858,6 +942,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terrain_sweeps_prevent_fast_translating_boxes_from_tunneling() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut world = crate::RigidBoxWorld::default();
+        let mut body =
+            crate::RigidBox::new([0.1, 3., 0.2], [0.5; 3], 1., Default::default()).unwrap();
+        body.set_velocity([0., -1000., 0.]).unwrap();
+        world.insert(2, body, false, Default::default()).unwrap();
+        let mut discrete = world.clone();
+        discrete
+            .step_with_terrain(0.005, &terrain, Default::default())
+            .unwrap();
+        assert!(discrete.body(2).unwrap().position()[1] < -1.);
+        let stats = world
+            .step_with_terrain_sweeps(0.005, &terrain, Default::default())
+            .unwrap();
+        assert!(stats.terrain_sweeps > 0 && stats.terrain_sweep_hits > 0);
+        assert!(world.body(2).unwrap().position()[1] > 0.45);
+        assert!(world.body(2).unwrap().velocity()[1] > -1.);
+    }
+
+    #[test]
+    fn rigid_terrain_sweep_handles_rotation_and_initial_motion() {
+        let scene = collision_scene(
+            HeightField::flat(9, 9, 1., 0.).unwrap(),
+            Transform::default(),
+        );
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let rotation =
+            gana_core::Rotation::from_scaled_axis([0., 0., std::f32::consts::FRAC_PI_4]).unwrap();
+        let body = crate::RigidBox::new([0.1, 3., 0.2], [0.5; 3], 1., rotation).unwrap();
+        let hit = terrain
+            .sweep_rigid_box(&body, [0., -2., 0.], 5., None)
+            .unwrap()
+            .unwrap();
+        assert!((hit.distance - (3. - 0.5 * 2_f32.sqrt())).abs() < 0.001);
+        assert!(hit.normal[1] > 0.99 && hit.point[1].abs() < 0.001);
+        assert!(terrain
+            .sweep_rigid_box(&body, [0., -1., 0.], 1., None)
+            .unwrap()
+            .is_none());
+        assert!(terrain
+            .sweep_rigid_box(&body, [0., -1., 0.], 5., Some(1))
+            .unwrap()
+            .is_none());
+        assert!(terrain.sweep_rigid_box(&body, [0.; 3], 5., None).is_err());
+        let overlapping =
+            crate::RigidBox::new([0.1, 0.49, 0.2], [0.5; 3], 1., Default::default()).unwrap();
+        assert!(terrain
+            .sweep_rigid_box(&overlapping, [0., -1., 0.], 1., None)
+            .unwrap()
+            .is_some());
+        assert!(terrain
+            .sweep_rigid_box(&overlapping, [0., 1., 0.], 1., None)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn rigid_contacts_follow_transformed_terrain_normals() {
         let scene = collision_scene(
             HeightField::flat(9, 9, 1., 0.).unwrap(),
@@ -924,6 +1070,17 @@ mod tests {
             .is_err());
         assert_eq!(preview.world().state_fingerprint(), fingerprint);
         assert_eq!(preview.interpolated_pose(2, 0.5).unwrap(), before);
+        let mut fast = preview.clone();
+        fast.set_velocity(2, [0., -1000., 0.]).unwrap();
+        let mut fast_clock = crate::FixedClock::new(60., 4).unwrap();
+        fast.advance_frame_with_terrain_sweeps(
+            &mut fast_clock,
+            1. / 60.,
+            &terrain,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(fast.world().body(2).unwrap().position()[1] > 0.45);
         for _ in 0..60 {
             preview
                 .advance_frame_with_terrain(&mut clock, 1. / 60., &terrain, Default::default())

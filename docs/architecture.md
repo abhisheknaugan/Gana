@@ -2661,3 +2661,9 @@ this path while preserving pose history on failure.
 Contacts are discrete and two-sided. Fast bodies can tunnel. A query rejects
 more than 4096 intersecting triangles per body. General shapes and mesh
 contact solving remain open.
+
+An optional translational terrain sweep tests a rigid box at its current
+orientation before advancing it. The solver resolves the first surface hit
+and can repeat up to four times per substep. Bodies with angular momentum
+use discrete movement, including after an impact introduces rotation.
+This does not provide rotational CCD or continuous box-to-box contacts.

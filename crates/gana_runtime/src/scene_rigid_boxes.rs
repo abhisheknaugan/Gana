@@ -113,7 +113,7 @@ impl SceneRigidBoxes {
 
     /// Step the preview and report solver work. Failed steps preserve pose history.
     pub fn step_with_stats(&mut self, dt: f32) -> Result<RigidStepStats, String> {
-        self.step_internal(dt, None)
+        self.step_internal(dt, None, false)
     }
 
     /// Step against a static terrain snapshot while retaining pose history.
@@ -123,19 +123,34 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<RigidStepStats, String> {
-        self.step_internal(dt, Some((terrain, material)))
+        self.step_internal(dt, Some((terrain, material)), false)
+    }
+
+    /// Enable translational terrain sweeps for this preview step.
+    pub fn step_with_terrain_sweeps(
+        &mut self,
+        dt: f32,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<RigidStepStats, String> {
+        self.step_internal(dt, Some((terrain, material)), true)
     }
 
     fn step_internal(
         &mut self,
         dt: f32,
         terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        sweeps: bool,
     ) -> Result<RigidStepStats, String> {
+        let step_world = |world: &mut RigidBoxWorld| match terrain {
+            Some((terrain, material)) if sweeps => {
+                world.step_with_terrain_sweeps(dt, terrain, material)
+            }
+            Some((terrain, material)) => world.step_with_terrain(dt, terrain, material),
+            None => world.step_with_stats(dt),
+        };
         if dt == 0. {
-            return match terrain {
-                Some((terrain, material)) => self.world.step_with_terrain(dt, terrain, material),
-                None => Ok(RigidStepStats::default()),
-            };
+            return step_world(&mut self.world);
         }
         let previous = self
             .dynamic_scales
@@ -145,10 +160,7 @@ impl SceneRigidBoxes {
                 Ok((id, (body.position(), body.rotation())))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
-        let stats = match terrain {
-            Some((terrain, material)) => self.world.step_with_terrain(dt, terrain, material)?,
-            None => self.world.step_with_stats(dt)?,
-        };
+        let stats = step_world(&mut self.world)?;
         self.previous = previous;
         Ok(stats)
     }
@@ -160,7 +172,7 @@ impl SceneRigidBoxes {
         clock: &mut FixedClock,
         elapsed: f64,
     ) -> Result<StepPlan, String> {
-        self.advance_frame_internal(clock, elapsed, None)
+        self.advance_frame_internal(clock, elapsed, None, false)
     }
 
     /// Advance the fixed clock and preview atomically against terrain.
@@ -171,7 +183,18 @@ impl SceneRigidBoxes {
         terrain: &crate::TerrainCollision,
         material: RigidBoxMaterial,
     ) -> Result<StepPlan, String> {
-        self.advance_frame_internal(clock, elapsed, Some((terrain, material)))
+        self.advance_frame_internal(clock, elapsed, Some((terrain, material)), false)
+    }
+
+    /// Advance the fixed clock with translational terrain sweeps enabled.
+    pub fn advance_frame_with_terrain_sweeps(
+        &mut self,
+        clock: &mut FixedClock,
+        elapsed: f64,
+        terrain: &crate::TerrainCollision,
+        material: RigidBoxMaterial,
+    ) -> Result<StepPlan, String> {
+        self.advance_frame_internal(clock, elapsed, Some((terrain, material)), true)
     }
 
     fn advance_frame_internal(
@@ -179,6 +202,7 @@ impl SceneRigidBoxes {
         clock: &mut FixedClock,
         elapsed: f64,
         terrain: Option<(&crate::TerrainCollision, RigidBoxMaterial)>,
+        sweeps: bool,
     ) -> Result<StepPlan, String> {
         if let Some((_, material)) = terrain {
             material.validate()?;
@@ -194,7 +218,7 @@ impl SceneRigidBoxes {
         }
         let mut next = self.clone();
         for _ in 0..plan.steps {
-            next.step_internal(plan.step_seconds as f32, terrain)?;
+            next.step_internal(plan.step_seconds as f32, terrain, sweeps)?;
         }
         *self = next;
         *clock = next_clock;
