@@ -29,6 +29,9 @@ impl SceneRigidBoxes {
     /// Import box colliders only. Reject unsupported triggers and buoyancy
     /// rather than silently treating them as ordinary solid boxes.
     pub fn from_scene_boxes(scene: &Scene) -> Result<Self, String> {
+        if !scene.box_distance_limits.is_empty() {
+            return Err("Rigid box preview does not support authored distance limits".into());
+        }
         scene.validate_box_colliders()?;
         let transforms = scene.world_transforms()?;
         let objects: HashMap<_, _> = scene

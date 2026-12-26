@@ -3976,6 +3976,21 @@
             "evidence": "crates/gana_runtime/src/dynamics.rs#distance_joints_preserve_length_and_are_removed_with_bodies"
           },
           {
+            "name": "Verify authored distance limits in headless runs",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/authored_box_limits.rs#authored_limits_load_into_play_sessions"
+          },
+          {
+            "name": "Preserve box distance limits in world cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/authored_box_limits.rs#world_export_preserves_local_limits_and_rejects_cross_cell_limits"
+          },
+          {
+            "name": "Persist box distance limits in scene bundles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/collider.rs#authored_distance_limits_round_trip_and_validate"
+          },
+          {
             "name": "Constrain dynamic box distance to an interval",
             "status": "done",
             "evidence": "crates/gana_runtime/src/dynamics.rs#distance_limits_allow_free_motion_and_resist_only_outward_speed"

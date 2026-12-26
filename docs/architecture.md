@@ -2803,3 +2803,15 @@ World traversal routes accept an optional max_stop_elapsed_ms wall-time limit.
 The measured interval includes movement, settling and optional snapshot checks.
 Reports list violating stops and fail the command when the limit is exceeded.
 Machine load affects this measurement, so compare runs on the same hardware.
+
+Authored box distance limits are stored in scene versions 55 and 56
+(inline and terrain bundle respectively). They load into PlaySession and
+require two dynamic box bodies. Equal bounds form a fixed distance limit.
+World exports retain limits within one cell and reject links across cells.
+Prefab capture and the separate rigid-box preview reject these limits until
+their constraint handling is implemented.
+
+The headless runner samples absolute distance-limit errors and fingerprints
+the authored limits and sampled distances. Use --max-distance-limit-error
+UNITS to fail a run when the peak exceeds a chosen tolerance. The initial
+scene is included in the peak, even if the first tick resolves the error.

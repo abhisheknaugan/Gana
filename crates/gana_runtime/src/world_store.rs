@@ -399,6 +399,7 @@ impl WorldBundle {
         if !global.objects.is_empty()
             || !global.assets.is_empty()
             || !global.box_colliders.is_empty()
+            || !global.box_distance_limits.is_empty()
             || !global.prefab_links.is_empty()
             || !global.terrains.is_empty()
             || !global.lod_chains.is_empty()

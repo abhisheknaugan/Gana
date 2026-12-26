@@ -257,6 +257,13 @@ impl PlaySession {
     }
 
     pub fn new(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
+        if !scene.box_distance_limits.is_empty() {
+            return Self::new_with_colliders(scene, spawn, &scene.box_colliders);
+        }
+        Self::new_base(scene, spawn)
+    }
+
+    fn new_base(scene: &Scene, spawn: [f32; 3]) -> Result<Self, String> {
         scene.world_transforms()?;
         let localization = scene
             .localization_catalog
@@ -329,11 +336,12 @@ impl PlaySession {
         spawn: [f32; 3],
         boxes: &[BoxCollider],
     ) -> Result<Self, String> {
-        let mut session = Self::new(scene, spawn)?;
+        let mut session = Self::new_base(scene, spawn)?;
         let mut world = CollisionWorld::default();
         let mut static_boxes = Vec::new();
         let mut dynamics = BoxDynamics::default();
         dynamics.set_continuous_pairs(scene.continuous_box_collisions);
+        scene.validate_box_distance_limits()?;
         let mut seen = std::collections::HashSet::new();
         let objects: std::collections::HashMap<_, _> = scene
             .objects
@@ -381,6 +389,14 @@ impl PlaySession {
             } else {
                 static_boxes.push(collider);
             }
+        }
+        for limit in &scene.box_distance_limits {
+            dynamics.add_distance_limit(crate::DistanceLimitJoint {
+                a: limit.a,
+                b: limit.b,
+                min_distance: limit.min_distance,
+                max_distance: limit.max_distance,
+            })?;
         }
         session.box_objects = seen;
         session.trigger_events = world.sync(scene, &static_boxes)?;

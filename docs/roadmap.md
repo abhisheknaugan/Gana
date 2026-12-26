@@ -1076,3 +1076,8 @@ Character bounds use mesh space and static bounds include scene transforms.
 World traversal routes can enforce max_stop_elapsed_ms. The measurement includes
 movement, settling and optional snapshot validation. Limits depend on hardware
 and current machine load.
+
+Box distance limits now persist in scene and terrain bundles and load into
+play sessions. Same-cell world exports retain them. Cross-cell limits and
+prefab capture are rejected. The headless CLI reports peak error and can
+enforce an error budget. Angular joints and rigid-preview support remain open.

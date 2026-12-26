@@ -15,6 +15,8 @@ pub struct HeadlessReport {
     pub cinematic_events: u64,
     pub audio_interactions: u64,
     pub final_position: [f32; 3],
+    /// Largest absolute authored distance-limit error sampled initially and after ticks.
+    pub peak_distance_limit_error: f32,
     /// Non-cryptographic digest of ordered events and final object transforms.
     /// Exact float bits make comparisons most useful on the same build and platform.
     pub fingerprint: u64,
@@ -174,12 +176,37 @@ pub fn run_headless(scene: &Scene, ticks: u64) -> Result<HeadlessReport, String>
         cinematic_events: 0,
         audio_interactions: 0,
         final_position: [0.; 3],
+        peak_distance_limit_error: session
+            .distance_limit_diagnostics()
+            .iter()
+            .map(|d| d.error.abs())
+            .fold(0., f32::max),
         fingerprint: 0,
     };
     let mut fingerprint = Fingerprint(0xcbf29ce484222325);
     fingerprint.bytes(b"gana-headless-v1");
+    if !scene.box_distance_limits.is_empty() {
+        fingerprint.bytes(b"box-distance-limits-v1");
+        for diagnostic in session.distance_limit_diagnostics() {
+            fingerprint.number(diagnostic.joint.a);
+            fingerprint.number(diagnostic.joint.b);
+            fingerprint.bytes(&diagnostic.joint.min_distance.to_bits().to_le_bytes());
+            fingerprint.bytes(&diagnostic.joint.max_distance.to_bits().to_le_bytes());
+        }
+    }
     for tick in 0..ticks {
         let plan = session.advance(1. / 60.)?;
+        if !scene.box_distance_limits.is_empty() {
+            for diagnostic in session.distance_limit_diagnostics() {
+                report.peak_distance_limit_error =
+                    report.peak_distance_limit_error.max(diagnostic.error.abs());
+                fingerprint.number(diagnostic.joint.a);
+                fingerprint.number(diagnostic.joint.b);
+                fingerprint.bytes(&diagnostic.current_distance.to_bits().to_le_bytes());
+                fingerprint.bytes(&diagnostic.axial_speed.unwrap_or(0.).to_bits().to_le_bytes());
+                fingerprint.bytes(&[u8::from(diagnostic.axial_speed.is_some())]);
+            }
+        }
         if plan.steps != 1 {
             return Err("Headless simulation did not advance exactly one tick".into());
         }
