@@ -16,11 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
-      - run: cargo build --release -p gana_editor
-      - run: python tools/package_game.py build target/release/gana_editor.exe gana-editor-windows.zip --assets examples/assets --platform windows-x64
-      - run: python tools/package_game.py verify gana-editor-windows.zip
+      - run: cargo build --release -p gana_editor -p gana_player
+      - run: Compress-Archive -Path target/release/gana_editor.exe,target/release/gana_player.exe,examples/assets -DestinationPath gana-editor-windows.zip
+      - run: python tools/package_game.py build target/release/gana_player.exe gana-player-windows.zip --platform windows-x64
+      - run: python tools/package_game.py verify gana-player-windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: gana-editor-windows
-          path: gana-editor-windows.zip
+          path: |
+            gana-editor-windows.zip
+            gana-player-windows.zip
           if-no-files-found: error

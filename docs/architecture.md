@@ -2985,3 +2985,17 @@ that cannot be represented exactly as f32 is rejected. Caller-owned particle,
 audio and listener histories can be shifted through `CheckpointFrame`.
 Their playback clocks and external network state remain outside the checkpoint.
 World overlays are returned for application by the host.
+
+## Standalone player boundary
+
+The `gana_player` executable depends on core scene data and the runtime.
+It loads the scene and optional behavior and HLOD sidecars from the package.
+The Windows presentation layer owns the window, input, audio output and UI
+composition through `gana_win32`. The editor shares those platform adapters.
+The player uses runtime scene, terrain, vegetation and material rendering,
+with separate particle and UI presentation passes.
+
+The editor exporter copies the sibling player executable. Build both binaries
+when developing or distributing the editor. Native Linux and macOS presentation
+and complete rendering parity remain release work. See the
+[standalone player guide](standalone-player.md).

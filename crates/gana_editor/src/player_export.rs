@@ -2,8 +2,23 @@
 use gana_core::{scene_io, Scene};
 use std::path::{Path, PathBuf};
 
+/// Locate the independently built player beside the editor executable.
+pub fn player_executable(editor: &Path) -> Result<PathBuf, String> {
+    let path = editor
+        .parent()
+        .ok_or("Invalid editor location")?
+        .join("gana_player.exe");
+    if !path.is_file() {
+        return Err(format!(
+            "Standalone player missing at {}. Build gana_player alongside the editor.",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
 fn package_smoke_scene() -> Result<Scene, String> {
-    use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
+    use gana_core::{BoxBody, BoxCollider, Mesh, MeshAsset, SceneObject, Transform};
     use gana_runtime::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
 
     let graph = Graph {
@@ -41,6 +56,59 @@ fn package_smoke_scene() -> Result<Scene, String> {
             },
         });
     }
+    let mesh = Mesh::new(
+        vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+        vec![[0, 1, 2]],
+    )?;
+    let asset = scene.add_asset(MeshAsset::new("Smoke triangle".into(), mesh)?)?;
+    scene.objects.push(SceneObject {
+        id: 3,
+        parent: None,
+        mesh: Some(asset),
+        material: None,
+        name: "Smoke triangle".into(),
+        transform: Transform {
+            position: [0., 3.6, 5.],
+            ..Default::default()
+        },
+    });
+    scene.objects.push(SceneObject {
+        id: 4,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Smoke emitter".into(),
+        transform: Transform {
+            position: [3., 3.6, 5.],
+            ..Default::default()
+        },
+    });
+    scene
+        .particle_emitters
+        .push(gana_core::SceneParticleEmitter {
+            object: 4,
+            seed: 42,
+            autostart: true,
+            settings: gana_core::ParticleSettings {
+                rate: 120.,
+                sprite: gana_core::ParticleSprite::Soft,
+                ..Default::default()
+            },
+        });
+    use gana_runtime::{UiContent, UiDocument, UiLength, UiNode};
+    let mut root = UiNode::panel(1, None);
+    root.color = [0.; 4];
+    let mut button = UiNode::panel(2, Some(1));
+    button.content = UiContent::Button(String::new());
+    button.offset = [20., 20.];
+    button.size = [UiLength::Pixels(80.); 2];
+    button.color = [1., 0., 0., 1.];
+    scene.visual_ui = Some(
+        UiDocument {
+            nodes: vec![root, button],
+        }
+        .encode()?,
+    );
     scene.box_colliders = vec![
         BoxCollider {
             object: 1,
@@ -144,7 +212,7 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
                 stderr.trim()
             ));
         }
-        if !stdout.contains("Viewport smoke test --") || !stdout.contains("error 0") {
+        if !stdout.contains("Player viewport smoke test --") || !stdout.contains("error 0") {
             return Err(format!(
                 "Exported player exited without a clean viewport smoke result: {}{}",
                 stdout.trim(),

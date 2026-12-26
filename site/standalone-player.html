@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standalone player · Gana</title><link rel="stylesheet" href="guide.css"></head>
+<body><header><a class="brand" href="guide.html">Gana</a><nav aria-label="Project"><a href="guide.html">Documentation</a><a href="progress.html">Progress</a><a href="https://github.com/abhisheknaugan/Gana">GitHub</a></nav></header>
+<div class="layout"><aside><span class="eyebrow">Documentation</span><nav aria-label="Documentation"><a href="guide.html">Getting started</a><a href="standalone-player.html" aria-current="page">Standalone player</a><a href="windows-setup.html">Windows setup</a><a href="editor-design.html">Editor</a><a href="asset-import.html">Asset import</a><a href="architecture.html">Architecture</a><a href="roadmap.html">Roadmap</a><a href="v1-scope.html">Version one scope</a><a href="v1-readiness-review.html">V1 readiness review</a><a href="progress-workflows.html">Progress tracking</a><a href="open-source-survey.html">Open-source survey</a></nav></aside>
+<main><h1 id="standalone-player">Standalone player</h1>
+<p>The player runs a scene without starting the editor. On Windows, build the editor and player together so export can find the sibling executable.</p>
+<pre><code>cargo build -p gana_editor -p gana_player
+cargo run -p gana_editor</code></pre>
+<p>Use the editor&#x27;s Export Player action and choose a parent folder. The exporter creates a new <code>Gana Game</code> folder with <code>bin/gana_player.exe</code> and <code>assets/main.gana-scene</code>. Optional HLOD and behavior documents sit beside the scene. Existing game folders are never overwritten.</p>
+<p>Run the exported executable directly. Use WASD to move, Space to jump, E to interact, and hold the right mouse button to look. Click UI controls or use Tab and Enter to navigate them. Escape closes the player.</p>
+<p>For command-line execution, supply a scene explicitly:</p>
+<pre><code>cargo run -p gana_player -- --scene path/to/main.gana-scene --headless-ticks 120</code></pre>
+<p>Headless loading and simulation are available on all Rust workspace targets. Native graphics and audio output currently target Windows. The player presents runtime terrain, meshes, vegetation, HLOD proxies, particles and scene UI. The complete editor rendering feature set and native Linux and macOS players still require release validation.</p>
+<p>To exercise the Windows export and GPU path on a machine with OpenGL 3.3 or newer, build both binaries and run</p>
+<pre><code>cargo run -p gana_editor -- --player-package-smoke-test</code></pre>
+<p>The smoke fixture verifies simulation, rendered geometry, UI pixels and button input. The player also advances a soft particle effect during the test.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"></nav></aside></div>
+<footer>Gana · Open-source game engine</footer></body></html>

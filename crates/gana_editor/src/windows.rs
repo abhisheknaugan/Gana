@@ -18,9 +18,9 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-mod audio_output;
+use gana_win32::audio_output;
 mod detached;
-mod mouse_look;
+use gana_win32::mouse_look;
 
 const PANEL_SYNC: u32 = 0x8002;
 const PANEL_CLOSE: u32 = 0x8003;
@@ -3376,7 +3376,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 let result = std::env::current_exe()
                     .map_err(|e| e.to_string())
                     .and_then(|exe| {
-                        crate::player_export::export(&parent, &exe, &e.scene, &e.hlod_groups)
+                        let player = crate::player_export::player_executable(&exe)?;
+                        crate::player_export::export(&parent, &player, &e.scene, &e.hlod_groups)
                     });
                 match result {
                     Ok(path) => e.status = format!("Game exported to {}", path.display()),
@@ -8494,7 +8495,8 @@ pub fn run() -> Result<(), String> {
     crate::occlusion::force_off(std::env::args().any(|a| a == "--no-occlusion"));
     if std::env::args().any(|arg| arg == "--player-package-smoke-test") {
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-        crate::player_export::smoke_launch(&executable)?;
+        let player = crate::player_export::player_executable(&executable)?;
+        crate::player_export::smoke_launch(&player)?;
         println!("Exported player package smoke test passed");
         return Ok(());
     }

@@ -10,6 +10,7 @@ SITE = ROOT / "site"
 REPO = "https://github.com/abhisheknaugan/Gana"
 PAGES = {
     "guide": "Getting started",
+    "standalone-player": "Standalone player",
     "windows-setup": "Windows setup",
     "editor-design": "Editor",
     "asset-import": "Asset import",

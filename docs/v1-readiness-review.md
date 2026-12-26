@@ -104,7 +104,7 @@ Place agents, author behavior, move an obstacle and inspect route changes while 
 
 ## V1-17
 
-**Needs verification.** The mixer supports buses, zones and voice limits. Editor controls include a bus choice on an emitter and a Windows audio output path. See [mixer](../crates/gana_runtime/src/audio.rs), [editor bus control](../crates/gana_editor/src/editor.rs) and [audio output](../crates/gana_editor/src/windows/audio_output.rs).
+**Needs verification.** The mixer supports buses, zones and voice limits. Editor controls include a bus choice on an emitter and a Windows audio output path. See [mixer](../crates/gana_runtime/src/audio.rs), [editor bus control](../crates/gana_editor/src/editor.rs) and [audio output](../crates/gana_win32/src/audio_output.rs).
 
 Verify reusable sound authoring, mix changes, long playback and device recovery on the declared targets.
 
@@ -140,9 +140,17 @@ Deliver a headless launch workflow and test eight clients with loss, jitter, rec
 
 ## V1-23
 
-**Open G01.** The Windows exporter copies the editor executable as `gana_player.exe`. Player mode is selected by executable name in Windows startup. Non-Windows native startup only reports the editor platform limitation. See [exporter](../crates/gana_editor/src/player_export.rs), [player startup](../crates/gana_editor/src/windows.rs) and [platform entry point](../crates/gana_editor/src/main.rs).
+**Open G01.** Windows exports now copy the independently built
+[gana_player](../crates/gana_player/src/main.rs) executable. The player loads
+packaged scenes and sidecars without editor dependencies. The Windows GPU smoke
+test checks scene geometry, UI pixels and input, and particle rendering runs
+through the player. The [relocation test](../crates/gana_player/tests/package.rs)
+also exercises headless loading. See the [player guide](standalone-player.md).
 
-Separate runtime delivery from editor dependencies and validate native players and the Linux server.
+Linux and macOS have headless scene execution but no native graphical player.
+Windows rendering still needs parity validation for the full authored feature
+set, including environment effects, animation and transparent ordering. The
+release gate remains open until all declared targets pass.
 
 ## V1-24
 

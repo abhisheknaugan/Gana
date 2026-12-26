@@ -1,5 +1,5 @@
 //! Relative mouse input for the standalone Windows player.
-use crate::native::Handle;
+use crate::Handle;
 use std::ffi::c_void;
 
 #[repr(C)]

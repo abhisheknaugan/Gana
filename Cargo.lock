@@ -27,6 +27,7 @@ dependencies = [
  "gana_assets",
  "gana_core",
  "gana_runtime",
+ "gana_win32",
 ]
 
 [[package]]
@@ -34,6 +35,15 @@ name = "gana_example_plugin"
 version = "0.1.0"
 dependencies = [
  "gana_plugin_api",
+]
+
+[[package]]
+name = "gana_player"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+ "gana_runtime",
+ "gana_win32",
 ]
 
 [[package]]
@@ -54,6 +64,14 @@ dependencies = [
  "gana_assets",
  "gana_core",
  "json",
+]
+
+[[package]]
+name = "gana_win32"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+ "gana_runtime",
 ]
 
 [[package]]

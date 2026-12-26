@@ -56,6 +56,13 @@ pub struct GlSceneView {
     pub material_frame: MaterialFrame,
 }
 
+/// Camera, lighting and HLOD selection for one world frame.
+pub struct GlHlodWorldView<'a> {
+    pub terrain: crate::WorldTerrainView,
+    pub selection: &'a crate::HlodSelection,
+    pub material: &'a MaterialFrame,
+}
+
 /// Matching camera and material inputs for an ordered world frame.
 pub struct GlOrderedWorldView<'a> {
     pub terrain: crate::WorldTerrainView,
@@ -307,6 +314,40 @@ impl GlSceneRenderer {
             visible_terrain_instances: prepared.visible_terrain_instances,
         };
         let rendered = self.render(&prepared.scene, &prepared.batches, textures, program, frame)?;
+        Ok((rendered, stats))
+    }
+
+    /// Render terrain and static meshes using a previously selected HLOD view.
+    pub fn render_world_hlod(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlHlodWorldView<'_>,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+    ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
+        validate_world_camera(view.terrain, view.material)?;
+        let mut prepared = terrain.prepare_world(&mut self.batcher, scene, view.terrain)?;
+        let frustum = ViewFrustum::from_view_projection(view.terrain.view_projection)?;
+        crate::apply_hlod_selection(
+            &prepared.scene,
+            &mut prepared.batches,
+            view.selection,
+            &frustum,
+        )?;
+        let stats = crate::WorldTerrainStats {
+            loaded_chunks: prepared.loaded_chunks,
+            rebuilt_chunks: prepared.rebuilt_chunks,
+            removed_chunks: prepared.removed_chunks,
+            visible_terrain_instances: prepared.visible_terrain_instances,
+        };
+        let rendered = self.render(
+            &prepared.scene,
+            &prepared.batches,
+            textures,
+            program,
+            view.material,
+        )?;
         Ok((rendered, stats))
     }
 

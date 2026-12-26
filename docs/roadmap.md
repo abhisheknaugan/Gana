@@ -14,6 +14,11 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+The [standalone player](standalone-player.md) is a separate Rust executable.
+Windows package smoke tests cover scene rendering and interactive UI.
+Native Linux and macOS presentation and full feature parity remain open under
+V1-23.
+
 Local save slots support serialized writers, previous-version backups, explicit
 recovery, bounded catalog verification and in-memory migrations. Persistent
 world transform overlays can be loaded against a world catalog and stable world

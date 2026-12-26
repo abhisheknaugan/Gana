@@ -336,7 +336,22 @@
             "name": "Implement, test and document Standalone application lifecycle",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#--player-package-smoke-test"
-          }
+          },
+            {
+              "name": "Run a relocated player without editor dependencies",
+              "status": "done",
+              "evidence": "crates/gana_player/tests/package.rs#relocated_player_loads_package_and_rejects_invalid_sidecars"
+            },
+            {
+              "name": "Render packaged scenes and interact with player UI on Windows",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/player_export.rs#smoke_launch"
+            },
+            {
+              "name": "Apply HLOD proxies without modifying simulation objects",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/hierarchical_lod.rs#applies_proxies_without_changing_scene_or_losing_batches_on_error"
+            }
         ]
       }
     ]
@@ -3446,7 +3461,7 @@
           {
             "name": "Standalone relative mouse look",
             "status": "done",
-            "evidence": "crates/gana_editor/src/windows/mouse_look.rs#MouseLook"
+            "evidence": "crates/gana_win32/src/mouse_look.rs#MouseLook"
           },
           {
             "name": "Map multiple keys to actions and queue jump edges",
@@ -6857,7 +6872,7 @@
           {
             "name": "Windows WAV preview output",
             "status": "done",
-            "evidence": "crates/gana_editor/src/windows/audio_output.rs#AudioPreview"
+            "evidence": "crates/gana_win32/src/audio_output.rs#AudioPreview"
           },
           {
             "name": "Decode bounded PCM and float WAV assets",
@@ -7293,7 +7308,7 @@
           {
             "name": "Unicode UI text rendering",
             "status": "done",
-            "evidence": "crates/gana_editor/src/ui_text.rs#unicode_text_produces_distinct_raster_data"
+            "evidence": "crates/gana_win32/src/ui_text.rs#unicode_text_produces_distinct_raster_data"
           },
           {
             "name": "Implement, test and document UI designer",

@@ -28,6 +28,43 @@ pub struct HlodSelection {
     pub proxies: Vec<HlodProxy>,
 }
 
+/// Replace selected static instances with their authored proxies in a prepared
+/// render list. Simulation objects and the source scene are left unchanged.
+pub fn apply_hlod_selection(
+    scene: &Scene,
+    batches: &mut Vec<crate::RenderBatch>,
+    selection: &HlodSelection,
+    frustum: &crate::ViewFrustum,
+) -> Result<(), String> {
+    let mut proxies = Vec::new();
+    for proxy in &selection.proxies {
+        let asset = scene.asset(proxy.mesh).ok_or("Missing HLOD proxy mesh")?;
+        if !frustum.intersects_bounds(asset.mesh.bounds(), proxy.transform) {
+            continue;
+        }
+        let [a, b, c] = proxy.transform.basis;
+        let determinant = a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1])
+            + c[0] * (a[1] * b[2] - a[2] * b[1]);
+        proxies.push(crate::RenderBatch {
+            mesh: proxy.mesh,
+            material: None,
+            mirrored: determinant < 0.,
+            instances: vec![crate::RenderInstance {
+                object: proxy.group,
+                world: proxy.transform,
+            }],
+        });
+    }
+    for batch in batches.iter_mut() {
+        batch
+            .instances
+            .retain(|instance| !selection.hidden.contains(&instance.object));
+    }
+    batches.retain(|batch| !batch.instances.is_empty());
+    batches.extend(proxies);
+    Ok(())
+}
+
 struct Node {
     proxy: HlodProxy,
     center: [f32; 3],
@@ -315,6 +352,30 @@ mod tests {
             group(11, Some(10), vec![2, 3], 30.),
         ];
         (scene, groups)
+    }
+
+    #[test]
+    fn applies_proxies_without_changing_scene_or_losing_batches_on_error() {
+        let (scene, groups) = fixture();
+        let mut tree = HlodTree::new(&scene, &groups).unwrap();
+        let selection = tree.select([120., 0.5, 0.]).unwrap();
+        let frustum = crate::ViewFrustum::from_view_projection([
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ])
+        .unwrap();
+        let mut batcher = crate::RenderBatcher::default();
+        let mut batches = batcher.build(&scene, [0.; 3], |_| true, 100).unwrap();
+        let mut invalid = HlodSelection {
+            hidden: selection.hidden.clone(),
+            proxies: selection.proxies.clone(),
+        };
+        invalid.proxies[0].mesh = u64::MAX;
+        assert!(apply_hlod_selection(&scene, &mut batches, &invalid, &frustum).is_err());
+        assert_eq!(batches.iter().map(|b| b.instances.len()).sum::<usize>(), 3);
+        apply_hlod_selection(&scene, &mut batches, &selection, &frustum).unwrap();
+        assert_eq!(batches.iter().map(|b| b.instances.len()).sum::<usize>(), 1);
+        assert_eq!(batches[0].instances[0].object, 10);
+        assert_eq!(scene.objects.len(), 3);
     }
 
     #[test]

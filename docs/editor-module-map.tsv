@@ -124,11 +124,15 @@ crates/gana_editor/src/viewport_stats.rs	Editor / Rendering
 crates/gana_editor/src/visibility.rs	Editor / Rendering
 crates/gana_editor/src/water_refraction.rs	Editor / Rendering
 crates/gana_editor/src/windows.rs	Editor / Scene
-crates/gana_editor/src/windows/audio_output.rs	Editor / Scene
 crates/gana_editor/src/windows/detached.rs	Editor / Scene
-crates/gana_editor/src/windows/mouse_look.rs	Editor / Scene
 crates/gana_editor/src/world_preview.rs	Editor / World
 crates/gana_example_plugin/src/lib.rs	Extensions / Plugins
+crates/gana_player/src/gl.rs	Runtime / Standalone player
+crates/gana_player/src/lib.rs	Runtime / Standalone player
+crates/gana_player/src/main.rs	Runtime / Standalone player
+crates/gana_player/src/overlay.rs	Runtime / Standalone player
+crates/gana_player/src/particles.rs	Runtime / Standalone player
+crates/gana_player/src/window.rs	Runtime / Standalone player
 crates/gana_plugin_api/src/lib.rs	Extensions / Plugins
 crates/gana_plugins/src/lib.rs	Extensions / Plugins
 crates/gana_plugins/src/platform.rs	Extensions / Plugins
@@ -303,3 +307,7 @@ crates/gana_runtime/src/world_stream.rs	World / Streaming
 crates/gana_runtime/src/world_stream_metrics.rs	World / Streaming
 crates/gana_runtime/src/world_terrain_cache.rs	World / Terrain
 crates/gana_runtime/src/world_traversal.rs	World / Streaming
+crates/gana_win32/src/audio_output.rs	Platform / Windows
+crates/gana_win32/src/lib.rs	Platform / Windows
+crates/gana_win32/src/mouse_look.rs	Platform / Windows
+crates/gana_win32/src/ui_text.rs	Platform / Windows

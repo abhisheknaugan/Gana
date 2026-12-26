@@ -205,8 +205,8 @@ pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
-    GlCulledSceneFrame, GlOrderedWorldView, GlProjectedSurfaceBindings, GlSceneFrame,
-    GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,
+    GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
+    GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,
     GlStreamedSurfaceBindings, GlWorldMipLimits, GlWorldMipRetention, GlWorldMipSourceResolver,
     GlWorldMipStreaming,
 };
@@ -224,7 +224,7 @@ pub use headless::{
     run_headless, run_rigid_headless, HeadlessReport, RigidEnergyPeak, RigidHeadlessOptions,
     RigidHeadlessReport, RigidLimitPeak, RigidWorkPeak, MAX_HEADLESS_TICKS,
 };
-pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
+pub use hierarchical_lod::{apply_hlod_selection, HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
 pub use ik::{
     place_foot, place_foot_on_terrain, probe_foot_contact, solve_two_bone, solve_two_bone_weighted,
