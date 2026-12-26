@@ -4635,6 +4635,26 @@
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_stream_metrics.rs#stream_metrics_bound_samples_and_report_percentiles"
           },
+          {
+            "name": "Validate standalone streaming and eviction",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#preview_streams_and_evicts_without_modifying_bundle"
+          },
+          {
+            "name": "Check standalone world routes from the command line",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#world_cli_checks_routes_and_rejects_invalid_arguments"
+          },
+          {
+            "name": "Report corrupted cells in standalone previews and route checks",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#corrupted_cell_is_reported_by_preview_and_route_check"
+          },
+          {
+            "name": "Render streamed geometry on Windows",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#world_preview_gpu_smoke"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",

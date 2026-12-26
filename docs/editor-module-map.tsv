@@ -133,6 +133,8 @@ crates/gana_player/src/main.rs	Runtime / Standalone player
 crates/gana_player/src/overlay.rs	Runtime / Standalone player
 crates/gana_player/src/particles.rs	Runtime / Standalone player
 crates/gana_player/src/window.rs	Runtime / Standalone player
+crates/gana_player/src/world.rs	Runtime / Standalone player
+crates/gana_player/src/world_window.rs	Runtime / Standalone player
 crates/gana_plugin_api/src/lib.rs	Extensions / Plugins
 crates/gana_plugins/src/lib.rs	Extensions / Plugins
 crates/gana_plugins/src/platform.rs	Extensions / Plugins

@@ -6,12 +6,18 @@ mod overlay;
 mod particles;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod world_window;
 
 use gana_player::{packaged_scene_path, GamePackage};
 use std::path::PathBuf;
 
 struct Options {
-    scene: PathBuf,
+    scene: Option<PathBuf>,
+    world: Option<PathBuf>,
+    world_check: bool,
+    world_smoke: bool,
+    observers: Vec<[f64; 2]>,
     smoke: bool,
     ticks: Option<u32>,
 }
@@ -21,11 +27,40 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut scene = None;
     let mut smoke = false;
     let mut ticks = None;
+    let mut world = None;
+    let mut world_check = false;
+    let mut world_smoke = false;
+    let mut observers = Vec::new();
     while let Some(arg) = args.next() {
         if arg == "--scene" {
             scene = Some(PathBuf::from(
                 args.next().ok_or("Expected a path after --scene")?,
             ));
+        } else if arg == "--world" {
+            world = Some(PathBuf::from(
+                args.next().ok_or("Expected a directory after --world")?,
+            ));
+        } else if arg == "--world-smoke" {
+            world_smoke = true;
+        } else if arg == "--world-check" {
+            world_check = true;
+        } else if arg == "--observer" {
+            let mut point = [0.0_f64; 2];
+            for axis in &mut point {
+                let value = args.next().ok_or("Expected X and Z after --observer")?;
+                *axis = value
+                    .to_str()
+                    .ok_or("Invalid observer")?
+                    .parse()
+                    .map_err(|_| "Invalid observer")?;
+                if !(*axis).is_finite() {
+                    return Err("Observer must be finite".into());
+                }
+            }
+            if observers.len() >= 10_000 {
+                return Err("Too many observers".into());
+            }
+            observers.push(point);
         } else if arg == "--smoke-test" {
             smoke = true;
         } else if arg == "--headless-ticks" {
@@ -46,12 +81,29 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if smoke && ticks.is_some() {
         return Err("Choose either smoke or headless mode".into());
     }
-    let scene = match scene {
-        Some(path) => path,
-        None => packaged_scene_path(&std::env::current_exe().map_err(|e| e.to_string())?)?,
-    };
+    if world.is_some() && (scene.is_some() || smoke || ticks.is_some()) {
+        return Err("--world cannot be combined with scene or simulation modes".into());
+    }
+    if world.is_none() && (world_check || world_smoke || !observers.is_empty()) {
+        return Err("--world-check and --observer require --world".into());
+    }
+    if world_check && world_smoke {
+        return Err("Choose either world check or world smoke".into());
+    }
+    if !world_check && observers.len() > 1 {
+        return Err("Multiple observers require --world-check".into());
+    }
+    if world.is_none() && scene.is_none() {
+        scene = Some(packaged_scene_path(
+            &std::env::current_exe().map_err(|e| e.to_string())?,
+        )?);
+    }
     Ok(Options {
         scene,
+        world,
+        world_check,
+        world_smoke,
+        observers,
         smoke,
         ticks,
     })
@@ -59,7 +111,34 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
 
 fn run() -> Result<(), String> {
     let options = options(std::env::args_os().skip(1))?;
-    let package = GamePackage::load(&options.scene)?;
+    if let Some(path) = &options.world {
+        if options.world_check {
+            let observers = if options.observers.is_empty() {
+                vec![[0., 0.]]
+            } else {
+                options.observers
+            };
+            return gana_player::world::check_route(path, &observers);
+        }
+        #[cfg(windows)]
+        {
+            return world_window::run(
+                path,
+                options.observers.first().copied(),
+                options.world_smoke,
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            return Err(if options.world_smoke {
+                "World smoke requires Windows graphics."
+            } else {
+                "World preview graphics require Windows. Use --world-check."
+            }
+            .into());
+        }
+    }
+    let package = GamePackage::load(options.scene.as_deref().ok_or("Missing scene")?)?;
     let mut session = package.start()?;
     if let Some(ticks) = options.ticks {
         for _ in 0..ticks {
@@ -105,6 +184,10 @@ mod tests {
         assert!(parse(&["--headless-ticks", "1000001"]).is_err());
         assert!(parse(&["--smoke-test", "--headless-ticks", "1"]).is_err());
         assert!(parse(&["--unknown"]).is_err());
+        assert!(parse(&["--world"]).is_err());
+        assert!(parse(&["--world", "w", "--scene", "s"]).is_err());
+        assert!(parse(&["--observer", "NaN", "0"]).is_err());
+        assert!(parse(&["--world", "w", "--world-check", "--observer", "1", "2"]).is_ok());
         assert_eq!(
             parse(&["--scene", "test", "--headless-ticks", "2"])
                 .unwrap()

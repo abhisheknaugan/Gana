@@ -49,6 +49,12 @@ hierarchy and shift them with the origin.
 Runtime-added play-session limits resolve stationary anchors transactionally.
 Removing a limit releases anchors that no remaining limit references.
 
+The standalone player also offers a read-only streamed-world preview. It owns
+a bounded runtime streamer and refreshes a presentation snapshot when cells
+change. A headless route check uses the runtime traversal verifier. This path
+shares the player renderer but does not yet run the gameplay session against
+streamed cells. See [the player guide](standalone-player.md).
+
 ## System boundaries
 
 The experimental `SceneRigidBoxes` adapter exposes dynamic velocity, impulse,

@@ -21,13 +21,13 @@ unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
     }
 }
 
-struct Window {
-    hwnd: Handle,
-    dc: Handle,
+pub(crate) struct Window {
+    pub(crate) hwnd: Handle,
+    pub(crate) dc: Handle,
     rc: Handle,
 }
 impl Window {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
             let name = wide("GanaPlayerWindow");

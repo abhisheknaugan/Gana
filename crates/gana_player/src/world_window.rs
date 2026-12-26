@@ -1,0 +1,186 @@
+//! Read-only streamed world flythrough for Windows.
+use crate::{gl, window::Window};
+use gana_player::world::WorldPreview;
+use gana_runtime::{
+    CameraPose, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, MaterialLightSelector,
+    RenderCamera, SceneTerrain,
+};
+use gana_win32::*;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), String> {
+    let mut world = WorldPreview::open(path)?;
+    let mut position = world.start_position();
+    if position.iter().any(|v| !v.is_finite() || v.abs() > 1e7) {
+        return Err("World start exceeds local f32 range".into());
+    }
+    if let Some([x, z]) = observer {
+        if x.abs() > 1e7 || z.abs() > 1e7 {
+            return Err("Preview position exceeds local f32 range".into());
+        }
+        position[0] = x as f32;
+        position[2] = z as f32;
+    }
+    let window = Window::new()?;
+    let result = unsafe {
+        let (buffers, draws, textures) = gl::draw_apis()?;
+        let program = GlMaterialProgram::new(gl::material_api()?)?;
+        let mut renderer =
+            GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
+        let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
+        let mut terrain = SceneTerrain::new(32)?;
+        let mut lights = MaterialLightSelector::default();
+        let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
+        let (mut yaw, mut pitch) = world
+            .scene()
+            .player_start
+            .map_or((0., 0.), |s| (s.yaw, s.pitch));
+        let start = Instant::now();
+        let mut last = start;
+        let mut last_title = start;
+        let mut loaded_frames = 0;
+        'render: loop {
+            let mut msg = Msg::default();
+            while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                match msg.message {
+                    0x0012 => break 'render,
+                    0x0204 => {
+                        mouse.capture(window.hwnd);
+                    }
+                    0x0205 | 0x0008 => mouse.release(),
+                    0x00ff => {
+                        if let Some([dx, dy]) = mouse.delta(msg.lparam) {
+                            yaw += dx * 0.003;
+                            pitch = (pitch - dy * 0.003).clamp(-1.55, 1.55);
+                        }
+                    }
+                    _ => {}
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let now = Instant::now();
+            let dt = (now - last).as_secs_f32().min(0.1);
+            last = now;
+            let focused = GetForegroundWindow() == window.hwnd;
+            if focused && GetAsyncKeyState(27) < 0 {
+                break;
+            }
+            if !focused {
+                mouse.release();
+            }
+            if focused && !smoke {
+                let key = |k| if GetAsyncKeyState(k) < 0 { 1. } else { 0. };
+                let x: f32 = key(68) - key(65);
+                let z: f32 = key(87) - key(83);
+                let vertical = key(32) - key(17);
+                let length = x.hypot(z).max(1.);
+                let (sy, cy) = yaw.sin_cos();
+                let speed = if key(16) > 0. { 100. } else { 20. };
+                position[0] += (cy * x / length + sy * z / length) * speed * dt;
+                position[2] += (-sy * x / length + cy * z / length) * speed * dt;
+                position[1] += vertical * speed * dt;
+                if position.iter().any(|v| !v.is_finite() || v.abs() > 1e7) {
+                    return Err("Preview position exceeds local f32 range".into());
+                }
+            }
+            world.update([f64::from(position[0]), f64::from(position[2])])?;
+            let diagnostics = world.diagnostics();
+            if smoke && start.elapsed() > Duration::from_secs(15) {
+                return Err("World preview did not load a cell within 15 seconds".into());
+            }
+            let mut rect = Rect::default();
+            if GetClientRect(window.hwnd, &mut rect) == 0 {
+                return Err("Could not read preview size".into());
+            }
+            let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+            if width <= 0 || height <= 0 {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            let (sy, cy) = yaw.sin_cos();
+            let (sp, cp) = pitch.sin_cos();
+            let camera = RenderCamera::from_pose(
+                CameraPose {
+                    position,
+                    forward: [sy * cp, sp, cy * cp],
+                },
+                60f32.to_radians(),
+                [width as u32, height as u32],
+                [0.1, 2000.],
+            )?;
+            let frame = camera.scene_material_frame(world.scene(), &mut lights)?;
+            glViewport(0, 0, width, height);
+            let sky = world.scene().lighting.environment.sky;
+            glClearColor(
+                sky[0].clamp(0., 1.),
+                sky[1].clamp(0., 1.),
+                sky[2].clamp(0., 1.),
+                1.,
+            );
+            glEnable(0x0b71);
+            glClear(0x4000 | 0x0100);
+            renderer.render_world(
+                world.scene(),
+                &mut terrain,
+                camera.terrain_view(500., 2., 16, 65536)?,
+                &mut textures,
+                &program,
+                &frame,
+            )?;
+            if smoke && diagnostics.resident_cells > 0 && loaded_frames == 0 {
+                let mut center = [0u8; 4];
+                let mut corner = [0u8; 4];
+                glReadPixels(
+                    width / 2,
+                    height / 2,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    center.as_mut_ptr().cast(),
+                );
+                glReadPixels(1, 1, 1, 1, 0x1908, 0x1401, corner.as_mut_ptr().cast());
+                if center == corner {
+                    return Err("World smoke scene did not render visible geometry".into());
+                }
+            }
+            let error = glGetError();
+            if error != 0 {
+                return Err(format!("World preview OpenGL error {error}"));
+            }
+            if SwapBuffers(window.dc) == 0 {
+                return Err("Could not present world preview".into());
+            }
+            if smoke && diagnostics.resident_cells > 0 {
+                loaded_frames += 1;
+                if loaded_frames >= 3 {
+                    println!(
+                        "World preview smoke passed: {} resident cells, error 0",
+                        diagnostics.resident_cells
+                    );
+                    break;
+                }
+            }
+            if loaded_frames == 1 || now.duration_since(last_title) >= Duration::from_millis(500) {
+                last_title = now;
+                SetWindowTextW(
+                    window.hwnd,
+                    wide(&format!(
+                        "Gana World Preview | {} cells | {} MiB",
+                        diagnostics.resident_cells,
+                        diagnostics.estimated_bytes / (1024 * 1024)
+                    ))
+                    .as_ptr(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    };
+    drop(window);
+    result
+}

@@ -68,7 +68,11 @@ Connect species, seeded placement, exclusions and density editing to saved scene
 
 ## V1-11
 
-**Open G03.** World streaming has a runtime service and a specialized preview. The exported player loads a scene and optional behavior and HLOD files. The reference-world traversal still needs a packaged, integrated world path. See [world runtime](../crates/gana_runtime/src/world_runtime.rs), [world preview](../crates/gana_editor/src/world_preview.rs) and [player loading](../crates/gana_editor/src/windows.rs).
+**Open G03.** World streaming has a runtime service, an editor preview and a
+[standalone read-only preview](../crates/gana_player/src/world.rs) with headless
+route checks. The Windows smoke fixture verifies rendered streamed geometry.
+The exported game still uses a scene package. Streamed gameplay and the
+reference-world traversal remain open. See the [player guide](standalone-player.md).
 
 Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.
 

@@ -16,6 +16,9 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 The [standalone player](standalone-player.md) is a separate Rust executable.
 Windows package smoke tests cover scene rendering and interactive UI.
+The player can also preview streamed worlds and check traversal stops.
+Integrated streamed gameplay and reference-world validation remain open under
+V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

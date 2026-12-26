@@ -14,5 +14,16 @@ cargo run -p gana_editor</code></pre>
 <p>Headless loading and simulation are available on all Rust workspace targets. Native graphics and audio output currently target Windows. The player presents runtime terrain, meshes, vegetation, HLOD proxies, particles and scene UI. The complete editor rendering feature set and native Linux and macOS players still require release validation.</p>
 <p>To exercise the Windows export and GPU path on a machine with OpenGL 3.3 or newer, build both binaries and run</p>
 <pre><code>cargo run -p gana_editor -- --player-package-smoke-test</code></pre>
-<p>The smoke fixture verifies simulation, rendered geometry, UI pixels and button input. The player also advances a soft particle effect during the test.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"></nav></aside></div>
+<p>The smoke fixture verifies simulation, rendered geometry, UI pixels and button input. The player also advances a soft particle effect during the test.</p>
+<h2 id="inspect-a-streamed-world">Inspect a streamed world</h2>
+<p>Export a new world directory with the runtime&#x27;s <code>gana_world_export</code> utility. The destination must be a new directory. Export a scene with 100-meter cells</p>
+<pre><code>cargo run -p gana_runtime --bin gana_world_export -- path/to/main.gana-scene path/to/world 100</code></pre>
+<p>Open the directory or check a route with the standalone player</p>
+<pre><code>cargo run -p gana_player -- --world path/to/world --observer 0 0
+cargo run -p gana_player -- --world path/to/world --world-check --observer 0 0 --observer 600 0</code></pre>
+<p>The Windows preview uses WASD to fly, Space and Ctrl to move vertically, Shift to accelerate, and the right mouse button to look. Escape closes it. The observer coordinates are X and Z in meters. The preview starts at the authored player start when available, with an optional horizontal override. The title displays resident cells and estimated memory. Preview coordinates are limited to the local f32 range.</p>
+<p>The headless route check waits for each observer stop, validates the resident snapshot, and fails on load errors or budget exclusions. It reports each stop&#x27;s cell count and peak estimated memory. A stop outside the catalog can legitimately contain zero cells. The preview is read-only and does not run gameplay, physics, vegetation simulation or persistence. Export Player still produces a scene package. Full streamed gameplay and large-world release validation remain open under V1-11 and V1-23.</p>
+<p>The Windows rendering fixture can be run on an interactive OpenGL machine</p>
+<pre><code>cargo test -p gana_player --test world world_preview_gpu_smoke -- --ignored</code></pre>
+<p>The fixture checks that streamed geometry reaches the framebuffer.</p></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#inspect-a-streamed-world">Inspect a streamed world</a></nav></aside></div>
 <footer>Gana · Open-source game engine</footer></body></html>
