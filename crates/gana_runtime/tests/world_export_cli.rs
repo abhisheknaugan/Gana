@@ -172,6 +172,33 @@ fn world_export_accepts_scene_bundles_and_terrain_cell_storage() {
         traversal["stops"][0]["snapshot_checked"].as_bool(),
         Some(true)
     );
+    let memory_route = route_text.replace(
+        "\"timeout_ms\":5000",
+        "\"timeout_ms\":5000,\"max_peak_serialized_bytes\":1,\"max_peak_estimated_bytes\":1",
+    );
+    std::fs::write(&route, memory_route).unwrap();
+    let over_memory = traverse().arg(&output).arg(&route).output().unwrap();
+    assert_eq!(over_memory.status.code(), Some(1));
+    let over_memory = json::parse(std::str::from_utf8(&over_memory.stdout).unwrap()).unwrap();
+    assert_eq!(over_memory["memory_budget_passed"].as_bool(), Some(false));
+    assert!(over_memory["memory_violations"].len() >= 2);
+    assert_eq!(over_memory["memory_violations"][0]["kind"], "serialized");
+    assert_eq!(over_memory["memory_violations"][0]["stop_index"], 0);
+    let invalid_memory = route_text.replace(
+        "\"timeout_ms\":5000",
+        "\"timeout_ms\":5000,\"max_peak_estimated_bytes\":0",
+    );
+    std::fs::write(&route, invalid_memory).unwrap();
+    assert_eq!(
+        traverse()
+            .arg(&output)
+            .arg(&route)
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
     let moving_route = route_text.replace(
         "\"timeout_ms\":5000",
         "\"timeout_ms\":5000,\"motion_samples\":2,\"motion_interval_ms\":1",

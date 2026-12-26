@@ -1058,3 +1058,6 @@ angular constraints remain open.
 Box constraint correction passes are configurable from one to 32, with four
 as the default. A chain regression test and an opt-in synthetic benchmark
 cover accuracy and cost.
+
+World traversal routes can enforce peak serialized and estimated resident-byte
+limits. Reports identify each failing stop and metric. Limits are opt-in.

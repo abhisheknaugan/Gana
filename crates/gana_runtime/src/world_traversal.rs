@@ -41,7 +41,60 @@ pub struct WorldTraversalReport {
     pub metrics: WorldStreamMetrics,
 }
 
+/// Optional peak resident memory limits for each sampled route stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldTraversalMemoryLimits {
+    pub serialized_bytes: Option<u64>,
+    pub estimated_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldTraversalMemoryKind {
+    Serialized,
+    Estimated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldTraversalMemoryViolation {
+    pub stop_index: usize,
+    pub kind: WorldTraversalMemoryKind,
+    pub peak_bytes: u64,
+    pub limit_bytes: u64,
+}
+
 impl WorldTraversalReport {
+    /// Check peaks observed during movement and settling. Equality passes.
+    pub fn memory_budget_violations(
+        &self,
+        limits: WorldTraversalMemoryLimits,
+    ) -> Vec<WorldTraversalMemoryViolation> {
+        let mut violations = Vec::new();
+        for (stop_index, stop) in self.stops.iter().enumerate() {
+            for (kind, peak_bytes, limit) in [
+                (
+                    WorldTraversalMemoryKind::Serialized,
+                    stop.peak_serialized_bytes,
+                    limits.serialized_bytes,
+                ),
+                (
+                    WorldTraversalMemoryKind::Estimated,
+                    stop.peak_estimated_bytes,
+                    limits.estimated_bytes,
+                ),
+            ] {
+                if let Some(limit_bytes) = limit.filter(|limit| peak_bytes > *limit) {
+                    violations.push(WorldTraversalMemoryViolation {
+                        stop_index,
+                        kind,
+                        peak_bytes,
+                        limit_bytes,
+                    });
+                }
+            }
+        }
+        violations
+    }
+
     pub fn is_valid(&self) -> bool {
         self.stops.iter().all(|stop| {
             stop.errors.is_empty()
@@ -210,4 +263,52 @@ pub fn verify_world_traversal(
         stops: reports,
         metrics,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_budgets_use_peaks_and_allow_exact_limits() {
+        let stop = WorldTraversalStopReport {
+            observer: [0.; 2],
+            elapsed: Duration::ZERO,
+            resident_cells: 1,
+            serialized_bytes: 10,
+            estimated_bytes: 20,
+            peak_serialized_bytes: 30,
+            peak_estimated_bytes: 40,
+            budget_excluded: 0,
+            snapshot_checked: false,
+            missing_cells: vec![],
+            missing_objects: vec![],
+            errors: vec![],
+        };
+        let report = WorldTraversalReport {
+            stops: vec![stop],
+            metrics: Default::default(),
+        };
+        assert!(report
+            .memory_budget_violations(WorldTraversalMemoryLimits {
+                serialized_bytes: Some(30),
+                estimated_bytes: Some(40),
+            })
+            .is_empty());
+        assert_eq!(
+            report.memory_budget_violations(WorldTraversalMemoryLimits {
+                serialized_bytes: Some(29),
+                estimated_bytes: None,
+            }),
+            vec![WorldTraversalMemoryViolation {
+                stop_index: 0,
+                kind: WorldTraversalMemoryKind::Serialized,
+                peak_bytes: 30,
+                limit_bytes: 29,
+            }]
+        );
+        assert!(report
+            .memory_budget_violations(Default::default())
+            .is_empty());
+    }
 }

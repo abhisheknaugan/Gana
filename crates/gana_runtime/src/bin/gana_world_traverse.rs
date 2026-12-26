@@ -1,8 +1,8 @@
 //! Verify a world streaming route using the runtime worker. Outputs JSON.
 use gana_core::CellCoord;
 use gana_runtime::{
-    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions, WorldTraversalMotion,
-    WorldTraversalStop,
+    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions,
+    WorldTraversalMemoryKind, WorldTraversalMemoryLimits, WorldTraversalMotion, WorldTraversalStop,
 };
 use json::JsonValue;
 use std::{io::Read, path::Path, time::Duration};
@@ -15,6 +15,7 @@ struct Route {
     max_load_p95_ms: Option<f64>,
     check_snapshot: bool,
     motion: Option<WorldTraversalMotion>,
+    memory_limits: WorldTraversalMemoryLimits,
 }
 
 fn parse_route(path: &Path) -> Result<Route, String> {
@@ -136,6 +137,10 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         max_load_p95_ms,
         check_snapshot,
         motion,
+        memory_limits: WorldTraversalMemoryLimits {
+            serialized_bytes: optional_budget("max_peak_serialized_bytes")?,
+            estimated_bytes: optional_budget("max_peak_estimated_bytes")?,
+        },
     })
 }
 
@@ -189,11 +194,20 @@ fn run() -> Result<bool, String> {
     let latency_passed = route
         .max_load_p95_ms
         .is_none_or(|limit| metrics.latency_samples > 0 && p95_ms <= limit);
-    let valid = report.is_valid() && latency_passed;
+    let violations = report.memory_budget_violations(route.memory_limits);
+    let memory_passed = violations.is_empty();
+    let valid = report.is_valid() && latency_passed && memory_passed;
+    let memory_violations: Vec<_> = violations.iter().map(|v| {
+        let kind = match v.kind {
+            WorldTraversalMemoryKind::Serialized => "serialized",
+            WorldTraversalMemoryKind::Estimated => "estimated",
+        };
+        json::object! { stop_index: v.stop_index, kind: kind, peak_bytes: v.peak_bytes, limit_bytes: v.limit_bytes }
+    }).collect();
     let mut output = json::object! { version: 1, valid: valid, updates: metrics.updates,
     loaded: metrics.loaded, unloaded: metrics.unloaded, failed: metrics.failed,
     budget_rejected: metrics.budget_rejected, latency_p95_ms: p95_ms, latency_samples: metrics.latency_samples,
-    latency_budget_passed: latency_passed };
+    latency_budget_passed: latency_passed, memory_budget_passed: memory_passed, memory_violations: memory_violations };
     output["stops"] = results;
     println!("{}", output.dump());
     Ok(valid)

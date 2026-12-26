@@ -2769,3 +2769,9 @@ The translational box solver defaults to four correction passes per step.
 BoxDynamics and play sessions can set one to 32 passes. Additional passes
 can reduce distance-chain error while increasing collision query cost.
 The ignored benchmark_distance_chain_solver_passes test measures synthetic cost.
+
+World traversal routes accept optional positive max_peak_serialized_bytes and
+max_peak_estimated_bytes limits. The verifier compares sampled peaks during
+movement and settling against each limit. Equality passes. The CLI reports
+per-stop violations and exits with status 1 when a limit is exceeded. These
+figures describe tracked resident data and estimates, not process memory.
