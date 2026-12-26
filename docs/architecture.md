@@ -2912,3 +2912,27 @@ at the largest violation. Tick zero represents the authored initial state.
 The ignored `benchmark_rigid_distance_limits` release test compares synthetic
 64-body runs with no limits and with four or sixteen passes.
 Angular constraints remain open. The default play solver remains separate.
+
+
+### Streaming churn and runtime controls
+
+World traversal reports count every installation and removal observed during
+movement and settling. Route JSON accepts max_stop_installations and
+max_stop_removals, including zero. Violations identify the stop and count.
+
+WorldTerrainCache can invalidate a cell or every cell referencing an exact
+verified revision. Returned scenes keep their own shared storage. Explicit
+invalidation does not increment budget-eviction statistics.
+
+AssetWatch::request_scan wakes the worker for an early scan. Requests may
+coalesce and the two-observation debounce still applies.
+
+WorldChangeHistory and StreamedWorld can restore selected source transforms
+across cells as one undoable edit. Missing objects and duplicate selections
+reject the entire operation.
+
+The rigid headless runner reports peak per-tick broad-phase candidates and
+contact point solves across body, terrain and mesh contacts. Optional
+--max-candidate-pairs-per-tick and --max-contact-solves-per-tick budgets fail
+when the corresponding peak exceeds the limit. These counters measure solver
+work, not elapsed CPU time.

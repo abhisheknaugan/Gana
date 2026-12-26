@@ -222,7 +222,7 @@ pub use graph::{
 };
 pub use headless::{
     run_headless, run_rigid_headless, HeadlessReport, RigidEnergyPeak, RigidHeadlessOptions,
-    RigidHeadlessReport, RigidLimitPeak, MAX_HEADLESS_TICKS,
+    RigidHeadlessReport, RigidLimitPeak, RigidWorkPeak, MAX_HEADLESS_TICKS,
 };
 pub use hierarchical_lod::{HlodGroup, HlodProxy, HlodSelection, HlodTree};
 pub use hlod_bake::{bake_hlod_hierarchy_proxy, bake_hlod_proxy, HlodBakePlan, HlodBakeReport};
@@ -380,7 +380,8 @@ pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, Wo
 pub use world_stream_metrics::WorldStreamMetrics;
 pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};
 pub use world_traversal::{
-    verify_world_traversal, WorldTraversalLoadPeak, WorldTraversalLoadViolation,
+    verify_world_traversal, WorldTraversalChurnKind, WorldTraversalChurnLimits,
+    WorldTraversalChurnViolation, WorldTraversalLoadPeak, WorldTraversalLoadViolation,
     WorldTraversalMemoryKind, WorldTraversalMemoryLimits, WorldTraversalMemoryViolation,
     WorldTraversalMotion, WorldTraversalReport, WorldTraversalStop, WorldTraversalStopReport,
     WorldTraversalTimeViolation,

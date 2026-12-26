@@ -115,6 +115,44 @@ impl WorldTerrainCache {
         Ok(cell)
     }
 
+    /// Remove a cached cell without affecting scenes already returned to callers.
+    /// Explicit invalidation does not count as a budget eviction.
+    pub fn invalidate_cell(&mut self, cell: CellCoord) -> bool {
+        let removed = self.remove_cell(cell).is_some();
+        if removed {
+            self.order.retain(|key| *key != cell);
+        }
+        removed
+    }
+
+    /// Remove every cached cell containing this exact verified terrain revision.
+    /// Other revisions and caller-owned scenes remain intact. Returns cells in
+    /// least-recently-used order.
+    pub fn invalidate_revision(
+        &mut self,
+        mesh: u64,
+        fingerprint: u64,
+        serialized_bytes: u64,
+    ) -> Vec<CellCoord> {
+        let Some(cells) = self
+            .revisions
+            .get(&(mesh, fingerprint, serialized_bytes))
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        let ordered: Vec<_> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|cell| cells.contains(cell))
+            .collect();
+        for &cell in &ordered {
+            self.invalidate_cell(cell);
+        }
+        ordered
+    }
+
     /// Limit estimated decoded field storage. `None` removes the limit.
     /// Evicts least-recently-used cells immediately and returns their IDs.
     pub fn set_field_budget(&mut self, budget: Option<u64>) -> Result<Vec<CellCoord>, String> {
@@ -283,6 +321,48 @@ mod tests {
             .add_terrain_asset("Ground".into(), TerrainAsset { mesh, field })
             .unwrap();
         scene
+    }
+
+    #[test]
+    fn invalidating_a_revision_preserves_other_cells_and_returned_scenes() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "gana-terrain-invalidate-{}-{nonce}",
+            std::process::id()
+        )));
+        let store = WorldCellStore::create(&directory.0).unwrap();
+        let a = CellCoord { x: 0, z: 0 };
+        let b = CellCoord { x: 1, z: 0 };
+        let c = CellCoord { x: 2, z: 0 };
+        let original = scene(0.);
+        store.save_bundle_new(a, &original).unwrap();
+        store.save_bundle_new(b, &original).unwrap();
+        store.save_bundle_new(c, &scene(1.)).unwrap();
+        let mut cache = WorldTerrainCache::new(u64::MAX).unwrap();
+        let retained = cache.load(&store, a, &|| false).unwrap().0;
+        cache.load(&store, b, &|| false).unwrap();
+        cache.load(&store, c, &|| false).unwrap();
+        let key = revision_key(
+            cache.cells[&a]
+                .verified(original.terrains[0].mesh)
+                .unwrap()
+                .entry(),
+        );
+        assert!(cache
+            .invalidate_revision(key.0, key.1, key.2 + 1)
+            .is_empty());
+        assert_eq!(cache.invalidate_revision(key.0, key.1, key.2), vec![a, b]);
+        assert_eq!(cache.stats().resident_cells, 1);
+        assert_eq!(cache.stats().evicted_cells, 0);
+        assert_eq!(retained, original);
+        assert!(!cache.invalidate_cell(a));
+        assert!(cache.invalidate_cell(c));
+        assert!(cache.revisions.is_empty());
+        cache.load(&store, a, &|| false).unwrap();
+        assert_eq!(cache.stats().documents_read, 3);
     }
 
     #[test]

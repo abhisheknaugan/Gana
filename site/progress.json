@@ -819,6 +819,11 @@
       {
         "name": "Dependency tracking",
         "checks": [
+          {
+            "name": "Request early asset watch scans",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/asset_watch.rs#requested_scans_detect_changes_without_waiting_for_interval"
+          },
             {
               "name": "Report direct and LOD mesh dependencies",
               "status": "done",
@@ -3499,6 +3504,11 @@
         "name": "Rigid bodies",
         "checks": [
           {
+            "name": "Measure peak rigid solver work per tick",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/headless.rs#rigid_work_peaks_include_all_contact_sources_and_keep_first_tie"
+          },
+          {
             "name": "Solve authored fixed anchors across session origin shifts",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#authored_fixed_anchor_follows_hierarchy_and_rebases_with_session"
@@ -4531,6 +4541,11 @@
         "name": "Background streaming",
         "checks": [
           {
+            "name": "Track and budget world traversal installations and removals",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_traversal.rs#churn_budgets_count_every_installation_and_removal"
+          },
+          {
             "name": "Reject edited cells outside catalog coverage",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#edited_cell_cannot_escape_catalog_coverage"
@@ -4679,6 +4694,11 @@
       {
         "name": "Terrain streaming",
         "checks": [
+          {
+            "name": "Invalidate cached terrain revisions across cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_terrain_cache.rs#invalidating_a_revision_preserves_other_cells_and_returned_scenes"
+          },
           {
             "name": "Compare cached and ordinary terrain bundle loads",
             "status": "done",
@@ -5059,6 +5079,11 @@
       {
         "name": "Persistent world changes",
         "checks": [
+          {
+            "name": "Restore world source transforms with undo",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_changes.rs#cross_cell_history_is_atomic_and_detects_conflicts"
+          },
           {
             "name": "World layer batch CLI",
             "status": "done",

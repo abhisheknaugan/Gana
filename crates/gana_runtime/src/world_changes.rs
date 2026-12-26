@@ -468,6 +468,30 @@ mod tests {
             )
             .unwrap();
         assert_eq!(history.depths(), (1, 0));
+        {
+            let mut clear_changes = changes.clone();
+            let mut clear_history = history.clone();
+            let before_clear = clear_changes.encode().unwrap();
+            assert!(clear_history
+                .clear_world_transforms(&mut clear_changes, &bundle, &[(first, 1), (second, 999)])
+                .is_err());
+            assert_eq!(clear_changes.encode().unwrap(), before_clear);
+            assert!(clear_history
+                .clear_world_transforms(&mut clear_changes, &bundle, &[(first, 1), (first, 1)])
+                .is_err());
+            clear_history
+                .clear_world_transforms(&mut clear_changes, &bundle, &[(first, 1), (second, 2)])
+                .unwrap();
+            assert!(
+                clear_changes.transform(first, 1).is_none()
+                    && clear_changes.transform(second, 2).is_none()
+            );
+            assert!(clear_history.undo(&mut clear_changes, &bundle).unwrap());
+            assert_eq!(clear_changes.encode().unwrap(), before_clear);
+            assert!(clear_history.redo(&mut clear_changes, &bundle).unwrap());
+            assert!(clear_changes.transform(first, 1).is_none());
+            assert!(clear_history.undo(&mut clear_changes, &bundle).unwrap());
+        }
         let edited = changes.encode().unwrap();
         let patch = WorldChangePatch::between(&WorldChanges::default(), &changes);
         assert_eq!(patch.len(), 2);
@@ -891,6 +915,16 @@ mod tests {
             saved_bytes
         );
         assert!(!live.undo_world_edit(&mut live_history).unwrap());
+        live.clear_world_transforms(&mut live_history, &[(first, 1)])
+            .unwrap();
+        assert!(live
+            .persistent_changes()
+            .is_none_or(|changes| changes.transform(first, 1).is_none()));
+        assert!(live.undo_world_edit(&mut live_history).unwrap());
+        assert_eq!(
+            live.persistent_changes().unwrap().encode().unwrap(),
+            saved_bytes
+        );
         let prior = live.persistent_changes().unwrap().clone();
         let mut remote = prior.clone();
         let first_base = bundle.store.load(first).unwrap();

@@ -226,6 +226,18 @@ impl AssetWatch {
             .is_some_and(|worker| !worker.is_finished())
     }
 
+    /// Wake the worker for an early scan. Changes still require two matching
+    /// observations. Repeated requests may coalesce.
+    pub fn request_scan(&self) -> bool {
+        if let Some(worker) = &self.worker {
+            if !worker.is_finished() {
+                worker.thread().unpark();
+                return true;
+            }
+        }
+        false
+    }
+
     /// Latest scan's unavailable files. Missing files are reported as changes.
     pub fn issues(&self) -> BTreeMap<AssetId, WatchIssue> {
         self.issues
@@ -339,6 +351,43 @@ mod tests {
         assert_eq!(report.affected, BTreeSet::from([texture, model]));
         assert!(watch.drain_affected(&registry).unwrap().is_empty());
         assert!(watch.drain().is_empty());
+    }
+
+    #[test]
+    fn requested_scans_detect_changes_without_waiting_for_interval() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-watch-rescan-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("source"), b"one").unwrap();
+        let mut registry = AssetRegistry::default();
+        let id = registry.register("source").unwrap();
+        let watch = AssetWatch::start_with_mode(
+            &root,
+            &registry,
+            Duration::from_secs(60),
+            AssetWatchMode::Content { max_file_bytes: 16 },
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !watch.ready() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::write(root.join("source"), b"two").unwrap();
+        loop {
+            assert!(watch.request_scan());
+            thread::sleep(Duration::from_millis(20));
+            if watch.drain().contains(&id) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+        drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -223,6 +223,19 @@ impl StreamedWorld {
         Ok(())
     }
 
+    /// Restore source transforms in the live world as one history entry.
+    pub fn clear_world_transforms(
+        &mut self,
+        history: &mut WorldChangeHistory,
+        objects: &[(CellCoord, u64)],
+    ) -> Result<(), String> {
+        self.update_history(history, |history, changes, world| {
+            history.clear_world_transforms_in(changes, &world.store, &world.catalog, objects)?;
+            Ok(!objects.is_empty())
+        })?;
+        Ok(())
+    }
+
     /// Undo a live edit. A failed refresh leaves the world and history unchanged.
     pub fn undo_world_edit(&mut self, history: &mut WorldChangeHistory) -> Result<bool, String> {
         self.update_history(history, |history, changes, world| {

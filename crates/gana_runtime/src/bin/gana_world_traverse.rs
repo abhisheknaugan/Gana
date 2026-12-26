@@ -1,8 +1,9 @@
 //! Verify a world streaming route using the runtime worker. Outputs JSON.
 use gana_core::CellCoord;
 use gana_runtime::{
-    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions,
-    WorldTraversalMemoryKind, WorldTraversalMemoryLimits, WorldTraversalMotion, WorldTraversalStop,
+    verify_world_traversal, StreamConfig, WorldBundle, WorldStreamOptions, WorldTraversalChurnKind,
+    WorldTraversalChurnLimits, WorldTraversalMemoryKind, WorldTraversalMemoryLimits,
+    WorldTraversalMotion, WorldTraversalStop,
 };
 use json::JsonValue;
 use std::{io::Read, path::Path, time::Duration};
@@ -19,6 +20,7 @@ struct Route {
     check_snapshot: bool,
     motion: Option<WorldTraversalMotion>,
     memory_limits: WorldTraversalMemoryLimits,
+    churn_limits: WorldTraversalChurnLimits,
 }
 
 fn parse_route(path: &Path) -> Result<Route, String> {
@@ -159,6 +161,16 @@ fn parse_route(path: &Path) -> Result<Route, String> {
             required_objects,
         });
     }
+    let churn_limit = |key: &str| -> Result<Option<usize>, String> {
+        if doc[key].is_null() {
+            Ok(None)
+        } else {
+            doc[key]
+                .as_usize()
+                .map(Some)
+                .ok_or_else(|| format!("Invalid {key}"))
+        }
+    };
     Ok(Route {
         config,
         options,
@@ -170,6 +182,10 @@ fn parse_route(path: &Path) -> Result<Route, String> {
         max_stop_elapsed,
         check_snapshot,
         motion,
+        churn_limits: WorldTraversalChurnLimits {
+            installations: churn_limit("max_stop_installations")?,
+            removals: churn_limit("max_stop_removals")?,
+        },
         memory_limits: WorldTraversalMemoryLimits {
             serialized_bytes: optional_budget("max_peak_serialized_bytes")?,
             estimated_bytes: optional_budget("max_peak_estimated_bytes")?,
@@ -219,6 +235,8 @@ fn run() -> Result<bool, String> {
         };
         item["missing_cells"] = missing;
         item["load_samples"] = stop.load_samples.into();
+        item["installed_cells"] = stop.installed_cells.into();
+        item["unloaded_cells"] = stop.unloaded_cells.into();
         item["reloaded_cells"] = stop.reloaded_cells.into();
         item["reload_counts"] = stop
             .reload_counts
@@ -256,7 +274,10 @@ fn run() -> Result<bool, String> {
     let reload_passed = route
         .max_cell_reloads
         .is_none_or(|limit| cell_reloads as u64 <= limit);
+    let churn_violations = report.churn_budget_violations(route.churn_limits);
+    let churn_passed = churn_violations.is_empty();
     let valid = report.is_valid()
+        && churn_passed
         && latency_passed
         && memory_passed
         && time_passed
@@ -281,6 +302,18 @@ fn run() -> Result<bool, String> {
     budget_rejected: metrics.budget_rejected, latency_p95_ms: p95_ms, latency_samples: metrics.latency_samples,
     latency_budget_passed: latency_passed, memory_budget_passed: memory_passed, memory_violations: memory_violations,
     time_budget_passed: time_passed, time_violations: time_violations };
+    output["churn_budget_passed"] = churn_passed.into();
+    output["churn_violations"] = churn_violations
+        .iter()
+        .map(|v| {
+            let kind = match v.kind {
+                WorldTraversalChurnKind::Installations => "installations",
+                WorldTraversalChurnKind::Removals => "removals",
+            };
+            json::object! { stop_index: v.stop_index, kind: kind, count: v.count, limit: v.limit }
+        })
+        .collect::<Vec<_>>()
+        .into();
     output["cell_load_budget_passed"] = load_passed.into();
     output["cell_load_violations"] = load_violations.into();
     output["cell_reloads"] = cell_reloads.into();

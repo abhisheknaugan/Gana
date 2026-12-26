@@ -5,7 +5,7 @@ use gana_runtime::{
 };
 use std::io::Read;
 
-const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--max-kinetic-energy ENERGY] [--json]";
+const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--max-kinetic-energy ENERGY] [--max-candidate-pairs-per-tick COUNT] [--max-contact-solves-per-tick COUNT] [--json]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -17,6 +17,8 @@ fn run() -> Result<(), String> {
     let mut expected = None;
     let mut max_distance_error: Option<f32> = None;
     let mut max_kinetic_energy: Option<f64> = None;
+    let mut max_pairs: Option<usize> = None;
+    let mut max_contacts: Option<usize> = None;
     while let Some(arg) = args.next() {
         if arg == "--mesh-surfaces" && !options.mesh_surfaces {
             options.mesh_surfaces = true;
@@ -46,6 +48,24 @@ fn run() -> Result<(), String> {
                     .and_then(|s| s.parse::<f32>().ok())
                     .filter(|v| v.is_finite() && *v >= 0.)
                     .ok_or("Invalid distance error budget")?,
+            );
+        } else if arg == "--max-candidate-pairs-per-tick" && max_pairs.is_none() {
+            max_pairs = Some(
+                args.next()
+                    .ok_or(USAGE)?
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .parse()
+                    .map_err(|_| USAGE)?,
+            );
+        } else if arg == "--max-contact-solves-per-tick" && max_contacts.is_none() {
+            max_contacts = Some(
+                args.next()
+                    .ok_or(USAGE)?
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .parse()
+                    .map_err(|_| USAGE)?,
             );
         } else if arg == "--max-kinetic-energy" && max_kinetic_energy.is_none() {
             let value = args.next().ok_or(USAGE)?;
@@ -108,6 +128,9 @@ fn run() -> Result<(), String> {
         max_distance_error.is_none_or(|limit| report.peak_distance_limit_error <= limit);
     let energy_budget_passed =
         max_kinetic_energy.is_none_or(|limit| report.peak_kinetic_energy.total() <= limit);
+    let work_budget_passed = max_pairs
+        .is_none_or(|limit| report.peak_candidate_pairs.count <= limit)
+        && max_contacts.is_none_or(|limit| report.peak_contact_solves.count <= limit);
     if json {
         let energy_body = report.peak_energy_body.map_or(json::Null, |(id, energy)| {
             json::object! { id: id, linear: energy.linear, angular: energy.angular, total: energy.linear + energy.angular }
@@ -131,6 +154,9 @@ fn run() -> Result<(), String> {
         });
         let output = json::object! {
             version: 1, ticks: report.ticks, dynamic_bodies: report.dynamic_bodies,
+            peak_candidate_pairs: json::object! { tick: report.peak_candidate_pairs.tick, count: report.peak_candidate_pairs.count },
+            peak_contact_solves: json::object! { tick: report.peak_contact_solves.tick, count: report.peak_contact_solves.count },
+            work_budget_passed: work_budget_passed,
             changed_pose_updates: report.changed_pose_updates,
             contacts_began: report.contacts_began, contacts_ended: report.contacts_ended,
             peak_distance_limit_error: report.peak_distance_limit_error,
@@ -182,6 +208,11 @@ fn run() -> Result<(), String> {
         }
         println!("Ticks: {}\nDynamic bodies: {}\nChanged pose updates: {}\nSolver: {:?}\nFingerprint: {:016x}",
             report.ticks, report.dynamic_bodies, report.changed_pose_updates, stats, report.fingerprint);
+        println!(
+            "Peak candidate pairs: {:?}
+Peak contact solves: {:?}",
+            report.peak_candidate_pairs, report.peak_contact_solves
+        );
         if options.contact_events {
             println!(
                 "Contacts began: {}\nContacts ended: {}",
@@ -211,6 +242,9 @@ fn run() -> Result<(), String> {
                 energy.linear, energy.angular
             );
         }
+    }
+    if !work_budget_passed {
+        return Err("Rigid per-tick work budget exceeded".into());
     }
     if !distance_budget_passed {
         return Err("Distance limit error budget exceeded".into());

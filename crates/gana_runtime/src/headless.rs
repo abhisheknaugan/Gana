@@ -54,8 +54,19 @@ pub struct RigidHeadlessReport {
     pub peak_energy_body: Option<(u64, crate::RigidKineticEnergy)>,
     pub debug_snapshot: Option<RigidDebugSnapshot>,
     pub stats: RigidStepStats,
+    /// Largest per-tick broad-phase candidate count.
+    pub peak_candidate_pairs: RigidWorkPeak,
+    /// Largest per-tick contact point solve count across bodies and surfaces.
+    pub peak_contact_solves: RigidWorkPeak,
     /// Same-build diagnostic digest of simulation state and pose changes.
     pub fingerprint: u64,
+}
+
+/// A work counter and the first tick on which its peak was observed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RigidWorkPeak {
+    pub tick: u64,
+    pub count: usize,
 }
 
 /// Linear and angular energy at the tick with the greatest total energy.
@@ -82,6 +93,25 @@ pub struct RigidLimitPeak {
 }
 
 impl RigidHeadlessReport {
+    fn sample_work(&mut self, tick: u64, stats: RigidStepStats) {
+        let contacts = stats
+            .contact_point_solves
+            .saturating_add(stats.terrain_contact_point_solves)
+            .saturating_add(stats.mesh_contact_point_solves);
+        if stats.candidate_pairs > self.peak_candidate_pairs.count {
+            self.peak_candidate_pairs = RigidWorkPeak {
+                tick,
+                count: stats.candidate_pairs,
+            };
+        }
+        if contacts > self.peak_contact_solves.count {
+            self.peak_contact_solves = RigidWorkPeak {
+                tick,
+                count: contacts,
+            };
+        }
+    }
+
     fn sample_world_energy(
         &mut self,
         tick: u64,
@@ -221,6 +251,7 @@ pub fn run_rigid_headless(
         if plan.steps != 1 {
             return Err("Rigid headless simulation did not advance exactly one tick".into());
         }
+        report.sample_work(tick + 1, stats);
         report.stats.accumulate(stats);
         report.sample_world_energy(tick + 1, preview.world())?;
         report.sample_distance_limits(tick + 1, &preview.world().distance_limit_diagnostics());
@@ -409,6 +440,37 @@ mod tests {
             )
             .is_err());
         assert_eq!(report.peak_kinetic_energy.tick, 1);
+    }
+
+    #[test]
+    fn rigid_work_peaks_include_all_contact_sources_and_keep_first_tie() {
+        let mut report = RigidHeadlessReport::default();
+        let stats = RigidStepStats {
+            candidate_pairs: 4,
+            contact_point_solves: 2,
+            terrain_contact_point_solves: 3,
+            mesh_contact_point_solves: 5,
+            ..Default::default()
+        };
+        report.sample_work(1, stats);
+        report.sample_work(2, stats);
+        assert_eq!(
+            report.peak_candidate_pairs,
+            RigidWorkPeak { tick: 1, count: 4 }
+        );
+        assert_eq!(
+            report.peak_contact_solves,
+            RigidWorkPeak { tick: 1, count: 10 }
+        );
+        report.sample_work(
+            3,
+            RigidStepStats {
+                candidate_pairs: 6,
+                ..Default::default()
+            },
+        );
+        assert_eq!(report.peak_candidate_pairs.tick, 3);
+        assert_eq!(report.peak_contact_solves.tick, 1);
     }
 
     #[test]

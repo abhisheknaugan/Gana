@@ -113,6 +113,46 @@ impl WorldChangeHistory {
         Ok(())
     }
 
+    /// Restore source transforms across cells as one undoable edit.
+    pub fn clear_world_transforms(
+        &mut self,
+        changes: &mut WorldChanges,
+        bundle: &WorldBundle,
+        objects: &[(CellCoord, u64)],
+    ) -> Result<(), String> {
+        self.clear_world_transforms_in(changes, &bundle.store, &bundle.catalog, objects)
+    }
+
+    pub(crate) fn clear_world_transforms_in(
+        &mut self,
+        changes: &mut WorldChanges,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+        objects: &[(CellCoord, u64)],
+    ) -> Result<(), String> {
+        if objects.len() > MAX_HISTORY_ITEMS {
+            return Err("World edit exceeds the history item limit".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut bases = BTreeMap::new();
+        let mut updates = Vec::with_capacity(objects.len());
+        for &(cell, object) in objects {
+            if !seen.insert((cell, object)) {
+                return Err("Duplicate world transform edit".into());
+            }
+            if let std::collections::btree_map::Entry::Vacant(entry) = bases.entry(cell) {
+                entry.insert(store.load(cell)?);
+            }
+            let source = bases[&cell]
+                .objects
+                .iter()
+                .find(|o| o.id == object)
+                .ok_or("World change references a missing object")?;
+            updates.push((cell, object, source.transform.clone()));
+        }
+        self.set_world_transforms_in(changes, store, catalog, &updates)
+    }
+
     /// Apply transforms across cells as one atomic, undoable operation.
     pub fn set_world_transforms(
         &mut self,

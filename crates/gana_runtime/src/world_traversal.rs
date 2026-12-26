@@ -31,6 +31,9 @@ pub struct WorldTraversalStopReport {
     pub peak_estimated_bytes: u64,
     /// Completed cell loads observed during movement and settling at this stop.
     pub load_samples: usize,
+    /// Installations and removals observed during movement and settling.
+    pub installed_cells: usize,
+    pub unloaded_cells: usize,
     pub slowest_load: Option<WorldTraversalLoadPeak>,
     /// Cells loaded again after an earlier installation on this route.
     pub reloaded_cells: usize,
@@ -52,18 +55,25 @@ pub struct WorldTraversalLoadPeak {
 #[derive(Default)]
 struct StopLoads {
     samples: usize,
+    installed: usize,
+    unloaded: usize,
     peak: Option<WorldTraversalLoadPeak>,
     reloads: usize,
     reload_counts: BTreeMap<CellCoord, usize>,
 }
 
 impl StopLoads {
+    fn record_unloads(&mut self, count: usize) {
+        self.unloaded = self.unloaded.saturating_add(count);
+    }
+
     fn record(
         &mut self,
         cells: &[CellCoord],
         loads: &[(CellCoord, Duration)],
         seen: &mut HashSet<CellCoord>,
     ) {
+        self.installed = self.installed.saturating_add(cells.len());
         for &cell in cells {
             if !seen.insert(cell) {
                 self.reloads = self.reloads.saturating_add(1);
@@ -78,6 +88,27 @@ impl StopLoads {
             }
         }
     }
+}
+
+/// Optional limits on cell installations and removals at each route stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldTraversalChurnLimits {
+    pub installations: Option<usize>,
+    pub removals: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldTraversalChurnKind {
+    Installations,
+    Removals,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldTraversalChurnViolation {
+    pub stop_index: usize,
+    pub kind: WorldTraversalChurnKind,
+    pub count: usize,
+    pub limit: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +159,38 @@ impl WorldTraversalReport {
         self.stops.iter().fold(0usize, |total, stop| {
             total.saturating_add(stop.reloaded_cells)
         })
+    }
+
+    /// Check per-stop streaming churn, including movement samples.
+    pub fn churn_budget_violations(
+        &self,
+        limits: WorldTraversalChurnLimits,
+    ) -> Vec<WorldTraversalChurnViolation> {
+        let mut violations = Vec::new();
+        for (stop_index, stop) in self.stops.iter().enumerate() {
+            for (kind, count, limit) in [
+                (
+                    WorldTraversalChurnKind::Installations,
+                    stop.installed_cells,
+                    limits.installations,
+                ),
+                (
+                    WorldTraversalChurnKind::Removals,
+                    stop.unloaded_cells,
+                    limits.removals,
+                ),
+            ] {
+                if let Some(limit) = limit.filter(|limit| count > *limit) {
+                    violations.push(WorldTraversalChurnViolation {
+                        stop_index,
+                        kind,
+                        count,
+                        limit,
+                    });
+                }
+            }
+        }
+        violations
     }
 
     /// Find any completed cell load exceeding the limit, including loads
@@ -268,6 +331,7 @@ pub fn verify_world_traversal(
                 match world.update(observer) {
                     Ok(update) => {
                         loads.record(&update.loaded, &update.load_latencies, &mut seen_loads);
+                        loads.record_unloads(update.unloaded.len());
                         for (cell, error) in update.failed {
                             errors.push(format!("Cell ({}, {}): {error}", cell.x, cell.z));
                         }
@@ -290,6 +354,7 @@ pub fn verify_world_traversal(
             match world.update(stop.observer) {
                 Ok(update) => {
                     loads.record(&update.loaded, &update.load_latencies, &mut seen_loads);
+                    loads.record_unloads(update.unloaded.len());
                     let diagnostics = world.diagnostics();
                     peak_serialized_bytes = peak_serialized_bytes.max(diagnostics.serialized_bytes);
                     peak_estimated_bytes = peak_estimated_bytes.max(diagnostics.estimated_bytes);
@@ -353,6 +418,8 @@ pub fn verify_world_traversal(
             peak_serialized_bytes,
             peak_estimated_bytes,
             load_samples: loads.samples,
+            installed_cells: loads.installed,
+            unloaded_cells: loads.unloaded,
             slowest_load: loads.peak,
             reloaded_cells: loads.reloads,
             reload_counts: loads.reload_counts.into_iter().collect(),
@@ -394,6 +461,55 @@ mod tests {
     }
 
     #[test]
+    fn churn_budgets_count_every_installation_and_removal() {
+        let a = CellCoord { x: 0, z: 0 };
+        let mut loads = StopLoads::default();
+        let mut seen = HashSet::new();
+        loads.record(&[a, a], &[], &mut seen);
+        loads.record_unloads(3);
+        assert_eq!((loads.installed, loads.unloaded, loads.reloads), (2, 3, 1));
+        let stop = WorldTraversalStopReport {
+            observer: [0.; 2],
+            elapsed: Duration::ZERO,
+            resident_cells: 0,
+            serialized_bytes: 0,
+            estimated_bytes: 0,
+            peak_serialized_bytes: 0,
+            peak_estimated_bytes: 0,
+            load_samples: 0,
+            installed_cells: loads.installed,
+            unloaded_cells: loads.unloaded,
+            slowest_load: None,
+            reloaded_cells: 1,
+            reload_counts: vec![(a, 1)],
+            budget_excluded: 0,
+            snapshot_checked: false,
+            missing_cells: vec![],
+            missing_objects: vec![],
+            errors: vec![],
+        };
+        let report = WorldTraversalReport {
+            stops: vec![stop],
+            metrics: Default::default(),
+        };
+        assert!(report
+            .churn_budget_violations(WorldTraversalChurnLimits {
+                installations: Some(2),
+                removals: Some(3),
+            })
+            .is_empty());
+        assert_eq!(
+            report
+                .churn_budget_violations(WorldTraversalChurnLimits {
+                    installations: Some(1),
+                    removals: Some(0),
+                })
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn load_budget_retains_early_peaks() {
         let first = CellCoord { x: 1, z: 2 };
         let later = CellCoord { x: 3, z: 4 };
@@ -417,6 +533,8 @@ mod tests {
             peak_serialized_bytes: 0,
             peak_estimated_bytes: 0,
             load_samples: loads.samples,
+            installed_cells: loads.installed,
+            unloaded_cells: loads.unloaded,
             slowest_load: loads.peak,
             reloaded_cells: loads.reloads,
             reload_counts: loads.reload_counts.into_iter().collect(),
@@ -457,6 +575,8 @@ mod tests {
             peak_serialized_bytes: 0,
             peak_estimated_bytes: 0,
             load_samples: 0,
+            installed_cells: 0,
+            unloaded_cells: 0,
             slowest_load: None,
             reloaded_cells: 0,
             reload_counts: vec![],
@@ -497,6 +617,8 @@ mod tests {
             peak_serialized_bytes: 30,
             peak_estimated_bytes: 40,
             load_samples: 0,
+            installed_cells: 0,
+            unloaded_cells: 0,
             slowest_load: None,
             reloaded_cells: 0,
             reload_counts: vec![],
