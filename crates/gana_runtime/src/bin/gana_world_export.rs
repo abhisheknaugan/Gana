@@ -40,7 +40,7 @@ fn plan(
             }
             cells.push(item).map_err(|e| e.to_string())?;
         }
-        let mut report = json::object! { version: 1, global_bytes: plan.global_bytes, catalog_bytes: plan.catalog_bytes };
+        let mut report = json::object! { version: 1, global_bytes: plan.global_bytes, catalog_bytes: plan.catalog_bytes, graph_index_bytes: plan.graph_index_bytes };
         if let Some(total) = plan.total_bytes() {
             report["total_bytes"] = total.into();
         }
@@ -51,8 +51,8 @@ fn plan(
         println!("{}", report.dump());
     } else {
         println!(
-            "Global: {} bytes, catalog: {} bytes",
-            plan.global_bytes, plan.catalog_bytes
+            "Global: {} bytes, catalog: {} bytes, graph index: {} bytes",
+            plan.global_bytes, plan.catalog_bytes, plan.graph_index_bytes
         );
         for cell in &plan.cells {
             match &cell.bytes {

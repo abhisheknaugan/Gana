@@ -137,6 +137,7 @@ pub fn check_route(path: &Path, observers: &[[f64; 2]]) -> Result<(), String> {
 pub struct StreamedGame {
     preview: WorldPreview,
     pending_install: bool,
+    graph_objects: gana_runtime::WorldGraphObjects,
 }
 
 impl StreamedGame {
@@ -151,9 +152,18 @@ impl StreamedGame {
             );
         }
         gana_runtime::PlaySession::validate_streamed_static_scene(preview.scene())?;
+        let graph_objects = match &preview.scene().visual_graph {
+            Some(text) => WorldBundle::load_graph_objects(
+                path,
+                preview.world.catalog(),
+                &gana_runtime::Graph::decode(text)?,
+            )?,
+            None => Default::default(),
+        };
         let mut game = Self {
             preview,
             pending_install: true,
+            graph_objects,
         };
         let spawn = game
             .preview
@@ -167,7 +177,8 @@ impl StreamedGame {
             behaviors: None,
         };
         gana_runtime::PlaySession::validate_streamed_static_scene(&package.scene)?;
-        let mut session = package.start()?;
+        let ids = game.graph_objects.keys().copied().collect();
+        let mut session = package.start_with_world_objects(Some(&ids))?;
         game.wait_for_session(&mut session)?;
         Ok((game, package, session))
     }
@@ -183,6 +194,31 @@ impl StreamedGame {
         }
         if !self.preview.missing_near(position)?.is_empty() {
             return Err("Required nearby cells exceed the residency limit".into());
+        }
+        if self.preview.dirty {
+            for (&cell, scene) in self.preview.world.cells() {
+                for object in &scene.objects {
+                    if self
+                        .graph_objects
+                        .get(&object.id)
+                        .is_some_and(|owner| *owner != cell)
+                    {
+                        return Err(format!(
+                            "Graph object {} is in the wrong world cell",
+                            object.id
+                        ));
+                    }
+                }
+            }
+            for (&id, &owner) in &self.graph_objects {
+                if let Some(scene) = self.preview.world.cells().get(&owner) {
+                    if !scene.objects.iter().any(|object| object.id == id) {
+                        return Err(format!(
+                            "Graph object {id} is missing from its indexed cell"
+                        ));
+                    }
+                }
+            }
         }
         self.pending_install |= self.preview.refresh_snapshot()?;
         Ok(true)

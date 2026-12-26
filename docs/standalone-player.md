@@ -84,9 +84,16 @@ box collider extents in the streaming bounds. Older catalogs remain readable
 for inspection when their bounds cover their cells.
 
 Global UI, localization and graphs can run across cell changes. Graphs can
-handle UI clicks, change locale and sun intensity, and emit signals. Object-specific
-graph references and cinematic actions are rejected. The active graph, UI input
-and locale survive collision snapshot replacement.
+handle UI clicks, change locale and sun intensity, emit signals, set object
+visibility and handle object interactions. Visibility is retained when an object
+unloads and returns. Hidden objects remain collidable, as in the editor.
+Cinematic actions are rejected in streamed gameplay.
+
+World export validates graph object references and writes a bounded
+`world.gana-graph-objects` index. Re-export older worlds with object-specific
+graphs. The player checks indexed ownership as cells load. World export plans
+include the index size. Graph-driven rendering currently bypasses HLOD proxies
+so hidden objects cannot reappear through a proxy.
 
 Dynamic bodies, cinematics, scene cameras, vegetation, audio and particles are
 rejected in this mode until their cell lifecycle is integrated.

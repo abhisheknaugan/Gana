@@ -56,6 +56,12 @@ pub struct GlSceneView {
     pub material_frame: MaterialFrame,
 }
 
+/// Matching terrain and material cameras for a world frame.
+pub struct GlWorldView<'a> {
+    pub terrain: crate::WorldTerrainView,
+    pub material: &'a MaterialFrame,
+}
+
 /// Camera, lighting and HLOD selection for one world frame.
 pub struct GlHlodWorldView<'a> {
     pub terrain: crate::WorldTerrainView,
@@ -292,6 +298,52 @@ impl GlSceneRenderer {
         )?;
         let scene = self.render(scene, &batches, textures, program, &view.material_frame)?;
         Ok(GlCulledSceneFrame { culling, scene })
+    }
+
+    /// Render the world while excluding objects hidden by the caller.
+    /// Filtering instances preserves parent transforms and collision state.
+    pub fn render_world_filtered(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlWorldView<'_>,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        mut visible: impl FnMut(u64) -> bool,
+    ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
+        validate_world_camera(view.terrain, view.material)?;
+        let mut prepared = terrain.prepare_world(&mut self.batcher, scene, view.terrain)?;
+        let terrain_objects: std::collections::HashSet<_> = scene
+            .objects
+            .iter()
+            .filter(|object| object.mesh.is_some_and(|id| scene.terrain(id).is_some()))
+            .map(|object| object.id)
+            .collect();
+        let mut visible_terrain_instances = 0;
+        for batch in &mut prepared.batches {
+            batch.instances.retain(|instance| {
+                let keep = visible(instance.object);
+                if keep && terrain_objects.contains(&instance.object) {
+                    visible_terrain_instances += 1;
+                }
+                keep
+            });
+        }
+        prepared.batches.retain(|batch| !batch.instances.is_empty());
+        let stats = crate::WorldTerrainStats {
+            loaded_chunks: prepared.loaded_chunks,
+            rebuilt_chunks: prepared.rebuilt_chunks,
+            removed_chunks: prepared.removed_chunks,
+            visible_terrain_instances,
+        };
+        let rendered = self.render(
+            &prepared.scene,
+            &prepared.batches,
+            textures,
+            program,
+            view.material,
+        )?;
+        Ok((rendered, stats))
     }
 
     /// Render static geometry and streamed terrain through the same material

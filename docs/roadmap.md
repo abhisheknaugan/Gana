@@ -18,8 +18,9 @@ The [standalone player](standalone-player.md) is a separate Rust executable.
 Windows package smoke tests cover scene rendering and interactive UI.
 The player can preview streamed worlds, check traversal stops and run static
 streamed gameplay with terrain, collision and global UI graphs.
-Object-specific graphs, stateful cell systems, origin rebasing and reference-world
-validation remain open under V1-11 and V1-23.
+Object-specific graph visibility and interactions also survive cell changes.
+Stateful cell systems, origin rebasing and reference-world validation remain
+open under V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

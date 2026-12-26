@@ -64,6 +64,13 @@ impl GamePackage {
     }
 
     pub fn start(&self) -> Result<PlaySession, String> {
+        self.start_with_world_objects(None)
+    }
+
+    pub(crate) fn start_with_world_objects(
+        &self,
+        objects: Option<&std::collections::HashSet<u64>>,
+    ) -> Result<PlaySession, String> {
         let spawn =
             if let Some(start) = self.scene.player_start {
                 start.validate()?;
@@ -82,8 +89,10 @@ impl GamePackage {
                 }
                 point
             };
-        let mut play =
-            PlaySession::new_with_colliders(&self.scene, spawn, &self.scene.box_colliders)?;
+        let mut play = match objects {
+            Some(ids) => PlaySession::new_streamed_with_colliders(&self.scene, spawn, ids)?,
+            None => PlaySession::new_with_colliders(&self.scene, spawn, &self.scene.box_colliders)?,
+        };
         for (key, action) in [
             (65, Action::Left),
             (68, Action::Right),

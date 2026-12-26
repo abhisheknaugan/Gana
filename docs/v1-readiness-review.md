@@ -71,8 +71,8 @@ Connect species, seeded placement, exclusions and density editing to saved scene
 **Open G03.** The [standalone player](../crates/gana_player/src/world.rs)
 supports read-only preview, headless route checks and static streamed gameplay.
 Tests exercise movement, collision, trigger transitions, global graph and UI
-state, localization and Windows rendering. Object-specific graphs, other
-stateful cell systems, origin rebasing, game packaging and the reference-world
+state, localization, object interactions and Windows rendering. Other stateful
+cell systems, origin rebasing, game packaging and the reference-world
 traversal remain open. See the [player guide](standalone-player.md).
 
 Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.

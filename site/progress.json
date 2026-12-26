@@ -4703,7 +4703,22 @@
           {
             "name": "Reject graph operations on unloaded objects and cinematics",
             "status": "done",
-            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_rejects_cell_object_and_cinematic_operations"
+            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_rejects_cinematics_and_missing_export_objects"
+          },
+          {
+            "name": "Filter hidden streamed geometry in the player renderer",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_visibility_gpu_smoke"
+          },
+          {
+            "name": "Validate graph object ownership and export sizes",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_index_rejects_missing_and_stale_records"
+          },
+          {
+            "name": "Preserve object visibility and interaction across cell eviction",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_object_visibility_and_interaction_survive_unloading"
           },
           {
             "name": "Retain global graph, UI and locale across cell changes",

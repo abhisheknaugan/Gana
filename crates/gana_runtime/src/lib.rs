@@ -208,7 +208,7 @@ pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
     GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,
     GlStreamedSurfaceBindings, GlWorldMipLimits, GlWorldMipRetention, GlWorldMipSourceResolver,
-    GlWorldMipStreaming,
+    GlWorldMipStreaming, GlWorldView,
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
@@ -378,7 +378,9 @@ pub use world_runtime::{
     StreamedWorld, WorldBudgetExclusion, WorldCellDiagnostics, WorldCellState, WorldDiagnostics,
     WorldStreamOptions, WorldUpdate,
 };
-pub use world_store::{WorldBundle, WorldCellStore, WorldExportCellPlan, WorldExportPlan};
+pub use world_store::{
+    WorldBundle, WorldCellStore, WorldExportCellPlan, WorldExportPlan, WorldGraphObjects,
+};
 pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
 pub use world_stream_metrics::WorldStreamMetrics;
 pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};

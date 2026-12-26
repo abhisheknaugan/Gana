@@ -474,49 +474,262 @@ fn streamed_global_graph_ui_and_locale_survive_cell_replacement() {
 }
 
 #[test]
-fn streamed_graph_rejects_cell_object_and_cinematic_operations() {
+fn streamed_graph_rejects_cinematics_and_missing_export_objects() {
     use gana_runtime::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind, PlaySession};
-    for kind in [
-        NodeKind::SetVisible(99),
-        NodeKind::InteractObject(99),
-        NodeKind::PlaySceneCinematic,
-    ] {
-        let object_event = matches!(kind, NodeKind::InteractObject(_));
-        let graph = Graph {
-            nodes: vec![
-                GraphNode {
-                    id: 1,
-                    kind: NodeKind::Start,
-                },
-                GraphNode {
-                    id: 2,
-                    kind: NodeKind::Bool(true),
-                },
-                GraphNode { id: 3, kind },
-                GraphNode {
-                    id: 4,
-                    kind: NodeKind::Emit(1),
-                },
-            ],
-            exec: vec![ExecLink {
-                from: if object_event { 3 } else { 1 },
-                to: if object_event { 4 } else { 3 },
-                port: ExecPort::Next,
-            }],
-            data: if matches!(kind, NodeKind::SetVisible(_)) {
-                vec![DataLink {
-                    from: 2,
-                    to: 3,
-                    input: 0,
-                }]
-            } else {
-                vec![]
+    let graph = Graph {
+        nodes: vec![
+            GraphNode {
+                id: 1,
+                kind: NodeKind::Start,
             },
-        };
-        let scene = Scene {
-            visual_graph: Some(graph.encode().unwrap()),
-            ..Default::default()
-        };
-        assert!(PlaySession::validate_streamed_static_scene(&scene).is_err());
+            GraphNode {
+                id: 2,
+                kind: NodeKind::Bool(true),
+            },
+            GraphNode {
+                id: 3,
+                kind: NodeKind::SetVisible(99),
+            },
+        ],
+        exec: vec![ExecLink {
+            from: 1,
+            to: 3,
+            port: ExecPort::Next,
+        }],
+        data: vec![DataLink {
+            from: 2,
+            to: 3,
+            input: 0,
+        }],
+    };
+    let scene = Scene {
+        visual_graph: Some(graph.encode().unwrap()),
+        ..Default::default()
+    };
+    assert!(PlaySession::validate_streamed_static_scene(&scene).is_ok());
+    let scratch = Scratch::world();
+    let destination = scratch.0.join("invalid-export");
+    assert!(WorldBundle::export_new(&destination, &scene, 100.).is_err());
+    assert!(!destination.exists());
+    let mut cinematic = graph;
+    cinematic.nodes[2].kind = NodeKind::PlaySceneCinematic;
+    cinematic.data.clear();
+    let scene = Scene {
+        visual_graph: Some(cinematic.encode().unwrap()),
+        ..Default::default()
+    };
+    assert!(PlaySession::validate_streamed_static_scene(&scene).is_err());
+}
+
+fn object_graph_scene() -> Scene {
+    use gana_runtime::{
+        DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind, UiContent, UiDocument, UiLength,
+        UiNode,
+    };
+    let graph = Graph {
+        nodes: [
+            (1, NodeKind::Start),
+            (2, NodeKind::Bool(false)),
+            (3, NodeKind::SetVisible(2)),
+            (4, NodeKind::UiClick(11)),
+            (5, NodeKind::Bool(true)),
+            (6, NodeKind::SetVisible(2)),
+            (7, NodeKind::InteractObject(2)),
+            (8, NodeKind::Emit(42)),
+        ]
+        .into_iter()
+        .map(|(id, kind)| GraphNode { id, kind })
+        .collect(),
+        exec: [(1, 3), (4, 6), (7, 8)]
+            .into_iter()
+            .map(|(from, to)| ExecLink {
+                from,
+                to,
+                port: ExecPort::Next,
+            })
+            .collect(),
+        data: [(2, 3), (5, 6)]
+            .into_iter()
+            .map(|(from, to)| DataLink { from, to, input: 0 })
+            .collect(),
+    };
+    let mut button = UiNode::panel(11, Some(10));
+    button.content = UiContent::Button("Show".into());
+    button.size = [UiLength::Pixels(100.); 2];
+    let mut scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [0., 0.01, 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        visual_graph: Some(graph.encode().unwrap()),
+        visual_ui: Some(
+            UiDocument {
+                nodes: vec![UiNode::panel(10, None), button],
+            }
+            .encode()
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    for (id, position, half_extents) in [
+        (1, [0., -0.5, 0.], [20., 0.5, 400.]),
+        (2, [0., 1., 300.], [1., 1., 1.]),
+    ] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Object {id}"),
+            transform: Transform {
+                position,
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: id,
+            half_extents,
+            trigger: false,
+            body: None,
+        });
     }
+    scene
+}
+
+#[test]
+fn streamed_object_visibility_and_interaction_survive_unloading() {
+    use gana_runtime::UiInput;
+    let scratch = Scratch::scene(&object_graph_scene(), 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(!session.object_visible(2));
+    assert!(!session.scene().objects.iter().any(|o| o.id == 2));
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 3900).unwrap();
+    assert!(session.scene().objects.iter().any(|o| o.id == 2));
+    assert!(!session.object_visible(2));
+    session.input().set_key(87, false);
+    session.input().set_key(69, true);
+    session.advance(1. / 60.).unwrap();
+    assert!(session.drain_graph_signals().is_empty());
+    session.input().set_key(69, false);
+    session.ui_mut().unwrap().layout(800., 600.).unwrap();
+    session.ui_input(UiInput::FocusNext);
+    session.ui_input(UiInput::Activate);
+    session.advance(1. / 60.).unwrap();
+    assert!(session.object_visible(2));
+    session.input().set_key(69, true);
+    session.advance(1. / 60.).unwrap();
+    assert_eq!(session.drain_graph_signals(), vec![42]);
+    session.input().set_key(69, false);
+    session.input().set_key(83, true);
+    game.advance_ticks(&mut session, 3900).unwrap();
+    assert!(!session.scene().objects.iter().any(|o| o.id == 2));
+    assert!(session.object_visible(2));
+    session.input().set_key(83, false);
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 3900).unwrap();
+    assert!(session.scene().objects.iter().any(|o| o.id == 2));
+    assert!(session.object_visible(2));
+}
+
+#[test]
+fn streamed_graph_index_rejects_missing_and_stale_records() {
+    let scene = object_graph_scene();
+    let plan = WorldBundle::plan_export(&scene, 100., false).unwrap();
+    let scratch = Scratch::scene(&scene, 100.);
+    let actual_bytes: u64 = std::fs::read_dir(&scratch.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(plan.graph_index_bytes > 0);
+    assert_eq!(plan.total_bytes().unwrap() as u64, actual_bytes);
+    let index = scratch.0.join("world.gana-graph-objects");
+    let original = std::fs::read_to_string(&index).unwrap();
+    assert!(original.contains("object 2 0 3"));
+    std::fs::write(&index, "gana-world-graph-objects 1\n").unwrap();
+    assert!(StreamedGame::start(&scratch.0).is_err());
+    std::fs::write(&index, original.replace("object 2 0 3", "object 2 0 0")).unwrap();
+    assert!(StreamedGame::start(&scratch.0).is_err());
+    std::fs::remove_file(index).unwrap();
+    assert!(StreamedGame::start(&scratch.0).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
+fn streamed_graph_visibility_gpu_smoke() {
+    use gana_runtime::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind};
+    let mut scene = Scene::default();
+    let mesh = Mesh::new(
+        vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let asset = scene
+        .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+        .unwrap();
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: Some(asset),
+        material: None,
+        name: "Triangle".into(),
+        transform: Transform {
+            position: [0., 3.6, 5.],
+            ..Default::default()
+        },
+    });
+    let mut graph = Graph {
+        nodes: vec![
+            GraphNode {
+                id: 1,
+                kind: NodeKind::Start,
+            },
+            GraphNode {
+                id: 2,
+                kind: NodeKind::Bool(false),
+            },
+            GraphNode {
+                id: 3,
+                kind: NodeKind::SetVisible(1),
+            },
+        ],
+        exec: vec![ExecLink {
+            from: 1,
+            to: 3,
+            port: ExecPort::Next,
+        }],
+        data: vec![DataLink {
+            from: 2,
+            to: 3,
+            input: 0,
+        }],
+    };
+    scene.visual_graph = Some(graph.encode().unwrap());
+    let hidden = Scratch::scene(&scene, 100.);
+    let launch = |path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_gana_player"))
+            .arg("--world")
+            .arg(path)
+            .args(["--world-play", "--smoke-test"])
+            .output()
+            .unwrap()
+    };
+    let output = launch(&hidden.0);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("did not render visible geometry"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    graph.nodes[1].kind = NodeKind::Bool(true);
+    scene.visual_graph = Some(graph.encode().unwrap());
+    let visible = Scratch::scene(&scene, 100.);
+    let output = launch(&visible.0);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

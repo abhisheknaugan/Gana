@@ -318,7 +318,7 @@ fn run_inner(
             glClear(0x4000 | 0x0100);
             // Terrain and meshes share the same runtime renderer and camera.
             let view = camera.terrain_view(500., 2., 16, 65536)?;
-            if let Some(tree) = &mut hlod {
+            if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
                 renderer.render_world_hlod(
                     session.scene(),
@@ -332,14 +332,28 @@ fn run_inner(
                     &program,
                 )?;
             } else {
-                renderer.render_world(
-                    session.scene(),
-                    &mut terrain,
-                    view,
-                    &mut textures,
-                    &program,
-                    &frame,
-                )?;
+                if session.graph_state().is_some() {
+                    renderer.render_world_filtered(
+                        session.scene(),
+                        &mut terrain,
+                        gana_runtime::GlWorldView {
+                            terrain: view,
+                            material: &frame,
+                        },
+                        &mut textures,
+                        &program,
+                        |id| session.object_visible(id),
+                    )?;
+                } else {
+                    renderer.render_world(
+                        session.scene(),
+                        &mut terrain,
+                        view,
+                        &mut textures,
+                        &program,
+                        &frame,
+                    )?;
+                }
             }
             if let Some(renderer) = &mut vegetation {
                 renderer.render_lit(

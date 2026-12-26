@@ -463,9 +463,25 @@ impl Graph {
         Ok(())
     }
 
+    /// Object IDs referenced by graph operations and interaction events.
+    pub fn object_references(&self) -> std::collections::BTreeSet<u64> {
+        self.nodes
+            .iter()
+            .filter_map(|node| match node.kind {
+                NodeKind::SetVisible(id) | NodeKind::InteractObject(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Check object references against the scene before attaching or exporting.
     pub fn validate_scene_objects(&self, scene: &gana_core::Scene) -> Result<(), String> {
         let objects: HashSet<_> = scene.objects.iter().map(|object| object.id).collect();
+        self.validate_object_ids(&objects)
+    }
+
+    /// Check references against an authoritative object inventory.
+    pub fn validate_object_ids(&self, objects: &HashSet<u64>) -> Result<(), String> {
         for node in &self.nodes {
             if let NodeKind::SetVisible(id) | NodeKind::InteractObject(id) = node.kind {
                 if !objects.contains(&id) {

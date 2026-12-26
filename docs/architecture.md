@@ -55,7 +55,12 @@ Gameplay waits for residency and installs validated static collision snapshots
 transactionally while retaining character, clock, input and trigger state.
 Global graph, UI and localization state survive replacement. The collision
 rebuild skips global initialization so graph start actions are not replayed.
-Graphs that reference cell objects or cinematics are rejected.
+World export records graph object references and their owning cells in a
+bounded index. Gameplay validates the index against the graph and checks each
+owner as it loads. Visibility state stays in the graph across eviction.
+Rendering filters instances by graph visibility while preserving transforms
+and collision. The player bypasses HLOD proxies for graph scenes.
+Cinematic graph operations remain unsupported in streamed gameplay.
 Catalog version 2 includes box collider bounds. Other stateful systems require
 separate cell lifecycle integration and are rejected in this mode.
 A headless route check uses the runtime traversal verifier. See

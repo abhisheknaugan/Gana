@@ -813,10 +813,15 @@ impl PlaySession {
         if !scene.box_distance_limits.is_empty() {
             return Self::new_with_colliders(scene, spawn, &scene.box_colliders);
         }
-        Self::new_base(scene, spawn, true)
+        Self::new_base(scene, spawn, true, None)
     }
 
-    fn new_base(scene: &Scene, spawn: [f32; 3], initialize_globals: bool) -> Result<Self, String> {
+    fn new_base(
+        scene: &Scene,
+        spawn: [f32; 3],
+        initialize_globals: bool,
+        known_objects: Option<&HashSet<u64>>,
+    ) -> Result<Self, String> {
         scene.world_transforms()?;
         let localization = if initialize_globals {
             scene
@@ -893,7 +898,7 @@ impl PlaySession {
         session.set_mesh_colliders(&scene.mesh_ray_colliders)?;
         if initialize_globals {
             if let Some(text) = &scene.visual_graph {
-                session.attach_graph(&Graph::decode(text)?)?;
+                session.attach_graph_inner(&Graph::decode(text)?, known_objects)?;
             }
         }
         Ok(session)
@@ -904,7 +909,22 @@ impl PlaySession {
         spawn: [f32; 3],
         boxes: &[BoxCollider],
     ) -> Result<Self, String> {
-        Self::new_with_colliders_inner(scene, spawn, boxes, true)
+        Self::new_with_colliders_inner(scene, spawn, boxes, true, None)
+    }
+
+    /// Start with an authoritative world inventory for graph object references.
+    pub fn new_streamed_with_colliders(
+        scene: &Scene,
+        spawn: [f32; 3],
+        known_objects: &HashSet<u64>,
+    ) -> Result<Self, String> {
+        Self::new_with_colliders_inner(
+            scene,
+            spawn,
+            &scene.box_colliders,
+            true,
+            Some(known_objects),
+        )
     }
 
     fn new_with_colliders_inner(
@@ -912,8 +932,9 @@ impl PlaySession {
         spawn: [f32; 3],
         boxes: &[BoxCollider],
         initialize_globals: bool,
+        known_objects: Option<&HashSet<u64>>,
     ) -> Result<Self, String> {
-        let mut session = Self::new_base(scene, spawn, initialize_globals)?;
+        let mut session = Self::new_base(scene, spawn, initialize_globals, known_objects)?;
         let mut world = CollisionWorld::default();
         let mut static_boxes = Vec::new();
         let mut dynamics = BoxDynamics::default();
@@ -1141,8 +1162,8 @@ impl PlaySession {
     }
 
     /// Validate the streamed gameplay subset. Global UI, localization and graphs
-    /// may persist across cells. Object-specific graph operations and other
-    /// stateful cell systems require a separate lifecycle.
+    /// may persist across cells. Cinematic operations and other stateful
+    /// cell systems require a separate lifecycle.
     pub fn validate_streamed_static_scene(scene: &Scene) -> Result<(), String> {
         if scene.box_colliders.iter().any(|c| c.body.is_some())
             || !scene.box_distance_limits.is_empty()
@@ -1162,16 +1183,12 @@ impl PlaySession {
             if graph.nodes.iter().any(|node| {
                 matches!(
                     node.kind,
-                    crate::NodeKind::SetVisible(_)
-                        | crate::NodeKind::InteractObject(_)
-                        | crate::NodeKind::PlaySceneCinematic
+                    crate::NodeKind::PlaySceneCinematic
                         | crate::NodeKind::CinematicMarker
                         | crate::NodeKind::NamedCinematicMarker(_)
                 )
             }) {
-                return Err(
-                    "Streamed graphs cannot reference cell objects or cinematics yet".into(),
-                );
+                return Err("Streamed graphs cannot reference cinematics yet".into());
             }
         }
         Ok(())
@@ -1211,6 +1228,7 @@ impl PlaySession {
             self.character.position,
             &scene.box_colliders,
             false,
+            None,
         )?;
         let world = candidate
             .colliders
@@ -1912,9 +1930,21 @@ impl PlaySession {
 
     /// Compile and start a graph before replacing the active graph.
     pub fn attach_graph(&mut self, graph: &Graph) -> Result<(), String> {
+        self.attach_graph_inner(graph, None)
+    }
+
+    fn attach_graph_inner(
+        &mut self,
+        graph: &Graph,
+        known_objects: Option<&HashSet<u64>>,
+    ) -> Result<(), String> {
         let definition = graph.encode()?;
         let program = graph.compile()?;
-        graph.validate_scene_objects(&self.scene)?;
+        if let Some(objects) = known_objects {
+            graph.validate_object_ids(objects)?;
+        } else {
+            graph.validate_scene_objects(&self.scene)?;
+        }
         for node in &graph.nodes {
             if let crate::NodeKind::SetLocale(id) = node.kind {
                 self.localization

@@ -314,6 +314,7 @@ pub struct WorldExportCellPlan {
 pub struct WorldExportPlan {
     pub global_bytes: usize,
     pub catalog_bytes: usize,
+    pub graph_index_bytes: usize,
     pub cells: Vec<WorldExportCellPlan>,
 }
 
@@ -321,7 +322,9 @@ impl WorldExportPlan {
     /// Return None if a cell cannot be encoded or the total overflows.
     pub fn total_bytes(&self) -> Option<usize> {
         self.cells.iter().try_fold(
-            self.global_bytes.checked_add(self.catalog_bytes)?,
+            self.global_bytes
+                .checked_add(self.catalog_bytes)?
+                .checked_add(self.graph_index_bytes)?,
             |total, cell| total.checked_add(*cell.bytes.as_ref().ok()?),
         )
     }
@@ -347,7 +350,85 @@ impl WorldExportPlan {
     }
 }
 
+/// Graph references and their owning cells, exported with the world.
+pub type WorldGraphObjects = std::collections::BTreeMap<u64, CellCoord>;
+
 impl WorldBundle {
+    /// Read the bounded graph reference index and verify it matches the graph.
+    pub fn load_graph_objects(
+        root: &Path,
+        catalog: &WorldCellCatalog,
+        graph: &crate::Graph,
+    ) -> Result<WorldGraphObjects, String> {
+        let refs = graph.object_references();
+        if refs.is_empty() {
+            return Ok(WorldGraphObjects::new());
+        }
+        let file = std::fs::File::open(root.join("world.gana-graph-objects"))
+            .map_err(|e| format!("Re-export the world to index graph objects: {e}"))?;
+        let mut text = String::new();
+        file.take(65537)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        if text.len() > 65536 {
+            return Err("World graph object index exceeds the size limit".into());
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-world-graph-objects 1") {
+            return Err("Unsupported world graph object index".into());
+        }
+        let mut objects = WorldGraphObjects::new();
+        for line in lines {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let ["object", id, x, z] = fields.as_slice() else {
+                return Err("Invalid world graph object record".into());
+            };
+            let id = id.parse::<u64>().map_err(|_| "Invalid graph object ID")?;
+            let cell = CellCoord {
+                x: x.parse().map_err(|_| "Invalid graph object cell")?,
+                z: z.parse().map_err(|_| "Invalid graph object cell")?,
+            };
+            if !refs.contains(&id)
+                || catalog.coverage(cell).is_none()
+                || objects.insert(id, cell).is_some()
+            {
+                return Err("Invalid or duplicate world graph object".into());
+            }
+        }
+        if objects.len() != refs.len() {
+            return Err("World graph object index is incomplete".into());
+        }
+        Ok(objects)
+    }
+
+    fn graph_object_index(
+        scene: &Scene,
+        split: &WorldSceneCells,
+    ) -> Result<Option<String>, String> {
+        let Some(text) = &scene.visual_graph else {
+            return Ok(None);
+        };
+        let graph = crate::Graph::decode(text)?;
+        graph.validate_scene_objects(scene)?;
+        let refs = graph.object_references();
+        if refs.is_empty() {
+            return Ok(None);
+        }
+        let owners: std::collections::HashMap<_, _> = split
+            .cells
+            .iter()
+            .flat_map(|(&cell, scene)| scene.objects.iter().map(move |object| (object.id, cell)))
+            .collect();
+        let mut output = String::from("gana-world-graph-objects 1\n");
+        for id in refs {
+            let cell = owners.get(&id).ok_or("Missing graph object owner")?;
+            use std::fmt::Write;
+            writeln!(&mut output, "object {id} {} {}", cell.x, cell.z)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Some(output))
+    }
+
     /// Partition and validate serialization without creating a directory.
     pub fn plan_export(
         scene: &Scene,
@@ -357,6 +438,8 @@ impl WorldBundle {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let global_bytes = scene_io::encode(&split.global)?.len();
         let catalog_bytes = split.catalog()?.encode()?.len();
+        let graph_index_bytes =
+            Self::graph_object_index(scene, &split)?.map_or(0, |text| text.len());
         let cells = split
             .cells
             .iter()
@@ -379,6 +462,7 @@ impl WorldBundle {
         Ok(WorldExportPlan {
             global_bytes,
             catalog_bytes,
+            graph_index_bytes,
             cells,
         })
     }
@@ -442,6 +526,7 @@ impl WorldBundle {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let catalog = split.catalog()?;
         let text = catalog.encode()?;
+        let graph_objects = Self::graph_object_index(scene, &split)?;
         std::fs::create_dir(root.as_ref())
             .map_err(|e| format!("Could not create new world directory: {e}"))?;
         let store = WorldCellStore::open(root.as_ref())?;
@@ -453,6 +538,9 @@ impl WorldBundle {
                 } else {
                     store.save(cell, scene)?;
                 }
+            }
+            if let Some(index) = &graph_objects {
+                scene_io::save_text(&store.root.join("world.gana-graph-objects"), index)?;
             }
             scene_io::save_text(&store.root.join("world.gana-catalog"), &text)
         };
