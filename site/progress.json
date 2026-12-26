@@ -8309,6 +8309,21 @@
         "name": "Release automation",
         "checks": [
           {
+            "name": "Compare verified release file content against a baseline",
+            "status": "done",
+            "evidence": "tools/test_release_policy.py#test_content_changes_detect_equal_size_edits"
+          },
+          {
+            "name": "Enforce changed-file budgets against a release baseline",
+            "status": "done",
+            "evidence": "tools/test_release_policy.py#test_changed_file_budget_counts_content_not_size"
+          },
+          {
+            "name": "Enforce uncompressed changed-payload budgets",
+            "status": "done",
+            "evidence": "tools/test_release_policy.py#test_changed_payload_budget_counts_full_replacement_bytes"
+          },
+          {
             "name": "Implement, test and document Release automation",
             "status": "todo"
           }

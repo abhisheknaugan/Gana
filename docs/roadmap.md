@@ -222,6 +222,8 @@ asset hashes and growth against a previous release. Archive comparisons and
 package-bound operator acceptance reports are also available. See
 [release package checks](release-package-checks.md). Clean-machine execution
 and gameplay validation remain separate release checks.
+Baseline comparisons can report content changes and enforce a changed-file
+budget, including edits that preserve file size.
 
 ## Completion checks
 

@@ -118,6 +118,23 @@ class ReleasePolicyTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.policy(max_changed_files=value)
 
+    def test_changed_payload_budget_counts_full_replacement_bytes(self):
+        (self.assets / "texture.bin").write_bytes(b"changed")
+        candidate = self.root / "next.zip"
+        package(self.exe, self.assets, candidate, "windows")
+        self.assertFalse(check_policy(candidate, self.policy(max_changed_payload_bytes=6), self.zip)["passed"])
+        result = check_policy(candidate, self.policy(max_changed_payload_bytes=7), self.zip)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["growth_bytes"], 0)
+        self.assertEqual(result["changed_payload_bytes"], 7)
+        self.assertFalse(check_policy(candidate, self.policy(max_changed_payload_bytes=7))["passed"])
+        (self.assets / "texture.bin").unlink()
+        candidate = self.root / "removed.zip"
+        package(self.exe, self.assets, candidate, "windows")
+        result = check_policy(candidate, self.policy(max_changed_payload_bytes=0), self.zip)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["changed_payload_bytes"], 0)
+
     def test_cli_exit_codes(self):
         self.policy()
         script = str(Path(__file__).with_name("check_release_package.py"))

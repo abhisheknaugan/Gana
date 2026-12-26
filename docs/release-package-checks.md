@@ -43,6 +43,9 @@ Both comparison options require a baseline for the same platform.
 An optional `max_changed_files` budget requires a baseline and counts
 added, removed and modified paths by hash. Zero permits identical payloads
 only. A rename counts as one removal and one addition.
+`max_changed_payload_bytes` limits the total uncompressed size of added and
+modified files. Removed files contribute zero. This measures whole-file
+replacement payloads, excluding archive overhead and compression.
 
 The archive comparison checks complete ZIP bytes when `--require-identical` is
 supplied. It exits with 1 if the archives differ. Identical payloads may still
