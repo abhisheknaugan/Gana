@@ -798,6 +798,66 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "synthetic CPU benchmark"]
+    fn benchmark_rigid_static_mesh_queries() {
+        use std::{hint::black_box, time::Instant};
+        let field = gana_core::HeightField::flat(129, 129, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Grid".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Grid".into(),
+            transform: Transform::default(),
+        });
+        let meshes = MeshCollision::from_scene(&scene, &[1]).unwrap();
+        let rotation = gana_core::Rotation::from_scaled_axis([0., 0.2, 0.1]).unwrap();
+        let bodies: Vec<_> = (0..256)
+            .map(|i| {
+                crate::RigidBox::new(
+                    [(i % 16) as f32 * 6. - 45., 0.4, (i / 16) as f32 * 6. - 45.],
+                    [0.5; 3],
+                    1.,
+                    rotation,
+                )
+                .unwrap()
+            })
+            .collect();
+        assert!(!meshes
+            .rigid_box_contacts(&bodies[0], None)
+            .unwrap()
+            .is_empty());
+        let mut contacts = Vec::new();
+        let mut sweeps = Vec::new();
+        for _ in 0..15 {
+            let start = Instant::now();
+            for body in &bodies {
+                black_box(meshes.rigid_box_contacts(black_box(body), None).unwrap());
+            }
+            contacts.push(start.elapsed());
+            let start = Instant::now();
+            for body in &bodies {
+                black_box(
+                    meshes
+                        .sweep_rigid_box(black_box(body), [0., -1., 0.], 1., None)
+                        .unwrap(),
+                );
+            }
+            sweeps.push(start.elapsed());
+        }
+        contacts.sort_unstable();
+        sweeps.sort_unstable();
+        eprintln!(
+            "256 static mesh queries median contacts {:?}, sweeps {:?}",
+            contacts[7], sweeps[7]
+        );
+    }
+
+    #[test]
     fn nearest_hit_respects_scale_exclusion_and_distance() {
         let world = MeshCollision::from_scene(&scene(), &[1, 2]).unwrap();
         let hit = world

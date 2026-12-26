@@ -2701,3 +2701,9 @@ sample times and can miss transient sweep hits.
 At multi-surface corners, position correction processes planes in depth
 order and accounts for displacement already applied during the pass.
 The plane approximation is refreshed on the next substep.
+
+A synthetic Windows release run measured 256 static mesh contact queries
+at 1.174 ms and 256 downward sweeps at 0.588 ms, median over 15 runs.
+The mesh is a flat 129 by 129 heightfield converted to triangles. These
+CPU timings exclude tree construction and simulation. Repeat with
+cargo test --release -p gana_runtime --lib benchmark_rigid_static_mesh_queries -- --ignored --nocapture.

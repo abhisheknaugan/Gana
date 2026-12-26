@@ -3084,6 +3084,11 @@
         "name": "Terrain collision",
         "checks": [
           {
+            "name": "Benchmark oriented rigid static mesh queries",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/mesh_collision.rs#benchmark_rigid_static_mesh_queries"
+          },
+          {
             "name": "Track static mesh overlap transitions with rigid contacts",
             "status": "done",
             "evidence": "crates/gana_runtime/src/mesh_collision.rs#rigid_contact_tracker_reports_mesh_overlap_transitions"

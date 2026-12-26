@@ -1018,3 +1018,6 @@ Rigid contact transitions can include static mesh and terrain overlaps.
 Sampling is atomic on query failure and excludes transient sweep-only hits.
 
 Multi-surface correction handles independent contact planes at corners.
+
+A synthetic release benchmark measures static mesh contact and sweep
+queries. Production scene measurements remain open.
