@@ -3086,3 +3086,112 @@ fn streamed_graph_visibility_gpu_smoke() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn layer_script_runs_timed_edits_and_checkpoint_round_trips() {
+    use gana_player::layer_script::LayerScript;
+    use gana_runtime::{
+        SaveStore, WorldChangeLayer, WorldChangeLayers, WorldChangePatch, WorldChanges,
+    };
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let platform = scene
+        .objects
+        .iter()
+        .find(|o| o.name == "Arrival platform")
+        .unwrap();
+    let mut moved = platform.transform.clone();
+    moved.position[0] += 2.;
+    let scratch = Scratch::scene(&scene, 1000.);
+    let bundle = WorldBundle::open(&scratch.0).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 0 };
+    let base = WorldChanges::default();
+    let mut changed = base.clone();
+    changed
+        .set_transform(
+            &bundle.catalog,
+            cell,
+            &bundle.store.load(cell).unwrap(),
+            platform.id,
+            moved.clone(),
+        )
+        .unwrap();
+    let mut initial = WorldChangeLayers::new(base.clone(), &bundle).unwrap();
+    initial
+        .push(
+            WorldChangeLayer::new(
+                1,
+                "Arrival".into(),
+                WorldChangePatch::between(&base, &changed),
+            )
+            .unwrap(),
+            &bundle,
+        )
+        .unwrap();
+    let layer_path = scratch.0.join("layers.gana");
+    initial.save(&layer_path).unwrap();
+    let script_path = scratch.0.join("play.gana-script");
+    let script_text = "gana-layer-script 1\nat 0 edit\ndisable 1\nend\nat 0 expect-disabled 1\nat 1 undo\nat 1 expect-enabled 1\nat 2 redo\nat 2 expect-disabled 1\nat 2 save off\nat 3 edit\nenable 1\nrename 1 New name\nend\nat 4 load off\nat 4 expect-disabled 1\nat 5 edit\nenable 1\nend\n";
+    std::fs::write(&script_path, script_text).unwrap();
+    let script = LayerScript::decode(script_text).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let mut active = game.current_world_layers().unwrap();
+    let mut history = gana_runtime::WorldLayerHistory::new(8, 1024 * 1024).unwrap();
+    let mut transforms = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.load_world_layers(&layer_path, &mut active, &mut history, &mut transforms)
+        .unwrap();
+    game.wait_for_session(&mut session).unwrap();
+    let mut layers = Some(active);
+    let saves = SaveStore::new(scratch.0.join("saves"), 1).unwrap();
+    assert!(script
+        .run(&mut game, &mut session, &mut layers, 4, Some((&saves, 42)))
+        .is_err());
+    assert_eq!(
+        script
+            .run(&mut game, &mut session, &mut layers, 6, Some((&saves, 42)))
+            .unwrap(),
+        11
+    );
+    let layers = layers.as_ref().unwrap();
+    assert!(layers.layers()[0].enabled());
+    assert_eq!(layers.layers()[0].name(), "Arrival");
+    let object = session
+        .scene()
+        .objects
+        .iter()
+        .find(|o| o.id == platform.id)
+        .unwrap();
+    assert_eq!(object.transform.position, moved.position);
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--headless-ticks", "6", "--world-layers"])
+        .arg(&layer_path)
+        .arg("--layer-script")
+        .arg(&script_path)
+        .arg("--checkpoint-dir")
+        .arg(scratch.0.join("cli-saves"))
+        .args(["--world-id", "2a"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("World layer script: 11 events completed")
+    );
+
+    let invalid =
+        LayerScript::decode("gana-layer-script 1\nat 0 edit\ndisable 1\nremove 999\nend").unwrap();
+    let mut layers = Some(layers.clone());
+    let before = layers.as_ref().unwrap().encode().unwrap();
+    assert!(invalid
+        .run(&mut game, &mut session, &mut layers, 0, None)
+        .is_err());
+    assert_eq!(layers.as_ref().unwrap().encode().unwrap(), before);
+}

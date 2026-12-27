@@ -95,6 +95,45 @@ in the same slot. Restoring a layered save validates both against the source
 world. Legacy saves restore their overrides without a layer stack. The combined
 save must fit the 16 MiB slot limit.
 
+## Headless layer regression scripts
+
+Run a versioned script against a loaded layer stack. The tick count is the
+simulation budget. Events run in file order before the specified tick, including
+events at the final tick boundary.
+
+```powershell
+cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS --headless-ticks 120 --layer-script SCRIPT --checkpoint-dir SAVES --world-id 2a
+```
+
+An example script follows. IDs must exist in the loaded stack.
+
+```text
+gana-layer-script 1
+at 0 edit
+disable 1
+rename 1 Alternate arrival
+end
+at 0 expect-disabled 1
+at 10 undo
+at 10 expect-enabled 1
+at 20 redo
+at 20 save alternate
+at 30 edit
+enable 1
+end
+at 40 load alternate
+at 40 expect-disabled 1
+```
+
+Edit blocks accept enable, disable, move ID INDEX, rename ID NAME and remove
+ID. Each block validates and installs atomically. Undo and redo fail when no
+entry is available. Expectations fail on a missing ID or an unexpected state.
+Save and load require the checkpoint directory and a nonzero hexadecimal world
+ID. Loading clears edit histories and restores the saved play state, while the
+script clock continues. A failed event stops the run and reports its tick.
+Earlier events remain applied. Scripts are limited to 1 MiB, 4,096 events and
+4,096 edit operations. Blank lines and lines starting with # are ignored.
+
 Re-export older world directories before gameplay. Catalog version 2 includes
 box collider extents in the streaming bounds. Older catalogs remain readable
 for inspection when their bounds cover their cells.

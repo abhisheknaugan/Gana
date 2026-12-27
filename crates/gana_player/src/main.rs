@@ -19,6 +19,7 @@ struct Options {
     world_play: bool,
     world_hlod: Option<PathBuf>,
     world_layers: Option<PathBuf>,
+    layer_script: Option<PathBuf>,
     distant_hlod: bool,
     checkpoint: Option<(PathBuf, u128)>,
     world_smoke: bool,
@@ -37,6 +38,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut world_play = false;
     let mut world_hlod = None;
     let mut world_layers = None;
+    let mut layer_script = None;
     let mut distant_hlod = false;
     let mut checkpoint_dir = None;
     let mut world_id = None;
@@ -66,6 +68,11 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             world_layers = Some(PathBuf::from(
                 args.next().ok_or("Expected a world layer document")?,
             ));
+        } else if arg == "--layer-script" {
+            if layer_script.is_some() {
+                return Err("Duplicate --layer-script".into());
+            }
+            layer_script = Some(PathBuf::from(args.next().ok_or("Expected a layer script")?));
         } else if arg == "--distant-hlod" {
             if distant_hlod {
                 return Err("Duplicate --distant-hlod".into());
@@ -150,16 +157,19 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if world_layers.is_some() && !world_play {
         return Err("--world-layers requires --world-play".into());
     }
+    if layer_script.is_some() && (world_layers.is_none() || ticks.is_none()) {
+        return Err("--layer-script requires --world-layers and --headless-ticks".into());
+    }
     if distant_hlod && (world_hlod.is_none() || !world_play || ticks.is_some()) {
         return Err("--distant-hlod requires interactive --world-play and --world-hlod".into());
     }
     let checkpoint = match (checkpoint_dir, world_id) {
         (None, None) => None,
-        (Some(dir), Some(id)) if world_play && ticks.is_none() && !dir.as_os_str().is_empty() => {
+        (Some(dir), Some(id)) if world_play && (ticks.is_none() || layer_script.is_some()) && !dir.as_os_str().is_empty() => {
             Some((dir, id))
         }
         _ => {
-            return Err("Checkpoint directory and world ID require interactive --world-play".into())
+            return Err("Checkpoint directory and world ID require interactive --world-play or a headless layer script".into())
         }
     };
     if world_check && world_smoke {
@@ -180,6 +190,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world_play,
         world_hlod,
         world_layers,
+        layer_script,
         distant_hlod,
         checkpoint,
         world_smoke,
@@ -194,7 +205,7 @@ fn run() -> Result<(), String> {
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
-            let layers = if let Some(path) = &options.world_layers {
+            let mut layers = if let Some(path) = &options.world_layers {
                 let mut layers = game.current_world_layers()?;
                 let mut history = gana_runtime::WorldLayerHistory::new(1, 1)?;
                 let mut transforms = gana_runtime::WorldChangeHistory::new(1)?;
@@ -206,7 +217,26 @@ fn run() -> Result<(), String> {
                 None
             };
             if let Some(ticks) = options.ticks {
-                game.advance_ticks(&mut session, ticks)?;
+                if let Some(path) = &options.layer_script {
+                    let script = gana_player::layer_script::LayerScript::load(path)?;
+                    let checkpoint = options
+                        .checkpoint
+                        .as_ref()
+                        .map(|(dir, id)| {
+                            gana_runtime::SaveStore::new(dir.clone(), 1).map(|store| (store, *id))
+                        })
+                        .transpose()?;
+                    let events = script.run(
+                        &mut game,
+                        &mut session,
+                        &mut layers,
+                        ticks,
+                        checkpoint.as_ref().map(|(store, id)| (store, *id)),
+                    )?;
+                    println!("World layer script: {events} events completed");
+                } else {
+                    game.advance_ticks(&mut session, ticks)?;
+                }
                 if let Some(path) = &options.world_hlod {
                     let mut bundle = gana_runtime::WorldHlodBundle::open(path)?;
                     let (_, mut tree) = game.prepare_hlod(&session, &mut bundle)?;

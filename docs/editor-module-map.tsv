@@ -131,6 +131,7 @@ crates/gana_player/src/gl.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_speed_verify.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_vehicle_verify.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_walk_verify.rs	Runtime / Standalone player
+crates/gana_player/src/layer_script.rs	Runtime / Standalone player
 crates/gana_player/src/lib.rs	Runtime / Standalone player
 crates/gana_player/src/main.rs	Runtime / Standalone player
 crates/gana_player/src/overlay.rs	Runtime / Standalone player

@@ -55,7 +55,8 @@ The player can start from a validated world layer document. Its runtime host
 supports layer edits, bounded undo and redo, and background preparation.
 Layer-aware play checkpoints preserve layer metadata and resolved overrides
 together. Restore validates the stack before installing it and clears undo
-histories after success.
+histories after success. Headless layer scripts exercise timed edits, undo,
+redo, state assertions and checkpoint round trips through the player.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

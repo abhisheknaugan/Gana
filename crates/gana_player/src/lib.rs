@@ -151,5 +151,6 @@ mod tests {
     }
 }
 
+pub mod layer_script;
 pub mod streamed_hlod;
 pub mod world;

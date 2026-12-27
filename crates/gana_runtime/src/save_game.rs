@@ -333,6 +333,11 @@ pub struct SaveStore {
     version: u32,
 }
 impl SaveStore {
+    /// Check whether a slot name is portable across supported platforms.
+    pub fn is_valid_slot(slot: &str) -> bool {
+        valid_slot(slot)
+    }
+
     /// Store a layer document and origin-aware play payload in one atomic slot.
     pub fn save_layered_checkpoint(
         &self,

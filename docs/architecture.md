@@ -1634,6 +1634,13 @@ the play payload before installing either. Legacy checkpoints remain readable
 and clear the active layer stack. Successful restores clear both undo histories.
 The combined payload is subject to the existing 16 MiB save limit.
 
+The standalone headless layer script schedules atomic edit blocks, history
+operations, assertions and optional checkpoint round trips at fixed tick
+boundaries. Each event completes streaming synchronization before the next
+event. The script clock remains monotonic when a checkpoint restores play
+state. Scripts stop on the first error and retain earlier successful events.
+See the [player guide](standalone-player.md) for the bounded format.
+
 The world_layers_bench example compares atomic batches with individual layer toggles on independent synthetic cells. One Windows release run with 8 layers and 3 iterations took 3.677 ms in batches and 27.818 ms individually. Run cargo run -p gana_runtime --release --example world_layers_bench -- 8 3. Timings include synchronous file validation and vary by machine.
 
 The layer CLI supports enable-many and disable-many with comma-separated IDs. It validates the whole batch before writing the output.

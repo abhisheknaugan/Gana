@@ -30,6 +30,26 @@ cargo run -p gana_player -- --world path/to/world --world-play --headless-ticks 
 <pre><code>cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS
 cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS --headless-ticks 120</code></pre>
 <p>Use <code>gana_world_layers</code> to inspect or edit the document. Invalid layers or conflicting source changes stop startup. Layer overrides are applied before collision is used. Quick saves store the layer stack and resolved overrides in the same slot. Restoring a layered save validates both against the source world. Legacy saves restore their overrides without a layer stack. The combined save must fit the 16 MiB slot limit.</p>
+<h2 id="headless-layer-regression-scripts">Headless layer regression scripts</h2>
+<p>Run a versioned script against a loaded layer stack. The tick count is the simulation budget. Events run in file order before the specified tick, including events at the final tick boundary.</p>
+<pre><code>cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS --headless-ticks 120 --layer-script SCRIPT --checkpoint-dir SAVES --world-id 2a</code></pre>
+<p>An example script follows. IDs must exist in the loaded stack.</p>
+<pre><code>gana-layer-script 1
+at 0 edit
+disable 1
+rename 1 Alternate arrival
+end
+at 0 expect-disabled 1
+at 10 undo
+at 10 expect-enabled 1
+at 20 redo
+at 20 save alternate
+at 30 edit
+enable 1
+end
+at 40 load alternate
+at 40 expect-disabled 1</code></pre>
+<p>Edit blocks accept enable, disable, move ID INDEX, rename ID NAME and remove ID. Each block validates and installs atomically. Undo and redo fail when no entry is available. Expectations fail on a missing ID or an unexpected state. Save and load require the checkpoint directory and a nonzero hexadecimal world ID. Loading clears edit histories and restores the saved play state, while the script clock continues. A failed event stops the run and reports its tick. Earlier events remain applied. Scripts are limited to 1 MiB, 4,096 events and 4,096 edit operations. Blank lines and lines starting with # are ignored.</p>
 <p>Re-export older world directories before gameplay. Catalog version 2 includes box collider extents in the streaming bounds. Older catalogs remain readable for inspection when their bounds cover their cells.</p>
 <p>Global UI, localization and graphs can run across cell changes. Graphs can handle UI clicks, change locale and sun intensity, emit signals, set object visibility and handle object interactions. Visibility is retained when an object unloads and returns. Hidden objects remain collidable, as in the editor. Scene cameras and cinematic graph actions are supported. The player streams around both the character and the active camera. Camera cuts can pause presentation while nearby cells load. Cinematic playback and marker events survive cell changes. Both observers share the residency budget.</p>
 <p>World export validates graph object references and writes a bounded <code>world.gana-graph-objects</code> index. Re-export older worlds with object-specific graphs. The player checks indexed ownership as cells load. World export plans include the index size. Graph-driven rendering currently bypasses HLOD proxies so hidden objects cannot reappear through a proxy.</p>
@@ -68,5 +88,5 @@ cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NE
 <p>The Windows <code>--smoke-test</code> with these checkpoint options exercises save and load using a unique <code>smoke-</code> slot in the supplied directory. It leaves the test save there. Use a temporary directory for smoke runs.</p>
 <h2 id="static-streaming-cost">Static streaming cost</h2>
 <p>The snapshot rebuild currently reconstructs collision and terrain indexes when residency changes. Measure this cost on representative worlds before setting a release budget. A synthetic Windows debug run with 256 boxes took 17.359 ms for 10 rebuilds on an AMD Family 25 Model 97 processor. This excludes IO, rendering and terrain. Results vary by machine and build profile.</p>
-<pre><code>cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmark -- --ignored --nocapture</code></pre></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#inspect-a-streamed-world">Inspect a streamed world</a><a href="#headless-world-checkpoints">Headless world checkpoints</a><a href="#streamed-hlod-proxies">Streamed HLOD proxies</a><a href="#speed-probe">Speed probe</a><a href="#interactive-streamed-checkpoints">Interactive streamed checkpoints</a><a href="#static-streaming-cost">Static streaming cost</a></nav></aside></div>
+<pre><code>cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmark -- --ignored --nocapture</code></pre></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#inspect-a-streamed-world">Inspect a streamed world</a><a href="#headless-layer-regression-scripts">Headless layer regression scripts</a><a href="#headless-world-checkpoints">Headless world checkpoints</a><a href="#streamed-hlod-proxies">Streamed HLOD proxies</a><a href="#speed-probe">Speed probe</a><a href="#interactive-streamed-checkpoints">Interactive streamed checkpoints</a><a href="#static-streaming-cost">Static streaming cost</a></nav></aside></div>
 <footer>Gana · Open-source game engine</footer></body></html>
