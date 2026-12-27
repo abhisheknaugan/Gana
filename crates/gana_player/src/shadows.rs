@@ -126,10 +126,13 @@ struct ShadowViewKey {
     session: Option<(usize, Option<[f64; 3]>)>,
 }
 
-/// Use one texel-sized world grid for the shadow projection and its LOD inputs.
-/// Keeping both stable permits reuse during sub-grid camera movement.
+/// Anchor the projection and LOD inputs to a grid of shadow texels. A group of
+/// texels gives moving cameras time to reuse the map while keeping the camera
+/// close to its local shadow region. The returned projection is also used for
+/// sampling, so cached depth always matches its transform.
 fn stable_shadow_eye(eye: [f32; 3], resolution: u32) -> [f32; 3] {
-    let step = 160. / f64::from(resolution);
+    let texels_per_step = 32.;
+    let step = 160. * texels_per_step / f64::from(resolution);
     eye.map(|v| ((f64::from(v) / step).round() * step) as f32)
 }
 
@@ -420,9 +423,9 @@ mod tests {
     }
 
     #[test]
-    fn shadow_grid_reuses_subtexel_views_and_moves_at_boundaries() {
+    fn shadow_grid_reuses_nearby_views_and_moves_at_boundaries() {
         let resolution = 1024;
-        let step = 160. / resolution as f32;
+        let step = 160. * 32. / resolution as f32;
         let eye = [1., 2., 3.];
         let stable = stable_shadow_eye(eye, resolution);
         let nearby = stable_shadow_eye([eye[0] + step * 0.01, eye[1], eye[2]], resolution);
@@ -435,6 +438,30 @@ mod tests {
         };
         assert_eq!(project(stable), project(nearby));
         assert_ne!(project(stable), project(moved));
+    }
+
+    #[test]
+    fn moving_shadow_anchor_stays_near_camera_and_reuses_views() {
+        for resolution in [512, 1024, 2048, 4096] {
+            let step = 160. * 32. / resolution as f32;
+            let mut previous = None;
+            let mut reuses = 0;
+            for frame in 0..180 {
+                let eye = [frame as f32 * (300. / 179.), 1.3, -2.1];
+                let anchor = stable_shadow_eye(eye, resolution);
+                assert!(eye
+                    .iter()
+                    .zip(anchor)
+                    .all(|(a, b)| (a - b).abs() <= step / 2. + 0.001));
+                if previous == Some(anchor) {
+                    reuses += 1;
+                }
+                previous = Some(anchor);
+            }
+            if resolution <= 1024 {
+                assert!(reuses > 60);
+            }
+        }
     }
 
     #[test]

@@ -1260,9 +1260,10 @@ wall time, main-thread residency and upload submissions. World streaming also
 reports worker queue and execution latency. Hardware qualification and memory
 pressure measurements remain open under B18.
 
-V1-07 and V1-27 use a texel-sized shadow camera grid for sub-grid map reuse.
-The player profiler reports shadow CPU time and cache reuse. Cascades and
-moving-world shadow qualification remain open under B17.
+V1-07 and V1-27 use a 32-texel shadow camera grid for nearby map reuse.
+The player profiler reports shadow CPU time and cache reuse. The dense scene
+traverse reused 61 of 180 maps on RTX 4070. Cascades and streamed-world shadow
+qualification remain open under B17.
 
 V1-09 and V1-27 share terrain build budgets across new chunks, edits,
 border normals and LOD changes. The [bottleneck audit](production-bottleneck-audit.md)

@@ -381,7 +381,7 @@ not arrive before the final timeout.
 
 `shadow_cpu_ns` measures the directional shadow pass, including cache checks.
 The summary reports cumulative shadow cache reuses and refreshes. Shadow views
-use a texel-sized position grid to allow reuse during small camera movements.
+use a 32-texel world grid to allow reuse during nearby camera movements.
 Changes to casters or the shadow projection still refresh the map.
 
 The mesh, instance, texture and cluster columns report requested upload bytes,

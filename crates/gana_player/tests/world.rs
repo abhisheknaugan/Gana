@@ -2096,6 +2096,16 @@ fn dense_vegetation_profile(moving: bool) {
             late_loads > 0,
             "Traversal did not stream new chunks: {stderr}"
         );
+        let reuse_count = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("Shadow cache: "))
+            .and_then(|line| line.split_once(" reuses, "))
+            .and_then(|(count, _)| count.parse::<u64>().ok())
+            .expect("shadow cache summary");
+        assert!(
+            reuse_count > 0,
+            "Moving view never reused shadows: {stderr}"
+        );
     }
     assert!(gpu_samples > 0, "No GPU samples: {stderr}");
     assert!(peak_bytes > 0 && loaded > 0);

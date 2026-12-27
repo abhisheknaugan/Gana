@@ -3871,7 +3871,7 @@
           {
             "name": "Reuse directional shadows across sub-grid camera movement",
             "status": "done",
-            "evidence": "crates/gana_player/src/shadows.rs#shadow_grid_reuses_subtexel_views_and_moves_at_boundaries"
+            "evidence": "crates/gana_player/src/shadows.rs#shadow_grid_reuses_nearby_views_and_moves_at_boundaries"
           },
             {
               "name": "Render standalone directional shadows with alpha-tested casters",

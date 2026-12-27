@@ -3270,9 +3270,11 @@ The player reuses the complete directional map when its view, caster
 transforms, visibility, materials, shared mesh and terrain storage,
 vegetation settings, density and world origin remain unchanged. Terrain
 chunk changes and pending vegetation generation keep the map dirty.
-Failed submissions discard the cache key. This cache covers a steady
-view with unchanged casters. Moving casters or a moving camera still
-require a full update. Separating static and dynamic maps remains open.
+Failed submissions discard the cache key. The player anchors the view and
+LOD inputs to a 32-texel world grid, allowing nearby moving views to share a
+map. The same projection is used for depth and sampling. Crossing a grid
+boundary, changing the camera direction or changing casters refreshes it.
+Separating static and dynamic maps remains open.
 The exported-player smoke checks a repeated submission for a cache hit.
 
 ## Content scale and resource ownership
@@ -3410,7 +3412,7 @@ end-to-end installation latency. See the
 [player guide](standalone-player.md#frame-profiling) for the CSV fields.
 
 The player directional shadow path snaps its camera position to a world grid
-whose spacing follows the shadow map texel size. Projection and terrain and
+whose spacing is 32 shadow map texels. Projection and terrain and
 vegetation LOD inputs use the same snapped position. Cached maps are reused
 only when the shadow view and caster snapshot match. This permits sub-grid
 camera movement to reuse a map. Moving casters, changes of light projection,
