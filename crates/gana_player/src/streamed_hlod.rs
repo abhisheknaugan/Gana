@@ -1,8 +1,9 @@
 //! Background preparation of render-only streamed HLOD proxies.
 use crate::world::StreamedGame;
-use gana_core::{CellCoord, Scene, WorldOrigin};
-use gana_runtime::{HlodTree, PlaySession, WorldHlodBundle};
+use gana_core::{CellCoord, Scene, SceneObject, WorldOrigin};
+use gana_runtime::{HlodTree, PlaySession, WorldCellStore, WorldHlodBundle};
 use std::{
+    collections::BTreeSet,
     path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -15,13 +16,31 @@ use std::{
 pub struct HlodKey {
     pub generation: u64,
     pub origin: [f64; 3],
+    pub distant: Option<DistantKey>,
 }
+
+/// Quantized world-space camera region and persistent override revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DistantKey {
+    pub region: CellCoord,
+    pub changes_generation: u64,
+}
+
+pub(crate) struct DistantPlan {
+    pub store: WorldCellStore,
+    pub cells: Vec<CellCoord>,
+}
+
+pub(crate) const DISTANT_MAX_CELLS: usize = 32;
+pub(crate) const DISTANT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const DISTANT_RANGE: f64 = 1500.;
 
 pub(crate) struct Snapshot {
     pub key: HlodKey,
     pub origin: WorldOrigin,
     pub scene: Scene,
     pub cells: Vec<(CellCoord, Scene)>,
+    pub distant: Option<DistantPlan>,
 }
 
 /// Render-only scene and selection tree, ready for use on the presentation thread.
@@ -29,6 +48,8 @@ pub struct PreparedHlod {
     pub key: HlodKey,
     pub scene: Scene,
     pub tree: HlodTree,
+    pub distant_objects: Vec<SceneObject>,
+    pub distant_errors: Vec<(CellCoord, String)>,
 }
 
 fn prepare(
@@ -41,6 +62,7 @@ fn prepare(
         origin,
         mut scene,
         cells,
+        distant,
     } = snapshot;
     let mut groups = Vec::new();
     for (cell, source) in cells {
@@ -58,7 +80,79 @@ fn prepare(
         return Ok(None);
     }
     let tree = HlodTree::new(&scene, &groups)?;
-    Ok(Some(PreparedHlod { key, scene, tree }))
+    let mut distant_objects = Vec::new();
+    let mut distant_errors = Vec::new();
+    if let Some(plan) = distant {
+        let mut used_ids: BTreeSet<_> = scene.objects.iter().map(|o| o.id).collect();
+        let mut counted_meshes = BTreeSet::new();
+        let mut bytes = 0u64;
+        let mut next_id = u64::MAX;
+        let mut attempts = 0;
+        for cell in plan.cells {
+            if !current() {
+                return Ok(None);
+            }
+            if !bundle.contains_cell(cell) {
+                continue;
+            }
+            if attempts >= DISTANT_MAX_CELLS {
+                break;
+            }
+            attempts += 1;
+            let loaded = plan
+                .store
+                .load(cell)
+                .and_then(|source| bundle.load_cell(cell, &source, origin));
+            let (asset, group) = match loaded {
+                Ok(Some(pair)) => pair,
+                Ok(None) => continue,
+                Err(error) => {
+                    distant_errors.push((cell, error));
+                    continue;
+                }
+            };
+            if !current() {
+                return Ok(None);
+            }
+            if !counted_meshes.contains(&asset.id) {
+                let mut estimate = Scene::default();
+                estimate.add_asset(asset.clone())?;
+                let size = estimate.estimated_heap_bytes();
+                if size > DISTANT_MAX_BYTES.saturating_sub(bytes) {
+                    continue;
+                }
+                bytes += size;
+                counted_meshes.insert(asset.id);
+            }
+            let mesh = scene.add_asset(asset)?;
+            while next_id != 0 && used_ids.contains(&next_id) {
+                next_id -= 1;
+            }
+            if next_id == 0 {
+                return Err("No render IDs available for distant HLOD".into());
+            }
+            used_ids.insert(next_id);
+            distant_objects.push(SceneObject {
+                id: next_id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: format!("Distant cell {} {}", cell.x, cell.z),
+                transform: group.transform,
+            });
+            next_id -= 1;
+        }
+    }
+    if !current() {
+        return Ok(None);
+    }
+    Ok(Some(PreparedHlod {
+        key,
+        scene,
+        tree,
+        distant_objects,
+        distant_errors,
+    }))
 }
 
 #[derive(Default)]
@@ -125,6 +219,20 @@ impl StreamedHlodWorker {
     /// Replace pending work with a snapshot of the currently resident cells.
     pub fn request(&self, game: &StreamedGame, session: &PlaySession) -> Result<(), String> {
         let snapshot = game.hlod_snapshot(session);
+        self.enqueue(snapshot)
+    }
+
+    /// Request bounded render-only scenery beyond resident gameplay cells.
+    pub fn request_distant(
+        &self,
+        game: &StreamedGame,
+        session: &PlaySession,
+        camera: [f32; 3],
+    ) -> Result<(), String> {
+        self.enqueue(game.hlod_distant_snapshot(session, camera)?)
+    }
+
+    fn enqueue(&self, snapshot: Snapshot) -> Result<(), String> {
         let mut queue = self
             .shared
             .queue

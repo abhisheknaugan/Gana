@@ -188,6 +188,7 @@ impl StreamedGame {
             key: self.hlod_key(),
             origin: self.origin,
             scene: session.scene().clone(),
+            distant: None,
             cells: self
                 .preview
                 .world
@@ -203,7 +204,82 @@ impl StreamedGame {
         crate::streamed_hlod::HlodKey {
             generation: self.scene_generation,
             origin: self.origin.position(),
+            distant: None,
         }
+    }
+
+    /// Quantize the camera so distant scenery is refreshed only on region changes.
+    pub fn hlod_key_for_view(
+        &self,
+        camera: [f32; 3],
+    ) -> Result<crate::streamed_hlod::HlodKey, String> {
+        let world = self.origin.to_world(camera)?;
+        let coord = |v: f64| -> Result<i32, String> {
+            let region = (v / 128.).floor();
+            if region < f64::from(i32::MIN) || region > f64::from(i32::MAX) {
+                return Err("Distant HLOD camera is outside the supported world range".into());
+            }
+            Ok(region as i32)
+        };
+        let mut key = self.hlod_key();
+        key.distant = Some(crate::streamed_hlod::DistantKey {
+            region: gana_core::CellCoord {
+                x: coord(world[0])?,
+                z: coord(world[2])?,
+            },
+            changes_generation: self.preview.world.changes_generation(),
+        });
+        Ok(key)
+    }
+
+    pub(crate) fn hlod_distant_snapshot(
+        &self,
+        session: &gana_runtime::PlaySession,
+        camera: [f32; 3],
+    ) -> Result<crate::streamed_hlod::Snapshot, String> {
+        use crate::streamed_hlod::{DistantPlan, DISTANT_RANGE};
+        let key = self.hlod_key_for_view(camera)?;
+        let region = key.distant.expect("view key").region;
+        let point = [
+            (f64::from(region.x) + 0.5) * 128.,
+            (f64::from(region.z) + 0.5) * 128.,
+        ];
+        let world = &self.preview.world;
+        let changed: BTreeSet<_> = world
+            .persistent_changes()
+            .into_iter()
+            .flat_map(|c| c.changed_cells())
+            .collect();
+        let mut candidates = Vec::new();
+        for cell in world.catalog().near(point, DISTANT_RANGE)? {
+            if world.cells().contains_key(&cell) || changed.contains(&cell) {
+                continue;
+            }
+            let bounds = world
+                .catalog()
+                .coverage(cell)
+                .ok_or("Missing world cell bounds")?;
+            let dx = (bounds.min[0] - point[0])
+                .max(0.)
+                .max(point[0] - bounds.max[0]);
+            let dz = (bounds.min[1] - point[1])
+                .max(0.)
+                .max(point[1] - bounds.max[1]);
+            let distance = dx.hypot(dz);
+            // Keep scenery beyond the gameplay unload radius, including quantization error.
+            if (420. ..=DISTANT_RANGE).contains(&distance) {
+                candidates.push((distance, cell));
+            }
+        }
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let cells = candidates.into_iter().map(|(_, cell)| cell).collect();
+        let mut snapshot = self.hlod_snapshot(session);
+        snapshot.key = key;
+        snapshot.distant = Some(DistantPlan {
+            store: world.cell_store(),
+            cells,
+        });
+        Ok(snapshot)
     }
 
     /// Prepare render-only proxies for currently resident cells. Simulation

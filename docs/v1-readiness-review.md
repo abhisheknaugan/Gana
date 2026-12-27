@@ -103,8 +103,15 @@ An optional version 2 bake provides a cell root and two spatial children for
 cells with at least four static objects. Tests exercise near, intermediate and
 far selection, edit invalidation, worker loading and malformed child records.
 
+Opt-in distant scenery loads validated cell roots without installing gameplay
+cells. Tests cover persistent override exclusion, corrupt proxy isolation,
+bounded selection and Windows rendering. The worker decodes source cells for
+validation, so temporary memory and IO need broader qualification.
+The synthetic release latency probe reports 1.52 ms resident-only and 3.06 ms
+with 32 distant proxies at the warm upper median, including 1 ms polling.
+
 Run representative vehicle movement with HLOD and full memory measurements. Add
-unloaded-cell scenery and cross-cell HLOD. Extend persistent
+cross-cell HLOD and qualify distant scenery under production workloads. Extend persistent
 edits beyond authored transforms and qualify interactive checkpoints on broader worlds.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish

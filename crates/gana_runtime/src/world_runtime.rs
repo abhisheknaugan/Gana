@@ -159,6 +159,7 @@ pub struct StreamedWorld {
     submitted: HashMap<u64, Instant>,
     metrics: crate::world_stream_metrics::StreamMetrics,
     changes: Option<Arc<crate::WorldChanges>>,
+    changes_generation: u64,
 }
 
 impl StreamedWorld {
@@ -308,6 +309,7 @@ impl StreamedWorld {
             submitted: HashMap::new(),
             metrics: Default::default(),
             changes,
+            changes_generation: 0,
         })
     }
 
@@ -429,6 +431,16 @@ impl StreamedWorld {
 
     pub fn catalog(&self) -> &gana_core::WorldCellCatalog {
         &self.catalog
+    }
+
+    /// A read-only handle for background access to nonresident source cells.
+    pub fn cell_store(&self) -> WorldCellStore {
+        self.store.clone()
+    }
+
+    /// Changes whenever persistent overrides are replaced.
+    pub fn changes_generation(&self) -> u64 {
+        self.changes_generation
     }
 
     pub fn global(&self) -> &Scene {

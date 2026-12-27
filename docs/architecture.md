@@ -3134,8 +3134,15 @@ source object and the children partition the remainder. This keeps group
 membership disjoint for the shared HLOD selector. Root and child meshes share
 one cell file and cache entry. Source signature validation covers the entire
 cell before any level is installed. Version 1 single-level bundles remain valid.
-This hierarchy is confined to resident cells and does not provide distant
-scenery for unloaded cells.
+This hierarchy is confined to individual cells. Optional distant scenery uses
+only cell roots for unloaded cells. A quantized camera-region key limits refresh
+frequency. The worker reads and validates source cells without installing them
+in simulation, skips persistent overrides, and produces separate render-only
+objects with collision-free IDs. Resident generation, origin and override revision
+changes invalidate the prepared scene. Camera-region changes can retain the
+previous scenery until the replacement is ready. The planner limits attempts
+and estimated unique mesh bytes. Source decoding, cache and GPU memory are
+additional costs. Graph-controlled scenes continue to bypass HLOD.
 
 The headless speed verifier uses the streamed character collision path at
 configurable travel speeds. It can select resident HLOD proxies and enforce an

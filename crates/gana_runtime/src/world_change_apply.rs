@@ -364,6 +364,7 @@ impl StreamedWorld {
         }
         self.failed.clear();
         self.changes = changes;
+        self.changes_generation = self.changes_generation.wrapping_add(1);
         Ok(())
     }
 }

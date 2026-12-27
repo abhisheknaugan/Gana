@@ -121,7 +121,7 @@ impl Drop for Window {
 }
 
 pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
-    run_inner(package, session, smoke, None, None, None)
+    run_inner(package, session, smoke, None, None, false, None)
 }
 
 pub fn run_streamed(
@@ -130,9 +130,18 @@ pub fn run_streamed(
     game: gana_player::world::StreamedGame,
     smoke: bool,
     world_hlod: Option<&std::path::Path>,
+    distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
 ) -> Result<(), String> {
-    run_inner(package, session, smoke, Some(game), world_hlod, checkpoint)
+    run_inner(
+        package,
+        session,
+        smoke,
+        Some(game),
+        world_hlod,
+        distant_hlod,
+        checkpoint,
+    )
 }
 
 fn run_inner(
@@ -141,6 +150,7 @@ fn run_inner(
     smoke: bool,
     mut game: Option<gana_player::world::StreamedGame>,
     world_hlod: Option<&std::path::Path>,
+    distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
 ) -> Result<(), String> {
     let checkpoint = checkpoint
@@ -167,6 +177,7 @@ fn run_inner(
     let mut streamed_hlod: Option<PreparedHlod> = None;
     let mut requested_hlod = None;
     let mut smoke_hlod_selected = false;
+    let mut smoke_distant_visible = false;
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -556,15 +567,36 @@ fn run_inner(
             let view = camera.terrain_view(500., 2., 16, 65536)?;
             if let (Some(game), Some(worker)) = (&game, &world_hlod) {
                 if session.graph_state().is_none() {
-                    let key = game.hlod_key();
+                    let key = if distant_hlod {
+                        game.hlod_key_for_view(position)?
+                    } else {
+                        game.hlod_key()
+                    };
                     if requested_hlod != Some(key) {
-                        streamed_hlod = None;
-                        worker.request(game, &session)?;
+                        if streamed_hlod.as_ref().is_some_and(|old| {
+                            old.key.generation != key.generation
+                                || old.key.origin != key.origin
+                                || old.key.distant.map(|d| d.changes_generation)
+                                    != key.distant.map(|d| d.changes_generation)
+                        }) {
+                            streamed_hlod = None;
+                        }
+                        if distant_hlod {
+                            worker.request_distant(game, &session, position)?;
+                        } else {
+                            worker.request(game, &session)?;
+                        }
                         requested_hlod = Some(key);
                     }
-                    if streamed_hlod.is_none() {
+                    {
                         match worker.poll() {
                             Ok(Some(prepared)) if prepared.key == key => {
+                                for (cell, error) in &prepared.distant_errors {
+                                    eprintln!(
+                                        "Distant HLOD cell ({}, {}): {error}",
+                                        cell.x, cell.z
+                                    );
+                                }
                                 streamed_hlod = Some(prepared)
                             }
                             Ok(_) => (),
@@ -581,11 +613,17 @@ fn run_inner(
                     worker.cancel()?;
                 }
             }
-            if let Some(PreparedHlod { scene, tree, .. }) = streamed_hlod
+            if let Some(PreparedHlod {
+                scene,
+                tree,
+                distant_objects,
+                ..
+            }) = streamed_hlod
                 .as_mut()
                 .filter(|_| session.graph_state().is_none())
             {
                 scene.objects.clone_from(&session.scene().objects);
+                scene.objects.extend(distant_objects.iter().cloned());
                 scene.lighting.clone_from(&session.scene().lighting);
                 let selection = tree.select(position)?;
                 if smoke && !selection.proxies.is_empty() {
@@ -602,6 +640,21 @@ fn run_inner(
                     &mut textures,
                     &program,
                 )?;
+                if smoke && !distant_objects.is_empty() {
+                    let frustum =
+                        gana_runtime::ViewFrustum::from_view_projection(view.view_projection)?;
+                    smoke_distant_visible |= distant_objects.iter().any(|object| {
+                        object
+                            .mesh
+                            .and_then(|id| scene.asset(id))
+                            .is_some_and(|asset| {
+                                frustum.intersects_bounds(
+                                    asset.mesh.bounds(),
+                                    gana_core::Affine::from_transform(&object.transform),
+                                )
+                            })
+                    });
+                }
             } else if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
                 renderer.render_world_hlod(
@@ -717,6 +770,9 @@ fn run_inner(
                 }
                 if streamed_hlod.is_some() {
                     println!("Streamed HLOD background preparation smoke passed");
+                    if smoke_distant_visible {
+                        println!("Distant HLOD scenery smoke passed");
+                    }
                     if smoke_hlod_selected {
                         println!("Streamed HLOD proxy selection smoke passed");
                     }

@@ -172,6 +172,7 @@ Bake a new proxy directory from an exported world, then pass it to streamed play
 cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --grid 32
 cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --hierarchical --grid 32
 cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY
+cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY --distant-hlod
 ```
 
 The distance is measured from the nearest conservative group bound. The optional
@@ -183,7 +184,7 @@ The bake groups static objects within each cell. Terrain, water, dynamic bodies
 and their descendants are excluded. Cells with fewer than two or more than 256
 eligible objects are skipped. Source changes invalidate the affected proxy and
 the player uses original geometry until a new bake is supplied. The renderer
-uses proxies only for resident cells and disables them for graph-controlled scenes.
+uses proxies for resident cells by default and disables them for graph-controlled scenes.
 The Windows player loads and validates proxy files on a background worker.
 It renders source geometry until the current resident scene and origin have a
 prepared proxy tree. New requests supersede older work. A proxy error is logged
@@ -194,8 +195,24 @@ The optional `--hierarchical` bake splits eligible cells with at least four
 objects into two spatial child groups and a cell root. At intermediate distances
 the children can replace their source objects. Farther away the root replaces the
 whole cell. Smaller cells retain a single proxy. Both index versions are accepted.
-Changes to any source invalidate the entire cell hierarchy. Unloaded-cell scenery
-and hierarchies spanning multiple cells remain open.
+Changes to any source invalidate the entire cell hierarchy. The optional
+`--distant-hlod` flag also draws root proxies for unloaded cells. The worker
+checks each source cell against the bake before drawing it and omits cells with
+persistent overrides. A failed distant proxy is logged and other cells continue.
+These proxies have no collision, terrain, water, effects or gameplay state.
+The planner refreshes on 128-unit camera-region changes and considers bounds
+between 420 and 1500 units from the region center. It attempts at most 32 baked
+cells and limits unique distant mesh estimates to 64 MiB. Source decoding and
+the proxy cache use additional memory. Hierarchies spanning multiple cells
+remain open.
+
+The synthetic latency probe can be run with
+`cargo test --release -p gana_player --test world distant_hlod_latency_benchmark -- --ignored --nocapture`.
+It compares resident-only preparation with 32 distant proxies over seven runs.
+On the Windows development machine, the warm upper median was 1.52 ms and 3.06 ms
+respectively. The first samples were 1.54 ms and 6.09 ms. These timings include
+1 ms polling and measure preparation latency, including snapshot creation.
+The fixture uses simple triangles and does not measure rendered frame time.
 
 ## Speed probe
 

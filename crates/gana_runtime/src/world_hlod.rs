@@ -124,6 +124,11 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
 }
 
 impl WorldHlodBundle {
+    /// Whether this bake has a proxy for the specified cell, without reading files.
+    pub fn contains_cell(&self, cell: CellCoord) -> bool {
+        self.entries.contains_key(&cell)
+    }
+
     /// Bake one proxy per cell into a new directory. Existing output is never overwritten.
     pub fn bake(
         world: &WorldBundle,

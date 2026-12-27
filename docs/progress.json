@@ -5720,6 +5720,31 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_hlod_hierarchy_selects_children_and_invalidates_on_edit"
           },
           {
+            "name": "Render unloaded cell proxies without installing simulation state",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#distant_hlod_is_render_only_and_excludes_persisted_changes"
+          },
+          {
+            "name": "Isolate corrupt distant proxies",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#distant_hlod_skips_a_bad_proxy_without_losing_other_cells"
+          },
+          {
+            "name": "Reject distant proxies with changed source geometry",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#distant_hlod_rejects_changed_source_cells"
+          },
+          {
+            "name": "Bound distant proxy selection",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#distant_hlod_bounds_proxy_count_and_skips_cells_without_bakes"
+          },
+          {
+            "name": "Render distant scenery in the Windows player",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#distant_hlod_gpu_smoke"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

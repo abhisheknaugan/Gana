@@ -18,6 +18,7 @@ struct Options {
     world_check: bool,
     world_play: bool,
     world_hlod: Option<PathBuf>,
+    distant_hlod: bool,
     checkpoint: Option<(PathBuf, u128)>,
     world_smoke: bool,
     observers: Vec<[f64; 2]>,
@@ -34,6 +35,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut world_check = false;
     let mut world_play = false;
     let mut world_hlod = None;
+    let mut distant_hlod = false;
     let mut checkpoint_dir = None;
     let mut world_id = None;
     let mut world_smoke = false;
@@ -55,6 +57,11 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             world_hlod = Some(PathBuf::from(
                 args.next().ok_or("Expected an HLOD directory")?,
             ));
+        } else if arg == "--distant-hlod" {
+            if distant_hlod {
+                return Err("Duplicate --distant-hlod".into());
+            }
+            distant_hlod = true;
         } else if arg == "--checkpoint-dir" {
             if checkpoint_dir.is_some() {
                 return Err("Duplicate checkpoint directory".into());
@@ -131,6 +138,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if world_hlod.is_some() && !world_play {
         return Err("--world-hlod requires --world-play".into());
     }
+    if distant_hlod && (world_hlod.is_none() || !world_play || ticks.is_some()) {
+        return Err("--distant-hlod requires interactive --world-play and --world-hlod".into());
+    }
     let checkpoint = match (checkpoint_dir, world_id) {
         (None, None) => None,
         (Some(dir), Some(id)) if world_play && ticks.is_none() && !dir.as_os_str().is_empty() => {
@@ -157,6 +167,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world_check,
         world_play,
         world_hlod,
+        distant_hlod,
         checkpoint,
         world_smoke,
         observers,
@@ -192,6 +203,7 @@ fn run() -> Result<(), String> {
                     game,
                     options.smoke,
                     options.world_hlod.as_deref(),
+                    options.distant_hlod,
                     options
                         .checkpoint
                         .as_ref()
@@ -200,7 +212,7 @@ fn run() -> Result<(), String> {
             }
             #[cfg(not(windows))]
             {
-                let _ = (package, options.checkpoint);
+                let _ = (package, options.checkpoint, options.distant_hlod);
                 return Err(
                     "Streamed player graphics require Windows. Use --headless-ticks.".into(),
                 );
@@ -282,6 +294,27 @@ mod tests {
         assert!(parse(&["--world", "w", "--scene", "s"]).is_err());
         assert!(parse(&["--world", "w", "--world-hlod", "h"]).is_err());
         assert!(parse(&["--world", "w", "--world-play", "--world-hlod", "h"]).is_ok());
+        assert!(parse(&["--world", "w", "--world-play", "--distant-hlod"]).is_err());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--world-hlod",
+            "h",
+            "--distant-hlod"
+        ])
+        .is_ok());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--world-hlod",
+            "h",
+            "--distant-hlod",
+            "--headless-ticks",
+            "1"
+        ])
+        .is_err());
         assert!(parse(&["--world", "w", "--world-play", "--checkpoint-dir", "s"]).is_err());
         assert!(parse(&[
             "--world",

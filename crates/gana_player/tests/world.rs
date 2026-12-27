@@ -56,6 +56,15 @@ fn hlod_hierarchy_scene() -> Scene {
     scene
 }
 
+fn hlod_distant_scene() -> Scene {
+    let mut scene = hlod_hierarchy_scene();
+    for object in &mut scene.objects[2..] {
+        object.transform.position[0] = if object.id % 2 == 0 { 3. } else { 0. };
+        object.transform.position[2] = if object.id <= 4 { 700. } else { 1100. };
+    }
+    scene
+}
+
 #[test]
 fn streamed_hlod_selects_proxies_and_falls_back_after_edits() {
     let scene = hlod_world_scene();
@@ -246,6 +255,213 @@ fn streamed_hlod_hierarchy_selects_children_and_invalidates_on_edit() {
 }
 
 #[test]
+fn distant_hlod_is_render_only_and_excludes_persisted_changes() {
+    let scene = hlod_distant_scene();
+    let scratch = Scratch::scene(&scene, 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report =
+        gana_runtime::WorldHlodBundle::bake_hierarchical(&world, &output, 30., None).unwrap();
+    assert_eq!(report.baked_cells, 3);
+    let (mut game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    let camera = [0., 2., 0.];
+    let wait = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(prepared) = worker.poll().unwrap() {
+                break prepared;
+            }
+            assert!(Instant::now() < deadline, "distant HLOD timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    worker.request_distant(&game, &session, camera).unwrap();
+    let prepared = wait();
+    assert_eq!(prepared.key, game.hlod_key_for_view(camera).unwrap());
+    assert_eq!(prepared.distant_objects.len(), 2);
+    assert!(prepared.distant_errors.is_empty());
+    assert!(prepared
+        .distant_objects
+        .iter()
+        .all(|o| prepared.scene.asset(o.mesh.unwrap()).is_some()));
+    assert!(session.scene().objects.iter().all(|o| o.id <= 2));
+    assert_ne!(
+        game.hlod_key_for_view(camera).unwrap(),
+        game.hlod_key_for_view([128., 2., 0.]).unwrap()
+    );
+    let old_key = prepared.key;
+    let mut moved = scene.objects[2].transform.clone();
+    moved.position[0] += 1.;
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.edit_world_transforms(
+        &mut history,
+        &[(gana_core::CellCoord { x: 0, z: 7 }, 3, moved)],
+    )
+    .unwrap();
+    assert_ne!(old_key, game.hlod_key_for_view(camera).unwrap());
+    worker.request_distant(&game, &session, camera).unwrap();
+    assert_eq!(wait().distant_objects.len(), 1);
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    worker.request_distant(&game, &session, camera).unwrap();
+    assert_eq!(wait().distant_objects.len(), 2);
+    worker
+        .request_distant(&game, &session, [0., 2., 700.])
+        .unwrap();
+    assert!(wait().distant_objects.is_empty());
+}
+
+#[test]
+fn distant_hlod_skips_a_bad_proxy_without_losing_other_cells() {
+    let scratch = Scratch::scene(&hlod_distant_scene(), 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    std::fs::write(output.join("cell_0_7.gana"), "invalid\n").unwrap();
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "distant HLOD timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.distant_objects.len(), 1);
+    assert_eq!(prepared.distant_errors.len(), 1);
+    assert_eq!(
+        prepared.distant_errors[0].0,
+        gana_core::CellCoord { x: 0, z: 7 }
+    );
+    assert!(session.scene().objects.iter().all(|o| o.id <= 2));
+}
+
+#[test]
+fn distant_hlod_rejects_changed_source_cells() {
+    let scratch = Scratch::scene(&hlod_distant_scene(), 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 7 };
+    let mut source = world.store.load(cell).unwrap();
+    source.objects[0].transform.position[0] += 1.;
+    world.store.save(cell, &source).unwrap();
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "distant HLOD timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.distant_objects.len(), 1);
+    assert!(prepared.distant_errors.is_empty());
+}
+
+#[test]
+fn distant_hlod_bounds_proxy_count_and_skips_cells_without_bakes() {
+    let mut scene = hlod_world_scene();
+    let template = scene.objects[0].clone();
+    let mut id = 3;
+    for z in (420..820).step_by(10) {
+        let mut object = template.clone();
+        object.id = id;
+        object.transform.position = [0., 2., z as f32];
+        scene.objects.push(object);
+        id += 1;
+    }
+    for z in (820..1170).step_by(10) {
+        for x in [0., 3.] {
+            let mut object = template.clone();
+            object.id = id;
+            object.transform.position = [x, 2., z as f32];
+            scene.objects.push(object);
+            id += 1;
+        }
+    }
+    let scratch = Scratch::scene(&scene, 10.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report = gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    assert_eq!(report.baked_cells, 36);
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "distant HLOD timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.distant_objects.len(), 32);
+    assert!(prepared.distant_errors.is_empty());
+}
+
+#[test]
+#[ignore = "synthetic latency benchmark, run explicitly in release mode"]
+fn distant_hlod_latency_benchmark() {
+    let mut scene = hlod_world_scene();
+    let template = scene.objects[0].clone();
+    let mut id = 3;
+    for z in (440..1160).step_by(20) {
+        for x in [0., 3.] {
+            let mut object = template.clone();
+            object.id = id;
+            object.transform.position = [x, 2., z as f32];
+            scene.objects.push(object);
+            id += 1;
+        }
+    }
+    let scratch = Scratch::scene(&scene, 20.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    for distant in [false, true] {
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            if distant {
+                worker
+                    .request_distant(&game, &session, [0., 2., 0.])
+                    .unwrap();
+            } else {
+                worker.request(&game, &session).unwrap();
+            }
+            let prepared = loop {
+                if let Some(prepared) = worker.poll().unwrap() {
+                    break prepared;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert_eq!(prepared.distant_objects.len(), if distant { 32 } else { 0 });
+            samples.push(start.elapsed());
+        }
+        let first = samples[0];
+        samples[1..].sort();
+        println!(
+            "distant={distant} first={first:?} warm_median={:?} warm_max={:?} (1ms polling)",
+            samples[3], samples[6]
+        );
+    }
+}
+
+#[test]
 fn streamed_hlod_grid_reduces_geometry_and_rejects_corruption() {
     let mut scene = hlod_world_scene();
     let mut vertices = Vec::new();
@@ -371,6 +587,30 @@ fn streamed_hlod_hierarchy_gpu_smoke() {
     );
     assert!(String::from_utf8_lossy(&result.stdout)
         .contains("Streamed HLOD proxy selection smoke passed"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an interactive Windows OpenGL session"]
+fn distant_hlod_gpu_smoke() {
+    let scratch = Scratch::scene(&hlod_distant_scene(), 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .arg("--world-hlod")
+        .arg(&output)
+        .args(["--world-play", "--distant-hlod", "--smoke-test"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Distant HLOD scenery smoke passed"));
 }
 
 #[test]
