@@ -160,6 +160,10 @@ pub struct PlaySession {
     streamed_bodies: Option<std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>>,
     streamed_initial: std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>,
     streamed_migrations: std::collections::BTreeMap<u64, gana_core::CellCoord>,
+    streamed_origin: [f64; 3],
+    streamed_camera: Option<gana_core::SceneCamera>,
+    streamed_timeline: Option<Arc<crate::CinematicTimeline>>,
+    streamed_timeline_text: Option<String>,
     body_objects: Vec<(usize, u64)>,
     box_objects: HashSet<u64>,
     mesh_objects: HashSet<u64>,
@@ -183,6 +187,52 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
+    /// Rebase a streamed session after the host has arranged to localize every
+    /// subsequent world snapshot with the resulting origin. Cell IDs stay global.
+    /// Hold the audio device lock while coordinating external effects.
+    pub fn rebase_streamed_origin_with_effects(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+        particles: Option<&mut crate::SceneParticles>,
+        audio: Option<&mut crate::SceneAudio>,
+        listener_motion: Option<&mut crate::ListenerMotion>,
+    ) -> Result<Option<[f32; 3]>, String> {
+        if self.streamed_bodies.is_none() || self.streamed_origin != origin.position() {
+            return Err("Origin does not match the streamed session".into());
+        }
+        let mut next = *origin;
+        let Some(delta) = next.rebase_exact(observer)? else {
+            return Ok(None);
+        };
+        if let Some(p) = particles.as_deref() {
+            p.validate_origin_shift(delta)?;
+        }
+        if let Some(a) = audio.as_deref() {
+            a.validate_origin_shift(delta)?;
+        }
+        if let Some(m) = listener_motion.as_deref() {
+            m.validate_origin_shift(delta)?;
+        }
+        self.shift_local_frame_inner(
+            delta,
+            particles.is_some(),
+            audio.is_some(),
+            Some(next.position()),
+        )?;
+        if let Some(p) = particles {
+            p.shift_origin(delta)?;
+        }
+        if let Some(a) = audio {
+            a.shift_origin(delta)?;
+        }
+        if let Some(m) = listener_motion {
+            m.shift_origin(delta)?;
+        }
+        *origin = next;
+        Ok(Some(delta))
+    }
+
     /// Save the session together with its current world-origin frame.
     pub fn save_game_checkpoint_with_origin(
         &self,
@@ -193,6 +243,9 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         origin: gana_core::WorldOrigin,
     ) -> Result<(), String> {
+        if self.streamed_bodies.is_some() && origin.position() != self.streamed_origin {
+            return Err("Checkpoint origin does not match the streamed session".into());
+        }
         let origin = origin.encode_checkpoint();
         gana_core::WorldOrigin::decode_checkpoint(&origin)?;
         let play = self.encode_game_checkpoint(world_id, changes, catalog)?;
@@ -233,6 +286,9 @@ impl PlaySession {
             return Err("Unexpected origin play checkpoint data".into());
         }
         let delta = frame.origin.delta_to(target)?;
+        if self.streamed_bodies.is_some() && frame.origin.position() != self.streamed_origin {
+            return Err("Checkpoint origin does not match the streamed session".into());
+        }
         let shifted = delta.iter().any(|&v| v != 0.);
         if shifted {
             if let Some(p) = frame.particles.as_deref() {
@@ -255,7 +311,12 @@ impl PlaySession {
         };
         let mut candidate = self.checkpoint_candidate();
         if shifted {
-            candidate.shift_local_frame(delta, frame.particles.is_some(), frame.audio.is_some())?;
+            candidate.shift_local_frame_inner(
+                delta,
+                frame.particles.is_some(),
+                frame.audio.is_some(),
+                self.streamed_bodies.as_ref().map(|_| target.position()),
+            )?;
         }
         let inner = crate::LoadedSave {
             source: loaded.source,
@@ -303,6 +364,10 @@ impl PlaySession {
             streamed_bodies: self.streamed_bodies.clone(),
             streamed_initial: self.streamed_initial.clone(),
             streamed_migrations: self.streamed_migrations.clone(),
+            streamed_origin: self.streamed_origin,
+            streamed_camera: self.streamed_camera,
+            streamed_timeline: self.streamed_timeline.clone(),
+            streamed_timeline_text: self.streamed_timeline_text.clone(),
             body_objects: self.body_objects.clone(),
             box_objects: self.box_objects.clone(),
             mesh_objects: self.mesh_objects.clone(),
@@ -336,6 +401,9 @@ impl PlaySession {
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<(), String> {
+        if self.streamed_origin != [0.; 3] {
+            return Err("Use an origin checkpoint for a rebased streamed session".into());
+        }
         let payload = self.encode_game_checkpoint(world_id, changes, catalog)?;
         store.save(slot, payload.as_bytes())
     }
@@ -381,7 +449,7 @@ impl PlaySession {
                     .as_ref()
                     .and_then(|d| d.body(id))
                     .ok_or("Missing resident streamed body")?;
-                let cell = |p: [f32; 3]| partition.cell_at([f64::from(p[0]), f64::from(p[2])]);
+                let cell = |p: [f32; 3]| self.streamed_cell_at(&partition, p);
                 let source = cell(initial.body.position)?;
                 if cell(body.position)? != source && !migrations.contains_key(&id) {
                     if catalog.coverage(source).is_none() {
@@ -490,6 +558,9 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_origin != [0.; 3] {
+            return Err("Use an origin checkpoint for a rebased streamed session".into());
+        }
         let loaded = store.load_migrated(slot, recovery, migrate)?;
         self.restore_game_checkpoint(loaded, world_id, catalog)
     }
@@ -869,10 +940,28 @@ impl PlaySession {
         particles_coordinated: bool,
         audio_coordinated: bool,
     ) -> Result<(), String> {
-        if self.streamed_bodies.is_some() {
+        self.shift_local_frame_inner(delta, particles_coordinated, audio_coordinated, None)
+    }
+
+    fn shift_local_frame_inner(
+        &mut self,
+        delta: [f32; 3],
+        particles_coordinated: bool,
+        audio_coordinated: bool,
+        streamed_target: Option<[f64; 3]>,
+    ) -> Result<(), String> {
+        if self.streamed_bodies.is_some() && streamed_target.is_none() {
             return Err(
                 "World origin shifts for streamed sessions require coordinated world frames".into(),
             );
+        }
+        if let Some(target) = streamed_target {
+            if (0..3).any(|i| self.streamed_origin[i] + f64::from(delta[i]) != target[i]) {
+                return Err("Streamed origin does not match the requested shift".into());
+            }
+            if (0..3).any(|i| f64::from(target[i] as f32) != target[i]) {
+                return Err("World origin is not representable in authored coordinates".into());
+            }
         }
         let unsupported = [
             (
@@ -892,14 +981,34 @@ impl PlaySession {
             ));
         }
         let shift = |p| crate::spatial_origin::shifted_position(p, delta);
-        let mut scene = self.scene.clone();
-        let scene_cinematic = self
-            .scene_cinematic
-            .as_ref()
-            .map(|timeline| timeline.shifted_origin(delta).map(Arc::new))
-            .transpose()?;
-        if let Some(timeline) = &scene_cinematic {
-            scene.cinematic_timeline = Some(timeline.encode()?);
+        let scene_cinematic = if streamed_target == Some([0.; 3]) {
+            self.streamed_timeline.clone()
+        } else if let Some(target) = streamed_target {
+            self.streamed_timeline
+                .as_ref()
+                .map(|timeline| {
+                    timeline
+                        .shifted_origin(target.map(|v| v as f32))
+                        .map(Arc::new)
+                })
+                .transpose()?
+        } else {
+            self.scene_cinematic
+                .as_ref()
+                .map(|timeline| timeline.shifted_origin(delta).map(Arc::new))
+                .transpose()?
+        };
+        let mut scene =
+            crate::spatial_origin::shift_scene(&self.scene, delta, scene_cinematic.as_deref())?;
+        if let Some(target) = streamed_target {
+            if target == [0.; 3] {
+                scene.cinematic_timeline = self.streamed_timeline_text.clone();
+            }
+            scene.scene_camera = self.streamed_camera.map(|mut camera| {
+                camera.position =
+                    std::array::from_fn(|i| (f64::from(camera.position[i]) - target[i]) as f32);
+                camera
+            });
         }
         let cinematic = self
             .cinematic
@@ -916,28 +1025,19 @@ impl PlaySession {
                 })
             })
             .transpose()?;
-        for object in &mut scene.objects {
-            if object.parent.is_none() {
-                object.transform.position = shift(object.transform.position)?;
-            }
+        let shift_states =
+            |states: &mut std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>| {
+                for state in states.values_mut() {
+                    state.body.position = shift(state.body.position)?;
+                }
+                Ok::<_, String>(())
+            };
+        let mut streamed_bodies = self.streamed_bodies.clone();
+        if let Some(states) = &mut streamed_bodies {
+            shift_states(states)?;
         }
-        if let Some(start) = &mut scene.player_start {
-            start.position = shift(start.position)?;
-            start.validate()?;
-        }
-        if let Some(camera) = &mut scene.scene_camera {
-            camera.position = shift(camera.position)?;
-            camera.validate()?;
-        }
-        for light in &mut scene.point_lights {
-            light.position = shift(light.position)?;
-            light.validate()?;
-        }
-        for light in &mut scene.spot_lights {
-            light.point.position = shift(light.point.position)?;
-            light.validate()?;
-        }
-        scene.world_transforms()?;
+        let mut streamed_initial = self.streamed_initial.clone();
+        shift_states(&mut streamed_initial)?;
         let mut character = self.character.clone();
         character.shift_origin(delta)?;
         let previous = shift(self.previous)?;
@@ -968,6 +1068,11 @@ impl PlaySession {
             .transpose()?;
         self.terrain.shift_origin(delta)?;
         self.scene = scene;
+        self.streamed_bodies = streamed_bodies;
+        self.streamed_initial = streamed_initial;
+        if let Some(target) = streamed_target {
+            self.streamed_origin = target;
+        }
         self.character = character;
         self.previous = previous;
         self.colliders = colliders;
@@ -1027,6 +1132,10 @@ impl PlaySession {
             streamed_bodies: None,
             streamed_initial: Default::default(),
             streamed_migrations: Default::default(),
+            streamed_origin: [0.; 3],
+            streamed_camera: None,
+            streamed_timeline: None,
+            streamed_timeline_text: None,
             body_objects: Vec::new(),
             box_objects: HashSet::new(),
             mesh_objects: HashSet::new(),
@@ -1104,6 +1213,9 @@ impl PlaySession {
             Some(known_objects),
         )?;
         session.streamed_bodies = Some(Default::default());
+        session.streamed_camera = scene.scene_camera;
+        session.streamed_timeline = session.scene_cinematic.clone();
+        session.streamed_timeline_text = scene.cinematic_timeline.clone();
         session.streamed_initial = Self::initial_streamed_bodies(session.dynamics.as_ref());
         Ok(session)
     }
@@ -1146,12 +1258,33 @@ impl PlaySession {
             .and_then(|d| d.body(id))
             .ok_or("Missing resident streamed body")?;
         let partition = gana_core::WorldPartition::new(catalog.cell_size())?;
-        let cell_at = |p: [f32; 3]| partition.cell_at([f64::from(p[0]), f64::from(p[2])]);
+        let cell_at = |p: [f32; 3]| self.streamed_cell_at(&partition, p);
         if cell_at(initial.body.position)? != source || cell_at(body.position)? == source {
             return Err("Streamed body does not cross its authored source cell".into());
         }
         self.streamed_migrations.insert(id, source);
         Ok(())
+    }
+
+    /// Resolve a local streamed position against the global cell catalog.
+    pub fn streamed_world_position(&self, position: [f32; 3]) -> Result<[f64; 3], String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Session is not streamed".into());
+        }
+        let world = std::array::from_fn(|i| self.streamed_origin[i] + f64::from(position[i]));
+        if !world.iter().all(|v| v.is_finite()) {
+            return Err("Invalid streamed position".into());
+        }
+        Ok(world)
+    }
+
+    fn streamed_cell_at(
+        &self,
+        partition: &gana_core::WorldPartition,
+        position: [f32; 3],
+    ) -> Result<gana_core::CellCoord, String> {
+        let world = self.streamed_world_position(position)?;
+        partition.cell_at([world[0], world[2]])
     }
 
     /// Return current or suspended positions for registered migrating bodies.
@@ -3456,6 +3589,224 @@ mod tests {
             max_distance: 4.,
         });
         scene
+    }
+
+    #[test]
+    fn streamed_rebase_preserves_global_ownership_and_suspended_bodies() {
+        use crate::localize_streamed_scene;
+        use gana_core::{CellCoord, WorldOrigin, WorldSceneCells};
+        let mut scene = streamed_physics_scene();
+        scene.objects[0].transform.position[0] = 99.5;
+        scene.objects[1].transform.position[0] = 98.;
+        scene.scene_camera = Some(gana_core::SceneCamera {
+            position: [0.1, 4., 0.2],
+            yaw: 0.,
+            pitch: 0.,
+        });
+        let catalog = WorldSceneCells::split(&scene, 100.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let source = CellCoord { x: 0, z: 0 };
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.set_box_velocity(1, [60., 0., 0.]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        play.register_streamed_body_migration(1, source, &catalog)
+            .unwrap();
+        let before = play.streamed_body_migrations().unwrap()[0].position;
+        play.replace_streamed_static_scene(&Scene {
+            scene_camera: scene.scene_camera,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut wrong = WorldOrigin::new(1024., 2048.).unwrap();
+        assert!(play
+            .rebase_streamed_origin_with_effects(&mut origin, [3072., 0., 0.], None, None, None)
+            .unwrap()
+            .is_some());
+        assert!(play
+            .rebase_streamed_origin_with_effects(&mut wrong, [4096., 0., 0.], None, None, None)
+            .is_err());
+        let local = localize_streamed_scene(&scene, origin).unwrap();
+        play.replace_streamed_static_scene(&local).unwrap();
+        let migration = play.streamed_body_migrations().unwrap()[0];
+        assert_eq!(migration.source, source);
+        let world = play.streamed_world_position(migration.position).unwrap();
+        assert!((world[0] - f64::from(before[0])).abs() < 0.001);
+        assert_eq!(play.scene.scene_camera, local.scene_camera);
+        play.rebase_streamed_origin_with_effects(&mut origin, [0.; 3], None, None, None)
+            .unwrap();
+        play.replace_streamed_static_scene(&localize_streamed_scene(&scene, origin).unwrap())
+            .unwrap();
+        assert_eq!(play.scene.scene_camera, scene.scene_camera);
+    }
+
+    #[test]
+    fn streamed_origin_checkpoint_restores_frame_and_rejects_unframed_saves() {
+        use gana_core::{WorldOrigin, WorldSceneCells};
+        let scene = streamed_physics_scene();
+        let catalog = WorldSceneCells::split(&scene, 100.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("gana-stream-origin-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.set_box_velocity(1, [2., 0., 0.]).unwrap();
+        play.rebase_streamed_origin_with_effects(&mut origin, [3072., 0., 0.], None, None, None)
+            .unwrap();
+        let expected = play.box_state(1).unwrap();
+        let changes = crate::WorldChanges::default();
+        assert!(play
+            .save_game_checkpoint(&store, "plain", 42, &changes, &catalog)
+            .is_err());
+        play.save_game_checkpoint_with_origin(&store, "framed", 42, &changes, &catalog, origin)
+            .unwrap();
+        let mut fresh_origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut fresh =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        fresh
+            .load_game_checkpoint_with_origin(
+                &store,
+                "framed",
+                42,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                CheckpointFrame::new(&mut fresh_origin),
+                |_, data| Ok(data.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(fresh_origin, origin);
+        assert_eq!(fresh.box_state(1), Some(expected));
+        fresh
+            .replace_streamed_static_scene(&crate::localize_streamed_scene(&scene, origin).unwrap())
+            .unwrap();
+        assert_eq!(fresh.box_state(1), Some(expected));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn streamed_rebase_keeps_cinematic_source_and_playback_bound() {
+        use crate::{CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline};
+        use gana_core::{Rotation, WorldOrigin};
+        let timeline = CinematicTimeline::new(
+            CameraSequence::new(
+                vec![
+                    CameraKey {
+                        time: 0.,
+                        position: [0.1, 5., 0.2],
+                        rotation: Rotation::from_scaled_axis([0.2, 0.3, 0.4]).unwrap(),
+                        vertical_fov: 60.,
+                    },
+                    CameraKey {
+                        time: 2.,
+                        position: [4096.25, 5., 0.2],
+                        rotation: Rotation::default(),
+                        vertical_fov: 60.,
+                    },
+                ],
+                CameraInterpolation::Linear,
+            )
+            .unwrap(),
+            vec![],
+            2.,
+        )
+        .unwrap();
+        let scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            ..Default::default()
+        };
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 5., 0.], &Default::default())
+                .unwrap();
+        play.start_scene_cinematic(false).unwrap();
+        play.seek_cinematic(1.).unwrap();
+        let before = play.cinematic_pose().unwrap().unwrap().position;
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        play.rebase_streamed_origin_with_effects(&mut origin, [4096., 0., 0.], None, None, None)
+            .unwrap();
+        let after = play.cinematic_pose().unwrap().unwrap().position;
+        assert!((origin.to_world(after).unwrap()[0] - f64::from(before[0])).abs() < 0.001);
+        play.replace_streamed_static_scene(
+            &crate::localize_streamed_scene(&scene, origin).unwrap(),
+        )
+        .unwrap();
+        play.rebase_streamed_origin_with_effects(&mut origin, [0.; 3], None, None, None)
+            .unwrap();
+        play.replace_streamed_static_scene(&scene).unwrap();
+        assert!(play.cinematic_pose().unwrap().is_some());
+    }
+
+    #[test]
+    fn streamed_rebase_requires_and_shifts_external_effects() {
+        use gana_core::{SceneObject, WorldOrigin};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Emitter".into(),
+                transform: Default::default(),
+            }],
+            particle_emitters: vec![gana_core::SceneParticleEmitter {
+                object: 1,
+                seed: 0,
+                autostart: true,
+                settings: Default::default(),
+            }],
+            audio_clips: vec![gana_core::SceneAudioClip {
+                id: 2,
+                clip: gana_core::AudioClip::new(8_000, 1, vec![0.5; 64]).unwrap(),
+            }],
+            audio_emitters: vec![gana_core::AudioEmitter {
+                object: 1,
+                clip: 2,
+                looping: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [3., 3., 0.], &Default::default())
+                .unwrap();
+        let mut origin = WorldOrigin::new(1024., 2048.).unwrap();
+        let mut particles = crate::SceneParticles::new(&scene).unwrap();
+        particles.advance(&scene, 0.5).unwrap();
+        let mut audio = crate::SceneAudio::new_streamed(&scene, 8_000).unwrap();
+        let mut listener = crate::ListenerMotion::default();
+        listener.sample([3., 3., 0.], 0.1);
+        assert!(play
+            .rebase_streamed_origin_with_effects(
+                &mut origin,
+                [3072., 0., 0.],
+                None,
+                Some(&mut audio),
+                None
+            )
+            .is_err());
+        assert_eq!(origin.position(), [0.; 3]);
+        play.rebase_streamed_origin_with_effects(
+            &mut origin,
+            [3072., 0., 0.],
+            Some(&mut particles),
+            Some(&mut audio),
+            Some(&mut listener),
+        )
+        .unwrap();
+        particles.advance(play.scene(), 0.1).unwrap();
+        audio.sync_resident(play.scene()).unwrap();
+        assert_eq!(
+            origin.to_world(play.character().position).unwrap(),
+            [3., 3., 0.]
+        );
     }
 
     #[test]

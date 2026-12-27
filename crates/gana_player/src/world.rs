@@ -148,6 +148,7 @@ pub fn check_route(path: &Path, observers: &[[f64; 2]]) -> Result<(), String> {
 /// requested cells are loading so the character cannot fall through them.
 pub struct StreamedGame {
     preview: WorldPreview,
+    origin: gana_core::WorldOrigin,
     pending_install: bool,
     graph_objects: gana_runtime::WorldGraphObjects,
     scene_generation: u64,
@@ -155,6 +156,37 @@ pub struct StreamedGame {
 }
 
 impl StreamedGame {
+    /// Coordinate the local simulation frame with the global streaming catalog.
+    /// The caller must hold the audio worker lock while supplying audio state.
+    pub fn rebase_at_character(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        particles: Option<&mut gana_runtime::SceneParticles>,
+        audio: Option<&mut gana_runtime::SceneAudio>,
+        listener: Option<&mut gana_runtime::ListenerMotion>,
+    ) -> Result<Option<[f32; 3]>, String> {
+        let observer = self.origin.to_world(session.character().position)?;
+        session.rebase_streamed_origin_with_effects(
+            &mut self.origin,
+            observer,
+            particles,
+            audio,
+            listener,
+        )
+    }
+
+    pub fn origin(&self) -> gana_core::WorldOrigin {
+        self.origin
+    }
+
+    /// Check the threshold without taking the audio worker lock.
+    pub fn needs_rebase(&self, session: &gana_runtime::PlaySession) -> Result<bool, String> {
+        let mut origin = self.origin;
+        Ok(origin
+            .rebase_exact(origin.to_world(session.character().position)?)?
+            .is_some())
+    }
+
     pub fn start(
         path: &Path,
     ) -> Result<(Self, crate::GamePackage, gana_runtime::PlaySession), String> {
@@ -176,6 +208,7 @@ impl StreamedGame {
         };
         let mut game = Self {
             preview,
+            origin: gana_core::WorldOrigin::new(1024., 2048.)?,
             pending_install: true,
             graph_objects,
             scene_generation: 0,
@@ -188,7 +221,7 @@ impl StreamedGame {
             .map_or([0., 2., 0.], |s| s.position);
         game.wait_for_position([f64::from(spawn[0]), f64::from(spawn[2])])?;
         let package = crate::GamePackage {
-            scene: game.preview.scene().clone(),
+            scene: gana_runtime::localize_streamed_scene(game.preview.scene(), game.origin)?,
             hlod: Vec::new(),
             behaviors: None,
         };
@@ -265,28 +298,27 @@ impl StreamedGame {
         }
     }
 
-    fn observers(session: &gana_runtime::PlaySession) -> Result<Vec<[f64; 2]>, String> {
+    fn world_xz(&self, p: [f32; 3]) -> Result<[f64; 2], String> {
+        let world = self.origin.to_world(p)?;
+        Ok([world[0], world[2]])
+    }
+
+    fn observers(&self, session: &gana_runtime::PlaySession) -> Result<Vec<[f64; 2]>, String> {
         let p = session.character().position;
-        if p.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
-            return Err("Streamed gameplay exceeds the supported local coordinate range".into());
-        }
-        let mut observers = vec![[f64::from(p[0]), f64::from(p[2])]];
+        let mut observers = vec![self.world_xz(p)?];
         let camera = session
             .cinematic_pose()?
             .map(|pose| pose.position)
             .or(session.scene_camera_pose()?.map(|pose| pose.position));
         if let Some(camera) = camera {
-            if camera.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
-                return Err("Streamed camera exceeds the supported local coordinate range".into());
-            }
-            observers.push([f64::from(camera[0]), f64::from(camera[2])]);
+            observers.push(self.world_xz(camera)?);
         }
         Ok(observers)
     }
 
     /// Check for a camera cut or movement into an unloaded area after a tick.
     pub fn presentation_ready(&self, session: &gana_runtime::PlaySession) -> Result<bool, String> {
-        for observer in Self::observers(session)? {
+        for observer in self.observers(session)? {
             if !self.preview.missing_near(observer)?.is_empty() {
                 return Ok(false);
             }
@@ -296,7 +328,7 @@ impl StreamedGame {
 
     /// Return false while loading. Call before each simulation advance.
     pub fn sync(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
-        let mut observers = Self::observers(session)?;
+        let mut observers = self.observers(session)?;
         let size = self.preview.world.catalog().cell_size();
         let partition = gana_core::WorldPartition::new(size)?;
         for &(id, owner, index) in &self.body_owners {
@@ -307,7 +339,7 @@ impl StreamedGame {
                 .filter(|o| o.id == id)
                 .ok_or("Missing resident dynamic object")?;
             let p = object.transform.position;
-            if partition.cell_at([f64::from(p[0]), f64::from(p[2])])? != owner {
+            if partition.cell_at(self.world_xz(p)?)? != owner {
                 session.register_streamed_body_migration(
                     id,
                     owner,
@@ -332,10 +364,7 @@ impl StreamedGame {
                     .catalog()
                     .coverage(migration.source)
                     .ok_or("Missing migrating body source")?;
-                let point = [
-                    f64::from(migration.position[0]),
-                    f64::from(migration.position[2]),
-                ];
+                let point = self.world_xz(migration.position)?;
                 let near = observers.iter().any(|p| {
                     let dx = (bounds.min[0] - p[0]).max(0.).max(p[0] - bounds.max[0]);
                     let dz = (bounds.min[1] - p[1]).max(0.).max(p[1] - bounds.max[1]);
@@ -391,7 +420,7 @@ impl StreamedGame {
                     "Streamed body {id} exceeds the collision lookahead budget"
                 ));
             }
-            let point = [f64::from(body.position[0]), f64::from(body.position[2])];
+            let point = self.world_xz(body.position)?;
             // Prioritize every cell intersecting the conservative swept footprint.
             pinned.extend(self.preview.world.catalog().near(point, travel + radius)?);
             if !observers
@@ -446,7 +475,8 @@ impl StreamedGame {
                     ));
                 }
             }
-            session.replace_streamed_static_scene(self.preview.scene())?;
+            let local = gana_runtime::localize_streamed_scene(self.preview.scene(), self.origin)?;
+            session.replace_streamed_static_scene(&local)?;
             self.body_owners = owners;
             self.pending_install = false;
             self.scene_generation = self.scene_generation.wrapping_add(1);

@@ -140,6 +140,12 @@ The streamed gameplay rendering fixture can also be run on Windows
 cargo test -p gana_player --test world streamed_gameplay_gpu_smoke -- --ignored
 ```
 
+The streamed window rebases local coordinates when the character moves more
+than 2,048 units from its current origin. Cell queries remain in world coordinates.
+The gameplay GPU smoke fixture starts beyond this threshold and exercises
+particle rendering after the shift. Headless callers can explicitly coordinate
+rebasing through `StreamedGame::rebase_at_character`.
+
 ## Static streaming cost
 
 The snapshot rebuild currently reconstructs collision and terrain indexes when

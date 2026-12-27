@@ -1,6 +1,61 @@
 //! Origin shifts for cached collision geometry.
 use crate::{BoxDynamics, Character, CollisionWorld, MeshCollision, TerrainCollision};
-use gana_core::{Affine, WorldOrigin};
+use gana_core::{Affine, Scene, WorldOrigin};
+
+/// Convert an authored world snapshot to the local frame used by a streamed session.
+/// The catalog and source cells remain in world coordinates.
+pub fn localize_streamed_scene(scene: &Scene, origin: WorldOrigin) -> Result<Scene, String> {
+    let position = origin.position();
+    if position == [0.; 3] {
+        return Ok(scene.clone());
+    }
+    let delta = position.map(|v| v as f32);
+    if (0..3).any(|i| f64::from(delta[i]) != position[i]) {
+        return Err("World origin is not representable in authored coordinates".into());
+    }
+    let timeline = scene
+        .cinematic_timeline
+        .as_deref()
+        .map(crate::CinematicTimeline::decode)
+        .transpose()?
+        .map(|t| t.shifted_origin(delta))
+        .transpose()?;
+    shift_scene(scene, delta, timeline.as_ref())
+}
+
+pub(crate) fn shift_scene(
+    scene: &Scene,
+    delta: [f32; 3],
+    timeline: Option<&crate::CinematicTimeline>,
+) -> Result<Scene, String> {
+    let mut scene = scene.clone();
+    if let Some(timeline) = timeline {
+        scene.cinematic_timeline = Some(timeline.encode()?);
+    }
+    for object in &mut scene.objects {
+        if object.parent.is_none() {
+            object.transform.position = shifted_position(object.transform.position, delta)?;
+        }
+    }
+    if let Some(start) = &mut scene.player_start {
+        start.position = shifted_position(start.position, delta)?;
+        start.validate()?;
+    }
+    if let Some(camera) = &mut scene.scene_camera {
+        camera.position = shifted_position(camera.position, delta)?;
+        camera.validate()?;
+    }
+    for light in &mut scene.point_lights {
+        light.position = shifted_position(light.position, delta)?;
+        light.validate()?;
+    }
+    for light in &mut scene.spot_lights {
+        light.point.position = shifted_position(light.point.position, delta)?;
+        light.validate()?;
+    }
+    scene.world_transforms()?;
+    Ok(scene)
+}
 
 pub(crate) fn shifted_position(position: [f32; 3], delta: [f32; 3]) -> Result<[f32; 3], String> {
     let shifted = std::array::from_fn(|i| position[i] - delta[i]);

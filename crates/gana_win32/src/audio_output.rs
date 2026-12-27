@@ -270,6 +270,15 @@ pub struct SceneOutput {
 }
 
 impl SceneOutput {
+    /// Coordinate a frame-boundary operation with the audio worker.
+    pub fn with_scene_audio<T>(
+        &self,
+        operation: impl FnOnce(&mut SceneAudio) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut audio = self.audio.lock().map_err(|_| "Scene audio lock failed")?;
+        operation(&mut audio)
+    }
+
     pub fn start_streamed(scene: &gana_core::Scene) -> Result<Self, String> {
         let audio = Arc::new(Mutex::new(SceneAudio::new_streamed(scene, 48_000)?));
         let paused = Arc::new(AtomicBool::new(false));

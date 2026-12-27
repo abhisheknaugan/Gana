@@ -7812,6 +7812,31 @@
             "evidence": "crates/gana_runtime/src/session.rs#origin_checkpoint_loads_nonzero_frames_and_rejects_invalid_envelopes"
           },
           {
+            "name": "Preserve streamed body ownership across origin shifts",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_rebase_preserves_global_ownership_and_suspended_bodies"
+          },
+          {
+            "name": "Restore streamed checkpoints in their origin frame",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_origin_checkpoint_restores_frame_and_rejects_unframed_saves"
+          },
+          {
+            "name": "Preserve cinematic playback across streamed frame changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_rebase_keeps_cinematic_source_and_playback_bound"
+          },
+          {
+            "name": "Coordinate streamed particle and audio histories during rebasing",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_rebase_requires_and_shifts_external_effects"
+          },
+          {
+            "name": "Rebase standalone streamed gameplay while retaining world queries",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_game_rebases_spawn_and_keeps_catalog_queries_global"
+          },
+          {
             "name": "Implement, test and document Save games",
             "status": "todo"
           }

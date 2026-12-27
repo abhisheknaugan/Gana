@@ -37,6 +37,7 @@ cargo run -p gana_player -- --world path/to/world --world-play --headless-ticks 
 <p>The fixture checks that streamed geometry reaches the framebuffer.</p>
 <p>The streamed gameplay rendering fixture can also be run on Windows</p>
 <pre><code>cargo test -p gana_player --test world streamed_gameplay_gpu_smoke -- --ignored</code></pre>
+<p>The streamed window rebases local coordinates when the character moves more than 2,048 units from its current origin. Cell queries remain in world coordinates. The gameplay GPU smoke fixture starts beyond this threshold and exercises particle rendering after the shift. Headless callers can explicitly coordinate rebasing through <code>StreamedGame::rebase_at_character</code>.</p>
 <h2 id="static-streaming-cost">Static streaming cost</h2>
 <p>The snapshot rebuild currently reconstructs collision and terrain indexes when residency changes. Measure this cost on representative worlds before setting a release budget. A synthetic Windows debug run with 256 boxes took 17.359 ms for 10 rebuilds on an AMD Family 25 Model 97 processor. This excludes IO, rendering and terrain. Results vary by machine and build profile.</p>
 <pre><code>cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmark -- --ignored --nocapture</code></pre></main><aside class="toc"><span class="eyebrow">On this page</span><nav aria-label="Sections"><a href="#inspect-a-streamed-world">Inspect a streamed world</a><a href="#static-streaming-cost">Static streaming cost</a></nav></aside></div>

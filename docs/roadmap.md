@@ -25,9 +25,9 @@ resident terrain. Dynamic boxes cross cell boundaries with their source cells
 pinned and collision loaded around their current positions. They pause and
 resume when the relevant regions leave and return to residency. Streamed play
 checkpoints preserve body state and migration records. Scene cameras and
-cinematic playback stream with shared-budget observers. Origin rebasing and
-reference-world validation remain
-open under V1-11 and V1-23.
+cinematic playback stream with shared-budget observers. The standalone window
+rebases its local frame as the character travels. Reference-world validation
+remains open under V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 
@@ -979,6 +979,8 @@ can prepare and submit ordered opaque and transparent passes with terrain.
 CPU tests cover the combined plan and sorting. The Windows runtime tone-map
 smoke test also checks a transparent foreground pixel and restored GL state.
 Broader visual acceptance remains open. Automatic scheduling remains opt-in.
+The standalone streamed window schedules character-based rebases. Headless and
+other hosts can coordinate them explicitly with their spatial effects.
 
 The Windows GPU tone-map smoke test compares ordered mixed-material rendering
 with full textures, streamed mips and projection-coordinated mips. Runtime

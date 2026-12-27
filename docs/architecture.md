@@ -3060,8 +3060,28 @@ re-entry. The combined body budget is 4,096.
 Version 4 also stores the source cells of migrating bodies. The player checks
 that each pinned source contains its indexed body when it loads. This keeps
 authored components and constraints together without relocating world files.
-Coordinated origin shifts remain open.
 Scene cameras and cinematic timelines remain global across resident snapshots.
 The player streams around the character and the active camera within the same
 budgets. A camera cut can pause presentation while required cells load.
 Changing global camera or timeline definitions during streaming is rejected.
+
+## Streamed origin frames
+
+The standalone window tracks the character with a 1,024-unit grid and a
+2,048-unit threshold. At a frame boundary it shifts the session, resident and
+suspended bodies, collision caches, camera history, particles, audio and listener
+history together. The audio worker is locked only during the shift. Terrain
+presentation caches are rebuilt in the new frame.
+
+The catalog, cell ownership and source files remain in world coordinates.
+Observers and body crossings are converted to world coordinates for queries.
+Each newly installed snapshot is localized to the current frame. Global camera
+and cinematic definitions are retained for consistent localization across shifts.
+The authored scene still uses f32 positions. The implementation rejects origins
+and shifts that cannot be represented exactly in the supported frame contract.
+
+Headless hosts can call `rebase_streamed_origin_with_effects` explicitly and must
+localize subsequent snapshots with `localize_streamed_scene`. Use the origin
+checkpoint envelope when saving a rebased session. Loading the envelope coordinates
+the frame change with caller-owned effects. Plain saves and loads reject nonzero
+streamed frames. The standalone headless tick helper does not schedule rebases.

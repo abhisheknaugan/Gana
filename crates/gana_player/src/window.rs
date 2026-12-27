@@ -262,6 +262,31 @@ fn run_inner(
             }
             session.set_view_direction(yaw, pitch)?;
             let simulation_dt = if smoke { 1. / 60. } else { dt };
+            if let Some(game) = &mut game {
+                if game.needs_rebase(&session)? {
+                    let effects = particles.as_mut().map(|(effects, _)| effects);
+                    let shifted = if let Some(output) = &audio {
+                        output.with_scene_audio(|audio| {
+                            game.rebase_at_character(
+                                &mut session,
+                                effects,
+                                Some(audio),
+                                Some(&mut listener_motion),
+                            )
+                        })?
+                    } else {
+                        game.rebase_at_character(
+                            &mut session,
+                            effects,
+                            None,
+                            Some(&mut listener_motion),
+                        )?
+                    };
+                    if shifted.is_some() {
+                        terrain = SceneTerrain::new(32)?;
+                    }
+                }
+            }
             let ready = match &mut game {
                 Some(game) => game.sync(&mut session)?,
                 None => true,

@@ -90,6 +90,51 @@ fn preview_streams_and_evicts_without_modifying_bundle() {
 }
 
 #[test]
+fn streamed_game_rebases_spawn_and_keeps_catalog_queries_global() {
+    let scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [4096.25, 5., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        objects: vec![SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Marker".into(),
+            transform: Transform {
+                position: [4096., 0., 0.],
+                ..Default::default()
+            },
+        }],
+        scene_camera: Some(gana_core::SceneCamera {
+            position: [4097., 5., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        ..Default::default()
+    };
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(game.needs_rebase(&session).unwrap());
+    assert!(game
+        .rebase_at_character(&mut session, None, None, None)
+        .unwrap()
+        .is_some());
+    assert!(!game.needs_rebase(&session).unwrap());
+    assert_eq!(
+        game.origin()
+            .to_world(session.character().position)
+            .unwrap()[0],
+        4096.25
+    );
+    assert_eq!(session.scene().objects[0].transform.position[0], 0.);
+    assert!(game.presentation_ready(&session).unwrap());
+    assert!(game.sync(&mut session).unwrap());
+}
+
+#[test]
 fn corrupted_cell_is_reported_by_preview_and_route_check() {
     let scratch = Scratch::world();
     std::fs::write(scratch.0.join("cell_0_0.gana"), b"invalid scene").unwrap();
@@ -579,7 +624,14 @@ fn streamed_vegetation_keeps_global_species_meshes_without_resident_cells() {
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
 fn streamed_gameplay_gpu_smoke() {
-    let mut scene = Scene::default();
+    let mut scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [4096., 2., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        ..Default::default()
+    };
     let mesh = Mesh::new(
         vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
         vec![[0, 1, 2]],
@@ -595,7 +647,7 @@ fn streamed_gameplay_gpu_smoke() {
         material: None,
         name: "Triangle".into(),
         transform: Transform {
-            position: [0., 3.6, 5.],
+            position: [4096., 3.6, 5.],
             ..Default::default()
         },
     });
