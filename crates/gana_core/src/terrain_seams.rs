@@ -10,7 +10,7 @@ mod paint;
 mod sculpt;
 pub use normals::{
     TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainSeamBake, TerrainSeamNormalSets,
-    TerrainSeamNormals,
+    TerrainSeamNormals, TerrainSeamSetup,
 };
 pub use paint::{TerrainPaintResult, TerrainPaintSeamReport};
 pub use sculpt::TerrainSculptResult;
@@ -106,6 +106,18 @@ fn layout_with_pairs<'a>(
 fn layout_from_assets<'a>(
     selected: &[(&'a crate::SceneObject, &'a crate::TerrainAsset)],
 ) -> Result<(Vec<Tile<'a>>, Vec<[usize; 2]>), String> {
+    let tiles = aligned_tiles_from_assets(selected)?;
+    let bounds = tile_bounds(&tiles);
+    let pairs = touching_pairs(&bounds);
+    for &[a, b] in &pairs {
+        validate_pair(&bounds, a, b)?;
+    }
+    Ok((tiles, pairs))
+}
+
+fn aligned_tiles_from_assets<'a>(
+    selected: &[(&'a crate::SceneObject, &'a crate::TerrainAsset)],
+) -> Result<Vec<Tile<'a>>, String> {
     if selected.is_empty() || selected.len() > super::MAX_TERRAINS {
         return Err("Select between 1 and 256 terrain objects".into());
     }
@@ -166,7 +178,11 @@ fn layout_from_assets<'a>(
             tile.grid[axis] = coordinate.round() as i64;
         }
     }
-    let bounds: Vec<_> = tiles
+    Ok(tiles)
+}
+
+fn tile_bounds(tiles: &[Tile<'_>]) -> Vec<([i64; 2], [i64; 2])> {
+    tiles
         .iter()
         .map(|tile| {
             let (width, depth, _) = tile.field.dimensions();
@@ -178,17 +194,17 @@ fn layout_from_assets<'a>(
                 ],
             )
         })
-        .collect();
-    let pairs = touching_pairs(&bounds);
+        .collect()
+}
+
+fn validate_pair(bounds: &[([i64; 2], [i64; 2])], a: usize, b: usize) -> Result<(), String> {
     // Shared edges and corners are allowed. Overlapping interiors are ambiguous.
-    for &[a, b] in &pairs {
-        if (0..2).all(|axis| {
-            bounds[a].0[axis] < bounds[b].1[axis] && bounds[b].0[axis] < bounds[a].1[axis]
-        }) {
-            return Err("Terrain objects overlap in their interiors".into());
-        }
+    if (0..2)
+        .all(|axis| bounds[a].0[axis] < bounds[b].1[axis] && bounds[b].0[axis] < bounds[a].1[axis])
+    {
+        return Err("Terrain objects overlap in their interiors".into());
     }
-    Ok((tiles, pairs))
+    Ok(())
 }
 
 type Boundary = BTreeMap<(i64, i64), Vec<(usize, usize)>>;

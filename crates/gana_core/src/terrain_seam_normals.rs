@@ -1,7 +1,9 @@
 //! Shared height-gradient normals for aligned terrain tiles.
+use super::{
+    aligned_tiles_from_assets, layout_from_assets, layout_with_pairs, tile_bounds, validate_pair,
+};
 #[cfg(test)]
 use super::{boundaries, layout, report, Tile};
-use super::{layout_from_assets, layout_with_pairs};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -74,6 +76,75 @@ struct Segment {
     count: usize,
 }
 
+fn snapshot_tiles(layout: &[super::Tile<'_>]) -> Vec<BakeTile> {
+    layout
+        .iter()
+        .map(|tile| BakeTile {
+            id: tile.id,
+            field: tile.field.height_snapshot(),
+            grid: tile.grid,
+        })
+        .collect()
+}
+
+/// Resumable pair validation for an aligned, immutable terrain selection.
+pub struct TerrainSeamSetup {
+    tiles: Vec<BakeTile>,
+    bounds: Vec<([i64; 2], [i64; 2])>,
+    pairs: Vec<[usize; 2]>,
+    next: [usize; 2],
+    remaining: usize,
+}
+
+impl TerrainSeamSetup {
+    /// Validate bindings, transforms and alignment, then snapshot height data.
+    pub fn from_assets(
+        selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
+    ) -> Result<Self, String> {
+        let layout = aligned_tiles_from_assets(selected)?;
+        let count = layout.len();
+        Ok(Self {
+            tiles: snapshot_tiles(&layout),
+            bounds: tile_bounds(&layout),
+            pairs: Vec::new(),
+            next: [0, 1],
+            remaining: count * (count - 1) / 2,
+        })
+    }
+
+    pub fn remaining_pairs(&self) -> usize {
+        self.remaining
+    }
+
+    /// Check at most `max_pairs` tile pairs. Invalid overlaps fail the setup.
+    pub fn step(&mut self, max_pairs: usize) -> Result<bool, String> {
+        for _ in 0..max_pairs.min(self.remaining) {
+            let [a, b] = self.next;
+            validate_pair(&self.bounds, a, b)?;
+            if (0..2).all(|axis| {
+                self.bounds[a].0[axis] <= self.bounds[b].1[axis]
+                    && self.bounds[b].0[axis] <= self.bounds[a].1[axis]
+            }) {
+                self.pairs.push([a, b]);
+            }
+            self.remaining -= 1;
+            self.next = if b + 1 < self.tiles.len() {
+                [a, b + 1]
+            } else {
+                [a + 1, a + 2]
+            };
+        }
+        Ok(self.remaining == 0)
+    }
+
+    pub fn finish(self) -> Result<TerrainSeamBake, String> {
+        if self.remaining != 0 {
+            return Err("Terrain seam setup is incomplete".into());
+        }
+        Ok(TerrainSeamBake::from_tiles(self.tiles, self.pairs))
+    }
+}
+
 /// Resumable shared-border normal calculation over an immutable tile snapshot.
 pub struct TerrainSeamBake {
     tiles: Vec<BakeTile>,
@@ -101,14 +172,10 @@ impl TerrainSeamBake {
     }
 
     fn from_layout(layout: Vec<super::Tile<'_>>, pairs: Vec<[usize; 2]>) -> Self {
-        let tiles: Vec<_> = layout
-            .iter()
-            .map(|tile| BakeTile {
-                id: tile.id,
-                field: tile.field.height_snapshot(),
-                grid: tile.grid,
-            })
-            .collect();
+        Self::from_tiles(snapshot_tiles(&layout), pairs)
+    }
+
+    fn from_tiles(tiles: Vec<BakeTile>, pairs: Vec<[usize; 2]>) -> Self {
         let mut neighbors: Vec<_> = (0..tiles.len()).map(|i| vec![i]).collect();
         let mut segments = Vec::new();
         let mut remaining = 0;
@@ -334,6 +401,108 @@ impl crate::Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budgeted_seam_setup_matches_complete_validation() {
+        let mut bytes = b"P5\n7 7\n255\n".to_vec();
+        bytes.extend(0..49);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        assert!(TerrainSeamSetup::from_assets(&selected)
+            .unwrap()
+            .finish()
+            .is_err());
+        for budget in [1, 7, usize::MAX] {
+            let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+            let total = ids.len() * (ids.len() - 1) / 2;
+            assert_eq!(setup.remaining_pairs(), total);
+            assert!(!setup.step(0).unwrap());
+            while !setup.step(budget).unwrap() {}
+            assert_eq!(setup.remaining_pairs(), 0);
+            let mut bake = setup.finish().unwrap();
+            bake.step(usize::MAX).unwrap();
+            assert_eq!(
+                bake.finish().unwrap(),
+                scene.terrain_seam_normals(&ids).unwrap()
+            );
+        }
+        let second = scene.objects.iter_mut().find(|o| o.id == ids[1]).unwrap();
+        second.transform.position[0] -= 1.;
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+        assert!(setup.step(usize::MAX).is_err());
+        assert!(TerrainSeamBake::from_assets(&selected).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic budgeted seam setup benchmark"]
+    fn benchmark_budgeted_seam_setup() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let start = Instant::now();
+        black_box(TerrainSeamBake::from_assets(&selected).unwrap());
+        let synchronous = start.elapsed();
+        let start = Instant::now();
+        let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+        let initial = start.elapsed();
+        let mut peak = Duration::ZERO;
+        let mut steps = 0;
+        loop {
+            let step = Instant::now();
+            let done = setup.step(128).unwrap();
+            peak = peak.max(step.elapsed());
+            steps += 1;
+            if done {
+                break;
+            }
+        }
+        let finish = Instant::now();
+        black_box(setup.finish().unwrap());
+        eprintln!("256 tiles, synchronous={synchronous:?}, initial={initial:?}, {steps} steps peak={peak:?}, finish={:?}, total={:?}", finish.elapsed(), start.elapsed());
+    }
 
     #[test]
     fn resolved_asset_bakes_match_scene_bakes_and_validate_bindings() {

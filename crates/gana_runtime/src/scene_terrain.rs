@@ -2,8 +2,8 @@
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainHeightSnapshot, TerrainLodView,
-    TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets, TerrainSurface, TerrainSurfaceBake,
-    TerrainSurfaceKey,
+    TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamSetup, TerrainSurface,
+    TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -21,6 +21,7 @@ type SeamSignature = Vec<(u64, Option<u64>, Option<u64>, [u32; 9])>;
 struct SeamWork {
     signature: SeamSignature,
     fields: Vec<TerrainHeightSnapshot>,
+    setup: Option<TerrainSeamSetup>,
     bake: Option<TerrainSeamBake>,
     normals: Option<TerrainSeamNormalSets>,
 }
@@ -79,7 +80,9 @@ pub struct SceneTerrain {
     surface_rows_processed: usize,
     surface_deferred_objects: usize,
     seam_sample_budget: Option<usize>,
+    seam_pair_budget: Option<usize>,
     seam_samples_processed: usize,
+    seam_pairs_processed: usize,
     seam_pending_objects: BTreeSet<u64>,
     seam_work: Vec<Option<SeamWork>>,
     instances: BTreeMap<u64, TerrainInstance>,
@@ -170,7 +173,9 @@ impl SceneTerrain {
             surface_rows_processed: 0,
             surface_deferred_objects: 0,
             seam_sample_budget: None,
+            seam_pair_budget: None,
             seam_samples_processed: 0,
+            seam_pairs_processed: 0,
             seam_pending_objects: BTreeSet::new(),
             seam_work: Vec::new(),
             instances: BTreeMap::new(),
@@ -254,10 +259,11 @@ impl SceneTerrain {
         let mut terrain = Self::with_build_budget(cells, builds)?;
         terrain.set_surface_row_budget(Some(surface_rows))?;
         terrain.set_seam_sample_budget(Some(1024))?;
+        terrain.set_seam_pair_budget(Some(4096))?;
         Ok(terrain)
     }
 
-    /// Bound candidate shared-border samples processed per prepare.
+    /// Bound candidate shared-border samples per prepare.
     pub fn set_seam_sample_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
         if budget == Some(0) {
             return Err("Terrain seam sample budget must be positive".into());
@@ -268,6 +274,19 @@ impl SceneTerrain {
 
     pub fn seam_samples_processed(&self) -> usize {
         self.seam_samples_processed
+    }
+
+    /// Bound layout pair checks independently of the normal-sample budget.
+    pub fn set_seam_pair_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain seam pair budget must be positive".into());
+        }
+        self.seam_pair_budget = budget;
+        Ok(())
+    }
+
+    pub fn seam_pairs_processed(&self) -> usize {
+        self.seam_pairs_processed
     }
 
     pub fn pending_seam_objects(&self) -> usize {
@@ -329,6 +348,7 @@ impl SceneTerrain {
 
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
         self.seam_samples_processed = 0;
+        self.seam_pairs_processed = 0;
         // Reuse object indices while IDs remain in place. Reordering or removal
         // triggers a single scene scan, preserving the first matching index.
         let ids: Vec<_> = self.seam_groups.iter().flatten().copied().collect();
@@ -447,9 +467,10 @@ impl SceneTerrain {
             }
         }
         let mut remaining = self.seam_sample_budget.unwrap_or(usize::MAX);
+        let mut pairs_remaining = self.seam_pair_budget.unwrap_or(usize::MAX);
         for &(index, start, end) in &needed {
             if self.seam_work[index].is_none() {
-                if remaining == 0 {
+                if pairs_remaining == 0 {
                     continue;
                 }
                 let selected: Vec<_> = (start..end)
@@ -466,11 +487,20 @@ impl SceneTerrain {
                         .iter()
                         .map(|field| field.height_snapshot())
                         .collect(),
-                    bake: Some(TerrainSeamBake::from_assets(&selected)?),
+                    setup: Some(TerrainSeamSetup::from_assets(&selected)?),
+                    bake: None,
                     normals: None,
                 });
             }
             let work = self.seam_work[index].as_mut().unwrap();
+            if let Some(setup) = &mut work.setup {
+                let used = pairs_remaining.min(setup.remaining_pairs());
+                let complete = setup.step(used)?;
+                pairs_remaining -= used;
+                if complete {
+                    work.bake = Some(work.setup.take().unwrap().finish()?);
+                }
+            }
             if let Some(bake) = &mut work.bake {
                 let used = remaining.min(bake.remaining_samples());
                 let complete = bake.step(used)?;
@@ -481,6 +511,7 @@ impl SceneTerrain {
             }
         }
         self.seam_samples_processed = self.seam_sample_budget.unwrap_or(usize::MAX) - remaining;
+        self.seam_pairs_processed = self.seam_pair_budget.unwrap_or(usize::MAX) - pairs_remaining;
         if needed.iter().any(|&(index, _, _)| {
             self.seam_work[index]
                 .as_ref()
@@ -1393,6 +1424,42 @@ mod tests {
     }
 
     #[test]
+    fn seam_pair_budget_is_shared_across_groups() {
+        let mut bytes = b"P5\n7 7\n255\n".to_vec();
+        bytes.extend(0..49);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let first = scene.append_tiled_heightmap("First", &map, 3).unwrap();
+        let second = scene.append_tiled_heightmap("Second", &map, 3).unwrap();
+        for object in &mut scene.objects {
+            if second.contains(&object.id) {
+                object.transform.position[0] += 100.;
+            }
+        }
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_sample_budget(Some(3)).unwrap();
+        assert!(terrain.set_seam_pair_budget(Some(0)).is_err());
+        terrain.set_seam_pair_budget(Some(3)).unwrap();
+        terrain
+            .set_seam_groups(vec![first.clone(), second.clone()])
+            .unwrap();
+        let mut pairs = 0;
+        for _ in 0..100 {
+            terrain.refresh_seam_normals(&scene).unwrap();
+            assert!(terrain.seam_pairs_processed() <= 3);
+            assert!(terrain.seam_samples_processed() <= 3);
+            pairs += terrain.seam_pairs_processed();
+            if terrain.pending_seam_objects() == 0 {
+                break;
+            }
+            assert!(terrain.seam_normals.is_empty());
+        }
+        assert_eq!(pairs, 72);
+        assert_eq!(terrain.pending_seam_objects(), 0);
+        assert_eq!(terrain.seam_normals.len(), first.len() + second.len());
+    }
+
+    #[test]
     fn paint_edits_preserve_completed_and_pending_seam_work() {
         let mut bytes = b"P5\n5 5\n255\n".to_vec();
         bytes.extend(0..25);
@@ -1428,7 +1495,15 @@ mod tests {
         terrain.set_seam_sample_budget(Some(1)).unwrap();
         terrain.seam_group_cache[0] = None;
         terrain.seam_signature = None;
-        terrain.refresh_seam_normals(&scene).unwrap();
+        for _ in 0..10 {
+            terrain.refresh_seam_normals(&scene).unwrap();
+            if terrain.seam_work[0]
+                .as_ref()
+                .is_some_and(|work| work.bake.is_some())
+            {
+                break;
+            }
+        }
         let remaining = terrain.seam_work[0]
             .as_ref()
             .unwrap()
@@ -1490,10 +1565,12 @@ mod tests {
         let mut terrain = SceneTerrain::with_frame_budgets(4, 16, 64).unwrap();
         assert!(terrain.set_seam_sample_budget(Some(0)).is_err());
         terrain.set_seam_sample_budget(Some(2)).unwrap();
+        terrain.set_seam_pair_budget(Some(2)).unwrap();
         terrain.set_seam_groups(vec![ids.clone()]).unwrap();
         for _ in 0..100 {
             terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
             assert!(terrain.seam_samples_processed() <= 2);
+            assert!(terrain.seam_pairs_processed() <= 2);
             if terrain.pending_seam_objects() == 0 {
                 break;
             }
@@ -1540,6 +1617,7 @@ mod tests {
         for _ in 0..100 {
             terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
             assert!(terrain.seam_samples_processed() <= 2);
+            assert!(terrain.seam_pairs_processed() <= 2);
             if terrain.pending_seam_objects() == 0 {
                 break;
             }

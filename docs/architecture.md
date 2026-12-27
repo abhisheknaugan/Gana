@@ -3462,8 +3462,7 @@ outer border. Candidate counts include repeated corner encounters. Runtime seam
 groups stage replacements and publish them together after every group succeeds.
 Changed inputs discard stale work. Resident terrain remains visible while a
 group is pending. Frame-budgeted caches allow 1,024 candidates per prepare.
-Seam groups remain explicitly configured through the runtime API. Layout
-validation and group setup remain synchronous. `finish_shared` transfers generated
+Seam groups remain explicitly configured through the runtime API. `finish_shared` transfers generated
 normal maps into immutable, dimension-tagged sets. Runtime and render caches
 share their samples through reference counting. External normal maps are
 validated when constructing a set, and cache installation checks dimensions.
@@ -3473,13 +3472,20 @@ Border normal changes mark only resident chunks containing changed samples.
 Chunks sharing a sample are both marked, and existing pending edits are retained.
 
 Runtime seam setup passes already resolved objects and terrain assets to the
-validated `TerrainSeamBake::from_assets` path. This avoids rescanning the scene
+validated `TerrainSeamSetup::from_assets` path. This avoids rescanning the scene
 for each group. Seam snapshots retain only height samples and grid metadata.
 Paint and material edits preserve completed and in-flight seam work when mesh
 bindings and transforms remain unchanged. Runtime
 publication queues changed storage once, and the render cache merges sorted
 border samples to determine which chunks need rebuilding. Equal values adopt
 the new shared storage without rebuilding geometry.
+
+`TerrainSeamSetup` validates tile pairs in resumable steps before constructing
+the normal bake. The frame-budgeted runtime allows 4,096 pair checks per prepare
+across all groups, independently of its 1,024 normal-sample budget. Bindings,
+transforms and alignment are validated at setup creation. Pair discovery is
+published only after validation succeeds. Setup finalization and changed-border
+comparison remain synchronous.
 
 Unpainted terrain samples its default layer weights directly during surface
 baking. The weight texture is generated in budgeted rows without allocating a

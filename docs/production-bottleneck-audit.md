@@ -55,7 +55,7 @@ with the previous border map. The new setup took 0.17 ms and 128-sample steps
 took 1.12 ms total, with a 0.049 ms peak step. This excludes runtime publication
 and chunk rebuilding. Run
 `cargo test --release -p gana_core --lib benchmark_incremental_seam_samples -- --ignored --nocapture`.
-Layout validation and pair setup remain synchronous. Normal-map publication now
+Layout validation and pair setup were synchronous at this checkpoint. Normal-map publication now
 shares immutable samples with render caches. Object-map assembly and comparison
 of changed sets remain synchronous. Run
 `cargo test --release -p gana_runtime --lib benchmark_shared_seam_publication -- --ignored --nocapture`
@@ -85,7 +85,13 @@ work. Equal normal sets are adopted without rebuilding chunks. A synthetic
 2,000-publication comparison of 1,024 samples took 14.36 ms with repeated
 equality checks and 11.40 ms with the shared cache path. Run
 `cargo test --release -p gana_core --lib benchmark_equal_border_comparisons -- --ignored --nocapture`.
-Changed-set comparison and layout validation remain synchronous.
+Tile-pair validation now supports resumable steps. On a synthetic 256-tile
+fixture, synchronous setup took 135.8 microseconds. Incremental setup took
+19.9 microseconds initially, 255 steps of 128 pairs with a 0.6 microsecond peak,
+and 54.3 microseconds to finalize. Total time was 158.5 microseconds. The
+frame-budgeted runtime uses a separate 4,096-pair budget across groups. Run
+`cargo test --release -p gana_core --lib benchmark_budgeted_seam_setup -- --ignored --nocapture`.
+Alignment setup, finalization and changed-set comparison remain synchronous.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the

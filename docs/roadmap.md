@@ -1284,3 +1284,5 @@ only affected resident chunks. Remaining setup and publication work still need
 profiling and bounded scheduling where measurements justify it.
 Seam setup now reuses resolved terrain assets, and height-only snapshots retain
 in-flight work across paint edits. Equal border results avoid chunk rebuilds.
+Frame-budgeted terrain also limits seam layout pair checks across groups.
+Alignment setup, finalization and changed-border comparison remain synchronous.

@@ -5225,6 +5225,16 @@
             "evidence": "crates/gana_core/src/terrain.rs#height_snapshots_ignore_paint_without_retaining_it"
           },
           {
+            "name": "Validate terrain seam tile pairs in resumable steps",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_seam_setup_matches_complete_validation"
+          },
+          {
+            "name": "Share the seam layout pair budget across runtime groups",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_pair_budget_is_shared_across_groups"
+          },
+          {
             "name": "Refresh terrain seams when field storage changes under the same mesh ID",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"
