@@ -94,6 +94,16 @@ pub struct TerrainSeamSetup {
     pairs: Vec<[usize; 2]>,
     next: [usize; 2],
     remaining: usize,
+    finalizer: Option<SeamFinalizer>,
+}
+
+struct SeamFinalizer {
+    tiles: Vec<BakeTile>,
+    pairs: Vec<[usize; 2]>,
+    neighbors: Vec<Vec<usize>>,
+    segments: Vec<Segment>,
+    next: usize,
+    samples: usize,
 }
 
 impl TerrainSeamSetup {
@@ -109,6 +119,7 @@ impl TerrainSeamSetup {
             pairs: Vec::new(),
             next: [0, 1],
             remaining: count * (count - 1) / 2,
+            finalizer: None,
         })
     }
 
@@ -137,11 +148,99 @@ impl TerrainSeamSetup {
         Ok(self.remaining == 0)
     }
 
+    /// Number of touching pairs still needing segment construction.
+    pub fn remaining_finalize_pairs(&self) -> usize {
+        self.finalizer
+            .as_ref()
+            .map_or(self.pairs.len(), |f| f.pairs.len() - f.next)
+    }
+
+    /// Construct at most `max_pairs` shared-border segments after validation.
+    pub fn finalize_step(&mut self, max_pairs: usize) -> Result<bool, String> {
+        if self.remaining != 0 {
+            return Err("Terrain seam setup is incomplete".into());
+        }
+        let finalizer = self.finalizer.get_or_insert_with(|| {
+            SeamFinalizer::new(
+                std::mem::take(&mut self.tiles),
+                std::mem::take(&mut self.pairs),
+            )
+        });
+        finalizer.step(max_pairs);
+        Ok(finalizer.next == finalizer.pairs.len())
+    }
+
     pub fn finish(self) -> Result<TerrainSeamBake, String> {
         if self.remaining != 0 {
             return Err("Terrain seam setup is incomplete".into());
         }
+        if let Some(finalizer) = self.finalizer {
+            return finalizer.finish();
+        }
         Ok(TerrainSeamBake::from_tiles(self.tiles, self.pairs))
+    }
+}
+
+impl SeamFinalizer {
+    fn new(tiles: Vec<BakeTile>, pairs: Vec<[usize; 2]>) -> Self {
+        let neighbors = (0..tiles.len()).map(|i| vec![i]).collect();
+        let segments = Vec::with_capacity(pairs.len());
+        Self {
+            tiles,
+            pairs,
+            neighbors,
+            segments,
+            next: 0,
+            samples: 0,
+        }
+    }
+
+    fn step(&mut self, budget: usize) {
+        let end = self.next.saturating_add(budget).min(self.pairs.len());
+        for &[a, b] in &self.pairs[self.next..end] {
+            let first = &self.tiles[a];
+            let second = &self.tiles[b];
+            let (aw, ad, _) = first.field.dimensions();
+            let (bw, bd, _) = second.field.dimensions();
+            let start = [
+                first.grid[0].max(second.grid[0]),
+                first.grid[1].max(second.grid[1]),
+            ];
+            let end = [
+                (first.grid[0] + aw as i64 - 1).min(second.grid[0] + bw as i64 - 1),
+                (first.grid[1] + ad as i64 - 1).min(second.grid[1] + bd as i64 - 1),
+            ];
+            let width = (end[0] - start[0] + 1) as usize;
+            let count = width * (end[1] - start[1] + 1) as usize;
+            // Pairs arrive in lexicographic order. Keep each neighbor list
+            // sorted by inserting the earlier tile just before the self entry.
+            self.neighbors[a].push(b);
+            let self_index = self.neighbors[b].len() - 1;
+            self.neighbors[b].insert(self_index, a);
+            self.segments.push(Segment {
+                pair: [a, b],
+                start,
+                width,
+                count,
+            });
+            self.samples += count;
+        }
+        self.next = end;
+    }
+
+    fn finish(self) -> Result<TerrainSeamBake, String> {
+        if self.next != self.pairs.len() {
+            return Err("Terrain seam finalization is incomplete".into());
+        }
+        Ok(TerrainSeamBake {
+            tiles: self.tiles,
+            neighbors: self.neighbors,
+            segments: self.segments,
+            segment: 0,
+            offset: 0,
+            remaining: self.samples,
+            normals: TerrainSeamNormals::new(),
+        })
     }
 }
 
@@ -176,46 +275,9 @@ impl TerrainSeamBake {
     }
 
     fn from_tiles(tiles: Vec<BakeTile>, pairs: Vec<[usize; 2]>) -> Self {
-        let mut neighbors: Vec<_> = (0..tiles.len()).map(|i| vec![i]).collect();
-        let mut segments = Vec::new();
-        let mut remaining = 0;
-        for [a, b] in pairs {
-            let first = &tiles[a];
-            let second = &tiles[b];
-            let (aw, ad, _) = first.field.dimensions();
-            let (bw, bd, _) = second.field.dimensions();
-            let start = [
-                first.grid[0].max(second.grid[0]),
-                first.grid[1].max(second.grid[1]),
-            ];
-            let end = [
-                (first.grid[0] + aw as i64 - 1).min(second.grid[0] + bw as i64 - 1),
-                (first.grid[1] + ad as i64 - 1).min(second.grid[1] + bd as i64 - 1),
-            ];
-            let width = (end[0] - start[0] + 1) as usize;
-            let count = width * (end[1] - start[1] + 1) as usize;
-            neighbors[a].push(b);
-            neighbors[b].push(a);
-            segments.push(Segment {
-                pair: [a, b],
-                start,
-                width,
-                count,
-            });
-            remaining += count;
-        }
-        for list in &mut neighbors {
-            list.sort_unstable();
-        }
-        Self {
-            tiles,
-            neighbors,
-            segments,
-            segment: 0,
-            offset: 0,
-            remaining,
-            normals: TerrainSeamNormals::new(),
-        }
+        let mut finalizer = SeamFinalizer::new(tiles, pairs);
+        finalizer.step(usize::MAX);
+        finalizer.finish().expect("All seam pairs were finalized")
     }
 
     /// Candidate samples include shared corners encountered by multiple pairs.
@@ -427,11 +489,23 @@ mod tests {
             .is_err());
         for budget in [1, 7, usize::MAX] {
             let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+            assert!(setup.finalize_step(budget).is_err());
             let total = ids.len() * (ids.len() - 1) / 2;
             assert_eq!(setup.remaining_pairs(), total);
             assert!(!setup.step(0).unwrap());
             while !setup.step(budget).unwrap() {}
             assert_eq!(setup.remaining_pairs(), 0);
+            let mut pairs = setup.remaining_finalize_pairs();
+            assert!(!setup.finalize_step(0).unwrap());
+            loop {
+                let complete = setup.finalize_step(budget).unwrap();
+                let left = setup.remaining_finalize_pairs();
+                assert!(pairs - left <= budget);
+                pairs = left;
+                if complete {
+                    break;
+                }
+            }
             let mut bake = setup.finish().unwrap();
             bake.step(usize::MAX).unwrap();
             assert_eq!(
@@ -456,6 +530,91 @@ mod tests {
         let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
         assert!(setup.step(usize::MAX).is_err());
         assert!(TerrainSeamBake::from_assets(&selected).is_err());
+    }
+
+    #[test]
+    fn incomplete_seam_finalization_cannot_publish() {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend(0..25);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+        assert!(setup.step(usize::MAX).unwrap());
+        assert!(!setup.finalize_step(1).unwrap());
+        assert!(setup.finish().is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic seam finalization benchmark"]
+    fn benchmark_budgeted_seam_finalization() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        for budgeted in [false, true] {
+            let mut total = Duration::ZERO;
+            let mut peak = Duration::ZERO;
+            let mut operations = Vec::new();
+            for _ in 0..100 {
+                let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
+                setup.step(usize::MAX).unwrap();
+                if budgeted {
+                    loop {
+                        let start = Instant::now();
+                        let complete = setup.finalize_step(32).unwrap();
+                        let elapsed = start.elapsed();
+                        total += elapsed;
+                        peak = peak.max(elapsed);
+                        operations.push(elapsed);
+                        if complete {
+                            break;
+                        }
+                    }
+                }
+                let start = Instant::now();
+                let bake = setup.finish().unwrap();
+                let elapsed = start.elapsed();
+                total += elapsed;
+                peak = peak.max(elapsed);
+                operations.push(elapsed);
+                black_box(bake);
+            }
+            operations.sort_unstable();
+            eprintln!(
+                "256 tiles, 100 finalizations, budgeted={budgeted}: total={total:?}, p95 operation={:?}, peak={peak:?}",
+                operations[operations.len() * 95 / 100]
+            );
+        }
     }
 
     #[test]

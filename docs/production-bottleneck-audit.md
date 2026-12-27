@@ -91,7 +91,7 @@ fixture, synchronous setup took 135.8 microseconds. Incremental setup took
 and 54.3 microseconds to finalize. Total time was 158.5 microseconds. The
 frame-budgeted runtime uses a separate 4,096-pair budget across groups. Run
 `cargo test --release -p gana_core --lib benchmark_budgeted_seam_setup -- --ignored --nocapture`.
-Alignment setup and seam finalization remain synchronous.
+Alignment setup and per-tile finalizer allocation remain synchronous.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the
@@ -195,3 +195,10 @@ comparison took 6.02 ms total with a 5.8 microsecond p95 call. Budgeted 64-coord
 steps took 5.47 ms total with a 0.6 microsecond p95 step. Peak times include
 OS scheduling noise. The fixture has no resident chunks and excludes GPU work.
 Run `cargo test --release -p gana_core --lib benchmark_budgeted_border_comparison -- --ignored --nocapture`.
+
+Seam segment construction now advances under a shared touching-pair budget.
+For 256 synthetic tiles over 100 finalizations, synchronous work took 3.28 ms
+total with a 36.6 microsecond p95 operation. Steps of 32 pairs took 3.37 ms
+total with a 1.3 microsecond p95 operation. Setup alignment, pair validation,
+normal baking and GPU work are excluded. Initial per-tile allocation remains
+synchronous. Run `cargo test --release -p gana_core --lib benchmark_budgeted_seam_finalization -- --ignored --nocapture`.

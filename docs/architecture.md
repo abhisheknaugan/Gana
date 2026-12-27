@@ -3484,7 +3484,10 @@ the new shared storage without rebuilding geometry.
 the normal bake. The frame-budgeted runtime allows 4,096 pair checks per prepare
 across all groups, independently of its 1,024 normal-sample budget. Bindings,
 transforms and alignment are validated at setup creation. Pair discovery is
-published only after validation succeeds. Setup finalization remains synchronous.
+published only after validation succeeds. Segment construction also advances in
+resumable steps, with a shared budget of 256 touching pairs per prepare.
+Neighbor lists retain sorted order as pairs are processed. Initial alignment
+and per-tile finalizer allocation remain synchronous.
 
 The render cache compares the union of old and new border coordinates in
 resumable steps. It retains active normals and stages affected chunk coordinates
