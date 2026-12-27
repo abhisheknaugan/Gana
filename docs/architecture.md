@@ -3519,3 +3519,5 @@ seam work. Scene reordering still triggers index resolution.
 Vegetation density snapshots share samples until edited. Up to 32 mutations retain revision identities and sample bounds. Ancestor comparisons scan the union of changed regions and expand actual differences for interpolation. Undo and redo record revisions. Unrelated snapshots, divergent branches and expired history use a full scan. Revision metadata is excluded from equality and serialization.
 
 Vegetation streaming caches the ranked desired chunks for unchanged observers. Completed selections return immediately until observers, profile or residency change. A single moving observer uses a bounded nearest-chunk heap with the same distance and coordinate ordering as the multi-observer path. Selection still examines the search rectangle when the observer moves.
+
+Vegetation scatter reuses five rolling rows of deterministic site samples for spacing checks. Scratch storage is bounded by using direct sampling for regions wider than 8192 sites. Neighbor checks and output order are unchanged.

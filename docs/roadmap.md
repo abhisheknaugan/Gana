@@ -1306,3 +1306,5 @@ checks and final changed-entry installation still scan synchronously.
 Density edits now compare tracked regions between related snapshots. Dense vegetation generation and visibility prioritization remain under B11 review.
 
 Vegetation selection now reuses stationary results and bounds nearest-chunk ranking for one observer. Dense generation and rendering remain under B11 review.
+
+Vegetation scatter now reuses neighboring site samples. Dense rendering remains under B11 review.

@@ -6138,6 +6138,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Reuse rolling site rows for deterministic vegetation scatter",
+            "status": "done",
+            "evidence": "crates/gana_core/src/vegetation.rs#rolling_site_rows_match_direct_sampling"
+          },
+          {
             "name": "Cache stationary vegetation selections and rank nearest chunks",
             "status": "done",
             "evidence": "crates/gana_runtime/src/vegetation_stream.rs#nearest_heap_matches_multi_observer_ranking"

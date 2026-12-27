@@ -67,6 +67,50 @@ fn site(settings: &VegetationSettings, x: i64, z: i64) -> Option<(f64, f64, u64)
     Some((px, pz, hash(settings.seed, x, z, 3)))
 }
 
+type Site = Option<(f64, f64, u64)>;
+
+// Five rolling rows cover the spacing neighborhood without retaining a whole region.
+struct SiteRows {
+    rows: [Vec<Site>; 5],
+    first_x: i64,
+    first_z: i64,
+}
+
+impl SiteRows {
+    fn new(first_x: i64, first_z: i64, width: usize) -> Self {
+        Self {
+            rows: std::array::from_fn(|_| vec![None; width + 4]),
+            first_x: first_x - 2,
+            first_z,
+        }
+    }
+
+    fn row_index(&self, z: i64) -> usize {
+        (z - self.first_z + 2).rem_euclid(5) as usize
+    }
+
+    fn fill(&mut self, settings: &VegetationSettings, z: i64) {
+        let index = self.row_index(z);
+        for (offset, entry) in self.rows[index].iter_mut().enumerate() {
+            *entry = site(settings, self.first_x + offset as i64, z);
+        }
+    }
+
+    fn advance(&mut self, settings: &VegetationSettings, z: i64) {
+        if z == self.first_z {
+            for row in z - 2..=z + 2 {
+                self.fill(settings, row);
+            }
+        } else {
+            self.fill(settings, z + 2);
+        }
+    }
+
+    fn get(&self, x: i64, z: i64) -> Site {
+        self.rows[self.row_index(z)][(x - self.first_x) as usize]
+    }
+}
+
 /// Generate placements for a region. Neighbor sites outside the region participate
 /// in spacing checks, so adjacent regions produce the same result as a single region.
 /// Surface sampling is called only for spacing winners. Rejected terrain can leave
@@ -117,9 +161,24 @@ pub fn scatter_vegetation(
     }
     let min_y = settings.max_slope_degrees.to_radians().cos();
     let mut result = Vec::new();
+    // Extremely wide regions use direct sampling to keep scratch memory bounded.
+    let mut rows = (width <= 8192).then(|| {
+        SiteRows::new(
+            i64::from(region.min[0]),
+            i64::from(region.min[1]),
+            width as usize,
+        )
+    });
     for z in i64::from(region.min[1])..i64::from(region.max[1]) {
+        if let Some(rows) = &mut rows {
+            rows.advance(&settings, z);
+        }
+        let sample = |x, z| {
+            rows.as_ref()
+                .map_or_else(|| site(&settings, x, z), |r| r.get(x, z))
+        };
         for x in i64::from(region.min[0])..i64::from(region.max[0]) {
-            let Some((px, pz, priority)) = site(&settings, x, z) else {
+            let Some((px, pz, priority)) = sample(x, z) else {
                 continue;
             };
             let mut wins = true;
@@ -128,7 +187,7 @@ pub fn scatter_vegetation(
                     if (nx, nz) == (x, z) {
                         continue;
                     }
-                    if let Some((qx, qz, other)) = site(&settings, nx, nz) {
+                    if let Some((qx, qz, other)) = sample(nx, nz) {
                         if (other, nx, nz) > (priority, x, z)
                             && (px - qx).hypot(pz - qz) < settings.spacing
                         {
@@ -310,6 +369,75 @@ impl VegetationLod {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "release-mode vegetation visibility benchmark"]
+    fn benchmark_dense_vegetation_visibility() {
+        use std::{hint::black_box, time::Instant};
+        let items: Vec<_> = (0..200_000)
+            .map(|i| VegetationInstance {
+                site: [i % 500, i / 500],
+                species: 1,
+                position: [f64::from(i % 500) - 250., 0., f64::from(i / 500) - 200.],
+                yaw_degrees: 0.,
+                scale: 1.,
+            })
+            .collect();
+        let lod = VegetationLod::new(80., 140., 220., 0.3, 42).unwrap();
+        let start = Instant::now();
+        let mut count = 0;
+        for _ in 0..20 {
+            count += black_box(lod.filter(black_box(&items), &[[0., 0.]]).unwrap()).len();
+        }
+        eprintln!(
+            "20 visibility passes, {count} instances: {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn rolling_site_rows_match_direct_sampling() {
+        for first_z in [i64::from(i32::MIN), -7, i64::from(i32::MAX) - 8] {
+            for density in [0., 0.1, 0.9, 1.] {
+                let settings = VegetationSettings {
+                    density,
+                    ..settings()
+                };
+                let mut rows = SiteRows::new(-12, first_z, 19);
+                for z in first_z..first_z + 8 {
+                    rows.advance(&settings, z);
+                    for nz in z - 2..=z + 2 {
+                        for nx in -14..=8 {
+                            assert_eq!(rows.get(nx, nz), site(&settings, nx, nz));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release-mode dense vegetation generation benchmark"]
+    fn benchmark_dense_vegetation_scatter() {
+        use std::{hint::black_box, time::Instant};
+        for (width, repeats) in [(16, 200), (256, 5)] {
+            let region = VegetationRegion {
+                min: [-32, -32],
+                max: [-32 + width, -32 + width],
+            };
+            let start = Instant::now();
+            let mut count = 0;
+            for _ in 0..repeats {
+                count +=
+                    black_box(scatter_vegetation(settings(), region, &species(), flat).unwrap())
+                        .len();
+            }
+            eprintln!(
+                "width {width}, repeats {repeats}, instances {count}: {:?}",
+                start.elapsed()
+            );
+        }
+    }
 
     fn settings() -> VegetationSettings {
         VegetationSettings {
