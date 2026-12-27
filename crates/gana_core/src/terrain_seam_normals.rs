@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
+#[path = "terrain_seam_alignment.rs"]
+mod alignment;
+
 /// Local sample coordinates and normals for one terrain object.
 pub type TerrainEdgeNormals = BTreeMap<[usize; 2], [f32; 3]>;
 /// Object IDs mapped to their shared-border normal overrides.
@@ -95,6 +98,7 @@ pub struct TerrainSeamSetup {
     next: [usize; 2],
     remaining: usize,
     finalizer: Option<SeamFinalizer>,
+    alignment: Option<alignment::AlignmentWork>,
 }
 
 struct SeamFinalizer {
@@ -107,6 +111,44 @@ struct SeamFinalizer {
 }
 
 impl TerrainSeamSetup {
+    /// Capture immutable inputs for resumable placement and grid validation.
+    pub fn begin_from_assets(
+        selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
+    ) -> Result<Self, String> {
+        if selected.is_empty() || selected.len() > super::super::MAX_TERRAINS {
+            return Err("Select between 1 and 256 terrain objects".into());
+        }
+        let count = selected.len();
+        Ok(Self {
+            tiles: Vec::new(),
+            bounds: Vec::new(),
+            pairs: Vec::new(),
+            next: [0, 1],
+            remaining: count * (count - 1) / 2,
+            finalizer: None,
+            alignment: Some(alignment::AlignmentWork::new(selected)),
+        })
+    }
+
+    pub fn remaining_alignment_tiles(&self) -> usize {
+        self.alignment.as_ref().map_or(0, |work| work.remaining())
+    }
+
+    /// Validate placements and align tiles in at most `budget` tile operations.
+    pub fn alignment_step(&mut self, budget: usize) -> Result<bool, String> {
+        let Some(work) = &mut self.alignment else {
+            return Ok(true);
+        };
+        if work.step(budget)? {
+            let (tiles, bounds) = self.alignment.take().unwrap().finish();
+            self.tiles = tiles;
+            self.bounds = bounds;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     /// Validate bindings, transforms and alignment, then snapshot height data.
     pub fn from_assets(
         selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
@@ -120,6 +162,7 @@ impl TerrainSeamSetup {
             next: [0, 1],
             remaining: count * (count - 1) / 2,
             finalizer: None,
+            alignment: None,
         })
     }
 
@@ -129,6 +172,9 @@ impl TerrainSeamSetup {
 
     /// Check at most `max_pairs` tile pairs. Invalid overlaps fail the setup.
     pub fn step(&mut self, max_pairs: usize) -> Result<bool, String> {
+        if self.alignment.is_some() {
+            return Err("Terrain seam alignment is incomplete".into());
+        }
         for _ in 0..max_pairs.min(self.remaining) {
             let [a, b] = self.next;
             validate_pair(&self.bounds, a, b)?;
@@ -157,7 +203,7 @@ impl TerrainSeamSetup {
 
     /// Construct at most `max_pairs` shared-border segments after validation.
     pub fn finalize_step(&mut self, max_pairs: usize) -> Result<bool, String> {
-        if self.remaining != 0 {
+        if self.alignment.is_some() || self.remaining != 0 {
             return Err("Terrain seam setup is incomplete".into());
         }
         let finalizer = self.finalizer.get_or_insert_with(|| {
@@ -171,7 +217,7 @@ impl TerrainSeamSetup {
     }
 
     pub fn finish(self) -> Result<TerrainSeamBake, String> {
-        if self.remaining != 0 {
+        if self.alignment.is_some() || self.remaining != 0 {
             return Err("Terrain seam setup is incomplete".into());
         }
         if let Some(finalizer) = self.finalizer {
@@ -555,6 +601,119 @@ mod tests {
         assert!(setup.step(usize::MAX).unwrap());
         assert!(!setup.finalize_step(1).unwrap());
         assert!(setup.finish().is_err());
+    }
+
+    #[test]
+    fn budgeted_alignment_matches_synchronous_layout_and_rejects_invalid_inputs() {
+        let mut bytes = b"P5\n7 7\n255\n".to_vec();
+        bytes.extend(0..49);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .rev()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        for budget in [1, 5, usize::MAX] {
+            let mut setup = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
+            assert_eq!(setup.remaining_alignment_tiles(), ids.len() * 2);
+            assert!(!setup.alignment_step(0).unwrap());
+            assert!(setup.step(1).is_err());
+            while setup.remaining_alignment_tiles() != 0 {
+                let before = setup.remaining_alignment_tiles();
+                setup.alignment_step(budget).unwrap();
+                assert!(before - setup.remaining_alignment_tiles() <= budget);
+            }
+            setup.step(usize::MAX).unwrap();
+            let mut bake = setup.finish().unwrap();
+            bake.step(usize::MAX).unwrap();
+            assert_eq!(
+                bake.finish().unwrap(),
+                scene.terrain_seam_normals(&ids).unwrap()
+            );
+        }
+        assert!(TerrainSeamSetup::begin_from_assets(&selected)
+            .unwrap()
+            .finish()
+            .is_err());
+        let mut invalid = selected[0].0.clone();
+        invalid.transform.position[0] += 0.25;
+        let mut misaligned = selected.clone();
+        misaligned[0].0 = &invalid;
+        let mut setup = TerrainSeamSetup::begin_from_assets(&misaligned).unwrap();
+        assert!(setup.alignment_step(usize::MAX).is_err());
+        assert!(setup.alignment_step(usize::MAX).is_err());
+        assert!(setup.finish().is_err());
+        let mut duplicate = selected.clone();
+        duplicate[1] = duplicate[0];
+        let mut setup = TerrainSeamSetup::begin_from_assets(&duplicate).unwrap();
+        assert!(setup.alignment_step(usize::MAX).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic seam alignment benchmark"]
+    fn benchmark_budgeted_seam_alignment() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        for budgeted in [false, true] {
+            let mut total = Duration::ZERO;
+            let mut operations = Vec::new();
+            for _ in 0..100 {
+                let start = Instant::now();
+                let mut setup = if budgeted {
+                    TerrainSeamSetup::begin_from_assets(&selected).unwrap()
+                } else {
+                    TerrainSeamSetup::from_assets(&selected).unwrap()
+                };
+                let elapsed = start.elapsed();
+                total += elapsed;
+                operations.push(elapsed);
+                if budgeted {
+                    loop {
+                        let start = Instant::now();
+                        let done = setup.alignment_step(16).unwrap();
+                        let elapsed = start.elapsed();
+                        total += elapsed;
+                        operations.push(elapsed);
+                        if done {
+                            break;
+                        }
+                    }
+                }
+                black_box(setup);
+            }
+            operations.sort_unstable();
+            eprintln!("256 tiles, 100 alignments, budgeted={budgeted}: total={total:?}, p95 operation={:?}, peak={:?}",
+                operations[operations.len() * 95 / 100], operations.last().unwrap());
+        }
     }
 
     #[test]

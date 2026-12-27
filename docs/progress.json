@@ -5245,6 +5245,16 @@
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_seam_setup_matches_complete_validation"
           },
           {
+            "name": "Validate terrain placement and grid alignment in resumable steps",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_alignment_matches_synchronous_layout_and_rejects_invalid_inputs"
+          },
+          {
+            "name": "Share terrain alignment budgets across runtime groups",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_pair_budget_is_shared_across_groups"
+          },
+          {
             "name": "Share seam segment finalization budgets across groups",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_pair_budget_is_shared_across_groups"

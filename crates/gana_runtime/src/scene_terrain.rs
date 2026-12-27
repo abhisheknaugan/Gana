@@ -81,6 +81,8 @@ pub struct SceneTerrain {
     surface_deferred_objects: usize,
     seam_sample_budget: Option<usize>,
     seam_pair_budget: Option<usize>,
+    seam_alignment_budget: Option<usize>,
+    seam_alignment_tiles_processed: usize,
     seam_finalize_budget: Option<usize>,
     seam_finalize_pairs_processed: usize,
     border_comparison_budget: Option<usize>,
@@ -178,6 +180,8 @@ impl SceneTerrain {
             surface_deferred_objects: 0,
             seam_sample_budget: None,
             seam_pair_budget: None,
+            seam_alignment_budget: None,
+            seam_alignment_tiles_processed: 0,
             seam_finalize_budget: None,
             seam_finalize_pairs_processed: 0,
             border_comparison_budget: None,
@@ -268,6 +272,7 @@ impl SceneTerrain {
         terrain.set_surface_row_budget(Some(surface_rows))?;
         terrain.set_seam_sample_budget(Some(1024))?;
         terrain.set_seam_pair_budget(Some(4096))?;
+        terrain.set_seam_alignment_budget(Some(64))?;
         terrain.set_seam_finalize_budget(Some(256))?;
         terrain.set_border_comparison_budget(Some(1024))?;
         Ok(terrain)
@@ -297,6 +302,19 @@ impl SceneTerrain {
 
     pub fn seam_pairs_processed(&self) -> usize {
         self.seam_pairs_processed
+    }
+
+    /// Bound placement validation and grid alignment across groups.
+    pub fn set_seam_alignment_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain seam alignment budget must be positive".into());
+        }
+        self.seam_alignment_budget = budget;
+        Ok(())
+    }
+
+    pub fn seam_alignment_tiles_processed(&self) -> usize {
+        self.seam_alignment_tiles_processed
     }
 
     /// Bound shared-border segment construction across groups.
@@ -385,6 +403,7 @@ impl SceneTerrain {
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
         self.seam_samples_processed = 0;
         self.seam_pairs_processed = 0;
+        self.seam_alignment_tiles_processed = 0;
         self.seam_finalize_pairs_processed = 0;
         // Reuse object indices while IDs remain in place. Reordering or removal
         // triggers a single scene scan, preserving the first matching index.
@@ -505,10 +524,11 @@ impl SceneTerrain {
         }
         let mut remaining = self.seam_sample_budget.unwrap_or(usize::MAX);
         let mut pairs_remaining = self.seam_pair_budget.unwrap_or(usize::MAX);
+        let mut alignment_remaining = self.seam_alignment_budget.unwrap_or(usize::MAX);
         let mut finalize_remaining = self.seam_finalize_budget.unwrap_or(usize::MAX);
         for &(index, start, end) in &needed {
             if self.seam_work[index].is_none() {
-                if pairs_remaining == 0 {
+                if pairs_remaining == 0 || alignment_remaining == 0 {
                     continue;
                 }
                 let selected: Vec<_> = (start..end)
@@ -525,13 +545,21 @@ impl SceneTerrain {
                         .iter()
                         .map(|field| field.height_snapshot())
                         .collect(),
-                    setup: Some(TerrainSeamSetup::from_assets(&selected)?),
+                    setup: Some(TerrainSeamSetup::begin_from_assets(&selected)?),
                     bake: None,
                     normals: None,
                 });
             }
             let work = self.seam_work[index].as_mut().unwrap();
             if let Some(setup) = &mut work.setup {
+                let before = setup.remaining_alignment_tiles();
+                if before > 0 {
+                    let aligned = setup.alignment_step(alignment_remaining)?;
+                    alignment_remaining -= before - setup.remaining_alignment_tiles();
+                    if !aligned {
+                        continue;
+                    }
+                }
                 let used = pairs_remaining.min(setup.remaining_pairs());
                 let complete = setup.step(used)?;
                 pairs_remaining -= used;
@@ -557,6 +585,8 @@ impl SceneTerrain {
         }
         self.seam_samples_processed = self.seam_sample_budget.unwrap_or(usize::MAX) - remaining;
         self.seam_pairs_processed = self.seam_pair_budget.unwrap_or(usize::MAX) - pairs_remaining;
+        self.seam_alignment_tiles_processed =
+            self.seam_alignment_budget.unwrap_or(usize::MAX) - alignment_remaining;
         self.seam_finalize_pairs_processed =
             self.seam_finalize_budget.unwrap_or(usize::MAX) - finalize_remaining;
         if needed.iter().any(|&(index, _, _)| {
@@ -1501,18 +1531,23 @@ mod tests {
         terrain.set_seam_pair_budget(Some(3)).unwrap();
         assert!(terrain.set_seam_finalize_budget(Some(0)).is_err());
         terrain.set_seam_finalize_budget(Some(2)).unwrap();
+        assert!(terrain.set_seam_alignment_budget(Some(0)).is_err());
+        terrain.set_seam_alignment_budget(Some(2)).unwrap();
         terrain
             .set_seam_groups(vec![first.clone(), second.clone()])
             .unwrap();
         let mut pairs = 0;
         let mut finalized = 0;
+        let mut aligned = 0;
         for _ in 0..100 {
             terrain.refresh_seam_normals(&scene).unwrap();
             assert!(terrain.seam_pairs_processed() <= 3);
             assert!(terrain.seam_samples_processed() <= 3);
             assert!(terrain.seam_finalize_pairs_processed() <= 2);
+            assert!(terrain.seam_alignment_tiles_processed() <= 2);
             pairs += terrain.seam_pairs_processed();
             finalized += terrain.seam_finalize_pairs_processed();
+            aligned += terrain.seam_alignment_tiles_processed();
             if terrain.pending_seam_objects() == 0 {
                 break;
             }
@@ -1520,6 +1555,7 @@ mod tests {
         }
         assert_eq!(pairs, 72);
         assert_eq!(finalized, 40);
+        assert_eq!(aligned, 36);
         assert_eq!(terrain.pending_seam_objects(), 0);
         assert_eq!(terrain.seam_normals.len(), first.len() + second.len());
     }

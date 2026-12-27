@@ -1287,4 +1287,5 @@ in-flight work across paint edits. Equal border results avoid chunk rebuilds.
 Frame-budgeted terrain also limits seam layout pair checks across groups.
 Changed-border comparisons now share a per-prepare coordinate budget.
 Seam segment finalization now shares a touching-pair budget across groups.
-Alignment setup and per-tile finalizer allocation remain synchronous.
+Placement and grid alignment now share a per-prepare tile budget.
+Input capture, sorting and initial buffer allocation remain synchronous.

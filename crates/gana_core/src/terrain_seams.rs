@@ -48,6 +48,63 @@ struct Tile<'a> {
     grid: [i64; 2],
 }
 
+struct TilePlacement {
+    id: u64,
+    mesh: Option<u64>,
+    asset_mesh: u64,
+    parent: Option<u64>,
+    transform: crate::Transform,
+}
+
+impl TilePlacement {
+    fn new(object: &crate::SceneObject, terrain: &crate::TerrainAsset) -> Self {
+        Self {
+            id: object.id,
+            mesh: object.mesh,
+            asset_mesh: terrain.mesh,
+            parent: object.parent,
+            transform: object.transform.clone(),
+        }
+    }
+
+    fn origin(&self, dimensions: (usize, usize, f32)) -> Result<[f64; 2], String> {
+        if self.mesh != Some(self.asset_mesh) {
+            return Err("Object is not terrain".into());
+        }
+        let transform = &self.transform;
+        if self.parent.is_some()
+            || transform.rotation != [0.0; 3]
+            || transform.scale != [1.0; 3]
+            || transform.position[1] != 0.0
+            || !transform.position.iter().all(|v| v.is_finite())
+        {
+            return Err(
+                "Terrain seams require unparented, unrotated, unit-scale objects at Y=0".into(),
+            );
+        }
+        let (width, depth, step) = dimensions;
+        Ok([
+            f64::from(transform.position[0]) - (width - 1) as f64 * f64::from(step) * 0.5,
+            f64::from(transform.position[2]) - (depth - 1) as f64 * f64::from(step) * 0.5,
+        ])
+    }
+}
+
+fn grid_from_origin(origin: [f64; 2], minimum: [f64; 2], step: f64) -> Result<[i64; 2], String> {
+    let mut grid = [0; 2];
+    for axis in 0..2 {
+        let coordinate = (origin[axis] - minimum[axis]) / step;
+        if !coordinate.is_finite()
+            || coordinate > 1_000_000_000.0
+            || (coordinate - coordinate.round()).abs() > 0.001
+        {
+            return Err("Terrain objects do not align to a common sample grid".into());
+        }
+        grid[axis] = coordinate.round() as i64;
+    }
+    Ok(grid)
+}
+
 fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, String> {
     layout_with_pairs(scene, ids).map(|(tiles, _)| tiles)
 }
@@ -130,30 +187,14 @@ fn aligned_tiles_from_assets<'a>(
         if !unique.insert(id) {
             return Err("Duplicate terrain object".into());
         }
-        if object.mesh != Some(terrain.mesh) {
-            return Err("Object is not terrain".into());
-        }
-        let transform = &object.transform;
-        if object.parent.is_some()
-            || transform.rotation != [0.0; 3]
-            || transform.scale != [1.0; 3]
-            || transform.position[1] != 0.0
-            || !transform.position.iter().all(|v| v.is_finite())
-        {
-            return Err(
-                "Terrain seams require unparented, unrotated, unit-scale objects at Y=0".into(),
-            );
-        }
         let field = &terrain.field;
-        let (width, depth, step) = field.dimensions();
+        let dimensions = field.dimensions();
+        let step = dimensions.2;
+        let origin = TilePlacement::new(object, terrain).origin(dimensions)?;
         if spacing.is_some_and(|s| s != step) {
             return Err("Terrain spacing differs".into());
         }
         spacing = Some(step);
-        let origin = [
-            f64::from(transform.position[0]) - (width - 1) as f64 * f64::from(step) * 0.5,
-            f64::from(transform.position[2]) - (depth - 1) as f64 * f64::from(step) * 0.5,
-        ];
         for axis in 0..2 {
             minimum[axis] = minimum[axis].min(origin[axis]);
         }
@@ -167,16 +208,7 @@ fn aligned_tiles_from_assets<'a>(
     let step = f64::from(spacing.unwrap());
     tiles.sort_by_key(|tile| tile.id);
     for tile in &mut tiles {
-        for axis in 0..2 {
-            let coordinate = (tile.origin[axis] - minimum[axis]) / step;
-            if !coordinate.is_finite()
-                || coordinate > 1_000_000_000.0
-                || (coordinate - coordinate.round()).abs() > 0.001
-            {
-                return Err("Terrain objects do not align to a common sample grid".into());
-            }
-            tile.grid[axis] = coordinate.round() as i64;
-        }
+        tile.grid = grid_from_origin(tile.origin, minimum, step)?;
     }
     Ok(tiles)
 }
