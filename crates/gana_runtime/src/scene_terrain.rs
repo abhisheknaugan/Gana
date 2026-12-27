@@ -1,8 +1,8 @@
 //! Prepare transformed, streamed terrain for the shared runtime renderer.
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
-    Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamNormals,
-    TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
+    Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamBake,
+    TerrainSeamNormals, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -16,6 +16,13 @@ struct TerrainInstance {
 }
 
 type SeamSignature = Vec<(u64, Option<u64>, Option<u64>, [u32; 9])>;
+
+struct SeamWork {
+    signature: SeamSignature,
+    fields: Vec<HeightField>,
+    bake: Option<TerrainSeamBake>,
+    normals: Option<TerrainSeamNormals>,
+}
 
 /// The prepared scene contains render assets only. Submit its batches through
 /// the same renderer used for ordinary static scene geometry.
@@ -70,6 +77,10 @@ pub struct SceneTerrain {
     surface_row_budget: Option<usize>,
     surface_rows_processed: usize,
     surface_deferred_objects: usize,
+    seam_sample_budget: Option<usize>,
+    seam_samples_processed: usize,
+    seam_pending_objects: BTreeSet<u64>,
+    seam_work: Vec<Option<SeamWork>>,
     instances: BTreeMap<u64, TerrainInstance>,
     surfaces: HashMap<TerrainSurfaceKey, Weak<TerrainSurface>>,
     surface_bakes: HashMap<TerrainSurfaceKey, TerrainSurfaceBake>,
@@ -157,6 +168,10 @@ impl SceneTerrain {
             surface_row_budget: None,
             surface_rows_processed: 0,
             surface_deferred_objects: 0,
+            seam_sample_budget: None,
+            seam_samples_processed: 0,
+            seam_pending_objects: BTreeSet::new(),
+            seam_work: Vec::new(),
             instances: BTreeMap::new(),
             surfaces: HashMap::new(),
             surface_bakes: HashMap::new(),
@@ -237,7 +252,25 @@ impl SceneTerrain {
     ) -> Result<Self, String> {
         let mut terrain = Self::with_build_budget(cells, builds)?;
         terrain.set_surface_row_budget(Some(surface_rows))?;
+        terrain.set_seam_sample_budget(Some(1024))?;
         Ok(terrain)
+    }
+
+    /// Bound candidate shared-border samples processed per prepare.
+    pub fn set_seam_sample_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain seam sample budget must be positive".into());
+        }
+        self.seam_sample_budget = budget;
+        Ok(())
+    }
+
+    pub fn seam_samples_processed(&self) -> usize {
+        self.seam_samples_processed
+    }
+
+    pub fn pending_seam_objects(&self) -> usize {
+        self.seam_pending_objects.len()
     }
 
     /// Set a shared per-prepare budget for new, edited and LOD-changing chunks.
@@ -267,6 +300,8 @@ impl SceneTerrain {
         }
         self.seam_groups = groups;
         self.seam_group_cache = vec![None; self.seam_groups.len()];
+        self.seam_work = (0..self.seam_groups.len()).map(|_| None).collect();
+        self.seam_pending_objects.clear();
         self.seam_indices.clear();
         self.seam_field_indices.clear();
         self.seam_signature = None;
@@ -292,6 +327,7 @@ impl SceneTerrain {
     }
 
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
+        self.seam_samples_processed = 0;
         // Reuse object indices while IDs remain in place. Reordering or removal
         // triggers a single scene scan, preserving the first matching index.
         let ids: Vec<_> = self.seam_groups.iter().flatten().copied().collect();
@@ -367,11 +403,15 @@ impl SceneTerrain {
                 .zip(&fields)
                 .all(|(a, b)| a.shares_storage(b));
         if self.seam_signature.as_ref() == Some(&signature) && same_fields {
+            self.seam_pending_objects.clear();
+            for work in &mut self.seam_work {
+                *work = None;
+            }
             return Ok(false);
         }
-        // Compute replacements first so a failed group leaves the last valid
-        // cache and published normals intact.
-        let mut replacements = Vec::new();
+        // Stage all changed groups before publishing any normals.
+        self.seam_pending_objects.clear();
+        let mut needed = Vec::new();
         let mut offset = 0;
         for (index, group) in self.seam_groups.iter().enumerate() {
             let group_signature = &signature[offset..offset + group.len()];
@@ -387,16 +427,63 @@ impl SceneTerrain {
                     .as_ref()
                     .is_none_or(|(cached, _)| cached != group_signature)
             {
-                replacements.push((
-                    index,
-                    group_signature.to_vec(),
-                    scene.terrain_seam_normals(group)?,
-                ));
+                let start = offset - group.len();
+                let work_matches = self.seam_work[index].as_ref().is_some_and(|work| {
+                    work.signature == group_signature
+                        && work
+                            .fields
+                            .iter()
+                            .zip(group_fields)
+                            .all(|(a, b)| a.shares_storage(b))
+                });
+                if !work_matches {
+                    self.seam_work[index] = None;
+                }
+                needed.push((index, start, offset));
+                self.seam_pending_objects.extend(group.iter().copied());
+            } else {
+                self.seam_work[index] = None;
             }
         }
-        for (index, signature, normals) in replacements {
-            self.seam_group_cache[index] = Some((signature, normals));
+        let mut remaining = self.seam_sample_budget.unwrap_or(usize::MAX);
+        for &(index, start, end) in &needed {
+            if self.seam_work[index].is_none() {
+                if remaining == 0 {
+                    continue;
+                }
+                self.seam_work[index] = Some(SeamWork {
+                    signature: signature[start..end].to_vec(),
+                    fields: fields[start..end]
+                        .iter()
+                        .map(|field| (*field).clone())
+                        .collect(),
+                    bake: Some(TerrainSeamBake::new(scene, &self.seam_groups[index])?),
+                    normals: None,
+                });
+            }
+            let work = self.seam_work[index].as_mut().unwrap();
+            if let Some(bake) = &mut work.bake {
+                let used = remaining.min(bake.remaining_samples());
+                let complete = bake.step(used)?;
+                remaining -= used;
+                if complete {
+                    work.normals = Some(work.bake.take().unwrap().finish()?);
+                }
+            }
         }
+        self.seam_samples_processed = self.seam_sample_budget.unwrap_or(usize::MAX) - remaining;
+        if needed.iter().any(|&(index, _, _)| {
+            self.seam_work[index]
+                .as_ref()
+                .is_none_or(|work| work.normals.is_none())
+        }) {
+            return Ok(false);
+        }
+        for (index, _, _) in needed {
+            let work = self.seam_work[index].take().unwrap();
+            self.seam_group_cache[index] = Some((work.signature, work.normals.unwrap()));
+        }
+        self.seam_pending_objects.clear();
         let mut normals = TerrainSeamNormals::new();
         for (_, group_normals) in self.seam_group_cache.iter().flatten() {
             normals.extend(group_normals.iter().map(|(&id, edges)| (id, edges.clone())));
@@ -439,9 +526,15 @@ impl SceneTerrain {
             None => bounds,
         });
         instance.surface_changed |= surface_changed;
-        for (group, cached) in self.seam_groups.iter().zip(&mut self.seam_group_cache) {
+        for (index, (group, cached)) in self
+            .seam_groups
+            .iter()
+            .zip(&mut self.seam_group_cache)
+            .enumerate()
+        {
             if group.contains(&object) {
                 *cached = None;
+                self.seam_work[index] = None;
             }
         }
         self.seam_signature = None;
@@ -680,23 +773,32 @@ impl SceneTerrain {
             removed_chunks: removed,
         };
         for (_, id, mesh, field, world, local, local_radius, error_scale, material) in objects {
-            let needs_new = self.instances.get(&id).is_none_or(|old| {
-                let compatible = old.field.dimensions() == field.dimensions();
-                let has_edit = old.dirty.is_some() || old.surface_changed;
-                !compatible || (!has_edit && (old.mesh != mesh || !old.field.shares_storage(field)))
-            });
-            // Compatible surface replacements can retain resident geometry while
-            // the new material and subsequent chunk rebuilds are scheduled.
-            let reuse_for_surface_edit = needs_new
-                && self.instances.get(&id).is_some_and(|old| {
-                    old.field.dimensions() == field.dimensions()
-                        && !old.cache.shared_surface().matches_field(field)
-                });
-            if reuse_for_surface_edit {
-                self.instances.get_mut(&id).unwrap().surface_changed = true;
+            let seam_waiting = self.seam_pending_objects.contains(&id);
+            if seam_waiting && !self.instances.contains_key(&id) {
+                continue;
             }
-            let mut ready = true;
-            if needs_new && !reuse_for_surface_edit {
+            let needs_new = !seam_waiting
+                && self.instances.get(&id).is_none_or(|old| {
+                    let compatible = old.field.dimensions() == field.dimensions();
+                    let has_edit = old.dirty.is_some() || old.surface_changed;
+                    !compatible
+                        || (!has_edit && (old.mesh != mesh || !old.field.shares_storage(field)))
+                });
+            // Compatible replacements retain resident geometry until the
+            // scheduled height and surface rebuilds have completed.
+            let reuse_for_edit = needs_new
+                && self
+                    .instances
+                    .get(&id)
+                    .is_some_and(|old| old.field.dimensions() == field.dimensions());
+            if reuse_for_edit {
+                let old = self.instances.get_mut(&id).unwrap();
+                let (width, depth, _) = field.dimensions();
+                old.dirty = Some([[0, 0], [width - 1, depth - 1]]);
+                old.surface_changed = !old.cache.shared_surface().matches_field(field);
+            }
+            let mut ready = !seam_waiting;
+            if needs_new && !reuse_for_edit {
                 if let Some(surface) = self.surface_for(field, &mut surface_rows)? {
                     let cache = TerrainRenderCache::with_surface(field, self.cells, surface)?;
                     if let Some(old) = self.instances.get(&id) {
@@ -1273,6 +1375,77 @@ mod tests {
     }
 
     #[test]
+    fn seam_sample_budget_retains_previous_normals_until_all_groups_finish() {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend(0..25);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::with_frame_budgets(4, 16, 64).unwrap();
+        assert!(terrain.set_seam_sample_budget(Some(0)).is_err());
+        terrain.set_seam_sample_budget(Some(2)).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        for _ in 0..100 {
+            terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            assert!(terrain.seam_samples_processed() <= 2);
+            if terrain.pending_seam_objects() == 0 {
+                break;
+            }
+            assert!(terrain.seam_normals.is_empty());
+        }
+        assert_eq!(terrain.pending_seam_objects(), 0);
+        let previous = terrain.seam_normals.clone();
+        assert_eq!(previous, scene.terrain_seam_normals(&ids).unwrap());
+        terrain.set_build_budget(Some(1)).unwrap();
+        scene
+            .sculpt_terrain_tiles(
+                &ids,
+                [0.5, 0.5],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 2.,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        terrain.invalidate(ids[0], [[0, 0], [2, 2]], false).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(!frame.batches.is_empty());
+        assert_eq!(terrain.pending_seam_objects(), ids.len());
+        assert_eq!(terrain.seam_normals, previous);
+        // A second edit must replace the in-flight snapshot even without an
+        // explicit invalidation for every affected tile.
+        scene
+            .sculpt_terrain_tiles(
+                &ids,
+                [1., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 1.5,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        for _ in 0..100 {
+            terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            assert!(terrain.seam_samples_processed() <= 2);
+            if terrain.pending_seam_objects() == 0 {
+                break;
+            }
+            assert_eq!(terrain.seam_normals, previous);
+        }
+        assert_eq!(terrain.pending_seam_objects(), 0);
+        assert_eq!(
+            terrain.seam_normals,
+            scene.terrain_seam_normals(&ids).unwrap()
+        );
+        assert_ne!(terrain.seam_normals, previous);
+        for id in ids {
+            assert_eq!(terrain.instances[&id].cache.assets().count(), 1);
+        }
+    }
+
+    #[test]
     fn seam_refresh_detects_replaced_field_with_same_mesh_id() {
         let mut bytes = b"P5\n5 3\n255\n".to_vec();
         bytes.extend(0..15);
@@ -1599,8 +1772,9 @@ mod tests {
         heights[8 * 17 + 7] = 2.;
         scene.terrains[0].field = HeightField::new(17, 17, 1., heights).unwrap();
         let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 4).unwrap();
-        assert_eq!(frame.loaded_chunks, 4);
-        assert_eq!(frame.removed_chunks, 8);
+        assert_eq!(frame.loaded_chunks, 0);
+        assert_eq!(frame.rebuilt_chunks, 4);
+        assert_eq!(frame.removed_chunks, 4);
         assert_eq!(terrain.instances.len(), 1);
         assert!(frame.batches.iter().all(|b| !b.mirrored));
         assert!(terrain

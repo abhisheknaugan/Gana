@@ -1,5 +1,7 @@
 //! Shared height-gradient normals for aligned terrain tiles.
-use super::{boundaries, layout, report, Tile};
+use super::layout;
+#[cfg(test)]
+use super::{boundaries, report, Tile};
 use std::collections::BTreeMap;
 
 /// Local sample coordinates and normals for one terrain object.
@@ -7,11 +9,194 @@ pub type TerrainEdgeNormals = BTreeMap<[usize; 2], [f32; 3]>;
 /// Object IDs mapped to their shared-border normal overrides.
 pub type TerrainSeamNormals = BTreeMap<u64, TerrainEdgeNormals>;
 
+struct BakeTile {
+    id: u64,
+    field: crate::HeightField,
+    grid: [i64; 2],
+}
+
+struct Segment {
+    pair: [usize; 2],
+    start: [i64; 2],
+    width: usize,
+    count: usize,
+}
+
+/// Resumable shared-border normal calculation over an immutable tile snapshot.
+pub struct TerrainSeamBake {
+    tiles: Vec<BakeTile>,
+    neighbors: Vec<Vec<usize>>,
+    segments: Vec<Segment>,
+    segment: usize,
+    offset: usize,
+    remaining: usize,
+    normals: TerrainSeamNormals,
+}
+
+impl TerrainSeamBake {
+    pub fn new(scene: &crate::Scene, objects: &[u64]) -> Result<Self, String> {
+        let layout = layout(scene, objects)?;
+        let tiles: Vec<_> = layout
+            .iter()
+            .map(|tile| BakeTile {
+                id: tile.id,
+                field: tile.field.clone(),
+                grid: tile.grid,
+            })
+            .collect();
+        let mut neighbors: Vec<_> = (0..tiles.len()).map(|i| vec![i]).collect();
+        let mut segments = Vec::new();
+        let mut remaining = 0;
+        for (a, first) in tiles.iter().enumerate() {
+            let (aw, ad, _) = first.field.dimensions();
+            for (b, second) in tiles.iter().enumerate().skip(a + 1) {
+                let (bw, bd, _) = second.field.dimensions();
+                let start = [
+                    first.grid[0].max(second.grid[0]),
+                    first.grid[1].max(second.grid[1]),
+                ];
+                let end = [
+                    (first.grid[0] + aw as i64 - 1).min(second.grid[0] + bw as i64 - 1),
+                    (first.grid[1] + ad as i64 - 1).min(second.grid[1] + bd as i64 - 1),
+                ];
+                if start[0] > end[0] || start[1] > end[1] {
+                    continue;
+                }
+                let width = (end[0] - start[0] + 1) as usize;
+                let count = width * (end[1] - start[1] + 1) as usize;
+                neighbors[a].push(b);
+                neighbors[b].push(a);
+                segments.push(Segment {
+                    pair: [a, b],
+                    start,
+                    width,
+                    count,
+                });
+                remaining += count;
+            }
+        }
+        for list in &mut neighbors {
+            list.sort_unstable();
+        }
+        Ok(Self {
+            tiles,
+            neighbors,
+            segments,
+            segment: 0,
+            offset: 0,
+            remaining,
+            normals: TerrainSeamNormals::new(),
+        })
+    }
+
+    /// Candidate samples include shared corners encountered by multiple pairs.
+    pub fn remaining_samples(&self) -> usize {
+        self.remaining
+    }
+
+    pub fn step(&mut self, max_samples: usize) -> Result<bool, String> {
+        let mut budget = max_samples;
+        let mut members = Vec::new();
+        while budget > 0 && self.segment < self.segments.len() {
+            let segment = &self.segments[self.segment];
+            let x = segment.start[0] + (self.offset % segment.width) as i64;
+            let z = segment.start[1] + (self.offset / segment.width) as i64;
+            members.clear();
+            members.extend(
+                self.neighbors[segment.pair[0]]
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let tile = &self.tiles[i];
+                        let (w, d, _) = tile.field.dimensions();
+                        x >= tile.grid[0]
+                            && z >= tile.grid[1]
+                            && x < tile.grid[0] + w as i64
+                            && z < tile.grid[1] + d as i64
+                    }),
+            );
+            // A corner can belong to several pairs. The first two tiles own it.
+            if members.len() >= 2 && members[..2] == segment.pair {
+                let height = |gx: i64, gz: i64| -> Option<f64> {
+                    members.iter().find_map(|&i| {
+                        let tile = &self.tiles[i];
+                        let (w, d, _) = tile.field.dimensions();
+                        let (lx, lz) = (gx - tile.grid[0], gz - tile.grid[1]);
+                        if lx < 0 || lz < 0 || lx >= w as i64 || lz >= d as i64 {
+                            None
+                        } else {
+                            Some(f64::from(
+                                tile.field.heights()[lz as usize * w + lx as usize],
+                            ))
+                        }
+                    })
+                };
+                let center = height(x, z).ok_or("Missing shared terrain sample")?;
+                if members.iter().any(|&i| {
+                    let tile = &self.tiles[i];
+                    let (w, _, _) = tile.field.dimensions();
+                    let index = (z - tile.grid[1]) as usize * w + (x - tile.grid[0]) as usize;
+                    f64::from(tile.field.heights()[index]) != center
+                }) {
+                    return Err("Repair terrain height seams before calculating normals".into());
+                }
+                let spacing = f64::from(self.tiles[0].field.dimensions().2);
+                let derivative = |minus: Option<f64>, plus: Option<f64>| match (minus, plus) {
+                    (Some(a), Some(b)) => (b - a) / (2. * spacing),
+                    (Some(a), None) => (center - a) / spacing,
+                    (None, Some(b)) => (b - center) / spacing,
+                    (None, None) => 0.,
+                };
+                let dx = derivative(height(x - 1, z), height(x + 1, z));
+                let dz = derivative(height(x, z - 1), height(x, z + 1));
+                let length = (dx * dx + 1. + dz * dz).sqrt();
+                let normal = [
+                    (-dx / length) as f32,
+                    (1. / length) as f32,
+                    (-dz / length) as f32,
+                ];
+                for &i in &members {
+                    let tile = &self.tiles[i];
+                    self.normals.entry(tile.id).or_default().insert(
+                        [(x - tile.grid[0]) as usize, (z - tile.grid[1]) as usize],
+                        normal,
+                    );
+                }
+            }
+            self.offset += 1;
+            self.remaining -= 1;
+            budget -= 1;
+            if self.offset == segment.count {
+                self.segment += 1;
+                self.offset = 0;
+            }
+        }
+        Ok(self.remaining == 0)
+    }
+
+    pub fn finish(self) -> Result<TerrainSeamNormals, String> {
+        if self.remaining != 0 {
+            return Err("Terrain seam bake is incomplete".into());
+        }
+        Ok(self.normals)
+    }
+}
+
 impl crate::Scene {
     /// Compute matching normals on shared borders without changing scene assets.
     /// Height seams must already be repaired. Unshared outer edges use one-sided
     /// differences, while shared edges sample both sides of the border.
     pub fn terrain_seam_normals(&self, objects: &[u64]) -> Result<TerrainSeamNormals, String> {
+        let mut bake = TerrainSeamBake::new(self, objects)?;
+        bake.step(usize::MAX)?;
+        bake.finish()
+    }
+
+    #[cfg(test)]
+    fn terrain_seam_normals_reference(
+        &self,
+        objects: &[u64],
+    ) -> Result<TerrainSeamNormals, String> {
         let tiles = layout(self, objects)?;
         let points = boundaries(&tiles);
         if report(&tiles, &points).mismatched_samples != 0 {
@@ -65,6 +250,78 @@ impl crate::Scene {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn incremental_seams_match_reference_for_edges_corners_and_partial_edges() {
+        for flat in [false, true] {
+            let mut bytes = b"P5\n7 7\n255\n".to_vec();
+            bytes.extend((0..49).map(|i| if flat { 0 } else { (i * 5) as u8 }));
+            let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+            let mut scene = crate::Scene::default();
+            let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+            let selected = if flat {
+                scene.objects[1].transform.position[2] += 1.;
+                vec![ids[3], ids[1], ids[0]]
+            } else {
+                ids
+            };
+            let expected = scene.terrain_seam_normals_reference(&selected).unwrap();
+            for budget in [1, 7, usize::MAX] {
+                let mut bake = TerrainSeamBake::new(&scene, &selected).unwrap();
+                let total = bake.remaining_samples();
+                assert!(!bake.step(0).unwrap());
+                assert_eq!(bake.remaining_samples(), total);
+                while !bake.step(budget).unwrap() {}
+                assert_eq!(bake.remaining_samples(), 0);
+                assert_eq!(bake.finish().unwrap(), expected);
+            }
+            assert_eq!(scene.terrain_seam_normals(&selected).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn seam_bake_rejects_mismatches_and_incomplete_results() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        assert!(TerrainSeamBake::new(&scene, &ids)
+            .unwrap()
+            .finish()
+            .is_err());
+        scene.objects[1].transform.position[2] += 1.;
+        assert!(scene.terrain_seam_normals_reference(&ids).is_err());
+        assert!(scene.terrain_seam_normals(&ids).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic large seam group benchmark"]
+    fn benchmark_incremental_seam_samples() {
+        use std::time::{Duration, Instant};
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let start = Instant::now();
+        let expected = scene.terrain_seam_normals_reference(&ids).unwrap();
+        let reference = start.elapsed();
+        let start = Instant::now();
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        let setup = start.elapsed();
+        let mut peak = Duration::ZERO;
+        let start = Instant::now();
+        while bake.remaining_samples() > 0 {
+            let step = Instant::now();
+            bake.step(128).unwrap();
+            peak = peak.max(step.elapsed());
+        }
+        assert_eq!(bake.finish().unwrap(), expected);
+        eprintln!("{} tiles, reference={reference:?}, setup={setup:?}, step peak={peak:?}, steps total={:?}", ids.len(), start.elapsed());
+    }
+
     #[test]
     fn shared_normals_match_a_single_heightfield() {
         let mut bytes = b"P5\n5 3\n255\n".to_vec();

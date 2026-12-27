@@ -181,6 +181,7 @@ pub fn run(
             if smoke
                 && diagnostics.resident_cells > 0
                 && terrain.surface_deferred_objects() == 0
+                && terrain.pending_seam_objects() == 0
                 && loaded_frames == 0
             {
                 let mut center = [0u8; 4];
@@ -220,7 +221,11 @@ pub fn run(
                     }
                 }
             }
-            if smoke && diagnostics.resident_cells > 0 && terrain.surface_deferred_objects() == 0 {
+            if smoke
+                && diagnostics.resident_cells > 0
+                && terrain.surface_deferred_objects() == 0
+                && terrain.pending_seam_objects() == 0
+            {
                 loaded_frames += 1;
                 if loaded_frames >= 3 {
                     println!(

@@ -5170,6 +5170,21 @@
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_reuses_unaffected_groups_and_is_atomic_on_error"
           },
           {
+            "name": "Resume shared terrain normal calculation across sample budgets",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#incremental_seams_match_reference_for_edges_corners_and_partial_edges"
+          },
+          {
+            "name": "Retain valid terrain while seam groups are recalculated",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_sample_budget_retains_previous_normals_until_all_groups_finish"
+          },
+          {
+            "name": "Reject mismatched and incomplete terrain seam bakes",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#seam_bake_rejects_mismatches_and_incomplete_results"
+          },
+          {
             "name": "Refresh terrain seams when field storage changes under the same mesh ID",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"

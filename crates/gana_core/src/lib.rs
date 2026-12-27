@@ -82,7 +82,7 @@ pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
     TerrainChunkUpdate, TerrainEdgeNormals, TerrainHeightTile, TerrainHit, TerrainLodView,
     TerrainNoise, TerrainPaintResult, TerrainPaintSeamReport, TerrainRenderCache,
-    TerrainSculptResult, TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamReport,
+    TerrainSculptResult, TerrainSeamBake, TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamReport,
     TerrainStitchResult, TerrainStreamView, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
     TiledHeightmap, MAX_TERRAIN_LAYER_SIDE, TERRAIN_LAYER_COLORS,
 };

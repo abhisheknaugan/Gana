@@ -3435,8 +3435,8 @@ group. Replacements are published only after all changed groups succeed.
 Only objects with changed border normals receive cache updates. Selection
 resolution scans scene objects once per layout rather than once per object.
 Runtime checks reuse cached terrain-asset indices and verify their mesh IDs.
-Surface baking has a separate row budget. A single large seam group can still
-exceed the build budget.
+Surface baking has a separate row budget. Shared seam normals can also be
+calculated under a candidate-sample budget.
 
 Terrain instances share baked surfaces through a weak runtime cache keyed by
 immutable paint and layer inputs and dimensions. Height-only edits can reuse a
@@ -3453,3 +3453,12 @@ are discarded when their inputs leave the scene. Row counts cover pixel work.
 Texture finalization, hashing, weight copies and seam normals remain synchronous.
 The runtime reports processed rows and deferred objects. Player smoke checks
 wait for deferred surfaces before checking visible geometry.
+
+`TerrainSeamBake` snapshots aligned tiles and visits shared edge and corner
+samples in resumable steps. It uses pair intersections to avoid indexing every
+outer border. Candidate counts include repeated corner encounters. Runtime seam
+groups stage replacements and publish them together after every group succeeds.
+Changed inputs discard stale work. Resident terrain remains visible while a
+group is pending. Frame-budgeted caches allow 1,024 candidates per prepare.
+Seam groups remain explicitly configured through the runtime API. Layout
+validation, group setup and publication of normal maps are still synchronous.

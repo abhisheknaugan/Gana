@@ -47,7 +47,15 @@ cache construction, excluding chunk generation and GPU uploads. Run
 `cargo test --release -p gana_core --lib benchmark_shared_terrain_surfaces -- --ignored --nocapture`.
 Unique surfaces can be baked in row-sized steps. The player limits pixel work
 to 64 rows per prepare, independently for its main and shadow terrain caches.
-Texture hashing, weight copies and large seam groups remain synchronous.
+Texture hashing and weight copies remain synchronous.
+
+Shared-border normal calculation now supports candidate-sample steps. On the
+Ryzen 9 7900X, a synthetic 257 by 257 heightmap split into 256 tiles took 2.67 ms
+with the previous border map. The new setup took 0.17 ms and 128-sample steps
+took 1.12 ms total, with a 0.049 ms peak step. This excludes runtime publication
+and chunk rebuilding. Run
+`cargo test --release -p gana_core --lib benchmark_incremental_seam_samples -- --ignored --nocapture`.
+Layout validation, pair setup and normal-map publication remain synchronous.
 
 On the Ryzen 9 7900X, a synthetic painted 257 by 257 field with color,
 normal and roughness layers took 11.64 ms in one bake step. Eight rows per

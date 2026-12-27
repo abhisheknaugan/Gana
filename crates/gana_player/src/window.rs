@@ -843,7 +843,11 @@ fn run_inner(
                     return Err("Player UI smoke button did not receive input".into());
                 }
             }
-            if smoke && !smoke_geometry_checked && terrain.surface_deferred_objects() == 0 {
+            if smoke
+                && !smoke_geometry_checked
+                && terrain.surface_deferred_objects() == 0
+                && terrain.pending_seam_objects() == 0
+            {
                 let mut center = [0u8; 4];
                 let mut corner = [0u8; 4];
                 glReadPixels(
@@ -883,9 +887,12 @@ fn run_inner(
                 }
             }
             if smoke && frames >= 3 {
-                if !smoke_geometry_checked || terrain.surface_deferred_objects() > 0 {
+                if !smoke_geometry_checked
+                    || terrain.surface_deferred_objects() > 0
+                    || terrain.pending_seam_objects() > 0
+                {
                     if Instant::now() >= smoke_hlod_deadline {
-                        return Err("Timed out waiting for terrain surface baking".into());
+                        return Err("Timed out waiting for terrain preparation".into());
                     }
                     continue;
                 }
