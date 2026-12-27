@@ -2,7 +2,7 @@
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamBake,
-    TerrainSeamNormals, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
+    TerrainSeamNormalSets, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -21,7 +21,7 @@ struct SeamWork {
     signature: SeamSignature,
     fields: Vec<HeightField>,
     bake: Option<TerrainSeamBake>,
-    normals: Option<TerrainSeamNormals>,
+    normals: Option<TerrainSeamNormalSets>,
 }
 
 /// The prepared scene contains render assets only. Submit its batches through
@@ -89,8 +89,8 @@ pub struct SceneTerrain {
     seam_field_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
     seam_fields: Vec<HeightField>,
-    seam_group_cache: Vec<Option<(SeamSignature, TerrainSeamNormals)>>,
-    seam_normals: TerrainSeamNormals,
+    seam_group_cache: Vec<Option<(SeamSignature, TerrainSeamNormalSets)>>,
+    seam_normals: TerrainSeamNormalSets,
     seam_updates: BTreeSet<u64>,
 }
 
@@ -181,7 +181,7 @@ impl SceneTerrain {
             seam_signature: None,
             seam_fields: Vec::new(),
             seam_group_cache: Vec::new(),
-            seam_normals: TerrainSeamNormals::new(),
+            seam_normals: TerrainSeamNormalSets::new(),
             seam_updates: BTreeSet::new(),
         })
     }
@@ -467,7 +467,7 @@ impl SceneTerrain {
                 let complete = bake.step(used)?;
                 remaining -= used;
                 if complete {
-                    work.normals = Some(work.bake.take().unwrap().finish()?);
+                    work.normals = Some(work.bake.take().unwrap().finish_shared()?);
                 }
             }
         }
@@ -484,12 +484,14 @@ impl SceneTerrain {
             self.seam_group_cache[index] = Some((work.signature, work.normals.unwrap()));
         }
         self.seam_pending_objects.clear();
-        let mut normals = TerrainSeamNormals::new();
+        let mut normals = TerrainSeamNormalSets::new();
         for (_, group_normals) in self.seam_group_cache.iter().flatten() {
             normals.extend(group_normals.iter().map(|(&id, edges)| (id, edges.clone())));
         }
         for &id in self.seam_normals.keys().chain(normals.keys()) {
-            if self.seam_normals.get(&id) != normals.get(&id) {
+            let old = self.seam_normals.get(&id);
+            let new = normals.get(&id);
+            if !old.zip(new).is_some_and(|(a, b)| a.shares_storage(b)) && old != new {
                 self.seam_updates.insert(id);
             }
         }
@@ -836,9 +838,11 @@ impl SceneTerrain {
             if ready {
                 let cache = &mut instance.cache;
                 if self.seam_updates.contains(&id) || needs_new {
-                    cache.set_edge_normals(
-                        self.seam_normals.get(&id).cloned().unwrap_or_default(),
-                    )?;
+                    if let Some(normals) = self.seam_normals.get(&id) {
+                        cache.set_shared_edge_normals(normals.clone())?;
+                    } else {
+                        cache.set_edge_normals(Default::default())?;
+                    }
                     self.seam_updates.remove(&id);
                 }
                 let before = cache.assets().count();
@@ -1395,7 +1399,12 @@ mod tests {
         }
         assert_eq!(terrain.pending_seam_objects(), 0);
         let previous = terrain.seam_normals.clone();
-        assert_eq!(previous, scene.terrain_seam_normals(&ids).unwrap());
+        let plain = |sets: &TerrainSeamNormalSets| -> gana_core::TerrainSeamNormals {
+            sets.iter()
+                .map(|(&id, normals)| (id, (**normals).clone()))
+                .collect()
+        };
+        assert_eq!(plain(&previous), scene.terrain_seam_normals(&ids).unwrap());
         terrain.set_build_budget(Some(1)).unwrap();
         scene
             .sculpt_terrain_tiles(
@@ -1436,7 +1445,7 @@ mod tests {
         }
         assert_eq!(terrain.pending_seam_objects(), 0);
         assert_eq!(
-            terrain.seam_normals,
+            plain(&terrain.seam_normals),
             scene.terrain_seam_normals(&ids).unwrap()
         );
         assert_ne!(terrain.seam_normals, previous);
@@ -1472,6 +1481,43 @@ mod tests {
         asset.field = HeightField::new(width, depth, spacing, heights).unwrap();
         assert!(terrain.refresh_seam_normals(&scene).unwrap());
         assert_ne!(terrain.seam_normals, before);
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain normal publication benchmark"]
+    fn benchmark_shared_seam_publication() {
+        use std::{hint::black_box, time::Instant};
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        bake.step(usize::MAX).unwrap();
+        let sets = bake.finish_shared().unwrap();
+        for shared in [false, true] {
+            let start = Instant::now();
+            for _ in 0..20 {
+                if shared {
+                    black_box(sets.clone());
+                } else {
+                    let copied: Vec<_> = sets
+                        .values()
+                        .map(|set| {
+                            let [width, depth] = set.dimensions();
+                            gana_core::TerrainEdgeNormalSet::new(width, depth, (**set).clone())
+                                .unwrap()
+                        })
+                        .collect();
+                    black_box(copied);
+                }
+            }
+            eprintln!(
+                "{} tiles, 20 publications, shared={shared}: {:?}",
+                sets.len(),
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

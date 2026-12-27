@@ -55,7 +55,15 @@ with the previous border map. The new setup took 0.17 ms and 128-sample steps
 took 1.12 ms total, with a 0.049 ms peak step. This excludes runtime publication
 and chunk rebuilding. Run
 `cargo test --release -p gana_core --lib benchmark_incremental_seam_samples -- --ignored --nocapture`.
-Layout validation, pair setup and normal-map publication remain synchronous.
+Layout validation and pair setup remain synchronous. Normal-map publication now
+shares immutable samples with render caches. Object-map assembly, comparison of
+changed sets and resident chunk invalidation remain synchronous. Run
+`cargo test --release -p gana_runtime --lib benchmark_shared_seam_publication -- --ignored --nocapture`
+to compare sample copying and validation with shared-set publication.
+On the Ryzen 9 7900X, 20 synthetic publications of 256 tiles took 8.63 ms
+with sample copying and validation, and 0.112 ms with shared-set cloning.
+This isolates publication data preparation and excludes cache invalidation,
+rendering and GPU uploads.
 
 On the Ryzen 9 7900X, a synthetic painted 257 by 257 field with color,
 normal and roughness layers took 11.64 ms in one bake step. Eight rows per

@@ -3450,7 +3450,7 @@ player and its shadow renderer each use a separate 64-row budget per prepare.
 Runtime caches keep the previous surface and meshes while an edit is baking.
 New terrain becomes available after its bake finishes. Obsolete pending bakes
 are discarded when their inputs leave the scene. Row counts cover pixel work.
-Texture finalization, hashing, weight copies and seam normals remain synchronous.
+Texture finalization, hashing and weight copies remain synchronous.
 The runtime reports processed rows and deferred objects. Player smoke checks
 wait for deferred surfaces before checking visible geometry.
 
@@ -3461,4 +3461,9 @@ groups stage replacements and publish them together after every group succeeds.
 Changed inputs discard stale work. Resident terrain remains visible while a
 group is pending. Frame-budgeted caches allow 1,024 candidates per prepare.
 Seam groups remain explicitly configured through the runtime API. Layout
-validation, group setup and publication of normal maps are still synchronous.
+validation and group setup remain synchronous. `finish_shared` transfers generated
+normal maps into immutable, dimension-tagged sets. Runtime and render caches
+share their samples through reference counting. External normal maps are
+validated when constructing a set, and cache installation checks dimensions.
+Publishing still assembles object maps and compares changed sets synchronously.
+Resident chunk invalidation also remains synchronous.

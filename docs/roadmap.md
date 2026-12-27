@@ -1277,5 +1277,6 @@ matching paint and layer inputs.
 
 Surface texture baking now advances under a per-prepare row budget in the
 player. Shared-border normal calculation also advances under a sample budget.
-Texture finalization, seam setup and normal-map publication still need profiling
+Normal-map publication shares immutable samples with render caches. Texture
+finalization, seam setup and remaining publication work still need profiling
 and bounded scheduling where measurements justify it.

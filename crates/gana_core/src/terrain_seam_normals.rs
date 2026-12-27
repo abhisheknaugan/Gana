@@ -3,11 +3,63 @@ use super::layout;
 #[cfg(test)]
 use super::{boundaries, report, Tile};
 use std::collections::BTreeMap;
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// Local sample coordinates and normals for one terrain object.
 pub type TerrainEdgeNormals = BTreeMap<[usize; 2], [f32; 3]>;
 /// Object IDs mapped to their shared-border normal overrides.
 pub type TerrainSeamNormals = BTreeMap<u64, TerrainEdgeNormals>;
+
+/// Immutable, validated border normals for a heightfield of known dimensions.
+/// Clones share the samples with render caches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainEdgeNormalSet {
+    dimensions: [usize; 2],
+    normals: Arc<TerrainEdgeNormals>,
+}
+
+impl TerrainEdgeNormalSet {
+    pub fn new(width: usize, depth: usize, normals: TerrainEdgeNormals) -> Result<Self, String> {
+        if width < 2 || depth < 2 {
+            return Err("Invalid terrain border dimensions".into());
+        }
+        for (&[x, z], normal) in &normals {
+            let length_squared: f32 = normal.iter().map(|v| v * v).sum();
+            if x >= width
+                || z >= depth
+                || (x != 0 && z != 0 && x != width - 1 && z != depth - 1)
+                || !length_squared.is_finite()
+                || (length_squared - 1.).abs() > 0.001
+            {
+                return Err("Invalid terrain border normal".into());
+            }
+        }
+        Ok(Self {
+            dimensions: [width, depth],
+            normals: Arc::new(normals),
+        })
+    }
+
+    pub fn dimensions(&self) -> [usize; 2] {
+        self.dimensions
+    }
+
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.normals, &other.normals)
+    }
+}
+
+impl Deref for TerrainEdgeNormalSet {
+    type Target = TerrainEdgeNormals;
+
+    fn deref(&self) -> &Self::Target {
+        &self.normals
+    }
+}
+
+/// Shared border normals indexed by terrain object ID.
+pub type TerrainSeamNormalSets = BTreeMap<u64, TerrainEdgeNormalSet>;
 
 struct BakeTile {
     id: u64,
@@ -180,6 +232,27 @@ impl TerrainSeamBake {
         }
         Ok(self.normals)
     }
+
+    /// Publish generated normals without copying or rescanning their samples.
+    pub fn finish_shared(mut self) -> Result<TerrainSeamNormalSets, String> {
+        if self.remaining != 0 {
+            return Err("Terrain seam bake is incomplete".into());
+        }
+        let mut sets = TerrainSeamNormalSets::new();
+        for tile in self.tiles {
+            if let Some(normals) = self.normals.remove(&tile.id) {
+                let (width, depth, _) = tile.field.dimensions();
+                sets.insert(
+                    tile.id,
+                    TerrainEdgeNormalSet {
+                        dimensions: [width, depth],
+                        normals: Arc::new(normals),
+                    },
+                );
+            }
+        }
+        Ok(sets)
+    }
 }
 
 impl crate::Scene {
@@ -251,6 +324,30 @@ impl crate::Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_bake_matches_validated_owned_normals() {
+        let mut bytes = b"P5\n7 7\n255\n".to_vec();
+        bytes.extend(0..49);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        assert!(TerrainSeamBake::new(&scene, &ids)
+            .unwrap()
+            .finish_shared()
+            .is_err());
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        bake.step(usize::MAX).unwrap();
+        let shared = bake.finish_shared().unwrap();
+        let owned = scene.terrain_seam_normals(&ids).unwrap();
+        for (&id, set) in &shared {
+            let [width, depth] = set.dimensions();
+            let validated = TerrainEdgeNormalSet::new(width, depth, owned[&id].clone()).unwrap();
+            assert_eq!(set, &validated);
+            assert!(set.shares_storage(&set.clone()));
+        }
+        assert_eq!(shared.len(), owned.len());
+    }
 
     #[test]
     fn incremental_seams_match_reference_for_edges_corners_and_partial_edges() {

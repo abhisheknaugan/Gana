@@ -1,5 +1,7 @@
 //! CPU-side terrain tiles for a future streaming renderer.
-use super::{layers, maps, HeightField, TerrainEdgeNormals, TERRAIN_LAYER_COLORS};
+use super::{
+    layers, maps, HeightField, TerrainEdgeNormalSet, TerrainEdgeNormals, TERRAIN_LAYER_COLORS,
+};
 use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -156,6 +158,14 @@ impl TerrainRenderCache {
     /// Replace shared-border normals and queue resident chunks for rebuilding.
     pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
         self.chunks.set_edge_normals(normals)
+    }
+
+    /// Install validated shared normals without copying their samples.
+    pub fn set_shared_edge_normals(
+        &mut self,
+        normals: TerrainEdgeNormalSet,
+    ) -> Result<bool, String> {
+        self.chunks.set_shared_edge_normals(normals)
     }
 
     /// Set surface_changed after painting or changing layer textures.
@@ -507,7 +517,7 @@ pub struct TerrainChunkCache {
     grid: TerrainChunkGrid,
     chunks: HashMap<[usize; 2], TerrainChunk>,
     errors: HashMap<[usize; 2], TerrainLodError>,
-    edge_normals: TerrainEdgeNormals,
+    edge_normals: TerrainEdgeNormalSet,
     pending_dirty: HashSet<[usize; 2]>,
     last_built: HashSet<[usize; 2]>,
 }
@@ -540,7 +550,10 @@ impl TerrainChunkCache {
             grid: TerrainChunkGrid::new(field, cells)?,
             chunks: HashMap::new(),
             errors: HashMap::new(),
-            edge_normals: TerrainEdgeNormals::new(),
+            edge_normals: {
+                let (width, depth, _) = field.dimensions();
+                TerrainEdgeNormalSet::new(width, depth, TerrainEdgeNormals::new())?
+            },
             pending_dirty: HashSet::new(),
             last_built: HashSet::new(),
         })
@@ -549,18 +562,18 @@ impl TerrainChunkCache {
     /// Override border normals. Keep old geometry until each chunk is rebuilt.
     pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
         let (width, depth) = (self.grid.width, self.grid.depth);
-        for (&[x, z], normal) in &normals {
-            let length_squared: f32 = normal.iter().map(|v| v * v).sum();
-            if x >= width
-                || z >= depth
-                || (x != 0 && z != 0 && x != width - 1 && z != depth - 1)
-                || !length_squared.is_finite()
-                || (length_squared - 1.).abs() > 0.001
-            {
-                return Err("Invalid terrain border normal".into());
-            }
+        self.set_shared_edge_normals(TerrainEdgeNormalSet::new(width, depth, normals)?)
+    }
+
+    /// Install a validated set. Existing geometry remains available until rebuilt.
+    pub fn set_shared_edge_normals(
+        &mut self,
+        normals: TerrainEdgeNormalSet,
+    ) -> Result<bool, String> {
+        if normals.dimensions() != [self.grid.width, self.grid.depth] {
+            return Err("Terrain border dimensions do not match".into());
         }
-        if self.edge_normals == normals {
+        if self.edge_normals.shares_storage(&normals) || self.edge_normals == normals {
             return Ok(false);
         }
         self.edge_normals = normals;
@@ -1159,6 +1172,26 @@ impl TerrainChunkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_border_normals_validate_once_and_match_cache_dimensions() {
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mut cache = TerrainRenderCache::new(&field, 8).unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        normals.insert([0, 0], [1., 0., 0.]);
+        let shared = TerrainEdgeNormalSet::new(9, 9, normals.clone()).unwrap();
+        assert!(shared.shares_storage(&shared.clone()));
+        assert!(cache.set_shared_edge_normals(shared.clone()).unwrap());
+        assert!(cache.chunks.edge_normals.shares_storage(&shared));
+        assert!(!cache.set_shared_edge_normals(shared).unwrap());
+        let wrong_size = TerrainEdgeNormalSet::new(5, 5, normals.clone()).unwrap();
+        assert!(cache.set_shared_edge_normals(wrong_size).is_err());
+        normals.insert([4, 4], [0., 1., 0.]);
+        assert!(TerrainEdgeNormalSet::new(9, 9, normals).is_err());
+        let invalid = [([0, 0], [f32::NAN, 0., 0.])].into_iter().collect();
+        assert!(TerrainEdgeNormalSet::new(9, 9, invalid).is_err());
+        assert!(TerrainEdgeNormalSet::new(0, 0, TerrainEdgeNormals::new()).is_err());
+    }
 
     #[test]
     fn border_normals_invalidate_rendered_chunks_and_preserve_skirts() {

@@ -8,7 +8,10 @@ mod normals;
 mod paint;
 #[path = "terrain_seam_sculpt.rs"]
 mod sculpt;
-pub use normals::{TerrainEdgeNormals, TerrainSeamBake, TerrainSeamNormals};
+pub use normals::{
+    TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainSeamBake, TerrainSeamNormalSets,
+    TerrainSeamNormals,
+};
 pub use paint::{TerrainPaintResult, TerrainPaintSeamReport};
 pub use sculpt::TerrainSculptResult;
 

@@ -5185,6 +5185,16 @@
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#seam_bake_rejects_mismatches_and_incomplete_results"
           },
           {
+            "name": "Publish generated terrain border normals as shared immutable sets",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#shared_bake_matches_validated_owned_normals"
+          },
+          {
+            "name": "Validate shared border normal dimensions before cache installation",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#shared_border_normals_validate_once_and_match_cache_dimensions"
+          },
+          {
             "name": "Refresh terrain seams when field storage changes under the same mesh ID",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"
