@@ -3868,6 +3868,11 @@
               "status": "done",
               "evidence": "crates/gana_player/src/shadows.rs#cache_tracks_casters_visibility_and_shared_terrain"
             },
+          {
+            "name": "Reuse directional shadows across sub-grid camera movement",
+            "status": "done",
+            "evidence": "crates/gana_player/src/shadows.rs#shadow_grid_reuses_subtexel_views_and_moves_at_boundaries"
+          },
             {
               "name": "Render standalone directional shadows with alpha-tested casters",
               "status": "done",
@@ -5138,6 +5143,26 @@
             "name": "Bound nearest-first terrain chunk loads",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#budgeted_render_cache_loads_nearest_tiles_and_converges"
+          },
+          {
+            "name": "Budget terrain geometry and surface rebuilds across frames",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#work_budget_defers_dirty_geometry_and_surface_until_converged"
+          },
+          {
+            "name": "Retain resident terrain during budgeted border normal updates",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#border_normal_updates_keep_resident_chunks_while_budgeted"
+          },
+          {
+            "name": "Converge terrain LOD changes under a build budget",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#lod_changes_converge_with_a_build_budget"
+          },
+          {
+            "name": "Share terrain rebuild budgets across transformed objects",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#shared_build_budget_converges_after_surface_edits"
           },
           {
             "name": "Query only nearby terrain tiles",

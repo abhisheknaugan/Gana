@@ -1,5 +1,5 @@
 //! CPU-side terrain tiles for a future streaming renderer.
-use super::{HeightField, TerrainEdgeNormals};
+use super::{layers, maps, HeightField, TerrainEdgeNormals, TERRAIN_LAYER_COLORS};
 use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -30,11 +30,11 @@ pub struct TerrainChunkUpdate {
 
 /// Material data shared by chunks from one heightfield.
 pub struct TerrainSurface {
-    materials: Vec<Material>,
-    textures: Vec<Texture>,
-    material_textures: Vec<Option<u32>>,
-    normal_textures: Vec<Option<NormalTexture>>,
-    metallic_roughness_textures: Vec<Option<u32>>,
+    pub(super) materials: Vec<Material>,
+    pub(super) textures: Vec<Texture>,
+    pub(super) material_textures: Vec<Option<u32>>,
+    pub(super) normal_textures: Vec<Option<NormalTexture>>,
+    pub(super) metallic_roughness_textures: Vec<Option<u32>>,
 }
 
 /// Retains renderable CPU meshes for nearby terrain chunks.
@@ -65,13 +65,9 @@ impl TerrainRenderCache {
             .map(|(&coord, (_, asset))| (coord, asset))
     }
 
-    /// Replace shared-border normals and invalidate rendered chunks if they changed.
+    /// Replace shared-border normals and queue resident chunks for rebuilding.
     pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
-        let changed = self.chunks.set_edge_normals(normals)?;
-        if changed {
-            self.meshes.clear();
-        }
-        Ok(changed)
+        self.chunks.set_edge_normals(normals)
     }
 
     /// Set surface_changed after painting or changing layer textures.
@@ -83,7 +79,14 @@ impl TerrainRenderCache {
         dirty: Option<[[usize; 2]; 2]>,
         surface_changed: bool,
     ) -> Result<TerrainChunkUpdate, String> {
-        self.update_with_view(field, (camera, radius), dirty, surface_changed, None, None)
+        self.update_with_view(
+            field,
+            (camera, radius),
+            dirty,
+            surface_changed,
+            None,
+            (None, None),
+        )
     }
 
     pub fn update_screen(
@@ -101,7 +104,7 @@ impl TerrainRenderCache {
             dirty,
             surface_changed,
             Some(view),
-            None,
+            (None, None),
         )
     }
 
@@ -118,7 +121,27 @@ impl TerrainRenderCache {
             dirty,
             surface_changed,
             Some(view.lod),
-            Some(view.max_new_chunks),
+            (Some(view.max_new_chunks), None),
+        )
+    }
+
+    /// Bound geometry and render-mesh rebuilds, retaining old meshes until
+    /// deferred edits or LOD changes are processed.
+    pub fn update_screen_work_budgeted(
+        &mut self,
+        field: &HeightField,
+        dirty: Option<[[usize; 2]; 2]>,
+        surface_changed: bool,
+        view: TerrainStreamView,
+        max_builds: usize,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (view.camera, view.radius),
+            dirty,
+            surface_changed,
+            Some(view.lod),
+            (Some(view.max_new_chunks), Some(max_builds)),
         )
     }
 
@@ -129,7 +152,7 @@ impl TerrainRenderCache {
         dirty: Option<[[usize; 2]; 2]>,
         surface_changed: bool,
         view: Option<TerrainLodView>,
-        max_new_chunks: Option<usize>,
+        (max_new_chunks, max_builds): (Option<usize>, Option<usize>),
     ) -> Result<TerrainChunkUpdate, String> {
         let dirty = if surface_changed {
             let (width, depth, _) = field.dimensions();
@@ -137,17 +160,24 @@ impl TerrainRenderCache {
         } else {
             dirty
         };
-        let dirty_chunks: HashSet<_> = dirty
-            .into_iter()
-            .flat_map(|bounds| self.chunks.grid().affected(bounds))
-            .collect();
         let next_surface = if surface_changed {
             Some(TerrainSurface::new(field)?)
         } else {
             None
         };
-        match (view, max_new_chunks) {
-            (Some(view), Some(limit)) => self.chunks.update_screen_budgeted(
+        match (view, max_new_chunks, max_builds) {
+            (Some(view), Some(limit), Some(builds)) => self.chunks.update_work_budgeted(
+                field,
+                dirty,
+                TerrainStreamView {
+                    camera,
+                    radius,
+                    lod: view,
+                    max_new_chunks: limit,
+                },
+                builds,
+            )?,
+            (Some(view), Some(limit), _) => self.chunks.update_screen_budgeted(
                 field,
                 dirty,
                 TerrainStreamView {
@@ -157,16 +187,15 @@ impl TerrainRenderCache {
                     max_new_chunks: limit,
                 },
             )?,
-            (Some(view), None) => self
+            (Some(view), None, _) => self
                 .chunks
                 .update_screen(field, camera, radius, dirty, view)?,
-            (None, _) => self.chunks.update(field, camera, radius, dirty)?,
+            (None, _, _) => self.chunks.update(field, camera, radius, dirty)?,
         };
         let surface = next_surface.as_ref().unwrap_or(&self.surface);
         let mut rebuilt = Vec::new();
         for chunk in self.chunks.chunks() {
-            if surface_changed
-                || dirty_chunks.contains(&chunk.coordinate)
+            if self.chunks.last_built.contains(&chunk.coordinate)
                 || self
                     .meshes
                     .get(&chunk.coordinate)
@@ -201,14 +230,137 @@ impl TerrainRenderCache {
 
 impl TerrainSurface {
     pub fn new(field: &HeightField) -> Result<Self, String> {
-        let mesh = field.to_mesh()?;
-        Ok(Self {
-            materials: mesh.materials().to_vec(),
-            textures: mesh.textures().to_vec(),
-            material_textures: mesh.material_textures().to_vec(),
-            normal_textures: mesh.normal_textures().to_vec(),
-            metallic_roughness_textures: mesh.metallic_roughness_textures().to_vec(),
-        })
+        let (width, depth, _) = field.dimensions();
+        let mut result = Self {
+            materials: Vec::new(),
+            textures: Vec::new(),
+            material_textures: Vec::new(),
+            normal_textures: Vec::new(),
+            metallic_roughness_textures: Vec::new(),
+        };
+        if field.has_layer_maps() {
+            let defaults;
+            let weights = match field.paint_weights() {
+                Some(weights) => weights,
+                None => {
+                    defaults = vec![[255, 0, 0, 0]; width * depth];
+                    &defaults
+                }
+            };
+            result.textures.push(layers::bake(
+                &field.layers,
+                weights,
+                width,
+                depth,
+                field.layer_tiles,
+            )?);
+            result.textures.push(Texture::new(
+                width as u32,
+                depth as u32,
+                weights.iter().flatten().copied().collect(),
+            )?);
+            let flags = field
+                .layers
+                .iter()
+                .flat_map(|t| [u8::from(t.is_some()), field.layer_tiles, 0, 255])
+                .collect();
+            result.textures.push(Texture::new(4, 1, flags)?);
+            result
+                .textures
+                .extend(field.layers.iter().flatten().map(|t| (**t).clone()));
+            let mut normal = None;
+            let mut roughness = None;
+            for (maps, is_normal) in [
+                (&field.normal_layers, true),
+                (&field.roughness_layers, false),
+            ] {
+                if !maps.iter().any(Option::is_some) {
+                    continue;
+                }
+                let index = result.textures.len() as u32;
+                result.textures.push(maps::bake(
+                    maps,
+                    weights,
+                    width,
+                    depth,
+                    field.layer_tiles,
+                    is_normal,
+                )?);
+                if is_normal {
+                    normal = Some(NormalTexture {
+                        texture: index,
+                        scale: 1.,
+                    });
+                } else {
+                    roughness = Some(index);
+                }
+                let flags = maps
+                    .iter()
+                    .flat_map(|t| {
+                        [
+                            u8::from(t.is_some()),
+                            field.layer_tiles,
+                            u8::from(is_normal),
+                            255,
+                        ]
+                    })
+                    .collect();
+                result.textures.push(Texture::new(4, 1, flags)?);
+                result
+                    .textures
+                    .extend(maps.iter().flatten().map(|t| (**t).clone()));
+            }
+            result.materials.push(Material {
+                base_color: [1.; 4],
+                roughness: if roughness.is_some() {
+                    1.
+                } else {
+                    Material::default().roughness
+                },
+                ..Material::default()
+            });
+            result.material_textures.push(Some(0));
+            if normal.is_some() {
+                result.normal_textures.push(normal);
+            }
+            if roughness.is_some() {
+                result.metallic_roughness_textures.push(roughness);
+            }
+        } else if let Some(weights) = field.paint_weights() {
+            let mut pixels = Vec::with_capacity(weights.len() * 4);
+            for pixel in weights {
+                let channels: [f32; 3] = std::array::from_fn(|channel| {
+                    (0..4)
+                        .map(|layer| {
+                            TERRAIN_LAYER_COLORS[layer][channel] * f32::from(pixel[layer]) / 255.
+                        })
+                        .sum()
+                });
+                for linear in channels {
+                    let srgb = if linear <= 0.0031308 {
+                        linear * 12.92
+                    } else {
+                        1.055 * linear.powf(1. / 2.4) - 0.055
+                    };
+                    pixels.push((srgb.clamp(0., 1.) * 255.).round() as u8);
+                }
+                pixels.push(255);
+            }
+            result.materials.push(Material {
+                base_color: [1.; 4],
+                ..Material::default()
+            });
+            result.material_textures.push(Some(0));
+            result
+                .textures
+                .push(Texture::new(width as u32, depth as u32, pixels)?);
+            result.textures.push(Texture::new(
+                width as u32,
+                depth as u32,
+                weights.iter().flatten().copied().collect(),
+            )?);
+        }
+        Ok(result)
     }
 }
 
@@ -218,6 +370,8 @@ pub struct TerrainChunkCache {
     chunks: HashMap<[usize; 2], TerrainChunk>,
     errors: HashMap<[usize; 2], TerrainLodError>,
     edge_normals: TerrainEdgeNormals,
+    pending_dirty: HashSet<[usize; 2]>,
+    last_built: HashSet<[usize; 2]>,
 }
 
 /// Projection settings for terrain screen-error selection.
@@ -249,10 +403,12 @@ impl TerrainChunkCache {
             chunks: HashMap::new(),
             errors: HashMap::new(),
             edge_normals: TerrainEdgeNormals::new(),
+            pending_dirty: HashSet::new(),
+            last_built: HashSet::new(),
         })
     }
 
-    /// Override border normals. Rebuild resident chunks when the neighbors change.
+    /// Override border normals. Keep old geometry until each chunk is rebuilt.
     pub fn set_edge_normals(&mut self, normals: TerrainEdgeNormals) -> Result<bool, String> {
         let (width, depth) = (self.grid.width, self.grid.depth);
         for (&[x, z], normal) in &normals {
@@ -270,7 +426,8 @@ impl TerrainChunkCache {
             return Ok(false);
         }
         self.edge_normals = normals;
-        self.chunks.clear();
+        self.pending_dirty.extend(self.chunks.keys().copied());
+        self.last_built.clear();
         Ok(true)
     }
 
@@ -290,7 +447,7 @@ impl TerrainChunkCache {
         radius: f32,
         dirty: Option<[[usize; 2]; 2]>,
     ) -> Result<TerrainChunkUpdate, String> {
-        self.update_with_view(field, (camera, radius), dirty, None, None)
+        self.update_with_view(field, (camera, radius), dirty, None, (None, None))
     }
 
     /// Select LOD from cached height errors and a conservative distance to the
@@ -303,7 +460,7 @@ impl TerrainChunkCache {
         dirty: Option<[[usize; 2]; 2]>,
         view: TerrainLodView,
     ) -> Result<TerrainChunkUpdate, String> {
-        self.update_with_view(field, (camera, radius), dirty, Some(view), None)
+        self.update_with_view(field, (camera, radius), dirty, Some(view), (None, None))
     }
 
     /// Limit newly loaded chunks per update, nearest first. Existing dirty
@@ -320,7 +477,25 @@ impl TerrainChunkCache {
             (view.camera, view.radius),
             dirty,
             Some(view.lod),
-            Some(view.max_new_chunks),
+            (Some(view.max_new_chunks), None),
+        )
+    }
+
+    /// Bound all geometry builds, including dirty chunks and LOD changes.
+    /// Deferred resident chunks keep their previous geometry until rebuilt.
+    pub fn update_work_budgeted(
+        &mut self,
+        field: &HeightField,
+        dirty: Option<[[usize; 2]; 2]>,
+        view: TerrainStreamView,
+        max_builds: usize,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (view.camera, view.radius),
+            dirty,
+            Some(view.lod),
+            (Some(view.max_new_chunks), Some(max_builds)),
         )
     }
 
@@ -330,7 +505,7 @@ impl TerrainChunkCache {
         (camera, radius): ([f32; 3], f32),
         dirty: Option<[[usize; 2]; 2]>,
         view: Option<TerrainLodView>,
-        max_new_chunks: Option<usize>,
+        (max_new_chunks, max_builds): (Option<usize>, Option<usize>),
     ) -> Result<TerrainChunkUpdate, String> {
         let (width, depth, spacing) = field.dimensions();
         if (width, depth, spacing) != (self.grid.width, self.grid.depth, self.grid.spacing)
@@ -344,6 +519,14 @@ impl TerrainChunkCache {
             .into_iter()
             .flat_map(|b| self.grid.affected(b))
             .collect();
+        self.pending_dirty.extend(
+            dirty
+                .iter()
+                .filter(|coord| self.chunks.contains_key(*coord))
+                .copied(),
+        );
+        // Error estimates must reflect edits even while geometry is deferred.
+        self.errors.retain(|coord, _| !dirty.contains(coord));
         if let Some(view) = view {
             self.grid.screen_lod(
                 &vec![0.; self.grid.max_lod() as usize + 1],
@@ -389,19 +572,24 @@ impl TerrainChunkCache {
                 continue;
             }
             if previous.is_none() {
-                if max_new_chunks.is_some_and(|limit| loaded >= limit) {
+                if max_new_chunks.is_some_and(|limit| loaded >= limit)
+                    || max_builds.is_some_and(|limit| rebuilt.len() >= limit)
+                {
                     continue;
                 }
                 loaded += 1;
             }
             keep.insert(coord);
+            // A dirty resident chunk may also need an expensive error scan.
+            // Keep its previous geometry and postpone that scan with the build.
+            if self.pending_dirty.contains(&coord)
+                && max_builds.is_some_and(|limit| rebuilt.len() >= limit)
+            {
+                continue;
+            }
             let previous_lod = previous.map_or(0, |c| c.lod);
             let lod = if let Some(view) = view {
-                let error = if !dirty.contains(&coord) {
-                    self.errors.get(&coord)
-                } else {
-                    None
-                };
+                let error = self.errors.get(&coord);
                 let error = match error {
                     Some(error) => error,
                     None => {
@@ -432,7 +620,10 @@ impl TerrainChunkCache {
             } else {
                 self.grid.distance_lod(distance, spacing, previous_lod)
             };
-            if previous.is_none_or(|c| c.lod != lod) || dirty.contains(&coord) {
+            if previous.is_none_or(|c| c.lod != lod) || self.pending_dirty.contains(&coord) {
+                if max_builds.is_some_and(|limit| rebuilt.len() >= limit) {
+                    continue;
+                }
                 rebuilt.push((
                     coord,
                     self.grid
@@ -442,11 +633,13 @@ impl TerrainChunkCache {
         }
         let old_count = self.chunks.len();
         self.chunks.retain(|coord, _| keep.contains(coord));
-        self.errors
-            .retain(|coord, _| keep.contains(coord) && !dirty.contains(coord));
+        self.errors.retain(|coord, _| keep.contains(coord));
         self.errors.extend(new_errors);
         let removed = old_count - self.chunks.len();
         let built = rebuilt.len();
+        self.last_built = rebuilt.iter().map(|(coord, _)| *coord).collect();
+        self.pending_dirty
+            .retain(|coord| keep.contains(coord) && !self.last_built.contains(coord));
         let retained = keep.len() - built;
         self.chunks.extend(rebuilt);
         Ok(TerrainChunkUpdate {
@@ -837,7 +1030,7 @@ mod tests {
         let mut normals = TerrainEdgeNormals::new();
         normals.insert([0, 0], [1., 0., 0.]);
         assert!(cache.set_edge_normals(normals.clone()).unwrap());
-        assert_eq!(cache.assets().count(), 0);
+        assert_eq!(cache.assets().count(), 1);
         assert!(!cache.set_edge_normals(normals.clone()).unwrap());
         cache.update(&field, [0.; 3], 100., None, false).unwrap();
         let chunk = cache.chunks.chunks().next().unwrap();
@@ -956,6 +1149,243 @@ mod tests {
                 .built,
             0
         );
+    }
+
+    #[test]
+    fn work_budget_defers_dirty_geometry_and_surface_until_converged() {
+        let flat = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let view = TerrainStreamView {
+            camera: [0., 3., 0.],
+            radius: 100.,
+            lod: TerrainLodView {
+                vertical_fov: 1.,
+                viewport_height: 1080,
+                max_pixels: 2.,
+            },
+            max_new_chunks: 16,
+        };
+        let mut cache = TerrainRenderCache::new(&flat, 4).unwrap();
+        let mut reference = TerrainRenderCache::new(&flat, 4).unwrap();
+        assert_eq!(
+            cache
+                .update_screen_budgeted(&flat, None, false, view)
+                .unwrap()
+                .built,
+            16
+        );
+        reference
+            .update_screen_budgeted(&flat, None, false, view)
+            .unwrap();
+        let old: BTreeMap<_, _> = cache.assets().map(|(c, a)| (c, a.id)).collect();
+        let mut edited =
+            HeightField::new(17, 17, 1., (0..289).map(|i| (i % 7) as f32 * 0.1).collect()).unwrap();
+        edited.set_paint_weights(vec![[0, 255, 0, 0]; 289]).unwrap();
+        let first = cache
+            .update_screen_work_budgeted(&edited, None, true, view, 2)
+            .unwrap();
+        assert_eq!(first.built, 2);
+        assert_eq!(cache.assets().count(), 16);
+        assert!(cache.assets().any(|(c, a)| old[&c] == a.id));
+        let mut builds = first.built;
+        for _ in 0..8 {
+            let update = cache
+                .update_screen_work_budgeted(&edited, None, false, view, 2)
+                .unwrap();
+            assert!(update.built <= 2);
+            builds += update.built;
+        }
+        assert_eq!(builds, 16);
+        reference
+            .update_screen_budgeted(&edited, Some([[0, 0], [16, 16]]), true, view)
+            .unwrap();
+        let actual: BTreeMap<_, _> = cache.assets().map(|(c, a)| (c, a.id)).collect();
+        let expected: BTreeMap<_, _> = reference.assets().map(|(c, a)| (c, a.id)).collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn border_normal_updates_keep_resident_chunks_while_budgeted() {
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let view = TerrainStreamView {
+            camera: [0.; 3],
+            radius: 100.,
+            lod: TerrainLodView {
+                vertical_fov: 1.,
+                viewport_height: 1080,
+                max_pixels: 2.,
+            },
+            max_new_chunks: 4,
+        };
+        let mut cache = TerrainRenderCache::new(&field, 4).unwrap();
+        cache
+            .update_screen_budgeted(&field, None, false, view)
+            .unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        normals.insert([0, 0], [1., 0., 0.]);
+        cache.set_edge_normals(normals).unwrap();
+        for _ in 0..4 {
+            assert_eq!(
+                cache
+                    .update_screen_work_budgeted(&field, None, false, view, 1)
+                    .unwrap()
+                    .built,
+                1
+            );
+            assert_eq!(cache.assets().count(), 4);
+        }
+        assert_eq!(
+            cache
+                .update_screen_work_budgeted(&field, None, false, view, 1)
+                .unwrap()
+                .built,
+            0
+        );
+        assert_eq!(
+            cache.chunks.chunks.get(&[0, 0]).unwrap().normals[0],
+            [1., 0., 0.]
+        );
+    }
+
+    #[test]
+    fn lod_changes_converge_with_a_build_budget() {
+        let field = HeightField::new(
+            65,
+            65,
+            1.,
+            (0..65 * 65).map(|i| (i as f32 * 0.31).sin()).collect(),
+        )
+        .unwrap();
+        let near = TerrainStreamView {
+            camera: [0., 2., 0.],
+            radius: 500.,
+            lod: TerrainLodView {
+                vertical_fov: 1.,
+                viewport_height: 1080,
+                max_pixels: 2.,
+            },
+            max_new_chunks: 16,
+        };
+        let far = TerrainStreamView {
+            camera: [0., 2000., 0.],
+            ..near
+        };
+        let mut full = TerrainRenderCache::new(&field, 16).unwrap();
+        let mut bounded = TerrainRenderCache::new(&field, 16).unwrap();
+        full.update_screen_budgeted(&field, None, false, near)
+            .unwrap();
+        bounded
+            .update_screen_budgeted(&field, None, false, near)
+            .unwrap();
+        let expected = full
+            .update_screen_budgeted(&field, None, false, far)
+            .unwrap()
+            .built;
+        assert!(expected > 1);
+        let mut built = 0;
+        for _ in 0..=16 {
+            let update = bounded
+                .update_screen_work_budgeted(&field, None, false, far, 1)
+                .unwrap();
+            assert!(update.built <= 1);
+            built += update.built;
+        }
+        assert_eq!(built, expected);
+        assert_eq!(
+            full.assets()
+                .map(|(c, a)| (c, a.id))
+                .collect::<BTreeMap<_, _>>(),
+            bounded.assets().map(|(c, a)| (c, a.id)).collect()
+        );
+    }
+
+    #[test]
+    #[ignore = "Synthetic terrain rebuild timing benchmark"]
+    fn terrain_rebuild_work_budget_benchmark() {
+        use std::time::Instant;
+        let flat = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let edited = HeightField::new(
+            257,
+            257,
+            1.,
+            (0..257 * 257).map(|i| (i as f32 * 0.013).sin()).collect(),
+        )
+        .unwrap();
+        let view = TerrainStreamView {
+            camera: [0., 10., 0.],
+            radius: 500.,
+            lod: TerrainLodView {
+                vertical_fov: 1.,
+                viewport_height: 1080,
+                max_pixels: 2.,
+            },
+            max_new_chunks: 64,
+        };
+        let mut full = TerrainRenderCache::new(&flat, 32).unwrap();
+        let mut bounded = TerrainRenderCache::new(&flat, 32).unwrap();
+        full.update_screen_budgeted(&flat, None, false, view)
+            .unwrap();
+        bounded
+            .update_screen_budgeted(&flat, None, false, view)
+            .unwrap();
+        let dirty = Some([[0, 0], [256, 256]]);
+        let start = Instant::now();
+        let all = full
+            .update_screen_budgeted(&edited, dirty, false, view)
+            .unwrap();
+        let full_time = start.elapsed();
+        let start = Instant::now();
+        let mut peak = std::time::Duration::ZERO;
+        let mut builds = 0;
+        let mut steps = 0;
+        loop {
+            let step = Instant::now();
+            let update = bounded
+                .update_screen_work_budgeted(
+                    &edited,
+                    if steps == 0 { dirty } else { None },
+                    false,
+                    view,
+                    4,
+                )
+                .unwrap();
+            peak = peak.max(step.elapsed());
+            builds += update.built;
+            steps += 1;
+            assert!(update.built <= 4);
+            if update.built == 0 {
+                break;
+            }
+            assert!(steps <= 64);
+        }
+        let total = start.elapsed();
+        assert_eq!(builds, all.built);
+        assert_eq!(
+            full.assets()
+                .map(|(c, a)| (c, a.id))
+                .collect::<BTreeMap<_, _>>(),
+            bounded.assets().map(|(c, a)| (c, a.id)).collect()
+        );
+        eprintln!("Terrain rebuild fixture: full {full_time:?}, {builds} builds over {steps} budgeted calls, peak {peak:?}, total {total:?}");
+    }
+
+    #[test]
+    #[ignore = "Synthetic terrain surface preparation benchmark"]
+    fn terrain_surface_preparation_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let mut field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        field
+            .set_paint_weights(vec![[128, 127, 0, 0]; 257 * 257])
+            .unwrap();
+        let start = Instant::now();
+        let mesh = black_box(field.to_mesh().unwrap());
+        let full = start.elapsed();
+        let start = Instant::now();
+        let surface = black_box(TerrainSurface::new(&field).unwrap());
+        let surface_time = start.elapsed();
+        assert_eq!(surface.materials, mesh.materials());
+        assert_eq!(surface.textures, mesh.textures());
+        assert_eq!(surface.material_textures, mesh.material_textures());
+        eprintln!("Painted terrain preparation: full mesh {full:?}, surface only {surface_time:?}");
     }
 
     #[test]

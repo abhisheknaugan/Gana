@@ -3408,3 +3408,23 @@ worker time and allocations without initial data. Streamed worlds separately
 retain bounded samples of worker queue and load execution times, alongside
 end-to-end installation latency. See the
 [player guide](standalone-player.md#frame-profiling) for the CSV fields.
+
+The player directional shadow path snaps its camera position to a world grid
+whose spacing follows the shadow map texel size. Projection and terrain and
+vegetation LOD inputs use the same snapped position. Cached maps are reused
+only when the shadow view and caster snapshot match. This permits sub-grid
+camera movement to reuse a map. Moving casters, changes of light projection,
+and grid crossings still refresh it. The grid adds a small position
+quantization error and does not extend the shadow coverage distance.
+
+## Terrain rebuild scheduling
+
+Terrain caches can bound the number of geometry and render-mesh builds per
+prepare call. New chunks, edited chunks, border-normal changes and LOD changes
+share the budget across terrain objects. Deferred resident chunks keep their
+previous meshes until replacements are ready. Height edits invalidate cached
+LOD errors immediately, and the rebuild queue survives subsequent calls.
+The Windows player and shadow renderer use a budget of 16 builds per prepare.
+Surface baking and seam-normal calculation remain outside this budget.
+Terrain surface data is generated independently of the full heightfield mesh
+and shared by the full-mesh and chunk paths.

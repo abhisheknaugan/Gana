@@ -248,7 +248,7 @@ fn run_inner(
             ))
         };
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
-        let mut terrain = SceneTerrain::new(32)?;
+        let mut terrain = SceneTerrain::with_build_budget(32, 16)?;
         let mut hlod = if package.hlod.is_empty() {
             None
         } else {
@@ -378,7 +378,7 @@ fn run_inner(
                         )?
                     };
                     if shifted.is_some() {
-                        terrain = SceneTerrain::new(32)?;
+                        terrain = SceneTerrain::with_build_budget(32, 16)?;
                     }
                 }
             }
@@ -469,7 +469,7 @@ fn run_inner(
                                 if let Some(worker) = &world_hlod {
                                     worker.cancel()?;
                                 }
-                                terrain = SceneTerrain::new(32)?;
+                                terrain = SceneTerrain::with_build_budget(32, 16)?;
                                 listener_motion = ListenerMotion::default();
                                 if let Some(output) = &audio {
                                     output.set_paused(true);
@@ -619,12 +619,22 @@ fn run_inner(
                 println!("Player lighting: {}", lights.description());
             }
             textures.begin_frame();
-            let shadow = shadows.render(
-                ShadowSource::Session(&mut session),
-                camera,
-                &frame,
-                &mut textures,
-            )?;
+            let shadow = match &mut profile {
+                Some(profile) => profile.measure_shadow(|| {
+                    shadows.render(
+                        ShadowSource::Session(&mut session),
+                        camera,
+                        &frame,
+                        &mut textures,
+                    )
+                })?,
+                None => shadows.render(
+                    ShadowSource::Session(&mut session),
+                    camera,
+                    &frame,
+                    &mut textures,
+                )?,
+            };
             if smoke && frames == 0 {
                 let (ready, before) = shadows.cache_status();
                 if ready {
@@ -863,7 +873,10 @@ fn run_inner(
             if let Some(profile) = &mut profile {
                 profile.presented()?;
                 if profile.complete() {
-                    profile.report(game.as_ref().map(|game| game.stream_metrics()))?;
+                    profile.report(
+                        game.as_ref().map(|game| game.stream_metrics()),
+                        shadows.cache_counts(),
+                    )?;
                     break 'render;
                 }
             }

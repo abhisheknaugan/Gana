@@ -2015,7 +2015,7 @@ fn world_frame_profile_gpu() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads")
+        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
@@ -2023,7 +2023,7 @@ fn world_frame_profile_gpu() {
     let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 17);
+        assert_eq!(columns.len(), 18);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {
@@ -2043,6 +2043,7 @@ fn world_frame_profile_gpu() {
     assert!(mesh_bytes > 0, "No mesh uploads: {stdout}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Frame profile ns p50/p95/p99/max"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("World streaming: loaded"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Shadow cache:"));
     println!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
 }
 

@@ -1,5 +1,5 @@
 //! Regular, Y-up heightfields for editable terrain previews.
-use crate::{Material, Mesh, Scene, Texture};
+use crate::{Mesh, Scene, Texture};
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 #[path = "terrain_chunks.rs"]
@@ -856,160 +856,42 @@ impl HeightField {
             }
         }
         let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(normals)?;
-        let has_layers = self.has_layer_maps();
-        if has_layers {
-            let defaults = vec![[255, 0, 0, 0]; self.width * self.depth];
-            let weights = self.paint.as_deref().unwrap_or(&defaults);
-            let baked = layers::bake(
-                &self.layers,
-                weights,
-                self.width,
-                self.depth,
-                self.layer_tiles,
-            )?;
-            let mut textures = vec![
-                baked,
-                Texture::new(
-                    self.width as u32,
-                    self.depth as u32,
-                    weights.iter().flatten().copied().collect(),
-                )?,
-            ];
-            // Include source images and slot flags in the mesh content identity.
-            let flags: Vec<u8> = self
-                .layers
-                .iter()
-                .flat_map(|t| [u8::from(t.is_some()), self.layer_tiles, 0, 255])
-                .collect();
-            textures.push(Texture::new(4, 1, flags)?);
-            textures.extend(self.layers.iter().flatten().map(|t| (**t).clone()));
-            let mut normal = None;
-            let mut roughness = None;
-            for (maps, is_normal) in [(&self.normal_layers, true), (&self.roughness_layers, false)]
-            {
-                if !maps.iter().any(Option::is_some) {
-                    continue;
-                }
-                let index = textures.len() as u32;
-                textures.push(maps::bake(
-                    maps,
-                    weights,
-                    self.width,
-                    self.depth,
-                    self.layer_tiles,
-                    is_normal,
-                )?);
-                if is_normal {
-                    normal = Some(crate::NormalTexture {
-                        texture: index,
-                        scale: 1.,
-                    });
-                } else {
-                    roughness = Some(index);
-                }
-                // Preserve source data and slot assignments in the mesh identity.
-                let flags = maps
-                    .iter()
-                    .flat_map(|t| {
-                        [
-                            u8::from(t.is_some()),
-                            self.layer_tiles,
-                            u8::from(is_normal),
-                            255,
-                        ]
-                    })
-                    .collect();
-                textures.push(Texture::new(4, 1, flags)?);
-                textures.extend(maps.iter().flatten().map(|t| (**t).clone()));
-            }
-            let mut uv = Vec::with_capacity(weights.len());
-            for z in 0..self.depth {
-                for x in 0..self.width {
-                    uv.push([
-                        (x as f32 * 255. / (self.width - 1) as f32 + 0.5) / 256.,
-                        (z as f32 * 255. / (self.depth - 1) as f32 + 0.5) / 256.,
-                    ]);
-                }
-            }
-            let count = mesh.triangles().len();
-            let mesh = mesh
-                .with_materials(
-                    vec![Material {
-                        base_color: [1.; 4],
-                        roughness: if roughness.is_some() {
-                            1.
-                        } else {
-                            Material::default().roughness
-                        },
-                        ..Material::default()
-                    }],
-                    vec![0; count],
-                )?
-                .with_textures(uv, textures, vec![Some(0)])?;
-            let mesh = if normal.is_some() {
-                mesh.with_normal_textures(vec![normal])?
-            } else {
-                mesh
-            };
-            return if roughness.is_some() {
-                mesh.with_metallic_roughness_textures(vec![roughness])
-            } else {
-                Ok(mesh)
-            };
-        }
-        let Some(weights) = &self.paint else {
+        let surface = TerrainSurface::new(self)?;
+        if surface.materials.is_empty() {
             return Ok(mesh);
-        };
-        let mut pixels = Vec::with_capacity(weights.len() * 4);
-        for pixel in weights.iter() {
-            let channels: [f32; 3] = std::array::from_fn(|channel| {
-                (0..4)
-                    .map(|layer| {
-                        TERRAIN_LAYER_COLORS[layer][channel] * f32::from(pixel[layer]) / 255.
-                    })
-                    .sum()
-            });
-            for linear in channels {
-                let srgb = if linear <= 0.0031308 {
-                    linear * 12.92
-                } else {
-                    1.055 * linear.powf(1. / 2.4) - 0.055
-                };
-                pixels.push((srgb.clamp(0., 1.) * 255.).round() as u8);
-            }
-            pixels.push(255);
         }
-        // Texture coordinates address texel centers at grid vertices.
-        let mut uv = Vec::with_capacity(weights.len());
+        let layered = self.has_layer_maps();
+        let mut uv = Vec::with_capacity(self.width * self.depth);
         for z in 0..self.depth {
             for x in 0..self.width {
-                uv.push([
-                    (x as f32 + 0.5) / self.width as f32,
-                    (z as f32 + 0.5) / self.depth as f32,
-                ]);
+                uv.push(if layered {
+                    [
+                        (x as f32 * 255. / (self.width - 1) as f32 + 0.5) / 256.,
+                        (z as f32 * 255. / (self.depth - 1) as f32 + 0.5) / 256.,
+                    ]
+                } else {
+                    [
+                        (x as f32 + 0.5) / self.width as f32,
+                        (z as f32 + 0.5) / self.depth as f32,
+                    ]
+                });
             }
         }
         let count = mesh.triangles().len();
-        // Keep the exact weights in the mesh identity even if two blends
-        // quantize to the same displayed RGB color.
-        let weight_pixels: Vec<u8> = weights.iter().flatten().copied().collect();
-        mesh.with_materials(
-            vec![Material {
-                base_color: [1.; 4],
-                ..Material::default()
-            }],
-            vec![0; count],
-        )?
-        .with_textures(
-            uv,
-            vec![
-                Texture::new(self.width as u32, self.depth as u32, pixels)?,
-                Texture::new(self.width as u32, self.depth as u32, weight_pixels)?,
-            ],
-            vec![Some(0)],
-        )
+        let mesh = mesh
+            .with_materials(surface.materials, vec![0; count])?
+            .with_textures(uv, surface.textures, surface.material_textures)?;
+        let mesh = if surface.normal_textures.is_empty() {
+            mesh
+        } else {
+            mesh.with_normal_textures(surface.normal_textures)?
+        };
+        if surface.metallic_roughness_textures.is_empty() {
+            Ok(mesh)
+        } else {
+            mesh.with_metallic_roughness_textures(surface.metallic_roughness_textures)
+        }
     }
-
     /// Intersect a local-space ray with the same triangles used for rendering.
     pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<[f32; 3]> {
         fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {

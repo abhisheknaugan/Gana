@@ -46,7 +46,7 @@ pub fn run(
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
         renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
-        let mut terrain = SceneTerrain::new(32)?;
+        let mut terrain = SceneTerrain::with_build_budget(32, 16)?;
         let mut lights = PlayerLighting::new(&mut program, clustered);
         let mut profile = FrameProfile::new(profile_frames)?;
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
@@ -143,12 +143,22 @@ pub fn run(
             }
             let frame = lights.frame(camera, world.scene(), &mut program)?;
             textures.begin_frame();
-            let shadow = shadows.render(
-                ShadowSource::Scene(world.scene()),
-                camera,
-                &frame,
-                &mut textures,
-            )?;
+            let shadow = match &mut profile {
+                Some(profile) => profile.measure_shadow(|| {
+                    shadows.render(
+                        ShadowSource::Scene(world.scene()),
+                        camera,
+                        &frame,
+                        &mut textures,
+                    )
+                })?,
+                None => shadows.render(
+                    ShadowSource::Scene(world.scene()),
+                    camera,
+                    &frame,
+                    &mut textures,
+                )?,
+            };
             program.set_directional_shadow(shadow);
             glViewport(0, 0, width, height);
             let sky = world.scene().lighting.environment.sky;
@@ -201,7 +211,7 @@ pub fn run(
                 if let Some(profile) = &mut profile {
                     profile.presented()?;
                     if profile.complete() {
-                        profile.report(Some(world.stream_metrics()))?;
+                        profile.report(Some(world.stream_metrics()), shadows.cache_counts())?;
                         break 'render;
                     }
                 }

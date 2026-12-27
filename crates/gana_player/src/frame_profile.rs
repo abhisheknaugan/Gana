@@ -13,6 +13,8 @@ pub(crate) struct FrameProfile {
     cpu: Vec<u64>,
     wall: Vec<u64>,
     residency: Vec<u64>,
+    shadow: Vec<u64>,
+    shadow_ns: u64,
     transfers: Vec<GlTransferStats>,
     capture: Option<GlTransferCapture>,
     gpu: BTreeMap<u64, u64>,
@@ -53,6 +55,8 @@ impl FrameProfile {
             cpu: Vec::with_capacity(target),
             wall: Vec::with_capacity(target),
             residency: Vec::with_capacity(target),
+            shadow: Vec::with_capacity(target),
+            shadow_ns: 0,
             transfers: Vec::with_capacity(target),
             capture: None,
             gpu: BTreeMap::new(),
@@ -80,6 +84,13 @@ impl FrameProfile {
         result
     }
 
+    pub(crate) fn measure_shadow<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let result = work();
+        self.shadow_ns = self.shadow_ns.saturating_add(nanos(start.elapsed()));
+        result
+    }
+
     pub(crate) fn presented(&mut self) -> Result<(), String> {
         let start = self.cycle.take().ok_or("Frame cycle was not started")?;
         if self.cpu.len() != self.wall.len() + 1 {
@@ -104,6 +115,7 @@ impl FrameProfile {
     pub(crate) fn end(&mut self) -> Result<(), String> {
         let start = self.start.take().ok_or("Frame profile was not started")?;
         self.cpu.push(nanos(start.elapsed()));
+        self.shadow.push(std::mem::take(&mut self.shadow_ns));
         self.transfers
             .push(self.capture.take().ok_or("No transfer capture")?.finish());
         if self.querying {
@@ -119,7 +131,11 @@ impl FrameProfile {
 
     /// Call after presentation. Wait briefly for outstanding queries without
     /// forcing a GPU finish. Missing samples remain blank in the CSV.
-    pub(crate) fn report(&mut self, streaming: Option<WorldStreamMetrics>) -> Result<(), String> {
+    pub(crate) fn report(
+        &mut self,
+        streaming: Option<WorldStreamMetrics>,
+        shadows: (u64, u64),
+    ) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_millis(500);
         while self.timer.pending() != 0 && Instant::now() < deadline {
             self.poll()?;
@@ -131,7 +147,7 @@ impl FrameProfile {
         if self.wall.len() != self.cpu.len() || self.residency.len() != self.cpu.len() {
             return Err("Frame profile contains an unpresented frame".into());
         }
-        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads");
+        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns");
         for (frame, cpu) in self.cpu.iter().enumerate() {
             let gpu = self
                 .gpu
@@ -147,8 +163,8 @@ impl FrameProfile {
                 .collect::<Vec<_>>()
                 .join(",");
             println!(
-                "{frame},{cpu},{gpu},{},{},{uploads}",
-                self.wall[frame], self.residency[frame]
+                "{frame},{cpu},{gpu},{},{},{uploads},{}",
+                self.wall[frame], self.residency[frame], self.shadow[frame]
             );
         }
         let summary = |values: &mut Vec<u64>| {
@@ -165,10 +181,15 @@ impl FrameProfile {
         let gpu = summary(&mut self.gpu.values().copied().collect());
         let wall = summary(&mut self.wall.clone());
         let residency = summary(&mut self.residency.clone());
+        let shadow = summary(&mut self.shadow.clone());
         eprintln!(
-            "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, wall {wall:?}, residency {residency:?}, GPU samples {}/{}",
+            "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, wall {wall:?}, residency {residency:?}, shadow {shadow:?}, GPU samples {}/{}",
             self.gpu.len(),
             self.cpu.len()
+        );
+        eprintln!(
+            "Shadow cache: {} reuses, {} refreshes",
+            shadows.0, shadows.1
         );
         if let Some(stream) = streaming {
             eprintln!(

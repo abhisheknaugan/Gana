@@ -64,6 +64,7 @@ pub struct OrderedWorldTerrainFrame {
 /// saved heightfield, and rebuild that object's cache.
 pub struct SceneTerrain {
     cells: usize,
+    build_budget: Option<usize>,
     instances: BTreeMap<u64, TerrainInstance>,
     seam_groups: Vec<Vec<u64>>,
     seam_indices: Vec<usize>,
@@ -141,12 +142,29 @@ impl SceneTerrain {
         }
         Ok(Self {
             cells,
+            build_budget: None,
             instances: BTreeMap::new(),
             seam_groups: Vec::new(),
             seam_indices: Vec::new(),
             seam_signature: None,
             seam_normals: TerrainSeamNormals::new(),
         })
+    }
+
+    /// Set a shared per-prepare budget for new, edited and LOD-changing chunks.
+    /// Deferred chunks retain their previous meshes until a later prepare.
+    pub fn set_build_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain build budget must be positive".into());
+        }
+        self.build_budget = budget;
+        Ok(())
+    }
+
+    pub fn with_build_budget(cells: usize, budget: usize) -> Result<Self, String> {
+        let mut terrain = Self::new(cells)?;
+        terrain.set_build_budget(Some(budget))?;
+        Ok(terrain)
     }
 
     /// Enable shared-border normals for explicitly selected aligned terrain groups.
@@ -402,8 +420,8 @@ impl SceneTerrain {
         })
     }
 
-    /// The load budget is shared across terrain objects, ordered by distance
-    /// to their origins. Existing chunks may rebuild regardless of the budget.
+    /// The load and optional build budgets are shared across terrain objects,
+    /// ordered by distance to their origins.
     pub fn prepare(
         &mut self,
         scene: &Scene,
@@ -514,17 +532,27 @@ impl SceneTerrain {
                 max_pixels: view.max_pixels / error_scale,
                 ..view
             };
-            let update = cache.update_screen_budgeted(
-                field,
-                instance.dirty,
-                instance.surface_changed,
-                gana_core::TerrainStreamView {
-                    camera: local,
-                    radius: local_radius,
-                    lod: local_view,
-                    max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
-                },
-            )?;
+            let stream_view = gana_core::TerrainStreamView {
+                camera: local,
+                radius: local_radius,
+                lod: local_view,
+                max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
+            };
+            let update = match self.build_budget {
+                Some(budget) => cache.update_screen_work_budgeted(
+                    field,
+                    instance.dirty,
+                    instance.surface_changed,
+                    stream_view,
+                    budget.saturating_sub(frame.rebuilt_chunks),
+                )?,
+                None => cache.update_screen_budgeted(
+                    field,
+                    instance.dirty,
+                    instance.surface_changed,
+                    stream_view,
+                )?,
+            };
             let after = cache.assets().count();
             instance.mesh = mesh;
             instance.field = field.clone();
@@ -592,6 +620,49 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn shared_build_budget_converges_after_surface_edits() {
+        let mut scene = scene();
+        let mut terrain = SceneTerrain::with_build_budget(4, 3).unwrap();
+        assert!(terrain.set_build_budget(Some(0)).is_err());
+        let mut loaded = 0;
+        for _ in 0..20 {
+            let frame = terrain.prepare(&scene, [0.; 3], 200., view(), 32).unwrap();
+            assert!(frame.rebuilt_chunks <= 3);
+            loaded += frame.loaded_chunks;
+        }
+        assert_eq!(loaded, 32);
+        for id in [1, 2] {
+            assert!(terrain.invalidate(id, [[0, 0], [16, 16]], true).unwrap());
+        }
+        let mut field = scene.terrains[0].field.clone();
+        field
+            .set_paint_weights(vec![[0, 255, 0, 0]; 17 * 17])
+            .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Painted".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains[0] = gana_core::TerrainAsset { mesh, field };
+        for object in &mut scene.objects {
+            object.mesh = Some(mesh);
+        }
+        let mut rebuilt = 0;
+        for _ in 0..20 {
+            let frame = terrain.prepare(&scene, [0.; 3], 200., view(), 0).unwrap();
+            assert!(frame.rebuilt_chunks <= 3);
+            assert_eq!(frame.loaded_chunks, 0);
+            rebuilt += frame.rebuilt_chunks;
+        }
+        assert_eq!(rebuilt, 32);
+        let final_frame = terrain.prepare(&scene, [0.; 3], 200., view(), 0).unwrap();
+        assert_eq!(final_frame.rebuilt_chunks, 0);
+        assert!(final_frame
+            .scene
+            .assets
+            .iter()
+            .all(|asset| !asset.mesh.textures().is_empty()));
     }
 
     #[test]

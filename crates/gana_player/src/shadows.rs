@@ -126,6 +126,13 @@ struct ShadowViewKey {
     session: Option<(usize, Option<[f64; 3]>)>,
 }
 
+/// Use one texel-sized world grid for the shadow projection and its LOD inputs.
+/// Keeping both stable permits reuse during sub-grid camera movement.
+fn stable_shadow_eye(eye: [f32; 3], resolution: u32) -> [f32; 3] {
+    let step = 160. / f64::from(resolution);
+    eye.map(|v| ((f64::from(v) / step).round() * step) as f32)
+}
+
 struct CachedShadow {
     view: ShadowViewKey,
     casters: CasterSnapshot,
@@ -143,6 +150,7 @@ pub struct PlayerShadows {
     vegetation: Option<GlVegetationRenderer>,
     cached: Option<CachedShadow>,
     reuse_count: u64,
+    refresh_count: u64,
 }
 
 /// Estimated GPU payloads owned by the player presentation paths. Driver
@@ -222,15 +230,20 @@ impl PlayerShadows {
             target: None,
             depth: unsafe { GlMaterialProgram::new_depth(material)? },
             scene,
-            terrain: SceneTerrain::new(32)?,
+            terrain: SceneTerrain::with_build_budget(32, 16)?,
             vegetation: None,
             cached: None,
             reuse_count: 0,
+            refresh_count: 0,
         })
     }
 
     pub(crate) fn cache_status(&self) -> (bool, u64) {
         (self.cached.is_some(), self.reuse_count)
+    }
+
+    pub(crate) fn cache_counts(&self) -> (u64, u64) {
+        (self.reuse_count, self.refresh_count)
     }
 
     pub fn render(
@@ -259,14 +272,17 @@ impl PlayerShadows {
                 Some(unsafe { GlDirectionalShadow::new(self.api, self.textures, resolution)? });
         }
         let forward = camera.forward();
-        let center = std::array::from_fn(|i| frame.eye[i] + forward[i] * 20.);
+        let shadow_eye = stable_shadow_eye(frame.eye, resolution);
+        let center = std::array::from_fn(|i| shadow_eye[i] + forward[i] * 20.);
         let shadow =
             DirectionalShadow::camera_local(center, lighting.direction, 80., 200., resolution)?;
         let depth_frame = MaterialFrame {
+            eye: shadow_eye,
             view_projection: shadow.clip,
             ..*frame
         };
         let mut view = camera.terrain_view(110., 2., 16, 65536)?;
+        view.camera = shadow_eye;
         view.view_projection = shadow.clip;
         let key = ShadowViewKey {
             shadow,
@@ -328,7 +344,7 @@ impl PlayerShadows {
                         }
                         let vegetation = self.vegetation.as_mut().unwrap().render_lit(
                             session,
-                            &[[f64::from(frame.eye[0]), f64::from(frame.eye[2])]],
+                            &[[f64::from(shadow_eye[0]), f64::from(shadow_eye[2])]],
                             |_, _| 1.,
                             textures,
                             &self.depth,
@@ -343,6 +359,7 @@ impl PlayerShadows {
                 && terrain.removed_chunks == 0
                 && vegetation_settled)
         })?;
+        self.refresh_count = self.refresh_count.saturating_add(1);
         if settled {
             self.cached = Some(CachedShadow {
                 view: key,
@@ -400,5 +417,61 @@ mod tests {
         scene.terrains = original.terrains.clone();
         Arc::make_mut(&mut scene.assets[0].mesh);
         assert!(!cache.matches(&scene, |_| true));
+    }
+
+    #[test]
+    fn shadow_grid_reuses_subtexel_views_and_moves_at_boundaries() {
+        let resolution = 1024;
+        let step = 160. / resolution as f32;
+        let eye = [1., 2., 3.];
+        let stable = stable_shadow_eye(eye, resolution);
+        let nearby = stable_shadow_eye([eye[0] + step * 0.01, eye[1], eye[2]], resolution);
+        assert_eq!(stable, nearby);
+        let moved = stable_shadow_eye([eye[0] + step * 2., eye[1], eye[2]], resolution);
+        assert_ne!(stable, moved);
+        let project = |eye: [f32; 3]| {
+            let center = [eye[0], eye[1], eye[2] + 20.];
+            DirectionalShadow::camera_local(center, [0.2, -1., 0.3], 80., 200., resolution).unwrap()
+        };
+        assert_eq!(project(stable), project(nearby));
+        assert_ne!(project(stable), project(moved));
+    }
+
+    #[test]
+    #[ignore = "Synthetic shadow projection reuse benchmark"]
+    fn shadow_grid_reuse_benchmark() {
+        use std::time::Instant;
+        let run = |quantized, step: f32| {
+            let start = Instant::now();
+            let mut previous = None;
+            let mut hits = 0;
+            for i in 0..100_000 {
+                let eye = [i as f32 * step, 2., 3.];
+                let eye = if quantized {
+                    stable_shadow_eye(eye, 1024)
+                } else {
+                    eye
+                };
+                let center = [eye[0], eye[1], eye[2] + 20.];
+                let projection =
+                    DirectionalShadow::camera_local(center, [0.2, -1., 0.3], 80., 200., 1024)
+                        .unwrap();
+                if previous == Some((eye, projection)) {
+                    hits += 1;
+                }
+                previous = Some((eye, projection));
+            }
+            (hits, start.elapsed())
+        };
+        let exact = run(false, 0.001);
+        let grid = run(true, 0.001);
+        eprintln!("Shadow projection CPU fixture: exact {exact:?}, grid {grid:?}");
+        assert_eq!(exact.0, 0);
+        assert!(grid.0 > 90_000);
+        for step in [0.01, 0.1, 0.5] {
+            let grid = run(true, step);
+            eprintln!("Shadow grid step {step}: {grid:?}");
+            assert!(grid.0 < 100_000);
+        }
     }
 }

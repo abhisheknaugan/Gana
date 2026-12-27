@@ -379,6 +379,11 @@ elapsed GPU command interval, excluding presentation. GPU queries are collected
 asynchronously. Blank GPU values mean the query ring was busy or the result did
 not arrive before the final timeout.
 
+`shadow_cpu_ns` measures the directional shadow pass, including cache checks.
+The summary reports cumulative shadow cache reuses and refreshes. Shadow views
+use a texel-sized position grid to allow reuse during small camera movements.
+Changes to casters or the shadow projection still refresh the map.
+
 The mesh, instance, texture and cluster columns report requested upload bytes,
 CPU time in upload submission and submission groups. A mesh group includes its
 vertex and index buffers, a texture group can contain multiple mip levels, and

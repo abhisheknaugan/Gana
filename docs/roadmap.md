@@ -1259,3 +1259,11 @@ V1-11 and V1-27 include player frame profiling for CPU and GPU rendering,
 wall time, main-thread residency and upload submissions. World streaming also
 reports worker queue and execution latency. Hardware qualification and memory
 pressure measurements remain open under B18.
+
+V1-07 and V1-27 use a texel-sized shadow camera grid for sub-grid map reuse.
+The player profiler reports shadow CPU time and cache reuse. Cascades and
+moving-world shadow qualification remain open under B17.
+
+V1-09 and V1-27 share terrain build budgets across new chunks, edits,
+border normals and LOD changes. The [bottleneck audit](production-bottleneck-audit.md)
+records the synthetic rebuild benchmark and remaining surface and seam costs.
