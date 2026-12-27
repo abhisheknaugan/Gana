@@ -1292,4 +1292,7 @@ Input capture, sorting and initial buffer allocation remain synchronous.
 
 Seam finalization allocates neighbor lists on demand for touching tiles.
 Input capture now shares a tile budget across groups. Alignment buffer allocation
-and sorting remain synchronous.
+remains synchronous.
+
+Alignment now orders tiles incrementally with a heap. Initial buffer allocation
+remains synchronous.

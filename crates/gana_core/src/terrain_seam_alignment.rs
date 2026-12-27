@@ -1,7 +1,8 @@
 //! Incremental validation of terrain placement and sample-grid alignment.
 use super::super::{grid_from_origin, TilePlacement};
 use super::BakeTile;
-use std::collections::{BTreeSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 type TileBounds = ([i64; 2], [i64; 2]);
 
@@ -13,10 +14,11 @@ struct Input {
 pub(super) struct AlignmentWork {
     inputs: VecDeque<Input>,
     captured: usize,
-    unique: BTreeSet<u64>,
     spacing: Option<f32>,
     minimum: [f64; 2],
-    staged: Vec<(BakeTile, [f64; 2])>,
+    staged: Vec<Option<(BakeTile, [f64; 2])>>,
+    order: BinaryHeap<Reverse<(u64, usize)>>,
+    last_id: Option<u64>,
     tiles: Vec<BakeTile>,
     bounds: Vec<TileBounds>,
     count: usize,
@@ -37,10 +39,11 @@ impl AlignmentWork {
         Self {
             inputs: VecDeque::with_capacity(count),
             captured: 0,
-            unique: BTreeSet::new(),
             spacing: None,
             minimum: [f64::INFINITY; 2],
             staged: Vec::with_capacity(count),
+            order: BinaryHeap::with_capacity(count),
+            last_id: None,
             tiles: Vec::with_capacity(count),
             bounds: Vec::with_capacity(count),
             count,
@@ -88,9 +91,6 @@ impl AlignmentWork {
         for _ in 0..budget.min(self.remaining()) {
             if let Some(input) = self.inputs.pop_front() {
                 let id = input.placement.id;
-                if !self.unique.insert(id) {
-                    return Err("Duplicate terrain object".into());
-                }
                 let dimensions = input.field.dimensions();
                 let origin = input.placement.origin(dimensions)?;
                 if self.spacing.is_some_and(|s| s != dimensions.2) {
@@ -100,21 +100,23 @@ impl AlignmentWork {
                 for axis in 0..2 {
                     self.minimum[axis] = self.minimum[axis].min(origin[axis]);
                 }
-                self.staged.push((
+                self.order.push(Reverse((id, self.staged.len())));
+                self.staged.push(Some((
                     BakeTile {
                         id,
                         field: input.field,
                         grid: [0; 2],
                     },
                     origin,
-                ));
-                if self.inputs.is_empty() {
-                    // Pop in ascending object ID order, as in the synchronous path.
-                    self.staged
-                        .sort_unstable_by_key(|(tile, _)| std::cmp::Reverse(tile.id));
-                }
+                )));
             } else {
-                let (mut tile, origin) = self.staged.pop().unwrap();
+                // Emit tiles in ascending ID order without a final sort.
+                let Reverse((id, index)) = self.order.pop().unwrap();
+                if self.last_id == Some(id) {
+                    return Err("Duplicate terrain object".into());
+                }
+                self.last_id = Some(id);
+                let (mut tile, origin) = self.staged[index].take().unwrap();
                 tile.grid =
                     grid_from_origin(origin, self.minimum, f64::from(self.spacing.unwrap()))?;
                 let (width, depth, _) = tile.field.dimensions();

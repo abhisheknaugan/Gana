@@ -3491,7 +3491,9 @@ as pairs are processed. Placement validation
 and grid assignment share 64 tile operations per prepare. The runtime captures
 64 immutable tile inputs per prepare across groups. Captured height snapshots
 are checked against the current scene and stale work is discarded. Initial
-buffer allocation and sorting the validated selection remain synchronous.
+buffer allocation remains synchronous. A tile-ID heap maintains order during
+validation and emits aligned tiles in ascending ID order without a final sort.
+Duplicate IDs are rejected during ordered emission.
 
 The render cache compares the union of old and new border coordinates in
 resumable steps. It retains active normals and stages affected chunk coordinates

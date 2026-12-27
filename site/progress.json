@@ -5250,6 +5250,11 @@
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_seam_setup_matches_complete_validation"
           },
           {
+            "name": "Order terrain alignment tiles incrementally without a final sort",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_alignment_matches_synchronous_layout_and_rejects_invalid_inputs"
+          },
+          {
             "name": "Capture terrain seam inputs incrementally before alignment",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#seam_capture_requires_all_tiles_before_alignment"

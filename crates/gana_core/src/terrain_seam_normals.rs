@@ -759,6 +759,51 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "synthetic shuffled alignment ordering benchmark"]
+    fn benchmark_shuffled_alignment_ordering() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let selected: Vec<_> = (0..ids.len())
+            .map(|i| {
+                let id = ids[(i * 73) % ids.len()];
+                let object = scene.objects.iter().find(|o| o.id == id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let mut total = Duration::ZERO;
+        let mut last = Vec::new();
+        for _ in 0..1000 {
+            let mut setup = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
+            let start = Instant::now();
+            setup.alignment_step(selected.len() - 1).unwrap();
+            let before = start.elapsed();
+            let start = Instant::now();
+            setup.alignment_step(1).unwrap();
+            let final_validation = start.elapsed();
+            let start = Instant::now();
+            setup.alignment_step(usize::MAX).unwrap();
+            total += before + final_validation + start.elapsed();
+            last.push(final_validation);
+            black_box(setup);
+        }
+        last.sort_unstable();
+        eprintln!("256 shuffled tiles, 1,000 alignments: total={total:?}, last validation p95={:?}, peak={:?}",
+            last[950], last.last().unwrap());
+    }
+
+    #[test]
     #[ignore = "synthetic seam alignment benchmark"]
     fn benchmark_budgeted_seam_alignment() {
         use std::{

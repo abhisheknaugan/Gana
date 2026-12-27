@@ -92,7 +92,7 @@ and 54.3 microseconds to finalize. Total time was 158.5 microseconds. The
 frame-budgeted runtime uses a separate 4,096-pair budget across groups. Run
 `cargo test --release -p gana_core --lib benchmark_budgeted_seam_setup -- --ignored --nocapture`.
 Alignment supports budgeted input capture, validation and grid assignment.
-Sorting and initial buffer allocation remain synchronous.
+Initial buffer allocation remains synchronous.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the
@@ -224,3 +224,10 @@ total with a 1.3 microsecond p95 operation. Capturing 16 tiles per step took
 1.576 ms total with a 0.7 microsecond p95 operation. Initial buffer allocation
 and sorting remain synchronous. The benchmark excludes pair validation and
 normal baking. Run `cargo test --release -p gana_core --lib benchmark_budgeted_seam_alignment -- --ignored --nocapture`.
+
+Incremental tile-ID ordering replaces the final alignment sort. On 256
+shuffled tiles over 1,000 alignments, total validation and alignment time
+fell from 13.41 ms to 10.23 ms in one release run. The last validation
+step fell from 3.0 to 0.1 microseconds p95. Input capture is excluded.
+Initial heap and buffer allocation remain synchronous. Run
+`cargo test --release -p gana_core --lib benchmark_shuffled_alignment_ordering -- --ignored --nocapture`.
