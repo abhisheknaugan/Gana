@@ -109,8 +109,11 @@ Authored distance limits must connect objects in the same cell. Runtime changes
 to constraint topology are unsupported. Bodies must keep their centers inside
 their source cell. Crossing the boundary stops gameplay with an error until
 ownership migration is implemented. Re-export older worlds containing moving
-boxes to include their full cell coverage. Streamed physics checkpoints and
-coordinated origin shifts remain open.
+boxes to include their full cell coverage. Streamed play checkpoints store
+resident and suspended box states and solver settings. Restore at a frame
+boundary and apply the returned world changes through the streaming host.
+The combined body cache is limited to 4,096 bodies. Coordinated origin shifts
+remain unsupported for streamed sessions.
 
 Cinematics and scene cameras remain unsupported in this mode.
 Export Player still produces a scene package. Full streamed gameplay and

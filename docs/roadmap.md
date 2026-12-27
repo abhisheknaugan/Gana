@@ -22,8 +22,9 @@ Object-specific graph visibility and interactions also survive cell changes.
 Audio voices and live particles now retain state while their cells remain
 resident. Vegetation uses global species meshes and regenerates against
 resident terrain. Dynamic boxes now retain state across cell eviction and
-re-entry within their source cells. Ownership migration, streamed checkpoints,
-cinematics, origin rebasing and reference-world validation remain
+re-entry within their source cells. Streamed play checkpoints preserve resident
+and suspended box state. Ownership migration, cinematic integration, origin
+rebasing and reference-world validation remain
 open under V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.

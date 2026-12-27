@@ -150,6 +150,7 @@ pub struct PlaySession {
     colliders: Option<CollisionWorld>,
     dynamics: Option<BoxDynamics>,
     streamed_bodies: Option<std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>>,
+    streamed_initial: std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>,
     body_objects: Vec<(usize, u64)>,
     box_objects: HashSet<u64>,
     mesh_objects: HashSet<u64>,
@@ -291,6 +292,7 @@ impl PlaySession {
             colliders: self.colliders.clone(),
             dynamics: self.dynamics.clone(),
             streamed_bodies: self.streamed_bodies.clone(),
+            streamed_initial: self.streamed_initial.clone(),
             body_objects: self.body_objects.clone(),
             box_objects: self.box_objects.clone(),
             mesh_objects: self.mesh_objects.clone(),
@@ -334,15 +336,30 @@ impl PlaySession {
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<String, String> {
-        if self.streamed_bodies.is_some()
-            && (self
-                .dynamics
-                .as_ref()
-                .is_some_and(|d| d.bodies().next().is_some())
-                || self.streamed_bodies.as_ref().is_some_and(|b| !b.is_empty()))
-        {
-            return Err("Streamed game checkpoints require a world residency checkpoint".into());
-        }
+        let streamed_physics = if let Some(archive) = &self.streamed_bodies {
+            let mut solver = self.dynamics.clone().unwrap_or_default();
+            if self.dynamics.is_none() {
+                solver.set_continuous_pairs(self.scene.continuous_box_collisions);
+            }
+            solver.validate_stream_constraints(&self.scene)?;
+            let mut states = archive.clone();
+            for body in solver.bodies() {
+                if states
+                    .insert(
+                        body.id,
+                        solver
+                            .streamed_state(body.id)
+                            .ok_or("Missing streamed body")?,
+                    )
+                    .is_some()
+                {
+                    return Err("Duplicate streamed body state".into());
+                }
+            }
+            Some(solver.encode_streamed_checkpoint(&states)?)
+        } else {
+            None
+        };
         self.scene.lighting.validate()?;
         if !self.character.position.iter().all(|v| v.is_finite())
             || !self.character.vertical_velocity.is_finite()
@@ -364,11 +381,14 @@ impl PlaySession {
             .map(|(_, state)| state.encode_runtime_state())
             .transpose()?
             .unwrap_or_default();
-        let dynamics = self
-            .dynamics
-            .as_ref()
-            .map(BoxDynamics::encode_checkpoint)
-            .unwrap_or_default();
+        let dynamics = if streamed_physics.is_some() {
+            String::new()
+        } else {
+            self.dynamics
+                .as_ref()
+                .map(BoxDynamics::encode_checkpoint)
+                .unwrap_or_default()
+        };
         let cinematic = self
             .cinematic
             .as_ref()
@@ -379,8 +399,9 @@ impl PlaySession {
         let yaw = self
             .view_yaw
             .map_or_else(|| "-".into(), |v| format!("{:08x}", v.to_bits()));
+        let version = if streamed_physics.is_some() { 3 } else { 2 };
         let mut payload = format!(
-            "gana-play-checkpoint 2\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
+            "gana-play-checkpoint {version}\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
             x.to_bits(), y.to_bits(), z.to_bits(), self.character.vertical_velocity.to_bits(),
             u8::from(self.character.grounded), yaw, self.view_pitch.to_bits(),
             self.scene.lighting.intensity.to_bits(), self.clock.tick(), self.water_ticks
@@ -399,6 +420,11 @@ impl PlaySession {
         ] {
             writeln!(&mut payload, "{label} {}", data.len()).map_err(|e| e.to_string())?;
             payload.push_str(data);
+        }
+        if let Some(physics) = streamed_physics {
+            writeln!(&mut payload, "streamed-physics {}", physics.len())
+                .map_err(|e| e.to_string())?;
+            payload.push_str(&physics);
         }
         Ok(payload)
     }
@@ -424,24 +450,19 @@ impl PlaySession {
         world_id: u128,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<crate::LoadedGameSession, String> {
-        if self.streamed_bodies.is_some()
-            && (self
-                .dynamics
-                .as_ref()
-                .is_some_and(|d| d.bodies().next().is_some())
-                || self.streamed_bodies.as_ref().is_some_and(|b| !b.is_empty()))
-        {
-            return Err("Streamed game restoration requires a world residency checkpoint".into());
-        }
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
-        let (body, version_two) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 2\n")
-        {
-            (body, true)
+        let (body, version) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 3\n") {
+            if self.streamed_bodies.is_none() {
+                return Err("Streamed checkpoint requires a streamed session".into());
+            }
+            (body, 3)
+        } else if let Some(body) = text.strip_prefix("gana-play-checkpoint 2\n") {
+            (body, 2)
         } else {
             (
                 text.strip_prefix("gana-play-checkpoint 1\n")
                     .ok_or("Invalid play checkpoint")?,
-                false,
+                1,
             )
         };
         let (player, mut rest) = body
@@ -487,13 +508,24 @@ impl PlaySession {
         let definition = crate::save_game::session_section(&mut rest, "graph-definition")?;
         let graph = crate::save_game::session_section(&mut rest, "graph-state")?;
         let locale = crate::save_game::session_section(&mut rest, "locale")?;
-        let (dynamics, cinematic) = if version_two {
+        let (dynamics, cinematic) = if version >= 2 {
             let dynamics = crate::save_game::session_section(&mut rest, "dynamics")?;
             let cinematic = crate::save_game::session_section(&mut rest, "cinematic")?;
             (dynamics, cinematic)
         } else {
             ("", "")
         };
+        let streamed = if version == 3 {
+            Some(crate::save_game::session_section(
+                &mut rest,
+                "streamed-physics",
+            )?)
+        } else {
+            None
+        };
+        if version < 3 && self.streamed_bodies.is_some() {
+            return Err("Legacy checkpoints lack streamed physics state".into());
+        }
         if !rest.is_empty() || definition != self.graph_definition.as_deref().unwrap_or("") {
             return Err("Play checkpoint graph configuration differs".into());
         }
@@ -505,10 +537,36 @@ impl PlaySession {
             None if graph.is_empty() => None,
             None => return Err("Unexpected graph state".into()),
         };
-        let dynamics = match (&self.dynamics, dynamics.is_empty()) {
-            (Some(current), false) => Some(current.decode_checkpoint(dynamics)?),
-            (None, true) => None,
-            _ => return Err("Play checkpoint dynamic body configuration differs".into()),
+        let mut restored_archive = None;
+        let dynamics = if let Some(physics) = streamed {
+            if !dynamics.is_empty() {
+                return Err("Unexpected streamed dynamics section".into());
+            }
+            if let Some(current) = &self.dynamics {
+                current.validate_stream_constraints(&self.scene)?;
+            }
+            let (settings, mut states) = BoxDynamics::decode_streamed_checkpoint(physics)?;
+            let mut next = self.dynamics.clone().unwrap_or_default();
+            next.copy_stream_settings(&settings);
+            let ids: Vec<_> = next.bodies().map(|body| body.id).collect();
+            for id in &ids {
+                let state = states
+                    .remove(id)
+                    .or_else(|| self.streamed_initial.get(id).copied())
+                    .ok_or("Missing authored streamed body state")?;
+                next.restore_streamed_state(state)?;
+            }
+            if states.len() + ids.len() > crate::dynamics::MAX_STREAMED_BODIES {
+                return Err("Streamed physics body budget exceeded".into());
+            }
+            restored_archive = Some(states);
+            Some(next)
+        } else {
+            match (&self.dynamics, dynamics.is_empty()) {
+                (Some(current), false) => Some(current.decode_checkpoint(dynamics)?),
+                (None, true) => None,
+                _ => return Err("Play checkpoint dynamic body configuration differs".into()),
+            }
         };
         let mut restored_scene = None;
         if let Some(bodies) = &dynamics {
@@ -598,6 +656,9 @@ impl PlaySession {
         }
         self.scene.lighting = lighting;
         self.dynamics = dynamics;
+        if let Some(archive) = restored_archive {
+            self.streamed_bodies = Some(archive);
+        }
         self.cinematic = cinematic;
         self.behaviors = behaviors;
         if let (Some((_, state)), Some(next)) = (&mut self.graph, graph_state) {
@@ -876,6 +937,7 @@ impl PlaySession {
             colliders: None,
             dynamics: None,
             streamed_bodies: None,
+            streamed_initial: Default::default(),
             body_objects: Vec::new(),
             box_objects: HashSet::new(),
             mesh_objects: HashSet::new(),
@@ -953,7 +1015,18 @@ impl PlaySession {
             Some(known_objects),
         )?;
         session.streamed_bodies = Some(Default::default());
+        session.streamed_initial = Self::initial_streamed_bodies(session.dynamics.as_ref());
         Ok(session)
+    }
+
+    fn initial_streamed_bodies(
+        dynamics: Option<&BoxDynamics>,
+    ) -> std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState> {
+        dynamics
+            .into_iter()
+            .flat_map(BoxDynamics::bodies)
+            .filter_map(|body| Some((body.id, dynamics?.streamed_state(body.id)?)))
+            .collect()
     }
 
     fn new_with_colliders_inner(
@@ -1263,6 +1336,11 @@ impl PlaySession {
             None,
         )?;
         let mut archived = self.streamed_bodies.clone();
+        let initial = if archived.is_some() {
+            Self::initial_streamed_bodies(candidate.dynamics.as_ref())
+        } else {
+            Default::default()
+        };
         if let Some(archived) = &mut archived {
             let previous = self.dynamics.as_ref();
             if let Some(previous) = previous {
@@ -1291,8 +1369,8 @@ impl PlaySession {
                     next.restore_streamed_state(state)?;
                 }
             }
-            if archived.len() > 4096 {
-                return Err("Streamed physics suspended-body budget exceeded".into());
+            if archived.len() + next.bodies().count() > crate::dynamics::MAX_STREAMED_BODIES {
+                return Err("Streamed physics body budget exceeded".into());
             }
             if previous.is_some() || next.bodies().next().is_some() {
                 candidate.dynamics = Some(next);
@@ -1328,6 +1406,7 @@ impl PlaySession {
         self.scene = candidate.scene;
         self.dynamics = candidate.dynamics;
         self.streamed_bodies = archived;
+        self.streamed_initial = initial;
         self.body_objects = candidate.body_objects;
         if let Some(intensity) = self.graph_state().and_then(GraphState::sun_intensity) {
             self.scene.lighting.intensity = intensity;
@@ -3326,6 +3405,155 @@ mod tests {
             .is_err());
         assert!(play.box_state(1).is_some());
         assert_eq!(play.streamed_bodies.as_ref().unwrap().len(), 4096);
+    }
+
+    fn streamed_loaded(data: String) -> crate::LoadedSave {
+        crate::LoadedSave {
+            source: crate::SaveSource::Primary,
+            original_version: 1,
+            version: 1,
+            data: data.into_bytes(),
+        }
+    }
+
+    #[test]
+    fn streamed_checkpoint_restores_resident_and_suspended_bodies() {
+        use gana_core::WorldSceneCells;
+        let scene = streamed_physics_scene();
+        let catalog = WorldSceneCells::split(&scene, 100.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.set_box_velocity(1, [1., 2., 0.]).unwrap();
+        play.set_body_buoyancy(1, Some(crate::Buoyancy::default()))
+            .unwrap();
+        play.set_box_solver_iterations(8).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let expected = play.dynamics.as_ref().unwrap().streamed_state(1).unwrap();
+        let changes = crate::WorldChanges::default();
+        let resident = play.encode_game_checkpoint(42, &changes, &catalog).unwrap();
+        play.replace_streamed_static_scene(&Scene::default())
+            .unwrap();
+        let root =
+            std::env::temp_dir().join(format!("gana-streamed-checkpoint-{}", std::process::id()));
+        let store = crate::SaveStore::new(root.clone(), 1).unwrap();
+        play.save_game_checkpoint(&store, "suspended", 42, &changes, &catalog)
+            .unwrap();
+        let mut fresh = PlaySession::new_streamed_with_colliders(
+            &Scene::default(),
+            [0., 20., 0.],
+            &[1, 2].into(),
+        )
+        .unwrap();
+        fresh
+            .load_game_checkpoint(
+                &store,
+                "suspended",
+                42,
+                crate::SaveRecovery::PrimaryOnly,
+                &catalog,
+                |_, data| Ok(data.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(fresh.streamed_bodies.as_ref().unwrap().len(), 2);
+        fresh.replace_streamed_static_scene(&scene).unwrap();
+        let restored = fresh.dynamics.as_ref().unwrap().streamed_state(1).unwrap();
+        assert_eq!(restored.body, expected.body);
+        assert_eq!(restored.buoyancy, expected.buoyancy);
+        assert_eq!(fresh.dynamics.as_ref().unwrap().solver_iterations(), 8);
+        assert_eq!(fresh.distance_limit_diagnostics().len(), 1);
+        fresh.set_box_velocity(1, [9., 0., 0.]).unwrap();
+        fresh
+            .restore_game_checkpoint(streamed_loaded(resident), 42, &catalog)
+            .unwrap();
+        assert_eq!(
+            fresh
+                .dynamics
+                .as_ref()
+                .unwrap()
+                .streamed_state(1)
+                .unwrap()
+                .body,
+            expected.body
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn streamed_checkpoint_rejects_corruption_atomically_and_resets_unlisted_bodies() {
+        use gana_core::WorldSceneCells;
+        let scene = streamed_physics_scene();
+        let catalog = WorldSceneCells::split(&scene, 100.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let changes = crate::WorldChanges::default();
+        let empty = PlaySession::new_streamed_with_colliders(
+            &Scene::default(),
+            [0., 20., 0.],
+            &[1, 2].into(),
+        )
+        .unwrap();
+        let payload = empty
+            .encode_game_checkpoint(42, &changes, &catalog)
+            .unwrap();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.set_box_velocity(1, [7., 0., 0.]).unwrap();
+        let before = *play.dynamics.as_ref().unwrap().body(1).unwrap();
+        let corrupt = payload.replace("gana-streamed-physics 1", "gana-streamed-physics 9");
+        assert!(play
+            .restore_game_checkpoint(streamed_loaded(corrupt), 42, &catalog)
+            .is_err());
+        assert_eq!(play.dynamics.as_ref().unwrap().body(1), Some(&before));
+        assert!(play
+            .restore_game_checkpoint(streamed_loaded(payload.clone()), 43, &catalog)
+            .is_err());
+        assert_eq!(play.dynamics.as_ref().unwrap().body(1), Some(&before));
+        play.restore_game_checkpoint(streamed_loaded(payload), 42, &catalog)
+            .unwrap();
+        assert_eq!(
+            play.dynamics.as_ref().unwrap().body(1).unwrap().velocity,
+            [0.; 3]
+        );
+        assert_eq!(
+            play.scene.objects[0].transform.position,
+            scene.objects[0].transform.position
+        );
+    }
+
+    #[test]
+    fn streamed_physics_checkpoint_rejects_invalid_records() {
+        let scene = streamed_physics_scene();
+        let play = PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+            .unwrap();
+        let solver = play.dynamics.as_ref().unwrap();
+        let states = PlaySession::initial_streamed_bodies(Some(solver));
+        let encoded = solver.encode_streamed_checkpoint(&states).unwrap();
+        let record = encoded
+            .lines()
+            .find(|line| line.starts_with("body "))
+            .unwrap();
+        assert!(BoxDynamics::decode_streamed_checkpoint(&format!("{encoded}{record}\n")).is_err());
+        assert!(BoxDynamics::decode_streamed_checkpoint(&encoded.replacen(
+            "settings ",
+            "settings 7fc00000 ",
+            1
+        ))
+        .is_err());
+        let corrupt = record.replacen("body 1 ", "body 1 7fc00000 ", 1);
+        assert!(
+            BoxDynamics::decode_streamed_checkpoint(&encoded.replace(record, &corrupt)).is_err()
+        );
+        assert!(
+            BoxDynamics::decode_streamed_checkpoint(&format!("{encoded}unexpected\n")).is_err()
+        );
+        let (_, decoded) = BoxDynamics::decode_streamed_checkpoint(&encoded).unwrap();
+        assert_eq!(decoded[&1].body, states[&1].body);
     }
 
     #[test]

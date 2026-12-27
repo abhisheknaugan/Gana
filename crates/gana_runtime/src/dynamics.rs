@@ -483,7 +483,152 @@ impl Default for BoxDynamics {
     }
 }
 
+pub(crate) const MAX_STREAMED_BODIES: usize = 4096;
+
 impl BoxDynamics {
+    pub(crate) fn encode_streamed_checkpoint(
+        &self,
+        states: &BTreeMap<u64, StreamedBodyState>,
+    ) -> Result<String, String> {
+        use std::fmt::Write;
+        if states.len() > MAX_STREAMED_BODIES {
+            return Err("Too many streamed body states".into());
+        }
+        let [x, y, z] = self.gravity;
+        let mut out = format!(
+            "gana-streamed-physics 1\nsettings {:08x} {:08x} {:08x} {} {}\n",
+            x.to_bits(),
+            y.to_bits(),
+            z.to_bits(),
+            self.solver_iterations,
+            u8::from(self.continuous_pairs)
+        );
+        for (&id, state) in states {
+            state.body.validate()?;
+            if id != state.body.id {
+                return Err("Invalid streamed body identity".into());
+            }
+            write!(&mut out, "body {id}").map_err(|e| e.to_string())?;
+            for value in state
+                .body
+                .position
+                .iter()
+                .chain(&state.body.velocity)
+                .chain(&state.body.half_extents)
+                .chain([
+                    &state.body.mass,
+                    &state.body.restitution,
+                    &state.body.friction,
+                ])
+            {
+                write!(&mut out, " {:08x}", value.to_bits()).map_err(|e| e.to_string())?;
+            }
+            if let Some(buoyancy) = state.buoyancy {
+                buoyancy.validate()?;
+                writeln!(
+                    &mut out,
+                    " {:08x} {:08x}",
+                    buoyancy.density_ratio.to_bits(),
+                    buoyancy.drag.to_bits()
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                out.push_str(" -\n");
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn decode_streamed_checkpoint(
+        text: &str,
+    ) -> Result<(Self, BTreeMap<u64, StreamedBodyState>), String> {
+        if text.len() > 2 * 1024 * 1024 {
+            return Err("Streamed physics checkpoint is too large".into());
+        }
+        fn number(s: &str) -> Result<f32, String> {
+            if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid streamed physics number".into());
+            }
+            let value = f32::from_bits(
+                u32::from_str_radix(s, 16).map_err(|_| "Invalid streamed physics number")?,
+            );
+            if !value.is_finite() {
+                return Err("Invalid streamed physics number".into());
+            }
+            Ok(value)
+        }
+        let mut lines = text.lines();
+        if lines.next() != Some("gana-streamed-physics 1") {
+            return Err("Invalid streamed physics checkpoint".into());
+        }
+        let settings: Vec<_> = lines
+            .next()
+            .ok_or("Missing streamed physics settings")?
+            .split_whitespace()
+            .collect();
+        let ["settings", x, y, z, iterations, continuous] = settings.as_slice() else {
+            return Err("Invalid streamed physics settings".into());
+        };
+        let mut solver = Self::default();
+        solver.set_gravity([number(x)?, number(y)?, number(z)?])?;
+        solver.set_solver_iterations(
+            iterations
+                .parse()
+                .map_err(|_| "Invalid streamed solver iterations")?,
+        )?;
+        solver.continuous_pairs = match *continuous {
+            "0" => false,
+            "1" => true,
+            _ => return Err("Invalid streamed physics setting".into()),
+        };
+        let mut states = BTreeMap::new();
+        for line in lines {
+            if states.len() >= MAX_STREAMED_BODIES {
+                return Err("Too many streamed body states".into());
+            }
+            let fields: Vec<_> = line.split_whitespace().collect();
+            if fields.len() < 15 || fields[0] != "body" {
+                return Err("Invalid streamed body record".into());
+            }
+            let id = fields[1]
+                .parse::<u64>()
+                .map_err(|_| "Invalid streamed body ID")?;
+            let mut values = [0.; 12];
+            for (value, field) in values.iter_mut().zip(&fields[2..14]) {
+                *value = number(field)?;
+            }
+            let body = DynamicBox {
+                id,
+                position: values[0..3].try_into().unwrap(),
+                velocity: values[3..6].try_into().unwrap(),
+                half_extents: values[6..9].try_into().unwrap(),
+                mass: values[9],
+                restitution: values[10],
+                friction: values[11],
+            };
+            body.validate()?;
+            let buoyancy = match &fields[14..] {
+                ["-"] => None,
+                [density, drag] => {
+                    let b = Buoyancy {
+                        density_ratio: number(density)?,
+                        drag: number(drag)?,
+                    };
+                    b.validate()?;
+                    Some(b)
+                }
+                _ => return Err("Invalid streamed buoyancy record".into()),
+            };
+            if states
+                .insert(id, StreamedBodyState { body, buoyancy })
+                .is_some()
+            {
+                return Err("Duplicate streamed body ID".into());
+            }
+        }
+        Ok((solver, states))
+    }
+
     pub(crate) fn streamed_state(&self, id: u64) -> Option<StreamedBodyState> {
         Some(StreamedBodyState {
             body: *self.bodies.get(&id)?,

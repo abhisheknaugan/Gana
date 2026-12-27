@@ -4761,9 +4761,24 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_dynamic_body_crossing_reports_unsupported_migration"
           },
           {
-            "name": "Keep streamed physics unchanged when the suspended cache is full",
+            "name": "Keep streamed physics unchanged when the body budget is full",
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#streamed_physics_cache_budget_failure_is_atomic"
+          },
+          {
+            "name": "Restore resident and suspended streamed boxes from play saves",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_checkpoint_restores_resident_and_suspended_bodies"
+          },
+          {
+            "name": "Reject invalid streamed checkpoints without changing the session",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_checkpoint_rejects_corruption_atomically_and_resets_unlisted_bodies"
+          },
+          {
+            "name": "Validate streamed physics records and reject duplicates",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_physics_checkpoint_rejects_invalid_records"
           },
             {
               "name": "Stream shared cells around multiple observers",

@@ -74,6 +74,15 @@ Scene-owned timelines must match the current scene. Custom timelines are
 embedded in the checkpoint. Version 1 remains readable for sessions without
 dynamic bodies.
 
+Streamed sessions use play checkpoint version 3. It records resident and
+suspended boxes, buoyancy and solver settings. Authored distance constraints
+are rebuilt from resident cells and runtime topology changes are rejected.
+Resident definitions must match the save. Suspended definitions are checked
+when their cells return. Bodies absent from the save use their authored initial
+state. The combined resident and suspended limit is 4,096 bodies. Versions 1
+and 2 cannot restore into streamed sessions. The host remains responsible for
+loading the required cells and applying returned world changes.
+
 The ordinary play checkpoint does not capture the world-origin frame. Restore
 it into the same local coordinate frame.
 

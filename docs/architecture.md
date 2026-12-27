@@ -3040,6 +3040,12 @@ bounded suspended-body cache. Suspended bodies pause until their source cell
 returns. Authored constraints are confined to a single cell. Runtime constraint
 topology changes are rejected at scene replacement.
 
+Play checkpoint version 3 stores resident and suspended bodies, buoyancy and
+solver settings. Restoration validates resident body definitions and authored
+constraints before committing. Resident bodies absent from the checkpoint
+return to their authored initial state. Suspended definitions are checked on
+re-entry. The combined body budget is 4,096.
+
 The player stops when a body center crosses its source cell. Dynamic ownership
-migration, streamed checkpoints and coordinated origin shifts remain open.
+migration and coordinated origin shifts remain open.
 Cinematics and scene cameras still require streamed lifecycle integration.
