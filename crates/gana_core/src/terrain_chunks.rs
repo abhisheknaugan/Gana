@@ -2,6 +2,7 @@
 use super::{layers, maps, HeightField, TerrainEdgeNormals, TERRAIN_LAYER_COLORS};
 use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
@@ -30,6 +31,7 @@ pub struct TerrainChunkUpdate {
 
 /// Material data shared by chunks from one heightfield.
 pub struct TerrainSurface {
+    source: SurfaceSource,
     pub(super) materials: Vec<Material>,
     pub(super) textures: Vec<Texture>,
     pub(super) material_textures: Vec<Option<u32>>,
@@ -37,20 +39,102 @@ pub struct TerrainSurface {
     pub(super) metallic_roughness_textures: Vec<Option<u32>>,
 }
 
+struct SurfaceSource {
+    dimensions: (usize, usize),
+    paint: Option<Arc<[[u8; 4]]>>,
+    layers: [Option<Arc<Texture>>; 4],
+    normal_layers: [Option<Arc<Texture>>; 4],
+    roughness_layers: [Option<Arc<Texture>>; 4],
+    layer_tiles: u8,
+}
+
+/// In-process identity of immutable surface inputs. Keep the source field or a
+/// matching surface alive while using this key in a cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TerrainSurfaceKey {
+    dimensions: (usize, usize),
+    paint: Option<usize>,
+    layers: [Option<usize>; 4],
+    normal_layers: [Option<usize>; 4],
+    roughness_layers: [Option<usize>; 4],
+    layer_tiles: u8,
+}
+
+impl TerrainSurfaceKey {
+    pub fn of(field: &HeightField) -> Self {
+        fn pointers<T: ?Sized>(values: &[Option<Arc<T>>; 4]) -> [Option<usize>; 4] {
+            std::array::from_fn(|i| {
+                values[i]
+                    .as_ref()
+                    .map(|v| Arc::as_ptr(v) as *const () as usize)
+            })
+        }
+        Self {
+            dimensions: (field.width, field.depth),
+            paint: field
+                .paint
+                .as_ref()
+                .map(|v| Arc::as_ptr(v) as *const () as usize),
+            layers: pointers(&field.layers),
+            normal_layers: pointers(&field.normal_layers),
+            roughness_layers: pointers(&field.roughness_layers),
+            layer_tiles: field.layer_tiles,
+        }
+    }
+}
+
+enum SurfaceUpdate {
+    Unchanged,
+    Bake,
+    Shared(Arc<TerrainSurface>),
+}
+
+impl From<bool> for SurfaceUpdate {
+    fn from(changed: bool) -> Self {
+        if changed {
+            Self::Bake
+        } else {
+            Self::Unchanged
+        }
+    }
+}
+
 /// Retains renderable CPU meshes for nearby terrain chunks.
 pub struct TerrainRenderCache {
     chunks: TerrainChunkCache,
-    surface: TerrainSurface,
+    surface: Arc<TerrainSurface>,
     meshes: BTreeMap<[usize; 2], (u32, MeshAsset)>,
 }
 
 impl TerrainRenderCache {
     pub fn new(field: &HeightField, cells: usize) -> Result<Self, String> {
+        let chunks = TerrainChunkCache::new(field, cells)?;
+        let surface = Arc::new(TerrainSurface::new(field)?);
         Ok(Self {
-            chunks: TerrainChunkCache::new(field, cells)?,
-            surface: TerrainSurface::new(field)?,
+            chunks,
+            surface,
             meshes: BTreeMap::new(),
         })
+    }
+
+    /// Reuse a baked surface for a field with the same surface inputs.
+    pub fn with_surface(
+        field: &HeightField,
+        cells: usize,
+        surface: Arc<TerrainSurface>,
+    ) -> Result<Self, String> {
+        if !surface.matches_field(field) {
+            return Err("Terrain surface does not match field".into());
+        }
+        Ok(Self {
+            chunks: TerrainChunkCache::new(field, cells)?,
+            surface,
+            meshes: BTreeMap::new(),
+        })
+    }
+
+    pub fn shared_surface(&self) -> Arc<TerrainSurface> {
+        Arc::clone(&self.surface)
     }
 
     pub fn meshes(&self) -> impl Iterator<Item = ([usize; 2], &Mesh)> {
@@ -83,7 +167,7 @@ impl TerrainRenderCache {
             field,
             (camera, radius),
             dirty,
-            surface_changed,
+            surface_changed.into(),
             None,
             (None, None),
         )
@@ -102,7 +186,7 @@ impl TerrainRenderCache {
             field,
             (camera, radius),
             dirty,
-            surface_changed,
+            surface_changed.into(),
             Some(view),
             (None, None),
         )
@@ -119,7 +203,7 @@ impl TerrainRenderCache {
             field,
             (view.camera, view.radius),
             dirty,
-            surface_changed,
+            surface_changed.into(),
             Some(view.lod),
             (Some(view.max_new_chunks), None),
         )
@@ -139,7 +223,27 @@ impl TerrainRenderCache {
             field,
             (view.camera, view.radius),
             dirty,
-            surface_changed,
+            surface_changed.into(),
+            Some(view.lod),
+            (Some(view.max_new_chunks), Some(max_builds)),
+        )
+    }
+
+    /// Update with an optional already baked surface. A supplied surface marks
+    /// all resident chunks dirty, just like a surface edit.
+    pub fn update_screen_work_budgeted_with_surface(
+        &mut self,
+        field: &HeightField,
+        dirty: Option<[[usize; 2]; 2]>,
+        surface: Option<Arc<TerrainSurface>>,
+        view: TerrainStreamView,
+        max_builds: usize,
+    ) -> Result<TerrainChunkUpdate, String> {
+        self.update_with_view(
+            field,
+            (view.camera, view.radius),
+            dirty,
+            surface.map_or(SurfaceUpdate::Unchanged, SurfaceUpdate::Shared),
             Some(view.lod),
             (Some(view.max_new_chunks), Some(max_builds)),
         )
@@ -150,20 +254,25 @@ impl TerrainRenderCache {
         field: &HeightField,
         (camera, radius): ([f32; 3], f32),
         dirty: Option<[[usize; 2]; 2]>,
-        surface_changed: bool,
+        surface_update: SurfaceUpdate,
         view: Option<TerrainLodView>,
         (max_new_chunks, max_builds): (Option<usize>, Option<usize>),
     ) -> Result<TerrainChunkUpdate, String> {
-        let dirty = if surface_changed {
+        let dirty = if !matches!(surface_update, SurfaceUpdate::Unchanged) {
             let (width, depth, _) = field.dimensions();
             Some([[0, 0], [width - 1, depth - 1]])
         } else {
             dirty
         };
-        let next_surface = if surface_changed {
-            Some(TerrainSurface::new(field)?)
-        } else {
-            None
+        let next_surface = match surface_update {
+            SurfaceUpdate::Unchanged => None,
+            SurfaceUpdate::Bake => Some(Arc::new(TerrainSurface::new(field)?)),
+            SurfaceUpdate::Shared(surface) => {
+                if !surface.matches_field(field) {
+                    return Err("Terrain surface does not match field".into());
+                }
+                Some(surface)
+            }
         };
         match (view, max_new_chunks, max_builds) {
             (Some(view), Some(limit), Some(builds)) => self.chunks.update_work_budgeted(
@@ -229,9 +338,47 @@ impl TerrainRenderCache {
 }
 
 impl TerrainSurface {
+    /// Check immutable surface inputs without comparing height samples or pixels.
+    pub fn matches_field(&self, field: &HeightField) -> bool {
+        fn same<T: ?Sized>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        let source = &self.source;
+        source.dimensions == (field.width, field.depth)
+            && source.layer_tiles == field.layer_tiles
+            && same(&source.paint, &field.paint)
+            && source
+                .layers
+                .iter()
+                .zip(&field.layers)
+                .all(|(a, b)| same(a, b))
+            && source
+                .normal_layers
+                .iter()
+                .zip(&field.normal_layers)
+                .all(|(a, b)| same(a, b))
+            && source
+                .roughness_layers
+                .iter()
+                .zip(&field.roughness_layers)
+                .all(|(a, b)| same(a, b))
+    }
+
     pub fn new(field: &HeightField) -> Result<Self, String> {
         let (width, depth, _) = field.dimensions();
         let mut result = Self {
+            source: SurfaceSource {
+                dimensions: (width, depth),
+                paint: field.paint.clone(),
+                layers: field.layers.clone(),
+                normal_layers: field.normal_layers.clone(),
+                roughness_layers: field.roughness_layers.clone(),
+                layer_tiles: field.layer_tiles,
+            },
             materials: Vec::new(),
             textures: Vec::new(),
             material_textures: Vec::new(),
@@ -1489,6 +1636,108 @@ mod tests {
             .unwrap();
         assert_eq!(moved.removed, 16);
         assert_eq!(cache.meshes().count(), 0);
+    }
+
+    #[test]
+    fn shared_surfaces_match_inputs_and_reject_stale_paint() {
+        let field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let surface = Arc::new(TerrainSurface::new(&field).unwrap());
+        let mut sculpted = field.clone();
+        sculpted
+            .sculpt(
+                [0., 0.],
+                crate::Brush {
+                    mode: crate::BrushMode::Raise,
+                    radius: 2.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        assert!(surface.matches_field(&sculpted));
+        let mut cache = TerrainRenderCache::with_surface(&field, 8, Arc::clone(&surface)).unwrap();
+        let other = TerrainRenderCache::with_surface(&field, 8, Arc::clone(&surface)).unwrap();
+        assert!(Arc::ptr_eq(
+            &cache.shared_surface(),
+            &other.shared_surface()
+        ));
+        let mut painted = field.clone();
+        painted.paint([0., 0.], 3., 1., 1).unwrap();
+        assert!(!surface.matches_field(&painted));
+        assert!(TerrainRenderCache::with_surface(&painted, 8, Arc::clone(&surface)).is_err());
+        let view = TerrainStreamView {
+            camera: [0.; 3],
+            radius: 100.,
+            max_new_chunks: 16,
+            lod: TerrainLodView {
+                vertical_fov: 1.,
+                viewport_height: 1080,
+                max_pixels: 2.,
+            },
+        };
+        assert!(cache
+            .update_screen_work_budgeted_with_surface(
+                &painted,
+                None,
+                Some(Arc::clone(&surface)),
+                view,
+                1,
+            )
+            .is_err());
+        assert!(Arc::ptr_eq(&cache.shared_surface(), &surface));
+        assert_eq!(
+            cache
+                .update_screen_work_budgeted_with_surface(&field, None, None, view, 16)
+                .unwrap()
+                .built,
+            4
+        );
+        let replacement = Arc::new(TerrainSurface::new(&painted).unwrap());
+        let first = cache
+            .update_screen_work_budgeted_with_surface(
+                &painted,
+                None,
+                Some(Arc::clone(&replacement)),
+                view,
+                1,
+            )
+            .unwrap();
+        assert_eq!(first.built, 1);
+        assert!(Arc::ptr_eq(&cache.shared_surface(), &replacement));
+        let mut remaining = 0;
+        for _ in 0..3 {
+            remaining += cache
+                .update_screen_work_budgeted_with_surface(&painted, None, None, view, 1)
+                .unwrap()
+                .built;
+        }
+        assert_eq!(remaining, 3);
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain surface sharing benchmark"]
+    fn benchmark_shared_terrain_surfaces() {
+        use std::{hint::black_box, time::Instant};
+        let mut field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        field
+            .set_paint_weights(vec![[128, 127, 0, 0]; 257 * 257])
+            .unwrap();
+        for shared in [false, true] {
+            let start = Instant::now();
+            let surface = shared.then(|| Arc::new(TerrainSurface::new(&field).unwrap()));
+            let caches: Vec<_> = (0..12)
+                .map(|_| match &surface {
+                    Some(surface) => {
+                        TerrainRenderCache::with_surface(&field, 16, Arc::clone(surface)).unwrap()
+                    }
+                    None => TerrainRenderCache::new(&field, 16).unwrap(),
+                })
+                .collect();
+            black_box(&caches);
+            eprintln!(
+                "12 painted 257x257 terrain instances, shared={shared}: {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

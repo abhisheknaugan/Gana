@@ -3436,3 +3436,10 @@ Only objects with changed border normals receive cache updates. Selection
 resolution scans scene objects once per layout rather than once per object.
 Runtime checks reuse cached terrain-asset indices and verify their mesh IDs.
 Surface baking and a single large seam group can still exceed the build budget.
+
+Terrain instances share baked surfaces through a weak runtime cache keyed by
+immutable paint and layer inputs and dimensions. Height-only edits can reuse a
+surface even when the mesh ID changes. Surface keys are process-local and the
+surface retains its source inputs while alive. Changed paint or layer storage
+requires a new bake. A supplied surface is validated before replacing a render
+cache surface. Unused surfaces are released when their last cache is removed.

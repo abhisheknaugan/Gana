@@ -1271,3 +1271,6 @@ records the synthetic rebuild benchmark and remaining surface and seam costs.
 Terrain seam refreshes reuse unchanged connected groups and detect replaced
 heightfield storage. Surface baking and large individual seam groups still need
 bounded scheduling and workload qualification.
+
+Terrain instances and height-only edits now reuse validated surface bakes with
+matching paint and layer inputs. Individual bakes still need bounded scheduling.

@@ -5175,6 +5175,21 @@
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"
           },
           {
+            "name": "Validate shared terrain surfaces against paint and layer inputs",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#shared_surfaces_match_inputs_and_reject_stale_paint"
+          },
+          {
+            "name": "Share terrain surfaces between instances and release unused bakes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#terrain_instances_share_surfaces_and_replace_them_after_paint"
+          },
+          {
+            "name": "Reuse terrain surfaces after height-only mesh changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#sculpted_terrain_with_new_mesh_reuses_surface_inputs"
+          },
+          {
             "name": "Query only nearby terrain tiles",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#nearby_coordinates_cover_all_intersecting_tiles"

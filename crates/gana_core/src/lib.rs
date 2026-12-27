@@ -83,8 +83,8 @@ pub use terrain::{
     TerrainChunkUpdate, TerrainEdgeNormals, TerrainHeightTile, TerrainHit, TerrainLodView,
     TerrainNoise, TerrainPaintResult, TerrainPaintSeamReport, TerrainRenderCache,
     TerrainSculptResult, TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamReport,
-    TerrainStitchResult, TerrainStreamView, TerrainSurface, TiledHeightmap, MAX_TERRAIN_LAYER_SIDE,
-    TERRAIN_LAYER_COLORS,
+    TerrainStitchResult, TerrainStreamView, TerrainSurface, TerrainSurfaceKey, TiledHeightmap,
+    MAX_TERRAIN_LAYER_SIDE, TERRAIN_LAYER_COLORS,
 };
 pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE};

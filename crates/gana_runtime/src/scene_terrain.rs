@@ -2,8 +2,10 @@
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamNormals,
+    TerrainSurface, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 struct TerrainInstance {
     mesh: u64,
@@ -66,6 +68,7 @@ pub struct SceneTerrain {
     cells: usize,
     build_budget: Option<usize>,
     instances: BTreeMap<u64, TerrainInstance>,
+    surfaces: HashMap<TerrainSurfaceKey, Weak<TerrainSurface>>,
     seam_groups: Vec<Vec<u64>>,
     seam_indices: Vec<usize>,
     seam_field_indices: Vec<usize>,
@@ -148,6 +151,7 @@ impl SceneTerrain {
             cells,
             build_budget: None,
             instances: BTreeMap::new(),
+            surfaces: HashMap::new(),
             seam_groups: Vec::new(),
             seam_indices: Vec::new(),
             seam_field_indices: Vec::new(),
@@ -157,6 +161,18 @@ impl SceneTerrain {
             seam_normals: TerrainSeamNormals::new(),
             seam_updates: BTreeSet::new(),
         })
+    }
+
+    fn surface_for(&mut self, field: &HeightField) -> Result<Arc<TerrainSurface>, String> {
+        let key = TerrainSurfaceKey::of(field);
+        if let Some(surface) = self.surfaces.get(&key).and_then(Weak::upgrade) {
+            if surface.matches_field(field) {
+                return Ok(surface);
+            }
+        }
+        let surface = Arc::new(TerrainSurface::new(field)?);
+        self.surfaces.insert(key, Arc::downgrade(&surface));
+        Ok(surface)
     }
 
     /// Set a shared per-prepare budget for new, edited and LOD-changing chunks.
@@ -575,6 +591,8 @@ impl SceneTerrain {
                 false
             }
         });
+        self.surfaces
+            .retain(|_, surface| surface.strong_count() > 0);
         let mut output = Scene::default();
         let mut output_ids = BTreeSet::new();
         let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
@@ -592,7 +610,8 @@ impl SceneTerrain {
                 !compatible || (!has_edit && (old.mesh != mesh || !old.field.shares_storage(field)))
             });
             if needs_new {
-                let cache = TerrainRenderCache::new(field, self.cells)?;
+                let surface = self.surface_for(field)?;
+                let cache = TerrainRenderCache::with_surface(field, self.cells, surface)?;
                 if let Some(old) = self.instances.get(&id) {
                     frame.removed_chunks += old.cache.assets().count();
                 }
@@ -607,6 +626,11 @@ impl SceneTerrain {
                     },
                 );
             }
+            let surface = if self.instances[&id].surface_changed {
+                Some(self.surface_for(field)?)
+            } else {
+                None
+            };
             let instance = self.instances.get_mut(&id).unwrap();
             let cache = &mut instance.cache;
             if self.seam_updates.contains(&id) || needs_new {
@@ -624,21 +648,15 @@ impl SceneTerrain {
                 lod: local_view,
                 max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
             };
-            let update = match self.build_budget {
-                Some(budget) => cache.update_screen_work_budgeted(
-                    field,
-                    instance.dirty,
-                    instance.surface_changed,
-                    stream_view,
-                    budget.saturating_sub(frame.rebuilt_chunks),
-                )?,
-                None => cache.update_screen_budgeted(
-                    field,
-                    instance.dirty,
-                    instance.surface_changed,
-                    stream_view,
-                )?,
-            };
+            let update = cache.update_screen_work_budgeted_with_surface(
+                field,
+                instance.dirty,
+                surface,
+                stream_view,
+                self.build_budget.map_or(usize::MAX, |budget| {
+                    budget.saturating_sub(frame.rebuilt_chunks)
+                }),
+            )?;
             let after = cache.assets().count();
             instance.mesh = mesh;
             instance.field = field.clone();
@@ -706,6 +724,59 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn terrain_instances_share_surfaces_and_replace_them_after_paint() {
+        let mut scene = scene();
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        let original = terrain.instances[&1].cache.shared_surface();
+        assert!(Arc::ptr_eq(
+            &original,
+            &terrain.instances[&2].cache.shared_surface()
+        ));
+        scene.terrains[0].field.paint([0., 0.], 3., 1., 1).unwrap();
+        terrain.invalidate(1, [[0, 0], [16, 16]], true).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        let updated = terrain.instances[&1].cache.shared_surface();
+        assert!(!Arc::ptr_eq(&original, &updated));
+        assert!(Arc::ptr_eq(
+            &updated,
+            &terrain.instances[&2].cache.shared_surface()
+        ));
+        scene.objects.clear();
+        drop(original);
+        drop(updated);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(terrain.surfaces.is_empty());
+    }
+
+    #[test]
+    fn sculpted_terrain_with_new_mesh_reuses_surface_inputs() {
+        let mut scene = scene();
+        let mut field = scene.terrains[0].field.clone();
+        field
+            .sculpt(
+                [0., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 3.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Sculpted".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset { mesh, field });
+        scene.objects[1].mesh = Some(mesh);
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(Arc::ptr_eq(
+            &terrain.instances[&1].cache.shared_surface(),
+            &terrain.instances[&2].cache.shared_surface()
+        ));
     }
 
     #[test]
