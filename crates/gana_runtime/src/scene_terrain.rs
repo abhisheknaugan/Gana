@@ -96,10 +96,31 @@ impl SceneTerrain {
         view: WorldTerrainView,
         forward: [f32; 3],
     ) -> Result<OrderedWorldTerrainFrame, String> {
+        self.prepare_world_ordered_impl(batcher, scene, view, forward, false)
+    }
+
+    pub(crate) fn prepare_world_ordered_render(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+        forward: [f32; 3],
+    ) -> Result<OrderedWorldTerrainFrame, String> {
+        self.prepare_world_ordered_impl(batcher, scene, view, forward, true)
+    }
+
+    fn prepare_world_ordered_impl(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+        forward: [f32; 3],
+        render_only: bool,
+    ) -> Result<OrderedWorldTerrainFrame, String> {
         if !forward.iter().all(|v| v.is_finite()) || forward.iter().all(|v| *v == 0.) {
             return Err("Invalid render ordering camera".into());
         }
-        let frame = self.prepare_world(batcher, scene, view)?;
+        let frame = self.prepare_world_impl(batcher, scene, view, render_only, &[])?;
         let terrain = WorldTerrainStats {
             loaded_chunks: frame.loaded_chunks,
             rebuilt_chunks: frame.rebuilt_chunks,
@@ -252,6 +273,39 @@ impl SceneTerrain {
         scene: &Scene,
         view: WorldTerrainView,
     ) -> Result<WorldTerrainFrame, String> {
+        self.prepare_world_impl(batcher, scene, view, false, &[])
+    }
+
+    /// Internal render snapshot containing assets and generated terrain only.
+    /// Draw batches already carry object transforms and material overrides.
+    pub(crate) fn prepare_world_render(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+    ) -> Result<WorldTerrainFrame, String> {
+        self.prepare_world_impl(batcher, scene, view, true, &[])
+    }
+
+    /// Include additional meshes needed by a subsequent HLOD selection.
+    pub(crate) fn prepare_world_render_with_assets(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+        extra_assets: &[u64],
+    ) -> Result<WorldTerrainFrame, String> {
+        self.prepare_world_impl(batcher, scene, view, true, extra_assets)
+    }
+
+    fn prepare_world_impl(
+        &mut self,
+        batcher: &mut RenderBatcher,
+        scene: &Scene,
+        view: WorldTerrainView,
+        render_only: bool,
+        extra_assets: &[u64],
+    ) -> Result<WorldTerrainFrame, String> {
         if view.max_instances == 0 {
             return Err("Invalid world instance limit".into());
         }
@@ -286,16 +340,56 @@ impl SceneTerrain {
                 });
             }
         }
-        let mut output = scene.clone();
-        let mut ids: BTreeSet<_> = output.assets.iter().map(|a| a.id).collect();
+        let needed: BTreeSet<_> = if render_only {
+            batches
+                .iter()
+                .map(|b| b.mesh)
+                .chain(extra_assets.iter().copied())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let mut output = if render_only {
+            Scene {
+                assets: scene
+                    .assets
+                    .iter()
+                    .filter(|a| needed.contains(&a.id))
+                    .cloned()
+                    .collect(),
+                ..Scene::default()
+            }
+        } else {
+            scene.clone()
+        };
+        let mut ids: HashMap<_, _> = output
+            .assets
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.id, i))
+            .collect();
+        let source_assets: HashMap<_, _> = if render_only {
+            scene.assets.iter().map(|a| (a.id, a)).collect()
+        } else {
+            HashMap::new()
+        };
         for asset in terrain.scene.assets {
-            if ids.insert(asset.id) {
-                output.assets.push(asset);
-            } else if output
-                .asset(asset.id)
-                .is_none_or(|old| old.mesh != asset.mesh)
+            if source_assets
+                .get(&asset.id)
+                .is_some_and(|old| old.mesh != asset.mesh)
             {
                 return Err("Terrain mesh ID collision".into());
+            }
+            if render_only && !needed.contains(&asset.id) {
+                continue;
+            }
+            if let Some(&index) = ids.get(&asset.id) {
+                if output.assets[index].mesh != asset.mesh {
+                    return Err("Terrain mesh ID collision".into());
+                }
+            } else {
+                ids.insert(asset.id, output.assets.len());
+                output.assets.push(asset);
             }
         }
         Ok(WorldTerrainFrame {
@@ -498,6 +592,134 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn render_snapshot_keeps_draw_and_proxy_assets_without_scene_metadata() {
+        let mut scene = scene();
+        scene.visual_graph = Some("authoring document".repeat(100));
+        let mesh = |size: f32| {
+            gana_core::Mesh::new(
+                vec![[0., 0., 0.], [size, 0., 0.], [0., size, 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap()
+        };
+        let visible = scene
+            .add_asset(MeshAsset::new("Visible".into(), mesh(0.2)).unwrap())
+            .unwrap();
+        let proxy = scene
+            .add_asset(MeshAsset::new("Proxy".into(), mesh(0.3)).unwrap())
+            .unwrap();
+        let unused = scene
+            .add_asset(MeshAsset::new("Unused".into(), mesh(0.4)).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: Some(visible),
+            material: None,
+            name: "Visible".into(),
+            transform: Transform::default(),
+        });
+        let world_view = WorldTerrainView {
+            camera: [0.; 3],
+            view_projection: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            radius: 30.,
+            lod: view(),
+            max_new_chunks: 16,
+            max_instances: 8,
+        };
+        let mut full = SceneTerrain::new(8).unwrap();
+        let mut compact = SceneTerrain::new(8).unwrap();
+        let full_frame = full
+            .prepare_world(&mut RenderBatcher::default(), &scene, world_view)
+            .unwrap();
+        let compact_frame = compact
+            .prepare_world_render_with_assets(
+                &mut RenderBatcher::default(),
+                &scene,
+                world_view,
+                &[proxy],
+            )
+            .unwrap();
+        let signature = |frame: &WorldTerrainFrame| {
+            frame
+                .batches
+                .iter()
+                .map(|b| (b.mesh, b.material, b.mirrored, b.instances.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(signature(&full_frame), signature(&compact_frame));
+        assert!(full_frame.scene.visual_graph.is_some());
+        assert!(compact_frame.scene.visual_graph.is_none());
+        assert!(compact_frame.scene.objects.is_empty());
+        assert!(compact_frame.scene.asset(visible).is_some());
+        assert!(compact_frame.scene.asset(proxy).is_some());
+        assert!(compact_frame.scene.asset(unused).is_none());
+        for batch in &compact_frame.batches {
+            assert!(compact_frame.scene.asset(batch.mesh).is_some());
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic frame preparation timing benchmark"]
+    fn render_snapshot_preparation_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let mut scene = scene();
+        scene.visual_graph = Some("graph node metadata ".repeat(50_000));
+        for id in 3..4003 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Object {id} {}", "metadata ".repeat(12)),
+                transform: Transform::default(),
+            });
+        }
+        let view = WorldTerrainView {
+            camera: [0.; 3],
+            view_projection: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            radius: 30.,
+            lod: self::view(),
+            max_new_chunks: 16,
+            max_instances: 8,
+        };
+        let mut full = SceneTerrain::new(8).unwrap();
+        let mut compact = SceneTerrain::new(8).unwrap();
+        let mut full_batcher = RenderBatcher::default();
+        let mut compact_batcher = RenderBatcher::default();
+        black_box(full.prepare_world(&mut full_batcher, &scene, view).unwrap());
+        black_box(
+            compact
+                .prepare_world_render(&mut compact_batcher, &scene, view)
+                .unwrap(),
+        );
+        let start = Instant::now();
+        for _ in 0..20 {
+            black_box(full.prepare_world(&mut full_batcher, &scene, view).unwrap());
+        }
+        let full_time = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..20 {
+            black_box(
+                compact
+                    .prepare_world_render(&mut compact_batcher, &scene, view)
+                    .unwrap(),
+            );
+        }
+        println!(
+            "20 frames, 4000 metadata objects and {} graph bytes: full {:?}, render snapshot {:?}",
+            scene.visual_graph.as_ref().unwrap().len(),
+            full_time,
+            start.elapsed()
+        );
     }
 
     #[test]

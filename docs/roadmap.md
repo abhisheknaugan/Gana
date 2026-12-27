@@ -1246,3 +1246,7 @@ residency remain open. The production audit tracks these independently.
 V1-11 and V1-27 now include player draw-plan mesh retention, frame-protected
 texture eviction and a GPU payload estimate in world preview. Aggregate
 budget enforcement, driver memory measurement and hardware validation remain open.
+
+V1-11 and V1-27 rendering paths use compact terrain snapshots with draw-plan
+assets and HLOD proxies. Public preparation retains full-scene compatibility.
+The production audit records the synthetic CPU timing and remaining work.

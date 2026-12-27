@@ -3364,3 +3364,18 @@ the shadow depth image. The depth image estimate uses four bytes per pixel.
 Driver overhead, other framebuffer attachments, transient allocations and
 other presentation resources are excluded. This estimate is not device-wide
 VRAM usage. Aggregate budget enforcement and hardware pressure validation remain open.
+
+## Render-only terrain snapshots
+
+World rendering builds a snapshot containing the mesh assets referenced by
+draw batches, generated terrain and requested HLOD proxies. Scene objects,
+authoring documents and simulation data stay in the source scene. Batches
+already contain world transforms and material overrides. Terrain mesh ID
+collisions are checked against the source scene. The public world preparation
+methods retain their full-scene snapshot behavior for existing callers.
+
+A synthetic Windows release benchmark with 4,000 metadata-only objects and
+a 1,000,000-byte graph string took 25.6 ms for 20 full snapshots and 12.9 ms
+for 20 render snapshots after warmup. Both paths also perform terrain and
+visibility preparation. This single run does not measure GPU time or general
+scene performance. Run it with `cargo test -p gana_runtime --lib --release render_snapshot_preparation_benchmark -- --ignored --nocapture`.

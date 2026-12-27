@@ -312,7 +312,7 @@ impl GlSceneRenderer {
         mut visible: impl FnMut(u64) -> bool,
     ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
         validate_world_camera(view.terrain, view.material)?;
-        let mut prepared = terrain.prepare_world(&mut self.batcher, scene, view.terrain)?;
+        let mut prepared = terrain.prepare_world_render(&mut self.batcher, scene, view.terrain)?;
         let terrain_objects: std::collections::HashSet<_> = scene
             .objects
             .iter()
@@ -358,7 +358,7 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
     ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
         validate_world_camera(view, frame)?;
-        let prepared = terrain.prepare_world(&mut self.batcher, scene, view)?;
+        let prepared = terrain.prepare_world_render(&mut self.batcher, scene, view)?;
         let stats = crate::WorldTerrainStats {
             loaded_chunks: prepared.loaded_chunks,
             rebuilt_chunks: prepared.rebuilt_chunks,
@@ -379,7 +379,13 @@ impl GlSceneRenderer {
         program: &crate::GlMaterialProgram,
     ) -> Result<(GlSceneFrame, crate::WorldTerrainStats), String> {
         validate_world_camera(view.terrain, view.material)?;
-        let mut prepared = terrain.prepare_world(&mut self.batcher, scene, view.terrain)?;
+        let proxies: Vec<_> = view.selection.proxies.iter().map(|p| p.mesh).collect();
+        let mut prepared = terrain.prepare_world_render_with_assets(
+            &mut self.batcher,
+            scene,
+            view.terrain,
+            &proxies,
+        )?;
         let frustum = ViewFrustum::from_view_projection(view.terrain.view_projection)?;
         crate::apply_hlod_selection(
             &prepared.scene,
@@ -417,8 +423,12 @@ impl GlSceneRenderer {
         let frame = view.material;
         let terrain_view = view.terrain;
         validate_world_camera(terrain_view, frame)?;
-        let prepared =
-            terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
+        let prepared = terrain.prepare_world_ordered_render(
+            &mut self.batcher,
+            scene,
+            terrain_view,
+            view.forward,
+        )?;
         let rendered = self.render_ordered(
             &prepared.scene,
             &prepared.passes,
@@ -456,8 +466,12 @@ impl GlSceneRenderer {
         if limits.viewport.contains(&0) {
             return Err("World texture projection requires a nonzero viewport".into());
         }
-        let prepared =
-            terrain.prepare_world_ordered(&mut self.batcher, scene, terrain_view, view.forward)?;
+        let prepared = terrain.prepare_world_ordered_render(
+            &mut self.batcher,
+            scene,
+            terrain_view,
+            view.forward,
+        )?;
         let mut uploads = crate::GlMipUploadStats::default();
         if streaming.retention == GlWorldMipRetention::VisibleExclusive {
             // Drain prior uploads before releasing old roots or registering new
