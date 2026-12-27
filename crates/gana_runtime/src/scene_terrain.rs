@@ -18,6 +18,15 @@ struct TerrainInstance {
 
 type SeamSignature = Vec<(u64, Option<u64>, Option<u64>, [u32; 9])>;
 
+fn seam_signature_entry(
+    object: &gana_core::SceneObject,
+) -> (u64, Option<u64>, Option<u64>, [u32; 9]) {
+    let transform = &object.transform;
+    let components = [transform.position, transform.rotation, transform.scale];
+    let bits = std::array::from_fn(|i| components[i / 3][i % 3].to_bits());
+    (object.id, object.mesh, object.parent, bits)
+}
+
 struct SeamWork {
     signature: SeamSignature,
     fields: Vec<TerrainHeightSnapshot>,
@@ -444,6 +453,30 @@ impl SceneTerrain {
         self.seam_alignment_tiles_processed = 0;
         self.seam_finalize_pairs_processed = 0;
         self.seam_publish_tiles_processed = 0;
+        // The common frame has unchanged bindings and height storage. Check
+        // the cached indices directly before building temporary selection data.
+        if self.seam_signature.as_ref().is_some_and(|signature| {
+            signature.len() == self.seam_indices.len()
+                && signature.len() == self.seam_field_indices.len()
+                && signature.len() == self.seam_fields.len()
+                && signature.iter().enumerate().all(|(i, entry)| {
+                    let Some(object) = scene.objects.get(self.seam_indices[i]) else {
+                        return false;
+                    };
+                    let Some(terrain) = scene.terrains.get(self.seam_field_indices[i]) else {
+                        return false;
+                    };
+                    seam_signature_entry(object) == *entry
+                        && Some(terrain.mesh) == object.mesh
+                        && self.seam_fields[i].matches_field(&terrain.field)
+                })
+        }) {
+            self.seam_pending_objects.clear();
+            for work in &mut self.seam_work {
+                *work = None;
+            }
+            return Ok(false);
+        }
         // Reuse object indices while IDs remain in place. Reordering or removal
         // triggers a single scene scan, preserving the first matching index.
         let ids: Vec<_> = self.seam_groups.iter().flatten().copied().collect();
@@ -478,10 +511,8 @@ impl SceneTerrain {
         let mut signature = Vec::new();
         for (&id, &index) in ids.iter().zip(&self.seam_indices) {
             let object = &scene.objects[index];
-            let t = &object.transform;
-            let components = [t.position, t.rotation, t.scale];
-            let bits = std::array::from_fn(|i| components[i / 3][i % 3].to_bits());
-            signature.push((id, object.mesh, object.parent, bits));
+            debug_assert_eq!(id, object.id);
+            signature.push(seam_signature_entry(object));
         }
         if self.seam_field_indices.len() != signature.len()
             || self
@@ -2002,6 +2033,79 @@ mod tests {
                 start.elapsed()
             );
         }
+    }
+
+    #[test]
+    fn unchanged_seam_fast_path_cancels_reverted_work() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        let previous = terrain.seam_normals.clone();
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == ids[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        let field = &mut scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field;
+        let original = field.clone();
+        let (width, depth, spacing) = field.dimensions();
+        let mut heights = field.heights().to_vec();
+        heights[width + 1] += 2.;
+        *field = HeightField::new(width, depth, spacing, heights).unwrap();
+        terrain.set_seam_capture_budget(Some(1)).unwrap();
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+        assert!(terrain.pending_seam_objects() > 0);
+        scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field = original;
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+        assert_eq!(terrain.pending_seam_objects(), 0);
+        assert!(terrain.seam_work.iter().all(Option::is_none));
+        assert_eq!(terrain.seam_normals, previous);
+    }
+
+    #[test]
+    #[ignore = "synthetic unchanged terrain selection benchmark"]
+    fn benchmark_unchanged_seam_refresh() {
+        use std::{hint::black_box, time::Instant};
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend(vec![0; 257 * 257]);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        let mut samples = Vec::new();
+        let start = Instant::now();
+        for _ in 0..1000 {
+            let step = Instant::now();
+            assert!(!black_box(terrain.refresh_seam_normals(&scene).unwrap()));
+            samples.push(step.elapsed());
+        }
+        let elapsed = start.elapsed();
+        samples.sort_unstable();
+        eprintln!(
+            "{} unchanged tiles, 1,000 refreshes: total={elapsed:?}, p95={:?}, peak={:?}",
+            ids.len(),
+            samples[950],
+            samples.last().unwrap()
+        );
     }
 
     #[test]

@@ -3510,3 +3510,8 @@ resumable steps. The runtime shares a 64-tile publication budget across groups.
 After every changed group completes, only changed entries are installed and
 removed objects are cleared. Final map installation and selection scans remain
 synchronous.
+
+Unchanged terrain seam selections compare cached object indices, transforms,
+mesh bindings and height storage directly. Temporary selection vectors are
+created only when the cached comparison fails. Reverted edits discard pending
+seam work. Scene reordering still triggers index resolution.

@@ -5250,6 +5250,11 @@
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_seam_setup_matches_complete_validation"
           },
           {
+            "name": "Reuse unchanged terrain selection checks without temporary vectors",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#unchanged_seam_fast_path_cancels_reverted_work"
+          },
+          {
             "name": "Convert terrain normals to shared sets in budgeted steps",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#shared_normal_publication_is_budgeted_and_atomic"

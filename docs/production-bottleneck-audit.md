@@ -238,3 +238,9 @@ total with a 26.6 microsecond p95 operation. Steps of 16 tiles took 2.48 ms
 total with a 3.0 microsecond p95 operation. Runtime retains unchanged group
 entries during final installation. Global selection scans and changed-entry
 installation remain synchronous. Run `cargo test --release -p gana_core --lib benchmark_budgeted_shared_normal_publication -- --ignored --nocapture`.
+
+Unchanged terrain selections now compare cached bindings and height storage
+directly. On a synthetic 256-tile fixture over 1,000 refreshes, total time
+was 3.89 ms before and 3.30 ms after, with p95 falling from 3.9 to 3.2
+microseconds. Selection checks remain linear in selected tiles. Run
+`cargo test --release -p gana_runtime --lib benchmark_unchanged_seam_refresh -- --ignored --nocapture`.

@@ -1299,3 +1299,6 @@ remains synchronous.
 
 Shared-normal conversion now uses a per-prepare tile budget across groups.
 Unchanged group entries are retained during final installation.
+
+Unchanged seam refreshes now avoid temporary selection allocations. Selection
+checks and final changed-entry installation still scan synchronously.
