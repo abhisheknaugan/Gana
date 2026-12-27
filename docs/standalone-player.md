@@ -399,3 +399,7 @@ including failed or cooperatively cancelled work that started. Load latency
 measures submission through successful installation. Percentiles use the most
 recent 256 samples of each kind and include work before capture began. They
 describe observed completed jobs, not pending or unpolled work.
+
+Vegetation profiles append "vegetation_cpu_ns" and "vegetation_gpu_ns" to the CSV. The CPU value includes streaming, batch preparation, uploads and draw submission. The GPU value is the timestamp interval around that call, which can include GPU idle time while the CPU prepares work. It is not a GPU utilization measurement. Blank GPU values indicate an unavailable or busy timestamp ring, or a frame without vegetation. The summary reports sample count and percentiles. World previews without a vegetation pass report zero CPU time and a blank GPU value.
+
+Run the interactive reference-scene check with "cargo test --release -p gana_player --test world vegetation_frame_profile_gpu -- --ignored --nocapture". It requires a Windows OpenGL session with timestamp support.

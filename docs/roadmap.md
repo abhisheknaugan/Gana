@@ -1310,3 +1310,5 @@ Vegetation selection now reuses stationary results and bounds nearest-chunk rank
 Vegetation scatter now reuses neighboring site samples. Dense rendering remains under B11 review.
 
 Dense vegetation batches now reject clearly off-screen instances before constructing transforms. GPU and full-scene profiling remain under B11 review.
+
+Player profiling now exposes vegetation CPU and GPU intervals. Dense-world and hardware qualification remain open under B11.

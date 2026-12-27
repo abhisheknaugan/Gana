@@ -1,5 +1,6 @@
 //! Opt-in frame capture with asynchronous GPU results.
 use crate::gl;
+use crate::pass_timer::PassTimer;
 use gana_runtime::{GlFrameTimer, GlTransferCapture, GlTransferStats, WorldStreamMetrics};
 use std::{
     collections::BTreeMap,
@@ -15,6 +16,10 @@ pub(crate) struct FrameProfile {
     residency: Vec<u64>,
     shadow: Vec<u64>,
     shadow_ns: u64,
+    vegetation_cpu: Vec<u64>,
+    vegetation_ns: u64,
+    vegetation_timer: Option<PassTimer>,
+    vegetation_gpu: BTreeMap<u64, u64>,
     transfers: Vec<GlTransferStats>,
     capture: Option<GlTransferCapture>,
     gpu: BTreeMap<u64, u64>,
@@ -32,6 +37,11 @@ impl FrameProfile {
         };
         let api = unsafe { gl::frame_timer_api()? };
         let timer = unsafe { GlFrameTimer::new(api)? };
+        let vegetation_timer =
+            unsafe { gl::timestamp_api().ok().and_then(|api| PassTimer::new(api)) };
+        if vegetation_timer.is_none() {
+            eprintln!("Vegetation GPU timestamps unavailable");
+        }
         let gl_string = |name| {
             let ptr = unsafe { gana_win32::glGetString(name) };
             if ptr.is_null() {
@@ -57,6 +67,10 @@ impl FrameProfile {
             residency: Vec::with_capacity(target),
             shadow: Vec::with_capacity(target),
             shadow_ns: 0,
+            vegetation_cpu: Vec::with_capacity(target),
+            vegetation_ns: 0,
+            vegetation_timer,
+            vegetation_gpu: BTreeMap::new(),
             transfers: Vec::with_capacity(target),
             capture: None,
             gpu: BTreeMap::new(),
@@ -69,6 +83,9 @@ impl FrameProfile {
 
     fn poll(&mut self) -> Result<(), String> {
         self.gpu.extend(self.timer.poll()?);
+        if let Some(timer) = &mut self.vegetation_timer {
+            self.vegetation_gpu.extend(timer.poll()?);
+        }
         Ok(())
     }
 
@@ -88,6 +105,27 @@ impl FrameProfile {
         let start = Instant::now();
         let result = work();
         self.shadow_ns = self.shadow_ns.saturating_add(nanos(start.elapsed()));
+        result
+    }
+
+    /// Measure CPU preparation and GPU commands without nesting elapsed queries.
+    pub(crate) fn measure_vegetation<T>(
+        &mut self,
+        work: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let querying = match &mut self.vegetation_timer {
+            Some(timer) => timer.begin(self.cpu.len() as u64)?,
+            None => false,
+        };
+        let start = Instant::now();
+        let result = work();
+        self.vegetation_ns = self.vegetation_ns.saturating_add(nanos(start.elapsed()));
+        if querying {
+            self.vegetation_timer
+                .as_mut()
+                .expect("active pass timer")
+                .end()?;
+        }
         result
     }
 
@@ -116,6 +154,8 @@ impl FrameProfile {
         let start = self.start.take().ok_or("Frame profile was not started")?;
         self.cpu.push(nanos(start.elapsed()));
         self.shadow.push(std::mem::take(&mut self.shadow_ns));
+        self.vegetation_cpu
+            .push(std::mem::take(&mut self.vegetation_ns));
         self.transfers
             .push(self.capture.take().ok_or("No transfer capture")?.finish());
         if self.querying {
@@ -137,9 +177,16 @@ impl FrameProfile {
         shadows: (u64, u64),
     ) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_millis(500);
-        while self.timer.pending() != 0 && Instant::now() < deadline {
+        let pending = |profile: &Self| {
+            profile.timer.pending() != 0
+                || profile
+                    .vegetation_timer
+                    .as_ref()
+                    .is_some_and(PassTimer::pending)
+        };
+        while pending(self) && Instant::now() < deadline {
             self.poll()?;
-            if self.timer.pending() != 0 {
+            if pending(self) {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -147,10 +194,14 @@ impl FrameProfile {
         if self.wall.len() != self.cpu.len() || self.residency.len() != self.cpu.len() {
             return Err("Frame profile contains an unpresented frame".into());
         }
-        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns");
+        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns");
         for (frame, cpu) in self.cpu.iter().enumerate() {
             let gpu = self
                 .gpu
+                .get(&(frame as u64))
+                .map_or(String::new(), u64::to_string);
+            let vegetation_gpu = self
+                .vegetation_gpu
                 .get(&(frame as u64))
                 .map_or(String::new(), u64::to_string);
             let transfer = self.transfers[frame];
@@ -163,8 +214,11 @@ impl FrameProfile {
                 .collect::<Vec<_>>()
                 .join(",");
             println!(
-                "{frame},{cpu},{gpu},{},{},{uploads},{}",
-                self.wall[frame], self.residency[frame], self.shadow[frame]
+                "{frame},{cpu},{gpu},{},{},{uploads},{},{},{vegetation_gpu}",
+                self.wall[frame],
+                self.residency[frame],
+                self.shadow[frame],
+                self.vegetation_cpu[frame]
             );
         }
         let summary = |values: &mut Vec<u64>| {
@@ -182,6 +236,8 @@ impl FrameProfile {
         let wall = summary(&mut self.wall.clone());
         let residency = summary(&mut self.residency.clone());
         let shadow = summary(&mut self.shadow.clone());
+        let vegetation_cpu = summary(&mut self.vegetation_cpu.clone());
+        let vegetation_gpu = summary(&mut self.vegetation_gpu.values().copied().collect());
         eprintln!(
             "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, wall {wall:?}, residency {residency:?}, shadow {shadow:?}, GPU samples {}/{}",
             self.gpu.len(),
@@ -190,6 +246,10 @@ impl FrameProfile {
         eprintln!(
             "Shadow cache: {} reuses, {} refreshes",
             shadows.0, shadows.1
+        );
+        eprintln!(
+            "Vegetation ns p50/p95/p99/max: CPU {vegetation_cpu:?}, GPU {vegetation_gpu:?}, GPU samples {}",
+            self.vegetation_gpu.len()
         );
         if let Some(stream) = streaming {
             eprintln!(

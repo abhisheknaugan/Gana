@@ -2000,6 +2000,47 @@ fn world_cli_checks_routes_and_rejects_invalid_arguments() {
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
+fn vegetation_frame_profile_gpu() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let path = scratch.0.join("profile.gana");
+    gana_core::scene_io::save(&path, &scene).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--scene")
+        .arg(path)
+        .args(["--profile-frames", "8"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (_, csv) = stdout
+        .split_once("vegetation_cpu_ns,vegetation_gpu_ns\n")
+        .expect("profile header");
+    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(rows.len(), 8, "{stdout}");
+    let mut gpu_samples = 0;
+    for row in rows {
+        let columns: Vec<_> = row.split(',').collect();
+        assert_eq!(columns.len(), 20);
+        assert!(columns[18].parse::<u64>().unwrap() > 0);
+        if !columns[19].is_empty() {
+            columns[19].parse::<u64>().unwrap();
+            gpu_samples += 1;
+        }
+    }
+    assert!(gpu_samples > 0, "No vegetation GPU samples: {stderr}");
+    assert!(stderr.contains("Vegetation ns p50/p95/p99/max"));
+    println!("{stdout}\n{stderr}");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
 fn world_frame_profile_gpu() {
     let scratch = Scratch::world();
     let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
@@ -2015,7 +2056,7 @@ fn world_frame_profile_gpu() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns")
+        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
@@ -2023,7 +2064,7 @@ fn world_frame_profile_gpu() {
     let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 18);
+        assert_eq!(columns.len(), 20);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {
@@ -2034,8 +2075,11 @@ fn world_frame_profile_gpu() {
         let residency = columns[4].parse::<u64>().unwrap();
         assert!(wall >= columns[1].parse::<u64>().unwrap());
         assert!(wall >= residency);
-        for column in &columns[5..] {
+        for column in &columns[5..19] {
             column.parse::<u64>().unwrap();
+        }
+        if !columns[19].is_empty() {
+            columns[19].parse::<u64>().unwrap();
         }
         mesh_bytes += columns[5].parse::<u64>().unwrap();
     }

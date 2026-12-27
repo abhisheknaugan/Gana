@@ -795,14 +795,20 @@ fn run_inner(
                 }
             }
             if let Some(renderer) = &mut vegetation {
-                renderer.render_lit(
-                    &mut session,
-                    &[[f64::from(position[0]), f64::from(position[2])]],
-                    |_, _| 1.,
-                    &mut textures,
-                    &program,
-                    &frame,
-                )?;
+                let mut render = || {
+                    renderer.render_lit(
+                        &mut session,
+                        &[[f64::from(position[0]), f64::from(position[2])]],
+                        |_, _| 1.,
+                        &mut textures,
+                        &program,
+                        &frame,
+                    )
+                };
+                match &mut profile {
+                    Some(profile) => profile.measure_vegetation(render)?,
+                    None => render()?,
+                };
             }
             if let Some((effects, sprites)) = &mut particles {
                 sprites.render(effects, session.scene(), camera, &mut textures)?;

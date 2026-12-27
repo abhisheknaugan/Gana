@@ -73,6 +73,32 @@ pub unsafe fn frame_timer_api() -> Result<gana_runtime::GlFrameTimerApi, String>
         get_error: native::glGetError,
     })
 }
+
+/// # Safety
+/// The current context must outlive the timestamp query objects.
+pub unsafe fn timestamp_api() -> Result<crate::pass_timer::TimestampApi, String> {
+    Ok(crate::pass_timer::TimestampApi {
+        gen: gl!("glGenQueries", unsafe extern "system" fn(i32, *mut u32)),
+        delete: gl!(
+            "glDeleteQueries",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        counter: gl!("glQueryCounter", unsafe extern "system" fn(u32, u32)),
+        query: gl!(
+            "glGetQueryiv",
+            unsafe extern "system" fn(u32, u32, *mut i32)
+        ),
+        available: gl!(
+            "glGetQueryObjectuiv",
+            unsafe extern "system" fn(u32, u32, *mut u32)
+        ),
+        result: gl!(
+            "glGetQueryObjectui64v",
+            unsafe extern "system" fn(u32, u32, *mut u64)
+        ),
+        error: native::glGetError,
+    })
+}
 pub unsafe fn shadow_api() -> Result<gana_runtime::GlShadowApi, String> {
     Ok(gana_runtime::GlShadowApi {
         gen_framebuffers: gl!(

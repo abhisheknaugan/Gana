@@ -9,6 +9,8 @@ mod overlay;
 #[cfg(windows)]
 mod particles;
 #[cfg(windows)]
+mod pass_timer;
+#[cfg(windows)]
 mod shadows;
 #[cfg(windows)]
 mod window;

@@ -3523,3 +3523,5 @@ Vegetation streaming caches the ranked desired chunks for unchanged observers. C
 Vegetation scatter reuses five rolling rows of deterministic site samples for spacing checks. Scratch storage is bounded by using direct sampling for regions wider than 8192 sites. Neighbor checks and output order are unchanged.
 
 Vegetation batch validation uses a hash set for site uniqueness. Batches retain deterministic object ordering. Frustum preparation first tests a conservative origin-centered mesh sphere, then tests transformed bounds for remaining instances. Fully sized groups transfer their instance storage directly into the output.
+
+Player frame profiling uses a separate nonblocking timestamp ring around the vegetation pass alongside the frame elapsed query. It records CPU submission time and delayed GPU command intervals by frame ID. Missing samples remain blank. The interval may include CPU-induced GPU idle time.
