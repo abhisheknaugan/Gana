@@ -6138,6 +6138,11 @@
         "name": "Vegetation scaling",
         "checks": [
           {
+            "name": "Cache stationary vegetation selections and rank nearest chunks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/vegetation_stream.rs#nearest_heap_matches_multi_observer_ranking"
+          },
+          {
             "name": "Compare related vegetation masks within tracked edit regions",
             "status": "done",
             "evidence": "crates/gana_core/src/vegetation_density.rs#local_comparisons_match_full_scan_across_history_and_branches"

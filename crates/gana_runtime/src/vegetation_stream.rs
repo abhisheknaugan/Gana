@@ -2,7 +2,10 @@ use gana_core::{
     scatter_vegetation, VegetationInstance, VegetationLod, VegetationProfile, VegetationRegion,
     VegetationSettings, VegetationSpecies, VegetationSurface,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
+};
 
 /// Changes made to the resident vegetation cache by an update.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -38,6 +41,41 @@ pub struct VegetationTerrainEdit {
     pub invalidated: Vec<[i32; 2]>,
 }
 
+struct VegetationSelection {
+    observers: Vec<[f64; 2]>,
+    ranked: Vec<[i32; 2]>,
+    desired: BTreeSet<[i32; 2]>,
+    complete: bool,
+}
+
+#[derive(Clone, Copy)]
+struct RankedChunk {
+    chunk: [i32; 2],
+    distance: f64,
+}
+
+impl PartialEq for RankedChunk {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for RankedChunk {}
+
+impl PartialOrd for RankedChunk {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedChunk {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.distance
+            .total_cmp(&other.distance)
+            .then(self.chunk.cmp(&other.chunk))
+    }
+}
+
 /// Bounded, deterministic CPU-side vegetation residency around world observers.
 pub struct VegetationStream {
     settings: VegetationSettings,
@@ -47,6 +85,7 @@ pub struct VegetationStream {
     max_chunks: usize,
     chunks: BTreeMap<[i32; 2], Vec<VegetationInstance>>,
     generated_chunks: u64,
+    selection: Option<VegetationSelection>,
 }
 
 impl VegetationStream {
@@ -80,6 +119,7 @@ impl VegetationStream {
             max_chunks,
             chunks: BTreeMap::new(),
             generated_chunks: 0,
+            selection: None,
         })
     }
 
@@ -122,6 +162,7 @@ impl VegetationStream {
         self.settings = profile.settings();
         self.species = profile.species().to_vec();
         self.lod = profile.lod();
+        self.selection = None;
         if placement_changed {
             let removed = self.chunks.keys().copied().collect();
             self.chunks.clear();
@@ -171,9 +212,59 @@ impl VegetationStream {
         {
             return Err("Invalid vegetation observers".into());
         }
+        if self
+            .selection
+            .as_ref()
+            .is_none_or(|s| s.observers != observers)
+        {
+            self.selection = Some(self.select_chunks(observers)?);
+        }
+        let selection = self.selection.as_ref().expect("selection was initialized");
+        if selection.complete {
+            return Ok(VegetationUpdate::default());
+        }
+        let desired = &selection.desired;
+        let mut staged = BTreeMap::new();
+        for chunk in selection
+            .ranked
+            .iter()
+            .filter(|chunk| !self.chunks.contains_key(*chunk))
+            .take(max_loads)
+        {
+            let region = self.region(*chunk)?;
+            let instances = scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
+            staged.insert(*chunk, instances);
+        }
+        let unloaded = self
+            .chunks
+            .keys()
+            .filter(|key| !desired.contains(*key))
+            .copied()
+            .collect();
+        let loaded = staged.keys().copied().collect();
+        self.chunks.retain(|key, _| desired.contains(key));
+        self.generated_chunks = self.generated_chunks.saturating_add(staged.len() as u64);
+        self.chunks.extend(staged);
+        let pending = desired
+            .iter()
+            .filter(|chunk| !self.chunks.contains_key(*chunk))
+            .count();
+        self.selection
+            .as_mut()
+            .expect("selection was initialized")
+            .complete = pending == 0;
+        Ok(VegetationUpdate {
+            loaded,
+            unloaded,
+            pending,
+        })
+    }
+
+    fn select_chunks(&self, observers: &[[f64; 2]]) -> Result<VegetationSelection, String> {
         let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
         let radius = self.lod.max_distance();
         let mut candidates = BTreeMap::<[i32; 2], f64>::new();
+        let mut nearest = BinaryHeap::<RankedChunk>::new();
         for observer in observers {
             let mut lo = [0; 2];
             let mut hi = [0; 2];
@@ -205,10 +296,22 @@ impl VegetationStream {
                         .max(observer[1] - (f64::from(z) + 1.) * size);
                     let distance = dx.hypot(dz);
                     if distance <= radius {
-                        candidates
-                            .entry([x, z])
-                            .and_modify(|d| *d = d.min(distance))
-                            .or_insert(distance);
+                        if observers.len() == 1 {
+                            let candidate = RankedChunk {
+                                chunk: [x, z],
+                                distance,
+                            };
+                            if nearest.len() < self.max_chunks {
+                                nearest.push(candidate);
+                            } else if nearest.peek().is_some_and(|worst| candidate < *worst) {
+                                *nearest.peek_mut().expect("nonempty nearest heap") = candidate;
+                            }
+                        } else {
+                            candidates
+                                .entry([x, z])
+                                .and_modify(|d| *d = d.min(distance))
+                                .or_insert(distance);
+                        }
                     }
                 }
             }
@@ -216,38 +319,24 @@ impl VegetationStream {
                 return Err("Vegetation search area is too large".into());
             }
         }
-        let mut ranked: Vec<_> = candidates.into_iter().collect();
-        ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-        ranked.truncate(self.max_chunks);
-        let desired: BTreeSet<_> = ranked.iter().map(|(chunk, _)| *chunk).collect();
-        let mut staged = BTreeMap::new();
-        for (chunk, _) in ranked
-            .iter()
-            .filter(|(chunk, _)| !self.chunks.contains_key(chunk))
-            .take(max_loads)
-        {
-            let region = self.region(*chunk)?;
-            let instances = scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
-            staged.insert(*chunk, instances);
-        }
-        let unloaded = self
-            .chunks
-            .keys()
-            .filter(|key| !desired.contains(*key))
-            .copied()
-            .collect();
-        let loaded = staged.keys().copied().collect();
-        self.chunks.retain(|key, _| desired.contains(key));
-        self.generated_chunks = self.generated_chunks.saturating_add(staged.len() as u64);
-        self.chunks.extend(staged);
-        let pending = desired
-            .iter()
-            .filter(|chunk| !self.chunks.contains_key(*chunk))
-            .count();
-        Ok(VegetationUpdate {
-            loaded,
-            unloaded,
-            pending,
+        let ranked: Vec<_> = if observers.len() == 1 {
+            nearest
+                .into_sorted_vec()
+                .into_iter()
+                .map(|entry| entry.chunk)
+                .collect()
+        } else {
+            let mut ranked: Vec<_> = candidates.into_iter().collect();
+            ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            ranked.truncate(self.max_chunks);
+            ranked.into_iter().map(|(chunk, _)| chunk).collect()
+        };
+        let desired = ranked.iter().copied().collect();
+        Ok(VegetationSelection {
+            observers: observers.to_vec(),
+            ranked,
+            desired,
+            complete: false,
         })
     }
 
@@ -273,7 +362,13 @@ impl VegetationStream {
 
     /// Invalidate a chunk after terrain or density changes. The next update regenerates it.
     pub fn invalidate(&mut self, chunk: [i32; 2]) -> bool {
-        self.chunks.remove(&chunk).is_some()
+        let removed = self.chunks.remove(&chunk).is_some();
+        if removed {
+            if let Some(selection) = &mut self.selection {
+                selection.complete = false;
+            }
+        }
+        removed
     }
 
     /// Evict resident chunks intersecting a closed world-space XZ rectangle.
@@ -304,7 +399,7 @@ impl VegetationStream {
             .copied()
             .collect();
         for chunk in &affected {
-            self.chunks.remove(chunk);
+            self.invalidate(*chunk);
         }
         Ok(affected)
     }
@@ -516,6 +611,92 @@ impl VegetationStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_heap_matches_multi_observer_ranking() {
+        let stream = stream();
+        for observer in [[0., 0.], [4., 4.], [-8., 8.], [1.25, -2.75], [100., -100.]] {
+            let single = stream.select_chunks(&[observer]).unwrap();
+            let duplicated = stream.select_chunks(&[observer, observer]).unwrap();
+            assert_eq!(single.ranked, duplicated.ranked);
+            assert_eq!(single.desired, duplicated.desired);
+        }
+    }
+
+    #[test]
+    fn selection_cache_tracks_observers_profile_and_invalidation() {
+        let mut cached = stream();
+        let mut reference = stream();
+        for observers in [
+            vec![[0., 0.]],
+            vec![[0., 0.]],
+            vec![[1., 2.]],
+            vec![[20., -8.], [0., 0.]],
+        ] {
+            reference.selection = None;
+            assert_eq!(
+                cached.update_budgeted(&observers, 2, flat),
+                reference.update_budgeted(&observers, 2, flat)
+            );
+            assert_eq!(cached.chunks(), reference.chunks());
+        }
+        cached.update(&[[0., 0.]], flat).unwrap();
+        assert!(cached.selection.as_ref().unwrap().complete);
+        let chunk = *cached.chunks().keys().next().unwrap();
+        assert!(cached.invalidate(chunk));
+        assert!(!cached.selection.as_ref().unwrap().complete);
+        assert_eq!(
+            cached.update(&[[0., 0.]], flat).unwrap().loaded,
+            vec![chunk]
+        );
+        let profile = cached.profile().unwrap();
+        cached.set_profile(&profile);
+        assert!(cached.selection.is_none());
+        assert!(cached.update(&[[f64::NAN, 0.]], flat).is_err());
+        assert!(cached.selection.is_none());
+        assert!(cached.update(&[[0., 0.]], flat).unwrap().loaded.is_empty());
+    }
+
+    #[test]
+    #[ignore = "release-mode vegetation selection benchmark"]
+    fn benchmark_stationary_vegetation_selection() {
+        use std::{hint::black_box, time::Instant};
+        let mut stream = VegetationStream::new(
+            VegetationSettings {
+                spacing: 2.,
+                density: 1.,
+                max_slope_degrees: 45.,
+                seed: 7,
+            },
+            vec![VegetationSpecies {
+                id: 1,
+                weight: 1.,
+                scale: [1., 1.],
+            }],
+            VegetationLod::new(100., 400., 900., 0.4, 3).unwrap(),
+            8,
+            256,
+        )
+        .unwrap();
+        let observers = [[0., 0.]];
+        stream.update(&observers, |_, _| Ok(None)).unwrap();
+        let start = Instant::now();
+        for _ in 0..20 {
+            black_box(stream.select_chunks(black_box(&observers)).unwrap());
+        }
+        eprintln!("recompute selection: {:?}", start.elapsed());
+        let start = Instant::now();
+        for _ in 0..20 {
+            black_box(
+                stream
+                    .update_budgeted(black_box(&observers), 1, |_, _| {
+                        panic!("unexpected generation")
+                    })
+                    .unwrap(),
+            );
+        }
+        eprintln!("cached update: {:?}", start.elapsed());
+    }
 
     fn stream() -> VegetationStream {
         VegetationStream::new(
