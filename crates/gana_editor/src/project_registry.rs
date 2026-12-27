@@ -9,6 +9,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefreshExpectation {
+    Mesh(u64),
+    Fingerprint(String),
+}
+
 struct IndexJob {
     cancel: Arc<AtomicBool>,
     completed: Arc<AtomicUsize>,
@@ -68,7 +74,7 @@ pub struct ProjectRegistry {
     watch_error: Option<String>,
     changes: BTreeSet<AssetId>,
     pending_changes: BTreeSet<AssetId>,
-    pending_refresh: Option<(PathBuf, BTreeMap<String, u64>)>,
+    pending_refresh: Option<(PathBuf, BTreeMap<String, RefreshExpectation>)>,
 }
 
 impl ProjectRegistry {
@@ -223,7 +229,7 @@ impl ProjectRegistry {
     pub fn start_reimport_refresh(
         &mut self,
         root: &Path,
-        sources: BTreeMap<String, u64>,
+        sources: BTreeMap<String, RefreshExpectation>,
     ) -> Result<bool, String> {
         if sources.is_empty() {
             return Ok(false);
@@ -244,7 +250,7 @@ impl ProjectRegistry {
         }
         let paths = sources
             .into_iter()
-            .map(|(path, mesh)| (path, Some(mesh)))
+            .map(|(path, expectation)| (path, Some(expectation)))
             .collect();
         self.start_index_paths(root.to_owned(), paths)?;
         Ok(true)
@@ -253,7 +259,7 @@ impl ProjectRegistry {
     fn start_index_paths(
         &mut self,
         root: PathBuf,
-        paths: Vec<(String, Option<u64>)>,
+        paths: Vec<(String, Option<RefreshExpectation>)>,
     ) -> Result<(), String> {
         if self.indexing() {
             return Err("Project indexing is already running".into());
@@ -281,17 +287,28 @@ impl ProjectRegistry {
                         return;
                     }
                     let mut fingerprint = None;
-                    let path = if let Some(expected_mesh) = expected_mesh {
+                    let path = if let Some(expected) = expected_mesh {
                         let relative = Self::project_path(&root, &root.join(&path));
                         let verified = relative.and_then(|relative| {
                             if registry.find(&relative)?.is_none() {
                                 return Ok(None);
                             }
-                            let (asset, stamp) =
-                                gana_assets::import_model_snapshot(&root.join(&relative))?;
-                            if asset.id != expected_mesh {
-                                return Err("Model changed since scene reimport".into());
-                            }
+                            let path = root.join(&relative);
+                            let stamp = match expected {
+                                RefreshExpectation::Mesh(mesh) => {
+                                    let (asset, stamp) = gana_assets::import_model_snapshot(&path)?;
+                                    if asset.id != mesh {
+                                        return Err("Model changed since scene reimport".into());
+                                    }
+                                    stamp
+                                }
+                                RefreshExpectation::Fingerprint(stamp) => {
+                                    if gana_assets::model_fingerprint(&path)? != stamp {
+                                        return Err("Model changed since scene reimport".into());
+                                    }
+                                    stamp
+                                }
+                            };
                             Ok(Some((relative, stamp)))
                         });
                         match verified {
@@ -570,6 +587,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn section_refresh_checks_fingerprint_before_indexing() {
+        let root =
+            std::env::temp_dir().join(format!("gana-section-registry-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let model = root.join("model.gltf");
+        std::fs::write(
+            &model,
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"data.bin","byteLength":4}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("data.bin"), b"data").unwrap();
+        let mut editor = ProjectRegistry::default();
+        editor.registry.index_model(&root, "model.gltf").unwrap();
+        let fingerprint = gana_assets::model_fingerprint(&model).unwrap();
+        let finish = |editor: &mut ProjectRegistry| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match editor.poll_index() {
+                    Some(IndexUpdate::Finished {
+                        indexed, failed, ..
+                    }) => break (indexed, failed),
+                    Some(IndexUpdate::Failed(error)) => panic!("{error}"),
+                    _ => {}
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        editor
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([(
+                    "model.gltf".into(),
+                    RefreshExpectation::Fingerprint(fingerprint.clone()),
+                )]),
+            )
+            .unwrap();
+        assert_eq!(finish(&mut editor), (1, 0));
+        let before = editor.registry.clone();
+        std::fs::write(root.join("data.bin"), b"edit").unwrap();
+        editor
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([(
+                    "model.gltf".into(),
+                    RefreshExpectation::Fingerprint(fingerprint),
+                )]),
+            )
+            .unwrap();
+        assert_eq!(finish(&mut editor), (0, 1));
+        assert_eq!(editor.registry, before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reimport_refresh_updates_dependencies_and_rejects_stale_meshes() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -608,19 +680,28 @@ mod tests {
         assert!(editor
             .start_reimport_refresh(
                 &root,
-                BTreeMap::from([(model.to_str().unwrap().into(), new_mesh)])
+                BTreeMap::from([(
+                    model.to_str().unwrap().into(),
+                    RefreshExpectation::Mesh(new_mesh)
+                )])
             )
             .unwrap());
         assert!(editor
-            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), old_mesh)]))
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([("model.obj".into(), RefreshExpectation::Mesh(old_mesh))])
+            )
             .unwrap());
         assert!(editor
-            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), new_mesh)]))
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([("model.obj".into(), RefreshExpectation::Mesh(new_mesh))])
+            )
             .unwrap());
         assert!(editor
             .start_reimport_refresh(
                 &root.join("other"),
-                BTreeMap::from([("model.obj".into(), new_mesh)])
+                BTreeMap::from([("model.obj".into(), RefreshExpectation::Mesh(new_mesh))])
             )
             .is_err());
         assert_eq!(finish(&mut editor), (1, 0));
@@ -640,7 +721,10 @@ mod tests {
         assert!(editor.dirty());
         let before = editor.registry.clone();
         assert!(editor
-            .start_reimport_refresh(&root, BTreeMap::from([("model.obj".into(), old_mesh)]))
+            .start_reimport_refresh(
+                &root,
+                BTreeMap::from([("model.obj".into(), RefreshExpectation::Mesh(old_mesh))])
+            )
             .unwrap());
         assert_eq!(finish(&mut editor), (0, 1));
         assert_eq!(editor.registry, before);

@@ -1230,3 +1230,9 @@ and coverage metrics. Optional channel comparisons describe height, paint and
 layer changes in revised documents. Retained document counts and bounded seam findings are
 available in the report. These read-only checks do not validate complete
 runtime behavior.
+
+V1-04 and V1-25 now support grouped static glTF section reimport in the
+dependency-directed editor workflow and read-only CLI verification. Generated
+section bundles retain source links. Source fingerprints guard registry refresh,
+and incompatible section counts leave the scene unchanged. OBJ sectioning and
+on-demand source paging remain open under the production bottleneck audit.

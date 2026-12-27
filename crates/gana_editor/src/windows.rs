@@ -1222,8 +1222,8 @@ fn import_gltf_sections(hwnd: Handle, e: &mut Editor) {
         alert(hwnd, "Source path must be valid Unicode.");
         return;
     };
-    match gana_assets::import_gltf_sections(&path) {
-        Ok(sections) => e.import_mesh_sections(sections, Some(source_path)),
+    match gana_assets::import_gltf_sections_snapshot(&path) {
+        Ok((sections, _)) => e.import_mesh_sections(sections, Some(source_path)),
         Err(error) => {
             e.status = "Section import failed".into();
             alert(hwnd, &error);
@@ -1700,8 +1700,9 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
             return;
         }
     };
-    let (next, mut summary) =
+    let (mut next, mut summary) =
         crate::scene_reimport::apply(&e.scene, &e.hlod_groups, result.results);
+    crate::scene_reimport::apply_sections(&mut next, &e.hlod_groups, result.sections, &mut summary);
     let refreshed_sources = std::mem::take(&mut summary.refreshed_sources);
     if summary.applied > 0 {
         e.checkpoint();
@@ -1776,7 +1777,7 @@ fn poll_scene_reimport(hwnd: Handle, e: &mut Editor) {
 fn schedule_reimport_registry_refresh(
     hwnd: Handle,
     e: &mut Editor,
-    sources: std::collections::BTreeMap<String, u64>,
+    sources: std::collections::BTreeMap<String, crate::project_registry::RefreshExpectation>,
 ) {
     if let Some(root) = e
         .project_catalog
@@ -1973,8 +1974,8 @@ fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
     };
     let path_ref = std::path::Path::new(&path);
     if source.section.is_some() {
-        match gana_assets::import_gltf_sections(path_ref) {
-            Ok(sections) => e.reimport_mesh_sections(source.id, sections, path),
+        match gana_assets::import_gltf_sections_snapshot(path_ref) {
+            Ok((sections, _)) => e.reimport_mesh_sections(source.id, sections, path),
             Err(error) => {
                 e.status = "Section reimport failed".into();
                 alert(hwnd, &error);

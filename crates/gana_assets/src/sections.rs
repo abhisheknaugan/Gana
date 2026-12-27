@@ -70,10 +70,18 @@ fn partition_geometry(
     Ok(sections)
 }
 
+/// Import sections while checking that the source and dependencies remain stable.
+pub fn import_gltf_sections_snapshot(path: &Path) -> Result<(Vec<MeshAsset>, String), String> {
+    let fingerprint = crate::model_fingerprint(path)?;
+    let sections = import_gltf_sections(path)?;
+    if crate::model_fingerprint(path)? != fingerprint {
+        return Err("Model or dependency changed during section import; retry".into());
+    }
+    Ok((sections, fingerprint))
+}
+
 /// Import a static glTF or GLB as independently usable mesh assets.
-///
-/// Each primitive is partitioned into engine-sized sections. Node transforms
-/// are baked into positions and normals, as in the single-mesh importer.
+/// Each primitive is partitioned into engine-sized sections with transforms baked in.
 pub fn import_gltf_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
     let (doc, bin) = read_model_document(path, true)?;
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));

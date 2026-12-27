@@ -1,7 +1,7 @@
 //! Dependency-directed scene reimport, with stale-source checks before applying results.
 use gana_core::{AssetSource, MeshAsset, Scene};
 use gana_runtime::HlodGroup;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -12,6 +12,7 @@ use std::sync::{
 const MAX_BATCH: usize = 32;
 const MAX_SOURCES: usize = 1024;
 pub type ReimportResults = Vec<(AssetSource, Result<MeshAsset, String>)>;
+pub type SectionResults = Vec<(Vec<AssetSource>, Result<(Vec<MeshAsset>, String), String>)>;
 
 fn import_if_unchanged(
     path: &Path,
@@ -72,19 +73,33 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
         })
         .cloned()
         .collect();
-    if sources.iter().any(|source| source.section.is_some()) {
-        return Err(
-            "Affected sectioned models require Reimport source on a selected section".into(),
-        );
-    }
     sources.sort_by_key(|source| source.id);
-    if sources.len() > MAX_SOURCES {
+    let count = source_groups(sources.clone()).len();
+    if count > MAX_SOURCES {
         return Err(format!(
             "{} scene sources are affected. Narrow the selection to at most {MAX_SOURCES}.",
-            sources.len()
+            count
         ));
     }
     Ok(sources)
+}
+
+fn source_groups(sources: Vec<AssetSource>) -> Vec<Vec<AssetSource>> {
+    let mut sections: BTreeMap<String, Vec<AssetSource>> = BTreeMap::new();
+    let mut groups = Vec::new();
+    for source in sources {
+        if source.section.is_some() {
+            sections
+                .entry(source.path.clone())
+                .or_default()
+                .push(source);
+        } else {
+            groups.push(vec![source]);
+        }
+    }
+    groups.extend(sections.into_values());
+    groups.sort_by_key(|group| group.iter().map(|s| s.id).min().unwrap_or(0));
+    groups
 }
 
 pub struct ReimportJob {
@@ -98,6 +113,7 @@ pub struct ReimportJob {
 
 pub struct ReimportBatch {
     pub results: ReimportResults,
+    pub sections: SectionResults,
     pub last: bool,
 }
 
@@ -109,13 +125,14 @@ impl Drop for ReimportJob {
 
 impl ReimportJob {
     pub fn start(root: &Path, sources: Vec<AssetSource>) -> Result<Self, String> {
-        if sources.is_empty() || sources.len() > MAX_SOURCES {
+        let groups = source_groups(sources);
+        if groups.is_empty() || groups.len() > MAX_SOURCES {
             return Err("No eligible sources or batch is too large".into());
         }
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancel);
-        let total = sources.len();
+        let total = groups.len();
         let completed = Arc::new(AtomicUsize::new(0));
         let progress = Arc::clone(&completed);
         // Bound the number of decoded batches waiting for the editor thread.
@@ -123,12 +140,43 @@ impl ReimportJob {
         std::thread::Builder::new()
             .name("gana-scene-reimport".into())
             .spawn(move || {
-                let batch_count = sources.len().div_ceil(MAX_BATCH);
-                for (index, batch) in sources.chunks(MAX_BATCH).enumerate() {
-                    let mut results = Vec::with_capacity(batch.len());
-                    for source in batch {
+                let mut batches: Vec<Vec<Vec<AssetSource>>> = Vec::new();
+                let mut current = Vec::new();
+                for group in groups {
+                    if group[0].section.is_some() {
+                        if !current.is_empty() {
+                            batches.push(std::mem::take(&mut current));
+                        }
+                        batches.push(vec![group]);
+                    } else {
+                        current.push(group);
+                        if current.len() == MAX_BATCH {
+                            batches.push(std::mem::take(&mut current));
+                        }
+                    }
+                }
+                if !current.is_empty() {
+                    batches.push(current);
+                }
+                let batch_count = batches.len();
+                for (index, batch) in batches.into_iter().enumerate() {
+                    let mut results = Vec::new();
+                    let mut sections = Vec::new();
+                    for group in batch {
                         if stop.load(Ordering::Acquire) {
                             return;
+                        }
+                        let source = &group[0];
+                        if source.section.is_some() {
+                            let result = match root.join(&source.path).canonicalize() {
+                                Ok(path) if path.starts_with(&root) => {
+                                    gana_assets::import_gltf_sections_snapshot(&path)
+                                }
+                                _ => Err("Source is missing or outside the project folder".into()),
+                            };
+                            sections.push((group, result));
+                            progress.fetch_add(1, Ordering::Release);
+                            continue;
                         }
                         let asset = match root.join(&source.path).canonicalize() {
                             Ok(path) if path.starts_with(&root) => {
@@ -143,6 +191,7 @@ impl ReimportJob {
                         || sender
                             .send(ReimportBatch {
                                 results,
+                                sections,
                                 last: index + 1 == batch_count,
                             })
                             .is_err()
@@ -201,7 +250,100 @@ pub struct ReimportSummary {
     pub lods_removed: usize,
     pub stale_hlod: BTreeSet<u64>,
     /// Scene links and resulting mesh IDs eligible for registry refresh.
-    pub refreshed_sources: std::collections::BTreeMap<String, u64>,
+    pub refreshed_sources: BTreeMap<String, crate::project_registry::RefreshExpectation>,
+}
+
+fn affected_hlod(scene: &Scene, groups: &[HlodGroup], meshes: &BTreeSet<u64>) -> BTreeSet<u64> {
+    let objects: BTreeSet<_> = scene
+        .objects
+        .iter()
+        .filter(|o| o.mesh.is_some_and(|m| meshes.contains(&m)))
+        .map(|o| o.id)
+        .collect();
+    let mut affected = BTreeSet::new();
+    for group in groups
+        .iter()
+        .filter(|g| g.objects.iter().any(|id| objects.contains(id)))
+    {
+        let mut current = Some(group.id);
+        while let Some(id) = current {
+            if !affected.insert(id) {
+                break;
+            }
+            current = groups.iter().find(|g| g.id == id).and_then(|g| g.parent);
+        }
+    }
+    affected
+}
+
+pub fn apply_sections(
+    scene: &mut Scene,
+    groups: &[HlodGroup],
+    results: SectionResults,
+    summary: &mut ReimportSummary,
+) {
+    for (expected, result) in results {
+        let Some(first) = expected.first() else {
+            continue;
+        };
+        let path = first.path.clone();
+        let current: BTreeMap<_, _> = scene
+            .asset_sources
+            .iter()
+            .filter(|s| s.path == path)
+            .map(|s| (s.id, s))
+            .collect();
+        if current.len() != expected.len()
+            || expected
+                .iter()
+                .any(|s| current.get(&s.id).copied() != Some(s))
+        {
+            summary
+                .skipped
+                .push(format!("{path}: scene section group changed"));
+            continue;
+        }
+        let (assets, fingerprint) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                summary.skipped.push(format!("{path}: {error}"));
+                continue;
+            }
+        };
+        let changed: BTreeSet<_> = expected
+            .iter()
+            .filter(|s| {
+                s.section
+                    .and_then(|part| assets.get(part.index as usize))
+                    .is_some_and(|a| a.id != s.mesh)
+            })
+            .map(|s| s.mesh)
+            .collect();
+        if groups.iter().any(|g| changed.contains(&g.proxy_mesh)) {
+            summary
+                .skipped
+                .push(format!("{path}: used as an HLOD proxy"));
+            continue;
+        }
+        let affected = affected_hlod(scene, groups, &changed);
+        let before = scene.lod_chains.len();
+        match scene.reimport_source_sections(first.id, assets, path.clone()) {
+            Ok(()) => {
+                if changed.is_empty() {
+                    summary.unchanged += 1;
+                } else {
+                    summary.applied += 1;
+                    summary.lods_removed += before - scene.lod_chains.len();
+                    summary.stale_hlod.extend(affected);
+                }
+                summary.refreshed_sources.insert(
+                    path,
+                    crate::project_registry::RefreshExpectation::Fingerprint(fingerprint),
+                );
+            }
+            Err(error) => summary.skipped.push(format!("{path}: {error}")),
+        }
+    }
 }
 
 /// Apply valid results to a copy of the current scene. Failed or changed sources remain intact.
@@ -228,9 +370,10 @@ pub fn apply(
         };
         if asset.id == expected.mesh {
             summary.unchanged += 1;
-            summary
-                .refreshed_sources
-                .insert(expected.path, expected.mesh);
+            summary.refreshed_sources.insert(
+                expected.path,
+                crate::project_registry::RefreshExpectation::Mesh(expected.mesh),
+            );
             continue;
         }
         if groups.iter().any(|g| g.proxy_mesh == expected.mesh) {
@@ -239,25 +382,7 @@ pub fn apply(
                 .push(format!("{}: used as an HLOD proxy", expected.path));
             continue;
         }
-        let objects: BTreeSet<_> = next
-            .objects
-            .iter()
-            .filter(|o| o.mesh == Some(expected.mesh))
-            .map(|o| o.id)
-            .collect();
-        let mut affected_groups = BTreeSet::new();
-        for group in groups
-            .iter()
-            .filter(|g| g.objects.iter().any(|id| objects.contains(id)))
-        {
-            let mut current = Some(group.id);
-            while let Some(id) = current {
-                if !affected_groups.insert(id) {
-                    break;
-                }
-                current = groups.iter().find(|g| g.id == id).and_then(|g| g.parent);
-            }
-        }
+        let affected_groups = affected_hlod(&next, groups, &BTreeSet::from([expected.mesh]));
         let before = next.lod_chains.len();
         let new_mesh = asset.id;
         match next.reimport_source(expected.id, asset, expected.path.clone()) {
@@ -265,7 +390,10 @@ pub fn apply(
                 summary.applied += 1;
                 summary.lods_removed += before - next.lod_chains.len();
                 summary.stale_hlod.extend(affected_groups);
-                summary.refreshed_sources.insert(expected.path, new_mesh);
+                summary.refreshed_sources.insert(
+                    expected.path,
+                    crate::project_registry::RefreshExpectation::Mesh(new_mesh),
+                );
             }
             Err(error) => summary.skipped.push(format!("{}: {error}", expected.path)),
         }
@@ -289,6 +417,73 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn grouped_worker_applies_once_and_rejects_stale_links() {
+        let root =
+            std::env::temp_dir().join(format!("gana-editor-section-group-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let model = r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}},{"attributes":{"POSITION":1}}]}],"buffers":[{"uri":"geometry.bin","byteLength":72}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}]}"#;
+        std::fs::write(root.join("model.gltf"), model).unwrap();
+        let geometry = |size: f32| {
+            [
+                0., 0., 0., size, 0., 0., 0., 1., 0., 0., 0., 1., size, 0., 1., 0., 1., 1.,
+            ]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>()
+        };
+        std::fs::write(root.join("geometry.bin"), geometry(1.)).unwrap();
+        let mut scene = Scene::default();
+        let sections = gana_assets::import_gltf_sections(&root.join("model.gltf")).unwrap();
+        for (index, asset) in sections.into_iter().enumerate() {
+            let mesh = scene.add_asset(asset).unwrap();
+            scene
+                .register_source_part(
+                    mesh,
+                    "model.gltf".into(),
+                    Some(gana_core::SourceSection {
+                        index: index as u32,
+                        count: 2,
+                    }),
+                )
+                .unwrap();
+        }
+        std::fs::write(root.join("geometry.bin"), geometry(2.)).unwrap();
+        let sources = plan(&root, &["model.gltf".into()], &scene).unwrap();
+        let mut job = ReimportJob::start(&root, sources).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let batch = loop {
+            if let Some(batch) = job.poll().unwrap() {
+                break batch;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(batch.last);
+        assert!(batch.results.is_empty());
+        assert_eq!(batch.sections.len(), 1);
+        assert_eq!(job.take_progress(), Some((1, 1)));
+        let mut stale = scene.clone();
+        stale.asset_sources[0].path = "other.gltf".into();
+        let mut summary = ReimportSummary::default();
+        apply_sections(&mut stale, &[], batch.sections.clone(), &mut summary);
+        assert_eq!(summary.skipped.len(), 1);
+        let old = scene.asset_sources.clone();
+        let mut summary = ReimportSummary::default();
+        apply_sections(&mut scene, &[], batch.sections, &mut summary);
+        assert_eq!(summary.applied, 1);
+        assert!(scene
+            .asset_sources
+            .iter()
+            .zip(old)
+            .all(|(a, b)| a.mesh != b.mesh));
+        assert!(matches!(
+            summary.refreshed_sources.get("model.gltf"),
+            Some(crate::project_registry::RefreshExpectation::Fingerprint(_))
+        ));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

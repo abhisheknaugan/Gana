@@ -5,6 +5,7 @@ objects in one undoable operation. Select any linked section to reimport or
 relink the group. The group is updated atomically and preserves instance
 transforms. Save large results as a scene
 bundle and reopen them with File > Open scene bundle.
+Identical mesh sections import as baked instances with a status notice.
 
 The editor's version-one acceptance requirements are defined in the [version-one scope](v1-scope.md). The controls documented below describe the current implementation.
 
@@ -24,9 +25,11 @@ undone separately. Rebuild stale HLOD proxies explicitly after automatic imports
 Disabling automatic reimport cancels its current job and retains applied batches.
 Background reimport resolves relative scene links against the open project
 folder. Absolute links must also resolve inside that folder.
+Sectioned models are imported and applied as groups. Changed section counts,
+stale links and protected HLOD proxies leave the group unchanged.
 After successful scene reimport, indexed models are checked and their dependency
 graphs refreshed in the background. A model that no longer produces the applied
-mesh is skipped. Refreshes queue behind an active index job and merge repeated
+mesh or matching section fingerprint is skipped. Refreshes queue behind an active index job and merge repeated
 requests for the same path. The registry still requires an explicit save.
 
 The material inspector exposes linear RGB emission alongside base color, roughness and metallic factors. Editing a field creates an undoable object override across all material slots.

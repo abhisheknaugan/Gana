@@ -3319,5 +3319,10 @@ and bakes node transforms. The editor places linked sections atomically and
 the command-line tool writes a scene bundle. Scene format 62 stores section
 indices and counts alongside source links. Manual reimport replaces the group
 atomically, retaining instance transforms and rejecting changed counts.
-Dependency-directed and CLI reimport of section groups remain open. See
+The section bundle CLI retains canonical source links when section IDs are
+distinct. Identical meshes are written as baked instances with a warning.
+Dependency-directed and CLI reimport process each section group as a unit.
+The background editor worker checks the source fingerprint and rejects stale
+scene links. Registry refresh checks that fingerprint again before publishing
+the updated dependency graph. See
 [sectioned models](asset-import.md#sectioned-static-models).

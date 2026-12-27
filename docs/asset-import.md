@@ -119,9 +119,14 @@ Imported sections retain a link to the original file. Select any section and
 use Reimport source or Relink source to update the linked group in one undoable
 operation. Existing instances retain their transforms. Section correspondence
 uses import order, so review placement if the source was reordered. A changed
-section count or identical output meshes is rejected without changing the scene.
-Affected LOD chains need rebuilding. Section groups are not yet supported by
-dependency-directed batch reimport or the single-mesh reimport CLI.
+section count or identical output meshes during reimport is rejected without
+changing the scene. Initial imports with identical meshes create baked instances
+and show a notice because those instances cannot be linked independently.
+Affected LOD chains need rebuilding. Dependency-directed editor reimport and
+`gana_model_reimport_plan` also update section groups together. They check source
+and dependency fingerprints before refreshing the registry. The CLI verifies
+changes in memory and does not write the scene or registry. Section groups are
+processed individually to bound queued results.
 Save with File > Save scene as bundle for larger scenes. To generate a bundle
 outside the editor, run
 
@@ -130,7 +135,11 @@ cargo run -p gana_assets --bin gana_model_sections -- INPUT.glb NEW_BUNDLE_DIREC
 ```
 
 Open the resulting directory with File > Open scene bundle. The destination
-must be new. This path supports static glTF and GLB geometry. Skinned and morph
+must be new. The generated bundle retains the canonical source path for
+reimport. Use Relink source if its location changes. If sections share an
+identical mesh ID, the CLI warns and writes baked instances without links.
+Automatic project reimport requires the source to be inside the open project.
+This path supports static glTF and GLB geometry. Skinned and morph
 models use the character workflow. Individual accessors and source buffers still
 have validation limits, and the importer retains the resulting sections in memory.
 

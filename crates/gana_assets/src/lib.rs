@@ -129,7 +129,7 @@ pub use project::{
 };
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
-pub use sections::import_gltf_sections;
+pub use sections::{import_gltf_sections, import_gltf_sections_snapshot};
 pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };

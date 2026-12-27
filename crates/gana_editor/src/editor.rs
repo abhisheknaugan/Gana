@@ -5043,6 +5043,13 @@ impl Editor {
         };
         let first_object = next.objects.len();
         let count = assets.len();
+        let duplicate_sections = path.is_some()
+            && assets
+                .iter()
+                .map(|a| a.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != count;
         for (index, asset) in assets.into_iter().enumerate() {
             let Some(id) = first_id.checked_add(index as u64) else {
                 self.status = "No object IDs available".into();
@@ -5056,7 +5063,7 @@ impl Editor {
                     return;
                 }
             };
-            if let Some(path) = &path {
+            if let Some(path) = path.as_ref().filter(|_| !duplicate_sections) {
                 let section = gana_core::SourceSection {
                     index: index as u32,
                     count: count as u32,
@@ -5082,7 +5089,13 @@ impl Editor {
         self.project_view = false;
         self.reveal_selection();
         self.focus();
-        self.status = format!("Imported {count} mesh sections");
+        self.status = if duplicate_sections {
+            format!(
+                "Imported {count} baked sections; identical meshes cannot be linked independently"
+            )
+        } else {
+            format!("Imported {count} mesh sections")
+        };
     }
     pub fn import_with_source(&mut self, asset: MeshAsset, path: Option<String>) {
         let mut next = self.scene.clone();
@@ -8126,6 +8139,25 @@ mod tests {
         assert_eq!(editor.scene, before);
         editor.redo();
         assert_eq!(editor.scene.asset_sources[1].mesh, make(4.).id);
+    }
+
+    #[test]
+    fn duplicate_sections_import_as_baked_instances_with_notice() {
+        let mut editor = Editor::default();
+        let asset = MeshAsset::new(
+            "Section".into(),
+            gana_core::Mesh::new(
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let count = editor.scene.objects.len();
+        editor.import_mesh_sections(vec![asset.clone(), asset], Some("model.gltf".into()));
+        assert_eq!(editor.scene.objects.len(), count + 2);
+        assert!(editor.scene.asset_sources.is_empty());
+        assert!(editor.status.contains("identical meshes"));
     }
 
     #[test]
