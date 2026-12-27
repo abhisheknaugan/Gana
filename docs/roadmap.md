@@ -47,7 +47,7 @@ at vehicle-scale speeds with an optional cell memory ceiling. A sampled Windows
 process working-set report is available for the reference fixture. Vehicle
 dynamics and rendered performance qualification remain open. The separate
 vehicle verifier exercises steering, braking and collision without tire or
-suspension dynamics.
+suspension dynamics. It can also select resident HLOD proxies at the vehicle pose.
 The Windows player supports opt-in streamed quick saves with origin and view
 restoration, collision preflight and presentation reset. Broader world edits
 and checkpoint platform qualification remain open.

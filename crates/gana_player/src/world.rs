@@ -184,6 +184,9 @@ pub struct VehicleVerification {
     pub peak_estimated_cell_bytes: u64,
     pub distance_travelled: f64,
     pub peak_speed: f32,
+    pub hlod_selected_ticks: u64,
+    pub hlod_selected_rebased_ticks: u64,
+    pub peak_hlod_proxies: usize,
 }
 
 /// Host-owned spatial effects that must move with a restored origin.
@@ -564,9 +567,31 @@ impl StreamedGame {
         speed: f32,
         max_cell_bytes: Option<u64>,
     ) -> Result<VehicleVerification, String> {
+        self.verify_reference_vehicle_with_hlod(
+            session,
+            tiles_per_side,
+            speed,
+            None,
+            max_cell_bytes,
+        )
+    }
+
+    /// Optionally evaluate resident render proxies at the moving vehicle pose.
+    /// Collision continues to use the source scene.
+    pub fn verify_reference_vehicle_with_hlod(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        tiles_per_side: u32,
+        speed: f32,
+        mut hlod: Option<&mut gana_runtime::WorldHlodBundle>,
+        max_cell_bytes: Option<u64>,
+    ) -> Result<VehicleVerification, String> {
         use gana_runtime::{VehicleConfig, VehicleController, VehicleInput};
         if !speed.is_finite() || !(2. ..=100.).contains(&speed) || max_cell_bytes == Some(0) {
             return Err("Vehicle speed must be 2 to 100 and the memory budget positive".into());
+        }
+        if hlod.is_some() && session.graph_state().is_some() {
+            return Err("Vehicle HLOD selection is unavailable for graph-controlled scenes".into());
         }
         let route = self.reference_grid_route(session, tiles_per_side)?;
         let config = VehicleConfig {
@@ -593,6 +618,7 @@ impl StreamedGame {
         let mut vehicle = VehicleController::new(config, position, yaw, None)?;
         let initial_generation = self.scene_generation;
         let mut report = VehicleVerification::default();
+        let mut hlod_tree: Option<(gana_runtime::HlodTree, u64, [f64; 3])> = None;
         let mut blocked_streak = 0;
         let mut previous = self.origin.to_world(position)?;
         let mut distance = 0.;
@@ -647,6 +673,26 @@ impl StreamedGame {
             report.peak_estimated_cell_bytes = report
                 .peak_estimated_cell_bytes
                 .max(diagnostics.estimated_bytes);
+            if let Some(bundle) = hlod.as_deref_mut() {
+                let generation = self.scene_generation;
+                let origin = self.origin.position();
+                if hlod_tree
+                    .as_ref()
+                    .is_none_or(|(_, g, o)| *g != generation || *o != origin)
+                {
+                    let (_, tree) = self.prepare_hlod(session, bundle)?;
+                    hlod_tree = Some((tree, generation, origin));
+                }
+                if let Some((tree, _, _)) = &mut hlod_tree {
+                    let selection = tree.select(vehicle.state().position)?;
+                    if !selection.proxies.is_empty() {
+                        report.hlod_selected_ticks += 1;
+                        report.hlod_selected_rebased_ticks += u64::from(report.origin_shifts > 0);
+                        report.peak_hlod_proxies =
+                            report.peak_hlod_proxies.max(selection.proxies.len());
+                    }
+                }
+            }
             let heading = (dx as f32).atan2(dz as f32);
             let error = (heading - state.yaw + std::f32::consts::PI)
                 .rem_euclid(std::f32::consts::TAU)

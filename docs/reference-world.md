@@ -53,6 +53,16 @@ miss the final peak. Headless wall time after opening was 2.64 to 2.66 seconds.
 This is a speed and collision probe. It does not simulate vehicle dynamics or
 measure GPU memory, rendered frame times or audio output.
 
+For a kinematic vehicle with steering, braking and optional resident HLOD
+selection, run the following against the same exported world and bake.
+
+```powershell
+cargo run --release -p gana_player --bin gana_vehicle_verify -- C:\worlds\reference-v1 10 35 --hlod C:\worlds\reference-hlod --max-cell-bytes 8388608
+```
+
+This verifier requires static collision. Its proxy counts describe selection
+activity and do not measure rendered frame times.
+
 On Windows, reproduce the sampled working-set report with the release binary and
 the baked HLOD directory. Choose a new output path to preserve prior results.
 

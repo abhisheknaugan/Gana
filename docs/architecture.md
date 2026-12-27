@@ -3169,6 +3169,11 @@ bodies because it does not advance the session's physics. The controller has
 no tire, suspension or rigid-body dynamics and is not wired to interactive
 driving or checkpoints.
 
+The vehicle verifier can also evaluate resident HLOD selection at the vehicle
+pose. It rebuilds the selection tree when residency or the local origin
+changes. Source collision remains authoritative. Graph-controlled scenes
+currently reject HLOD probing. Selection counts do not measure rendered cost.
+
 The standalone Windows player can opt into streamed quick saves with an explicit
 world identity and save directory. The live restore stages session state, checks
 the saved character's immediate collision cells and installs the world overlay

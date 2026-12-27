@@ -1274,7 +1274,7 @@ fn reference_vehicle_drives_streamed_grid_and_rebases() {
 #[test]
 fn reference_speed_probe_selects_hlod_and_validates_cli() {
     let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
-        tiles_per_side: 2,
+        tiles_per_side: 3,
         seed: 42,
     })
     .unwrap();
@@ -1292,7 +1292,7 @@ fn reference_speed_probe_selects_hlod_and_validates_cli() {
             .unwrap(),
         )
         .unwrap();
-    for id in [90001, 90002] {
+    for id in [90001, 90002, 90003, 90004] {
         scene.objects.push(SceneObject {
             id,
             parent: None,
@@ -1300,7 +1300,11 @@ fn reference_speed_probe_selects_hlod_and_validates_cli() {
             material: None,
             name: format!("Marker {id}"),
             transform: Transform {
-                position: [510. + (id - 90001) as f32 * 2., marker_height, 510.],
+                position: [
+                    if id < 90003 { 510. } else { 2510. } + (id % 2) as f32 * 2.,
+                    marker_height,
+                    510.,
+                ],
                 ..Default::default()
             },
         });
@@ -1332,6 +1336,27 @@ fn reference_speed_probe_selects_hlod_and_validates_cli() {
         .verify_reference_speed(&mut session, 2, 30., Some(&mut bundle), None)
         .unwrap();
     assert!(report.hlod_selected_ticks > 0 && report.peak_hlod_proxies > 0);
+    let (mut vehicle_game, _, mut vehicle_session) = StreamedGame::start(&scratch.0).unwrap();
+    let vehicle_report = vehicle_game
+        .verify_reference_vehicle_with_hlod(&mut vehicle_session, 3, 30., Some(&mut bundle), None)
+        .unwrap();
+    assert!(vehicle_report.hlod_selected_ticks > 0 && vehicle_report.peak_hlod_proxies > 0);
+    assert!(vehicle_report.hlod_selected_rebased_ticks > 0);
+    assert_eq!(vehicle_report.waypoints_reached, 16);
+    assert_eq!(vehicle_report.blocked_ticks, 0);
+    let vehicle_output = Command::new(env!("CARGO_BIN_EXE_gana_vehicle_verify"))
+        .arg(&scratch.0)
+        .args(["3", "30", "--hlod"])
+        .arg(&output)
+        .args(["--max-cell-bytes", "8388608"])
+        .output()
+        .unwrap();
+    assert!(
+        vehicle_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&vehicle_output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&vehicle_output.stdout).contains("\"hlod_selected_ticks\":"));
     let cli = env!("CARGO_BIN_EXE_gana_speed_verify");
     assert!(!Command::new(cli)
         .arg(&scratch.0)
