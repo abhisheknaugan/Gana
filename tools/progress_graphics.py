@@ -51,15 +51,15 @@ def release_badge(counts):
     verified = counts["verified"]
     rate = 100 * verified / total if total else 0
     label = f"{verified}/{total} verified ({rate:.1f}%)"
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="340" height="48" '
-            f'viewBox="0 0 340 48" role="img" aria-label="V1 gates: {label}">'
-            '<rect width="340" height="48" rx="6" fill="#161b22"/>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="340" height="36" '
+            f'viewBox="0 0 340 36" role="img" aria-label="V1 gates: {label}">'
+            '<rect width="340" height="36" rx="5" fill="#161b22"/>'
             '<g font-family="Arial,sans-serif" font-size="12" fill="#e6edf3">'
             '<text x="12" y="18">V1 release gates</text>'
             f'<text x="328" y="18" text-anchor="end">{label}</text></g>'
-            '<rect x="12" y="28" width="316" height="8" rx="4" fill="#30363d"/>'
-            f'<rect x="12" y="28" width="{round(316 * rate / 100)}" height="8" '
-            'rx="4" fill="#2ea043"/></svg>\n')
+            '<rect x="12" y="24" width="316" height="5" rx="2.5" fill="#30363d"/>'
+            f'<rect x="12" y="24" width="{round(316 * rate / 100)}" height="5" '
+            'rx="2.5" fill="#2ea043"/></svg>\n')
 
 
 def badges(groups):

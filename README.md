@@ -6,13 +6,12 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 
 ## Status
 
-[![V1 release gates](docs/v1-status.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
-
-[V1 scope](docs/v1-scope.md) defines the release requirements. The [roadmap](docs/roadmap.md) tracks implementation. The [readiness review](docs/v1-readiness-review.md) lists remaining verification work.
-
-[![Gana progress](docs/status-badges.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
-
-[![Gana feature status map](docs/status-map.svg)](https://abhisheknaugan.github.io/Gana/progress.html)
+<p>
+  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/v1-status.svg" alt="V1 release gates"></a><br>
+  <a href="docs/v1-scope.md">V1 scope</a> defines the release requirements. <a href="docs/roadmap.md">Roadmap</a> tracks implementation. <a href="docs/v1-readiness-review.md">Readiness review</a> lists verification work.<br>
+  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/status-badges.svg" alt="Gana checklist progress"></a><br>
+  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/status-map.svg" alt="Gana feature status map"></a>
+</p>
 
 For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md) and [editor UX architecture](docs/editor-ux-architecture.md).
 For runtime persistence, see [local save games](docs/save-games.md).
