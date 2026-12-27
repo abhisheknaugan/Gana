@@ -1426,6 +1426,7 @@ fn poll_project_scan(hwnd: Option<Handle>, e: &mut Editor) -> bool {
             }
             e.project_catalog = Some(catalog);
             e.content_catalog = Some(content);
+            e.browser.invalidate_catalog_search();
             e.content_focus = None;
             show_project_assets(e);
             e.status = format!("Project assets -- {count} models");

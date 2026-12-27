@@ -13,6 +13,7 @@ Source discovery runs in batches on a cancellable editor worker without fixed
 total entry and model counts. Registry IO streams records without aggregate
 asset, byte or edge caps. Partitioned catalog metadata and larger project
 validation remain open under B03.
+The editor reuses source search results across browser pages.
 Prioritize asset storage, coordinated residency and representative measurements
 alongside the V1 gates. The [named limit inventory](engine-limit-inventory.tsv)
 is checked in CI and requires review when Rust limits change.

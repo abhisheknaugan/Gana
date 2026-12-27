@@ -1,9 +1,26 @@
 use crate::editor::{Editor, Field};
+use std::cell::RefCell;
 
 #[derive(Default)]
 pub struct Browser {
     pub query: String,
     pub scroll: usize,
+    catalog_search: RefCell<Option<CatalogSearch>>,
+}
+
+#[derive(Default)]
+struct CatalogSearch {
+    query: String,
+    project: (usize, usize),
+    content: (usize, usize),
+    matches: Vec<Item>,
+}
+
+impl Browser {
+    /// Call when replacing or editing either source catalog.
+    pub fn invalidate_catalog_search(&self) {
+        *self.catalog_search.borrow_mut() = None;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,8 +39,73 @@ pub fn page(e: &Editor, start: usize, limit: usize) -> (Vec<(Item, String, &'sta
         .map_or(e.browser.query.as_str(), |edit| edit.text.as_str())
         .trim()
         .to_lowercase();
+    let project = e
+        .project_catalog
+        .as_ref()
+        .map_or((0, 0), |c| (c.assets.as_ptr() as usize, c.assets.len()));
+    let content = e
+        .content_catalog
+        .as_ref()
+        .map_or((0, 0), |c| (c.assets.as_ptr() as usize, c.assets.len()));
+    let mut cache = e.browser.catalog_search.borrow_mut();
+    if cache
+        .as_ref()
+        .is_none_or(|c| c.query != query || c.project != project || c.content != content)
+    {
+        let mut matches = Vec::new();
+        let matches_name = |name: &str, kind: &str| {
+            query.is_empty() || name.to_lowercase().contains(&query) || kind.contains(&query)
+        };
+        if let Some(catalog) = &e.project_catalog {
+            for (i, asset) in catalog.assets.iter().enumerate() {
+                if matches_name(&asset.relative_path.to_string_lossy(), "project model") {
+                    matches.push(Item::Project(i));
+                }
+            }
+        }
+        if let Some(catalog) = &e.content_catalog {
+            for (i, asset) in catalog.assets.iter().enumerate() {
+                let kind = match asset.kind {
+                    gana_assets::ContentKind::Model => continue,
+                    gana_assets::ContentKind::Texture => "texture",
+                    gana_assets::ContentKind::Audio => "audio",
+                };
+                if matches_name(&asset.relative_path.to_string_lossy(), kind) {
+                    matches.push(Item::Media(i));
+                }
+            }
+        }
+        *cache = Some(CatalogSearch {
+            query: query.clone(),
+            project,
+            content,
+            matches,
+        });
+    }
+    let matches = &cache.as_ref().unwrap().matches;
     let mut result = Vec::new();
-    let mut count = 0;
+    for &item in matches.iter().skip(start).take(limit) {
+        let (name, kind) = match item {
+            Item::Project(i) => (
+                &e.project_catalog.as_ref().unwrap().assets[i].relative_path,
+                "Project model",
+            ),
+            Item::Media(i) => {
+                let asset = &e.content_catalog.as_ref().unwrap().assets[i];
+                (
+                    &asset.relative_path,
+                    match asset.kind {
+                        gana_assets::ContentKind::Texture => "Texture",
+                        gana_assets::ContentKind::Audio => "Audio",
+                        gana_assets::ContentKind::Model => unreachable!(),
+                    },
+                )
+            }
+            Item::Mesh(_) => unreachable!(),
+        };
+        result.push((item, name.to_string_lossy().into_owned(), kind));
+    }
+    let mut count = matches.len();
     let mut add = |item, name: &str, kind: &'static str| {
         if !query.is_empty()
             && !name.to_lowercase().contains(&query)
@@ -36,25 +118,6 @@ pub fn page(e: &Editor, start: usize, limit: usize) -> (Vec<(Item, String, &'sta
         }
         count += 1;
     };
-    if let Some(catalog) = &e.project_catalog {
-        for (i, asset) in catalog.assets.iter().enumerate() {
-            add(
-                Item::Project(i),
-                &asset.relative_path.to_string_lossy(),
-                "Project model",
-            );
-        }
-    }
-    if let Some(catalog) = &e.content_catalog {
-        for (i, asset) in catalog.assets.iter().enumerate() {
-            let kind = match asset.kind {
-                gana_assets::ContentKind::Model => continue,
-                gana_assets::ContentKind::Texture => "Texture",
-                gana_assets::ContentKind::Audio => "Audio",
-            };
-            add(Item::Media(i), &asset.relative_path.to_string_lossy(), kind);
-        }
-    }
     for asset in &e.scene.assets {
         if e.scene.terrain(asset.id).is_none() {
             add(Item::Mesh(asset.id), &asset.name, "Mesh asset");
@@ -152,6 +215,98 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_search_pages_and_invalidates_after_edits() {
+        let mut e = Editor::default();
+        e.project_catalog = Some(gana_assets::ProjectCatalog {
+            root: "content".into(),
+            assets: ["tree.obj", "rock.obj", "tree2.obj"]
+                .into_iter()
+                .map(|path| gana_assets::ProjectAsset {
+                    relative_path: path.into(),
+                    bytes: 0,
+                })
+                .collect(),
+        });
+        e.browser.query = "TREE".into();
+        let (items, count) = page(&e, 1, 1);
+        assert_eq!(count, 2);
+        assert_eq!(items[0].0, Item::Project(2));
+        let pointer = e
+            .browser
+            .catalog_search
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .matches
+            .as_ptr();
+        assert_eq!(page(&e, 0, 0).1, 2);
+        assert_eq!(
+            pointer,
+            e.browser
+                .catalog_search
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .matches
+                .as_ptr()
+        );
+        e.project_catalog.as_mut().unwrap().assets[1].relative_path = "tree3.obj".into();
+        e.browser.invalidate_catalog_search();
+        assert_eq!(page(&e, 0, 10).1, 3);
+        e.browser.query = "project model".into();
+        assert_eq!(page(&e, 0, 10).1, 3);
+        e.browser.query = "missing".into();
+        assert_eq!(page(&e, 0, 10).1, 0);
+    }
+
+    #[test]
+    #[ignore = "Synthetic large catalog browser benchmark"]
+    fn catalog_page_cache_benchmark() {
+        use std::time::Instant;
+        let mut e = Editor::default();
+        e.project_catalog = Some(gana_assets::ProjectCatalog {
+            root: "content".into(),
+            assets: (0..50_000)
+                .map(|i| gana_assets::ProjectAsset {
+                    relative_path: format!("models/tree-{i}.obj").into(),
+                    bytes: 0,
+                })
+                .collect(),
+        });
+        e.browser.query = "tree".into();
+        let start = Instant::now();
+        assert_eq!(page(&e, 0, 20).1, 50_000);
+        let cold = start.elapsed();
+        let start = Instant::now();
+        for i in 0..100 {
+            let (items, count) = page(&e, i * 20, 20);
+            assert_eq!((items.len(), count), (20, 50_000));
+        }
+        let warm = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..100 {
+            let count = e
+                .project_catalog
+                .as_ref()
+                .unwrap()
+                .assets
+                .iter()
+                .filter(|a| {
+                    a.relative_path
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .contains("tree")
+                })
+                .count();
+            assert_eq!(std::hint::black_box(count), 50_000);
+        }
+        eprintln!(
+            "50,000 catalog entries: cold {cold:?}, 100 warm pages {warm:?}, 100 full scans {:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn media_is_searchable_and_exposes_contextual_actions() {
         let mut e = Editor::default();
