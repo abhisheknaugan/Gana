@@ -380,6 +380,10 @@ asynchronously. Blank GPU values mean the query ring was busy or the result did
 not arrive before the final timeout.
 
 `shadow_cpu_ns` measures the directional shadow pass, including cache checks.
+The final `shadow_gpu_ns` column reports its asynchronous GPU timestamp interval.
+Blank values indicate unavailable or busy timestamp queries. Cached maps may
+produce very small or zero intervals. The interval can include GPU idle time
+while CPU preparation runs and does not measure GPU utilization.
 The summary reports cumulative shadow cache reuses and refreshes. Shadow views
 use a 32-texel world grid to allow reuse during nearby camera movements.
 Changes to casters or the shadow projection still refresh the map.

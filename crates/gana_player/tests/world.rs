@@ -2042,7 +2042,7 @@ fn dense_vegetation_profile(moving: bool) {
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("vegetation_instance_bytes\n")
+        .split_once("vegetation_instance_bytes,shadow_gpu_ns\n")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 180);
@@ -2058,9 +2058,10 @@ fn dense_vegetation_profile(moving: bool) {
     let mut late_loads = 0;
     let mut late_cpu = Vec::new();
     let mut late_gpu = Vec::new();
+    let mut shadow_gpu_samples = 0;
     for (index, row) in rows.into_iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 25);
+        assert_eq!(columns.len(), 26);
         let pending = columns[20].parse::<usize>().unwrap();
         let frame_loaded = columns[21].parse::<usize>().unwrap();
         loaded += frame_loaded;
@@ -2087,6 +2088,10 @@ fn dense_vegetation_profile(moving: bool) {
             }
         }
         gpu_samples += usize::from(!columns[19].is_empty());
+        if !columns[25].is_empty() {
+            columns[25].parse::<u64>().unwrap();
+            shadow_gpu_samples += 1;
+        }
     }
     assert!(peak_visible > 1000, "Peak visible {peak_visible}: {stderr}");
     if !moving {
@@ -2108,6 +2113,7 @@ fn dense_vegetation_profile(moving: bool) {
         );
     }
     assert!(gpu_samples > 0, "No GPU samples: {stderr}");
+    assert!(shadow_gpu_samples > 0, "No shadow GPU samples: {stderr}");
     assert!(peak_bytes > 0 && loaded > 0);
     let p95 = |values: &mut Vec<u64>| {
         values.sort_unstable();
@@ -2148,14 +2154,14 @@ fn vegetation_frame_profile_gpu() {
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("vegetation_instance_bytes\n")
+        .split_once("vegetation_instance_bytes,shadow_gpu_ns\n")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
     let mut gpu_samples = 0;
     for row in rows {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 25);
+        assert_eq!(columns.len(), 26);
         assert!(columns[18].parse::<u64>().unwrap() > 0);
         if !columns[19].is_empty() {
             columns[19].parse::<u64>().unwrap();
@@ -2185,7 +2191,7 @@ fn world_frame_profile_gpu() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes")
+        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes,shadow_gpu_ns")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
@@ -2193,7 +2199,7 @@ fn world_frame_profile_gpu() {
     let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 25);
+        assert_eq!(columns.len(), 26);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {
@@ -2210,8 +2216,11 @@ fn world_frame_profile_gpu() {
         if !columns[19].is_empty() {
             columns[19].parse::<u64>().unwrap();
         }
-        for column in &columns[20..] {
+        for column in &columns[20..25] {
             assert_eq!(column.parse::<u64>().unwrap(), 0);
+        }
+        if !columns[25].is_empty() {
+            columns[25].parse::<u64>().unwrap();
         }
         mesh_bytes += columns[5].parse::<u64>().unwrap();
     }

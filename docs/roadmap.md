@@ -1258,7 +1258,8 @@ Hardware profiling and local shadows remain open.
 V1-11 and V1-27 include player frame profiling for CPU and GPU rendering,
 wall time, main-thread residency and upload submissions. World streaming also
 reports worker queue and execution latency. Hardware qualification and memory
-pressure measurements remain open under B18.
+pressure measurements remain open under B18. Shadow and vegetation GPU
+intervals are captured independently by the player profiler.
 
 V1-07 and V1-27 use a 32-texel shadow camera grid for nearby map reuse.
 The player profiler reports shadow CPU time and cache reuse. The dense scene

@@ -144,7 +144,7 @@ pub fn run(
             let frame = lights.frame(camera, world.scene(), &mut program)?;
             textures.begin_frame();
             let shadow = match &mut profile {
-                Some(profile) => profile.measure_shadow(|| {
+                Some(profile) if profiling_frame => profile.measure_shadow(|| {
                     shadows.render(
                         ShadowSource::Scene(world.scene()),
                         camera,
@@ -152,7 +152,7 @@ pub fn run(
                         &mut textures,
                     )
                 })?,
-                None => shadows.render(
+                _ => shadows.render(
                     ShadowSource::Scene(world.scene()),
                     camera,
                     &frame,
