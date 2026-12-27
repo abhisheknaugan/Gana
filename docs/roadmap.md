@@ -1192,7 +1192,7 @@ support undo and save with the scene. The standalone player renders the
 generated vegetation. The editor now streams and renders a frustum-culled viewport
 preview, refreshing when the terrain or profile changes. Density painting is
 saved with the scene and invalidates affected vegetation chunks. Vegetation
-shadow casting remains open.
+shadow casting now includes opaque vegetation in the editor. Alpha-cutout foliage and standalone player shadow integration remain open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports

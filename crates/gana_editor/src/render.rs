@@ -36,6 +36,8 @@ thread_local! {
     static VEGETATION: RefCell<crate::vegetation_preview::VegetationPreview> = RefCell::new(Default::default());
     static VEGETATION_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     static VEGETATION_INSTANCES: Cell<usize> = const { Cell::new(0) };
+    static VEGETATION_SHADOW_INSTANCES: Cell<usize> = const { Cell::new(0) };
+    static VEGETATION_SHADOWS_DISABLED: Cell<bool> = const { Cell::new(false) };
     static TERRAIN_DRAWS: Cell<usize> = const { Cell::new(0) };
     static TERRAIN_SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
     static HLOD: RefCell<crate::hlod_preview::HlodPreview> = RefCell::new(Default::default());
@@ -49,6 +51,15 @@ pub fn vegetation_pending() -> bool {
 
 pub fn vegetation_instances() -> usize {
     VEGETATION_INSTANCES.with(Cell::get)
+}
+
+pub fn vegetation_shadow_instances() -> usize {
+    VEGETATION_SHADOW_INSTANCES.with(Cell::get)
+}
+
+pub fn disable_vegetation_shadows_for_smoke(disabled: bool) {
+    VEGETATION_SHADOWS_DISABLED.with(|value| value.set(disabled));
+    shadows::invalidate();
 }
 
 pub fn particle_view_stats() -> crate::particle_view::ParticleViewStats {
@@ -946,7 +957,7 @@ pub fn visibility_key(e: &Editor) -> u64 {
 }
 
 pub fn shadow_geometry(e: &Editor, transforms: &[gana_core::Affine], clip: [f32; 16]) {
-    shadow_geometry_tiles(e, transforms, clip, &BTreeMap::new(), None);
+    shadow_geometry_tiles(e, transforms, clip, &BTreeMap::new(), None, None);
 }
 
 fn depth_mesh(asset: &gana_core::MeshAsset) {
@@ -980,6 +991,7 @@ fn shadow_geometry_tiles(
     clip: [f32; 16],
     terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
     hlod: Option<&gana_runtime::HlodSelection>,
+    vegetation: Option<&VegetationFrame>,
 ) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.render_scene().assets.iter().map(|a| (a.id, a)).collect();
@@ -1103,6 +1115,54 @@ fn shadow_geometry_tiles(
             depth_mesh(asset);
             unsafe {
                 glPopMatrix();
+            }
+        }
+    }
+    if let Some(frame) = vegetation.filter(|_| !VEGETATION_SHADOWS_DISABLED.with(Cell::get)) {
+        for &index in &frame.shadow_batches {
+            let batch = &frame.batches[index];
+            let Some(asset) = e.render_scene().asset(batch.mesh) else {
+                continue;
+            };
+            let worlds: Vec<_> = batch
+                .instances
+                .iter()
+                .filter(|instance| shadows::intersects(clip, asset.mesh.bounds(), instance.world))
+                .map(|instance| instance.world)
+                .collect();
+            if worlds.is_empty() {
+                continue;
+            }
+            VEGETATION_SHADOW_INSTANCES.with(|count| count.set(count.get() + worlds.len()));
+            if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+                if let Some(instances) =
+                    instancing::upload((asset.id, None, usize::MAX - index, true), &worlds)
+                {
+                    if normal_preview::enable_depth_instances() {
+                        instancing::draw_shadow(
+                            buffers,
+                            instances,
+                            mesh_buffer::Run {
+                                slot: None,
+                                first: 0,
+                                count: (asset.mesh.triangles().len() * 3) as i32,
+                            },
+                            worlds.len(),
+                        );
+                        normal_preview::disable();
+                        continue;
+                    }
+                }
+            }
+            for world in worlds {
+                unsafe {
+                    glPushMatrix();
+                    glMultMatrixf(world.matrix().as_ptr());
+                }
+                depth_mesh(asset);
+                unsafe {
+                    glPopMatrix();
+                }
             }
         }
     }
@@ -1327,44 +1387,103 @@ fn draw_instances(
     true
 }
 
-fn draw_vegetation(
+struct VegetationFrame {
+    batches: Vec<gana_runtime::RenderBatch>,
+    frustum: gana_runtime::ViewFrustum,
+    shadow_batches: Vec<usize>,
+    shadow_bounds: Vec<([[f32; 3]; 2], gana_core::Affine)>,
+}
+
+fn prepare_vegetation(
     e: &Editor,
     transforms: &[gana_core::Affine],
-    frustum: Option<&gana_runtime::ViewFrustum>,
-    light: SceneLighting,
-    shadow: Option<shadows::Binding>,
-) {
-    let Some(frustum) = frustum else {
-        VEGETATION.with(|preview| *preview.borrow_mut() = Default::default());
-        VEGETATION_ERROR.with(|error| *error.borrow_mut() = None);
-        return;
-    };
+    frustum: Option<gana_runtime::ViewFrustum>,
+) -> Option<VegetationFrame> {
+    let frustum = frustum?;
     let scene = e.render_scene();
     let batches = VEGETATION.with(|preview| {
-        preview
-            .borrow_mut()
-            .update(scene, transforms, e.camera.position.array(), frustum)
+        preview.borrow_mut().update(
+            scene,
+            transforms,
+            e.camera.position.array(),
+            if scene.lighting.shadows {
+                None
+            } else {
+                Some(&frustum)
+            },
+        )
     });
-    let batches = match batches {
+    match batches {
         Ok(batches) => {
             VEGETATION_ERROR.with(|error| *error.borrow_mut() = None);
-            batches
+            let mut shadow_batches = Vec::new();
+            let mut shadow_bounds = Vec::new();
+            if scene.lighting.shadows {
+                for (index, batch) in batches.iter().enumerate() {
+                    let Some(asset) = scene.asset(batch.mesh) else {
+                        continue;
+                    };
+                    let object = gana_core::SceneObject {
+                        id: 0,
+                        parent: None,
+                        mesh: Some(batch.mesh),
+                        material: batch.material,
+                        name: String::new(),
+                        transform: Default::default(),
+                    };
+                    if transparent_object(&object, Some(asset)) {
+                        continue;
+                    }
+                    shadow_batches.push(index);
+                    shadow_bounds.extend(
+                        batch
+                            .instances
+                            .iter()
+                            .map(|i| (asset.mesh.bounds(), i.world)),
+                    );
+                }
+            }
+            Some(VegetationFrame {
+                batches,
+                frustum,
+                shadow_batches,
+                shadow_bounds,
+            })
         }
         Err(message) => {
             VEGETATION_ERROR
                 .with(|error| *error.borrow_mut() = Some(format!("Vegetation preview: {message}")));
-            return;
+            None
         }
-    };
-    for (index, batch) in batches.iter().enumerate() {
+    }
+}
+
+fn draw_vegetation(
+    e: &Editor,
+    frame: Option<&VegetationFrame>,
+    light: SceneLighting,
+    shadow: Option<shadows::Binding>,
+) {
+    let Some(frame) = frame else { return };
+    let scene = e.render_scene();
+    for (index, batch) in frame.batches.iter().enumerate() {
         let Some(asset) = scene.asset(batch.mesh) else {
             continue;
         };
         let worlds: Vec<_> = batch
             .instances
             .iter()
+            .filter(|instance| {
+                frame
+                    .frustum
+                    .intersects_bounds(asset.mesh.bounds(), instance.world)
+            })
             .map(|instance| instance.world)
             .collect();
+        if worlds.is_empty() {
+            continue;
+        }
+        let visible_count = worlds.len();
         let mut submitted = false;
         if let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
             let material = batch.material.map(|m| m.all_factors().map(f32::to_bits));
@@ -1396,7 +1515,7 @@ fn draw_vegetation(
                 }
             }
         }
-        VEGETATION_INSTANCES.with(|count| count.set(count.get() + batch.instances.len()));
+        VEGETATION_INSTANCES.with(|count| count.set(count.get() + visible_count));
     }
 }
 
@@ -1500,7 +1619,7 @@ fn world(
     terrain: &BTreeMap<usize, Vec<gana_core::MeshAsset>>,
     hlod: Option<&gana_runtime::HlodSelection>,
     frustum: &Frustum,
-    vegetation_frustum: Option<&gana_runtime::ViewFrustum>,
+    vegetation: Option<&VegetationFrame>,
 ) {
     VEGETATION_INSTANCES.with(|count| count.set(0));
     PARTICLE_VIEW.with(|view| view.borrow_mut().clear());
@@ -1703,7 +1822,7 @@ fn world(
     let mut refraction = None;
     for (order, (i, asset)) in opaque.into_iter().enumerate() {
         if order == opaque_count {
-            draw_vegetation(e, transforms, vegetation_frustum, light, shadow);
+            draw_vegetation(e, vegetation, light, shadow);
         }
         if order == opaque_count && needs_refraction {
             refraction = crate::water_refraction::capture(e.render_scene().post_processing);
@@ -1856,7 +1975,7 @@ fn world(
         }
     }
     if opaque_count == object_count {
-        draw_vegetation(e, transforms, vegetation_frustum, light, shadow);
+        draw_vegetation(e, vegetation, light, shadow);
     }
     if let Some(hlod) = hlod {
         for proxy in &hlod.proxies {
@@ -2697,10 +2816,30 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         });
         TERRAIN_SHADOW_DRAWS.with(|count| count.set(0));
         retain_resources(e, &terrain);
+        let vegetation_frustum = e
+            .camera
+            .render_camera([vw as u32, vh as u32])
+            .ok()
+            .and_then(|camera| {
+                gana_runtime::ViewFrustum::from_view_projection(camera.view_projection()).ok()
+            });
+        let vegetation = prepare_vegetation(e, &transforms, vegetation_frustum);
+        VEGETATION_SHADOW_INSTANCES.with(|count| count.set(0));
         if e.render_scene().lighting.shadows {
             use std::hash::{Hash, Hasher};
             let mut key = std::collections::hash_map::DefaultHasher::new();
             visibility_key(e).hash(&mut key);
+            if let Some(frame) = &vegetation {
+                for &index in &frame.shadow_batches {
+                    let batch = &frame.batches[index];
+                    batch.mesh.hash(&mut key);
+                    for instance in &batch.instances {
+                        for value in instance.world.matrix() {
+                            value.to_bits().hash(&mut key);
+                        }
+                    }
+                }
+            }
             if let Some(hlod) = &hlod {
                 hlod.hidden.hash(&mut key);
                 for proxy in &hlod.proxies {
@@ -2720,10 +2859,22 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             shadows::update(
                 e.render_scene(),
                 &transforms,
+                vegetation
+                    .as_ref()
+                    .map_or(&[], |frame| frame.shadow_bounds.as_slice()),
                 e.camera,
                 vw as f32 / vh as f32,
                 key.finish(),
-                |clip| shadow_geometry_tiles(e, &transforms, clip, &terrain, hlod.as_ref()),
+                |clip| {
+                    shadow_geometry_tiles(
+                        e,
+                        &transforms,
+                        clip,
+                        &terrain,
+                        hlod.as_ref(),
+                        vegetation.as_ref(),
+                    )
+                },
             );
         }
         let (sw, sh) = post.target_size(vw, vh);
@@ -2738,13 +2889,6 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         if e.render_scene().lighting.environment.background {
             sky_background(e.camera, vw, vh, e.render_scene().lighting);
         }
-        let vegetation_frustum = e
-            .camera
-            .render_camera([vw as u32, vh as u32])
-            .ok()
-            .and_then(|camera| {
-                gana_runtime::ViewFrustum::from_view_projection(camera.view_projection()).ok()
-            });
         world(
             e,
             &transforms,
@@ -2752,7 +2896,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             &terrain,
             hlod.as_ref(),
             &frustum,
-            vegetation_frustum.as_ref(),
+            vegetation.as_ref(),
         );
         if gpu_active {
             crate::gpu_timing::world_end();

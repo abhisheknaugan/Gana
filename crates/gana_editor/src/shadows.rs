@@ -143,7 +143,9 @@ fn projected_bounds(transform: Affine, [lo, hi]: [[f32; 3]; 2], axes: [V3; 3]) -
     [projected.map(|v| v[0]), projected.map(|v| v[1])]
 }
 
-fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
+type Caster = ([[f32; 3]; 2], Affine);
+
+fn fit(scene: &Scene, transforms: &[Affine], vegetation: &[Caster]) -> Option<[f32; 16]> {
     let direction = V3::from(scene.lighting.direction).unit();
     if direction.length() < 0.5 {
         return None;
@@ -168,6 +170,13 @@ fn fit(scene: &Scene, transforms: &[Affine]) -> Option<[f32; 16]> {
             .map(|a| a.mesh.bounds())
             .unwrap_or([[-0.5; 3], [0.5; 3]]);
         let [lo, hi] = projected_bounds(*transform, bounds, axes);
+        for i in 0..3 {
+            min[i] = min[i].min(lo[i]);
+            max[i] = max[i].max(hi[i]);
+        }
+    }
+    for &(bounds, transform) in vegetation {
+        let [lo, hi] = projected_bounds(transform, bounds, axes);
         for i in 0..3 {
             min[i] = min[i].min(lo[i]);
             max[i] = max[i].max(hi[i]);
@@ -248,12 +257,13 @@ fn light_axes(direction: V3) -> Option<[V3; 3]> {
 fn cascade_clip(
     scene: &Scene,
     transforms: &[Affine],
+    vegetation: &[Caster],
     camera: Camera,
     aspect: f32,
-    near: f32,
-    far: f32,
+    range: [f32; 2],
     size: i32,
 ) -> Option<[f32; 16]> {
+    let [near, far] = range;
     let axes = light_axes(V3::from(scene.lighting.direction))?;
     if !aspect.is_finite() || aspect <= 0. || size <= 0 || far <= near {
         return None;
@@ -283,6 +293,16 @@ fn cascade_clip(
             .map(|a| a.mesh.bounds())
             .unwrap_or([[-0.5; 3], [0.5; 3]]);
         let [lo, hi] = projected_bounds(*transform, bounds, axes);
+        let margin = radius + 2. * texel;
+        if hi[0] < cx - margin || lo[0] > cx + margin || hi[1] < cy - margin || lo[1] > cy + margin
+        {
+            continue;
+        }
+        zlo = zlo.min(lo[2]);
+        zhi = zhi.max(hi[2]);
+    }
+    for &(bounds, transform) in vegetation {
+        let [lo, hi] = projected_bounds(transform, bounds, axes);
         let margin = radius + 2. * texel;
         if hi[0] < cx - margin || lo[0] > cx + margin || hi[1] < cy - margin || lo[1] > cy + margin
         {
@@ -350,6 +370,7 @@ fn release(map: Map) {
 pub fn update(
     scene: &Scene,
     transforms: &[Affine],
+    vegetation: &[Caster],
     camera: Camera,
     aspect: f32,
     visibility_key: u64,
@@ -411,9 +432,9 @@ pub fn update(
             let near = if index == 0 { Frustum::NEAR } else { SPLITS[index - 1] * 0.9 };
             record(|s| s.fits += 1);
             let clip = if count == 1 {
-                fit(scene, transforms)
+                fit(scene, transforms, vegetation)
             } else {
-                cascade_clip(scene, transforms, camera, aspect, near, SPLITS[index], size)
+                cascade_clip(scene, transforms, vegetation, camera, aspect, [near, SPLITS[index]], size)
             };
             let Some(clip) = clip else {
                 map.key = None;
@@ -517,7 +538,7 @@ mod tests {
     #[test]
     fn fitted_bounds_contain_transformed_corners() {
         let mut scene = Scene::default();
-        assert!(fit(&scene, &[]).is_none());
+        assert!(fit(&scene, &[], &[]).is_none());
         let transform = Affine::from_transform(&Transform {
             position: [12., 3., -5.],
             rotation: [15., 40., 20.],
@@ -533,7 +554,7 @@ mod tests {
         });
         for direction in [[0., 1., 0.], [1., 0., 0.], [0.3, 0.8, 0.5]] {
             scene.lighting.direction = direction;
-            let clip = fit(&scene, &[transform]).unwrap();
+            let clip = fit(&scene, &[transform], &[]).unwrap();
             for corner in 0..8 {
                 let p = transform.point(std::array::from_fn(|i| {
                     if corner & (1 << i) == 0 {
@@ -605,8 +626,8 @@ mod tests {
                         .array(),
                     ..Affine::default()
                 };
-                let clip =
-                    cascade_clip(&scene, &[caster], camera, aspect, near, far, 1024).unwrap();
+                let clip = cascade_clip(&scene, &[caster], &[], camera, aspect, [near, far], 1024)
+                    .unwrap();
                 let (right, up, forward) = camera.basis();
                 let tangent = (Frustum::FOV.to_radians() * 0.5).tan();
                 for depth in [near, far] {
@@ -625,7 +646,59 @@ mod tests {
                 assert!(axes[2].dot(V3::from(caster.translation)).is_finite());
             }
         }
-        assert!(cascade_clip(&scene, &[Affine::default()], camera, 0., 0.05, 12., 1024).is_none());
+        assert!(cascade_clip(
+            &scene,
+            &[Affine::default()],
+            &[],
+            camera,
+            0.,
+            [0.05, 12.],
+            1024
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn vegetation_casters_expand_shadow_depth_without_camera_visibility() {
+        let scene = Scene::default();
+        let camera = Camera::default();
+        let axes = light_axes(V3::from(scene.lighting.direction)).unwrap();
+        let center = camera.position + camera.forward() * 6.;
+        let caster = Affine {
+            translation: (center + axes[2] * 500.).array(),
+            ..Affine::default()
+        };
+        let bounds = [[-1.; 3], [1.; 3]];
+        let clip = cascade_clip(
+            &scene,
+            &[],
+            &[(bounds, caster)],
+            camera,
+            1.,
+            [Frustum::NEAR, 12.],
+            1024,
+        )
+        .unwrap();
+        assert!(intersects(clip, bounds, caster));
+        let outside = Affine {
+            translation: (center + axes[0] * 10000.).array(),
+            ..Affine::default()
+        };
+        let baseline =
+            cascade_clip(&scene, &[], &[], camera, 1., [Frustum::NEAR, 12.], 1024).unwrap();
+        let ignored = cascade_clip(
+            &scene,
+            &[],
+            &[(bounds, outside)],
+            camera,
+            1.,
+            [Frustum::NEAR, 12.],
+            1024,
+        )
+        .unwrap();
+        assert_eq!(baseline, ignored);
+        let single = fit(&scene, &[], &[(bounds, caster)]).unwrap();
+        assert!(intersects(single, bounds, caster));
     }
 
     #[test]
@@ -657,6 +730,7 @@ mod tests {
                 scene
             },
             &[Affine::default()],
+            &[],
         )
         .unwrap();
         let bounds = [[-0.5; 3], [0.5; 3]];

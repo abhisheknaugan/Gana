@@ -29,7 +29,7 @@ impl VegetationPreview {
         scene: &Scene,
         transforms: &[Affine],
         eye: [f32; 3],
-        frustum: &ViewFrustum,
+        frustum: Option<&ViewFrustum>,
     ) -> Result<Vec<RenderBatch>, String> {
         self.pending = false;
         if scene.vegetation_profile.is_none() {
@@ -79,13 +79,18 @@ impl VegetationPreview {
         let Some(controller) = &mut self.controller else {
             return Ok(Vec::new());
         };
-        let frame = controller.update_batches_in_frustum(
-            scene,
-            &self.terrain,
-            &[[f64::from(eye[0]), f64::from(eye[2])]],
-            |_, _| 1.,
-            frustum,
-        )?;
+        let observers = [[f64::from(eye[0]), f64::from(eye[2])]];
+        let frame = if let Some(frustum) = frustum {
+            controller.update_batches_in_frustum(
+                scene,
+                &self.terrain,
+                &observers,
+                |_, _| 1.,
+                frustum,
+            )?
+        } else {
+            controller.update_batches(scene, &self.terrain, &observers, |_, _| 1.)?
+        };
         self.pending = frame.streaming.pending > 0;
         Ok(frame.batches)
     }
@@ -164,7 +169,7 @@ mod tests {
         let mut count = 0;
         for _ in 0..64 {
             count = preview
-                .update(&scene, &transforms, [0.; 3], &frustum())
+                .update(&scene, &transforms, [0.; 3], Some(&frustum()))
                 .unwrap()
                 .iter()
                 .map(|b| b.instances.len())
@@ -178,22 +183,22 @@ mod tests {
         let original = scene.terrains[0].field.clone();
         scene.terrains[0].field = HeightField::flat(65, 65, 1., 0.5).unwrap();
         preview
-            .update(&scene, &transforms, [0.; 3], &frustum())
+            .update(&scene, &transforms, [0.; 3], Some(&frustum()))
             .unwrap();
         assert!(!preview.terrain_keys[0].field.shares_storage(&original));
         scene.terrains[0].field = original.clone();
         preview
-            .update(&scene, &transforms, [0.; 3], &frustum())
+            .update(&scene, &transforms, [0.; 3], Some(&frustum()))
             .unwrap();
         assert!(preview.terrain_keys[0].field.shares_storage(&original));
         scene.vegetation_mesh_bindings.clear();
         assert!(preview
-            .update(&scene, &transforms, [0.; 3], &frustum())
+            .update(&scene, &transforms, [0.; 3], Some(&frustum()))
             .is_err());
         assert!(!preview.pending());
         scene.vegetation_profile = None;
         assert!(preview
-            .update(&scene, &transforms, [0.; 3], &frustum())
+            .update(&scene, &transforms, [0.; 3], Some(&frustum()))
             .unwrap()
             .is_empty());
         assert!(preview.controller.is_none());

@@ -4722,6 +4722,17 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         let height = win.editor.dock.viewport_height(h);
                         let mut before = vec![0u8; width as usize * height as usize * 4];
                         let mut after = vec![0u8; before.len()];
+                        render::disable_vegetation_shadows_for_smoke(false);
+                        render::draw(&win.editor, w, h, win.font);
+                        let shadow_instances = render::vegetation_shadow_instances();
+                        let mut shadowed = vec![0u8; before.len()];
+                        let mut unshadowed = vec![0u8; before.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, shadowed.as_mut_ptr().cast());
+                        render::disable_vegetation_shadows_for_smoke(true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, unshadowed.as_mut_ptr().cast());
+                        render::disable_vegetation_shadows_for_smoke(false);
+                        let shadow_pixels = shadowed.as_chunks::<4>().0.iter().zip(unshadowed.as_chunks::<4>().0).filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 3)).count();
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
                         let profile = win.editor.scene.vegetation_profile.take();
                         render::draw(&win.editor, w, h, win.font);
@@ -4729,8 +4740,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         win.editor.scene.vegetation_profile = profile;
                         let changed = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
                         let error = glGetError();
-                        println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, pending {pending}, OpenGL error {error}");
-                        if instances == 0 || erased_instances != 0 || restored_instances == 0 || changed < 10 || pending || error != 0 {
+                        println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, {shadow_instances} shadow instances, {shadow_pixels} shadow pixels, pending {pending}, OpenGL error {error}");
+                        if instances == 0 || erased_instances != 0 || restored_instances == 0 || shadow_instances == 0 || shadow_pixels < 10 || changed < 10 || pending || error != 0 {
                             win.smoke_error = Some("Vegetation preview did not render successfully".into());
                         }
                         render::draw(&win.editor, w, h, win.font);
@@ -5136,7 +5147,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 shadows::invalidate();
                                 glFinish();
                                 let start = Instant::now();
-                                shadows::update(&win.editor.scene, &transforms, win.editor.camera, 1.6, render::visibility_key(&win.editor), |clip| render::shadow_geometry(&win.editor, &transforms, clip));
+                                shadows::update(&win.editor.scene, &transforms, &[], win.editor.camera, 1.6, render::visibility_key(&win.editor), |clip| render::shadow_geometry(&win.editor, &transforms, clip));
                                 glFinish();
                                 if iteration > 0 { samples.push(start.elapsed()); }
                             }
@@ -8941,6 +8952,7 @@ pub fn run() -> Result<(), String> {
         }
     }
     if vegetation_smoke {
+        editor.scene.lighting.shadows = true;
         let mesh = gana_core::Mesh::new(
             vec![
                 [-0.7, 0., -0.7],
