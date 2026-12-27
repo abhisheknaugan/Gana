@@ -73,8 +73,7 @@ fn mesh_audit_summary(mesh: &MeshAsset) -> MeshAuditSummary {
 
 /// Validate static mesh nodes alongside skinned nodes without writing products.
 pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, bin) = source_document(&bytes, path)?;
+    let (doc, bin) = read_model_document(path, true)?;
     if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
         return Err("Required glTF extensions are not supported".into());
     }
@@ -105,7 +104,7 @@ pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, Stri
             .collect::<Result<Vec<_>, _>>()?
     };
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
-    let buffers = load_buffers(&doc, bin, files)?;
+    let buffers = load_buffers_owned(&doc, bin, files)?;
     let mut stack: Vec<_> = roots
         .into_iter()
         .rev()
@@ -165,8 +164,7 @@ pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, Stri
 /// Validate every skinned mesh node using the character importer. No cache is written.
 /// Document and buffers are loaded once. Individual node failures are retained.
 pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, bin) = source_document(&bytes, path)?;
+    let (doc, bin) = read_model_document(path, true)?;
     if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
         return Err("Required glTF extensions are not supported".into());
     }
@@ -184,7 +182,7 @@ pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, S
         return Ok(Vec::new());
     }
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
-    let buffers = load_buffers(&doc, bin, files)?;
+    let buffers = load_buffers_owned(&doc, bin, files)?;
     Ok(indices
         .into_iter()
         .map(|node| {
@@ -349,13 +347,12 @@ fn import_character_node(
     path: &Path,
     requested: Option<usize>,
 ) -> Result<ImportedCharacter, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, bin) = source_document(&bytes, path)?;
+    let (doc, bin) = read_model_document(path, true)?;
     if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
         return Err("Required glTF extensions are not supported".into());
     }
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
-    let buffers = load_buffers(&doc, bin, files)?;
+    let buffers = load_buffers_owned(&doc, bin, files)?;
     let node_index = match requested {
         Some(index) => index,
         None => array(&doc["nodes"], "nodes")?

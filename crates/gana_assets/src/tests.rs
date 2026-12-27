@@ -1,5 +1,112 @@
 use super::*;
 
+fn write_test_glb(path: &Path, offset: u32) {
+    use std::io::{Seek, SeekFrom, Write};
+    let size = offset + 36;
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":SIZE}],"bufferViews":[{"buffer":0,"byteOffset":OFFSET,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}"#
+        .replace("SIZE", &size.to_string()).replace("OFFSET", &offset.to_string());
+    let mut json = json.into_bytes();
+    while !json.len().is_multiple_of(4) {
+        json.push(b' ');
+    }
+    let mut file = std::fs::File::create(path).unwrap();
+    file.write_all(b"glTF").unwrap();
+    file.write_all(&2u32.to_le_bytes()).unwrap();
+    file.write_all(&(12 + 8 + json.len() as u32 + 8 + size).to_le_bytes())
+        .unwrap();
+    file.write_all(&(json.len() as u32).to_le_bytes()).unwrap();
+    file.write_all(&0x4e4f534au32.to_le_bytes()).unwrap();
+    file.write_all(&json).unwrap();
+    file.write_all(&size.to_le_bytes()).unwrap();
+    file.write_all(&0x004e4942u32.to_le_bytes()).unwrap();
+    file.seek(SeekFrom::Current(i64::from(offset))).unwrap();
+    for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        file.write_all(&value.to_le_bytes()).unwrap();
+    }
+}
+
+#[test]
+fn glb_chunk_reader_validates_headers_and_skips_binary_for_inspection() {
+    let path = std::env::temp_dir().join(format!("gana-glb-chunks-{}.glb", std::process::id()));
+    write_test_glb(&path, 4);
+    let (doc, bin) = read_glb_document(&path, false).unwrap();
+    assert!(bin.is_none());
+    let (loaded_doc, bin) = read_glb_document(&path, true).unwrap();
+    assert_eq!(doc, loaded_doc);
+    assert_eq!(bin.unwrap().len(), 40);
+    assert_eq!(import_gltf(&path).unwrap().mesh.triangles(), &[[0, 1, 2]]);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let original = bytes.clone();
+    bytes.pop();
+    std::fs::write(&path, bytes).unwrap();
+    assert!(read_glb_document(&path, false).is_err());
+    let mut duplicate = original.clone();
+    duplicate.extend_from_slice(&0u32.to_le_bytes());
+    duplicate.extend_from_slice(&0x004e4942u32.to_le_bytes());
+    let length = duplicate.len() as u32;
+    duplicate[8..12].copy_from_slice(&length.to_le_bytes());
+    std::fs::write(&path, duplicate).unwrap();
+    assert!(read_glb_document(&path, false).is_err());
+    let mut invalid = original;
+    invalid[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    std::fs::write(&path, invalid).unwrap();
+    assert!(read_glb_document(&path, false).is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "large GLB source import stress test"]
+fn glb_larger_than_legacy_source_limit_imports_and_caches() {
+    let dir = std::env::temp_dir().join(format!("gana-large-glb-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("triangle.glb");
+    write_test_glb(&path, (MAX_FILE + 4) as u32);
+    assert!(std::fs::metadata(&path).unwrap().len() > MAX_FILE as u64);
+    let direct = import_gltf(&path).unwrap();
+    let built = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    let hit = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    assert_eq!(built.state, CacheState::Built);
+    assert_eq!(hit.state, CacheState::Hit);
+    assert_eq!(direct, hit.asset);
+    let (snapshot, fingerprint) = import_model_snapshot(&path).unwrap();
+    assert_eq!(snapshot, direct);
+    assert_eq!(model_fingerprint(&path).unwrap(), fingerprint);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "large external glTF buffer stress test"]
+fn gltf_external_buffer_larger_than_legacy_limit_imports_and_caches() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = std::env::temp_dir().join(format!("gana-large-gltf-buffer-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let offset = MAX_FILE + 4;
+    let length = offset + 36;
+    let mut bin = std::fs::File::create(dir.join("geometry.bin")).unwrap();
+    bin.seek(SeekFrom::Start(offset as u64)).unwrap();
+    for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        bin.write_all(&value.to_le_bytes()).unwrap();
+    }
+    drop(bin);
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"uri":"geometry.bin","byteLength":SIZE}],"bufferViews":[{"buffer":0,"byteOffset":OFFSET,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}"#
+        .replace("SIZE", &length.to_string()).replace("OFFSET", &offset.to_string());
+    let path = dir.join("triangle.gltf");
+    std::fs::write(&path, json).unwrap();
+    let direct = import_gltf(&path).unwrap();
+    let built = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    let hit = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    assert_eq!(built.state, CacheState::Built);
+    assert_eq!(hit.state, CacheState::Hit);
+    assert_eq!(direct, hit.asset);
+    let (snapshot, fingerprint) = import_model_snapshot(&path).unwrap();
+    assert_eq!(snapshot, direct);
+    assert_eq!(model_fingerprint(&path).unwrap(), fingerprint);
+    assert!(inspect_gltf_dependencies(&path).unwrap()[0]
+        .fingerprint
+        .is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn gltf_accessors_without_buffer_views_are_zero_initialized() {
     let doc = json::parse(

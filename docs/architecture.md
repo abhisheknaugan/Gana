@@ -3305,3 +3305,10 @@ file. Large OBJ cache and reimport paths use a streamed source fingerprint and
 check it again before returning. Material dependencies remain bounded in-memory
 snapshots. Geometry limits and glTF source limits remain in place. See the
 [asset import guide](asset-import.md#wavefront-obj) for the stress test and limits.
+
+GLB inspection reads the JSON chunk and skips binary data. Import reads the
+binary chunk separately and transfers its allocation into the buffer list.
+External buffers and GLB binary chunks share the 128 MiB total buffer budget.
+Large GLB cache and reimport paths check a streamed source fingerprint.
+Buffer views remain memory resident during conversion. See the
+[large source guide](asset-import.md#large-gltf-and-glb-sources).

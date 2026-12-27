@@ -47,13 +47,12 @@ fn matrix(access: &Access<'_>, index: usize) -> Result<Affine, String> {
 /// Import a skin and the animation channels affecting its joints and ancestors.
 /// Mesh geometry is imported separately. Compressed buffer views are rejected.
 pub fn import_gltf_rig(path: &Path, skin_index: usize) -> Result<ImportedRig, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, bin) = source_document(&bytes, path)?;
+    let (doc, bin) = read_model_document(path, true)?;
     if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
         return Err("Required glTF extensions are not supported".into());
     }
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
-    let buffers = load_buffers(&doc, bin, files)?;
+    let buffers = load_buffers_owned(&doc, bin, files)?;
     import_rig(&doc, &buffers, skin_index)
 }
 

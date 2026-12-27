@@ -244,6 +244,88 @@ fn unpack_glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), String> {
     }
     Ok((document.ok_or("Missing GLB JSON")?, bin))
 }
+
+// Read GLB chunks independently so the container is never copied into a
+// second whole-file buffer. Inspection can skip the binary payload entirely.
+fn read_glb_document(
+    path: &Path,
+    include_bin: bool,
+) -> Result<(JsonValue, Option<Vec<u8>>), String> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let length = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).map_err(|e| e.to_string())?;
+    if &header[..4] != b"glTF"
+        || u32_at(&header, 4)? != 2
+        || u64::from(u32_at(&header, 8)?) != length
+    {
+        return Err("Invalid or unsupported GLB header".into());
+    }
+    let mut position = 12u64;
+    let mut document = None;
+    let mut bin = None;
+    let mut saw_bin = false;
+    while position < length {
+        let mut chunk = [0u8; 8];
+        file.read_exact(&mut chunk).map_err(|e| e.to_string())?;
+        let size = u32_at(&chunk, 0)? as u64;
+        let kind = u32_at(&chunk, 4)?;
+        position = position.checked_add(8).ok_or("Invalid GLB chunk")?;
+        let end = position.checked_add(size).ok_or("Invalid GLB chunk")?;
+        if end > length || !size.is_multiple_of(4) || (document.is_none() && kind != 0x4e4f534a) {
+            return Err("Invalid or truncated GLB chunk".into());
+        }
+        match kind {
+            0x4e4f534a => {
+                if document.is_some() || size > MAX_JSON as u64 {
+                    return Err("Duplicate or oversized GLB JSON".into());
+                }
+                let mut bytes = vec![0; size as usize];
+                file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+                document = Some(parse_json(&bytes)?);
+            }
+            0x004e4942 => {
+                if saw_bin || size > MAX_TOTAL_BUFFERS as u64 {
+                    return Err("Duplicate or oversized GLB binary chunk".into());
+                }
+                saw_bin = true;
+                if include_bin {
+                    let mut bytes = vec![0; size as usize];
+                    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+                    bin = Some(bytes);
+                } else {
+                    file.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
+                }
+            }
+            _ => {
+                file.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
+            }
+        }
+        position = end;
+    }
+    let doc = document.ok_or("Missing GLB JSON")?;
+    if doc["asset"]["version"].as_str() != Some("2.0") {
+        return Err("Only glTF 2.0 is supported".into());
+    }
+    Ok((doc, bin))
+}
+
+fn read_model_document(
+    path: &Path,
+    include_bin: bool,
+) -> Result<(JsonValue, Option<Vec<u8>>), String> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+    {
+        read_glb_document(path, include_bin)
+    } else {
+        let bytes = read_file(path, MAX_FILE)?;
+        let (doc, bin) = source_document(&bytes, path)?;
+        Ok((doc, bin.map(<[u8]>::to_vec)))
+    }
+}
 fn parse_json(bytes: &[u8]) -> Result<JsonValue, String> {
     if bytes.len() > MAX_JSON {
         return Err("glTF JSON exceeds the import limit".into());
@@ -341,6 +423,9 @@ fn percent_decode(s: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Invalid URI text".into())
 }
 fn external_buffer(base: &Path, uri: &str) -> Result<Vec<u8>, String> {
+    external_buffer_limited(base, uri, MAX_FILE)
+}
+fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
     let decoded = percent_decode(uri)?;
     let relative = Path::new(&decoded);
     if decoded.contains(':')
@@ -363,7 +448,7 @@ fn external_buffer(base: &Path, uri: &str) -> Result<Vec<u8>, String> {
     if !path.starts_with(&root) {
         return Err("Buffer URI leaves the model folder".into());
     }
-    read_file(&path, MAX_FILE)
+    read_file(&path, limit)
 }
 #[derive(Clone, Copy)]
 enum SourceFiles<'a> {
@@ -374,6 +459,15 @@ impl SourceFiles<'_> {
     fn read(self, uri: &str) -> Result<Vec<u8>, String> {
         match self {
             Self::Live(base) => external_buffer(base, uri),
+            Self::Snapshot(files) => files
+                .get(uri)
+                .cloned()
+                .ok_or_else(|| "Missing source dependency".into()),
+        }
+    }
+    fn read_buffer(self, uri: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Live(base) => external_buffer_limited(base, uri, MAX_TOTAL_BUFFERS),
             Self::Snapshot(files) => files
                 .get(uri)
                 .cloned()
@@ -436,6 +530,14 @@ fn load_buffers(
     bin: Option<&[u8]>,
     base: SourceFiles<'_>,
 ) -> Result<Vec<Vec<u8>>, String> {
+    load_buffers_owned(doc, bin.map(<[u8]>::to_vec), base)
+}
+
+fn load_buffers_owned(
+    doc: &JsonValue,
+    mut bin: Option<Vec<u8>>,
+    base: SourceFiles<'_>,
+) -> Result<Vec<Vec<u8>>, String> {
     let mut result = Vec::new();
     let mut total = 0usize;
     for (i, buf) in optional_array(&doc["buffers"], "buffers")?
@@ -444,7 +546,7 @@ fn load_buffers(
     {
         let len = number(&buf["byteLength"], "buffer byteLength")?;
         total = total.checked_add(len).ok_or("Buffer size overflow")?;
-        if len > MAX_FILE || total > MAX_TOTAL_BUFFERS {
+        if len > MAX_TOTAL_BUFFERS || total > MAX_TOTAL_BUFFERS {
             return Err("Buffers exceed the import limit".into());
         }
         let mut data = if let Some(uri) = buf["uri"].as_str() {
@@ -458,10 +560,10 @@ fn load_buffers(
                 }
                 base64(encoded)?
             } else {
-                base.read(uri)?
+                base.read_buffer(uri)?
             }
         } else if i == 0 {
-            bin.ok_or("Missing GLB binary buffer")?.to_vec()
+            bin.take().ok_or("Missing GLB binary buffer")?
         } else {
             return Err("Buffer has no URI".into());
         };
@@ -1269,9 +1371,8 @@ fn source_name(path: &Path) -> String {
 
 /// Import a static triangle scene, material factors and PNG textures.
 pub fn import_gltf(path: &Path) -> Result<MeshAsset, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, bin) = source_document(&bytes, path)?;
+    let (doc, bin) = read_model_document(path, true)?;
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
-    let buffers = load_buffers(&doc, bin, files)?;
+    let buffers = load_buffers_owned(&doc, bin, files)?;
     convert(&doc, &buffers, source_name(path), files)
 }

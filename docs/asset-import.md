@@ -85,6 +85,28 @@ such as HLOD and checkpoint before removal. It never deletes source files.
 There is no automatic cleanup or editor control for this API yet. External asset
 storage and large-world scene sizing remain open work.
 
+## Large glTF and GLB sources
+
+GLB files are read by chunk. Inspection skips the binary payload, and import
+transfers the binary buffer to the importer without copying the whole
+container. External glTF buffers and GLB binary chunks may be up to 128 MiB,
+subject to the existing 128 MiB combined buffer budget. JSON remains bounded
+to 16 MiB. Image sources and geometry retain their existing limits.
+
+GLB sources over 64 MiB use a streamed fingerprint for cache and reimport
+workflows. The source is checked again before returning. External buffers are
+still loaded into memory, and cached imports retain dependency snapshots.
+This path does not yet provide demand-paged buffer views.
+
+Run the large source regression tests with
+
+```text
+cargo test -p gana_assets --lib larger_than_legacy -- --ignored
+```
+
+The synthetic fixtures place a triangle beyond the old 64 MiB boundary.
+They verify direct import, cache reuse and reimport fingerprints.
+
 ## Wavefront OBJ
 
 OBJ statements are read incrementally, including for inspection and large

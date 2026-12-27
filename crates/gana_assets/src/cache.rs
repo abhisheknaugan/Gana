@@ -1,6 +1,6 @@
 use super::{
-    digest, load_buffers, optional_array, read_file, source_document, source_name, SourceFiles,
-    MAX_FILE,
+    digest, load_buffers, load_buffers_owned, optional_array, read_file, read_model_document,
+    source_document, source_name, SourceFiles, MAX_FILE, MAX_TOTAL_BUFFERS,
 };
 use gana_core::MeshAsset;
 use std::{
@@ -31,15 +31,21 @@ pub struct DependencyInspection {
 
 /// Inspect declared external files without converting the mesh or writing a cache entry.
 pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, _) = source_document(&bytes, path)?;
+    let (doc, _) = read_model_document(path, false)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut uris = std::collections::BTreeSet::new();
+    let mut uris = BTreeMap::new();
     for collection in ["buffers", "images"] {
         for entry in optional_array(&doc[collection], collection)? {
             if let Some(uri) = entry["uri"].as_str() {
                 if !uri.starts_with("data:") {
-                    uris.insert(uri.to_owned());
+                    let limit = if collection == "buffers" {
+                        MAX_TOTAL_BUFFERS
+                    } else {
+                        MAX_FILE
+                    };
+                    uris.entry(uri.to_owned())
+                        .and_modify(|n: &mut usize| *n = (*n).max(limit))
+                        .or_insert(limit);
                 }
                 if uris.len() > 4096 {
                     return Err("Too many external dependencies".into());
@@ -50,11 +56,11 @@ pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection
     let mut total = 0usize;
     Ok(uris
         .into_iter()
-        .map(|uri| {
+        .map(|(uri, limit)| {
             let fingerprint = if total >= MAX_SNAPSHOT_BYTES {
                 Err("Dependency inspection exceeds 256 MB".into())
             } else {
-                super::external_buffer(base, &uri).and_then(|bytes| {
+                super::external_buffer_limited(base, &uri, limit).and_then(|bytes| {
                     total = total
                         .checked_add(bytes.len())
                         .ok_or("Dependency size overflow")?;
@@ -94,7 +100,12 @@ fn snapshot(doc: &json::JsonValue, base: &Path) -> Result<BTreeMap<String, Vec<u
                 if files.len() >= 4096 {
                     return Err("Too many external dependencies".into());
                 }
-                let bytes = super::external_buffer(base, uri)?;
+                let limit = if collection == "buffers" {
+                    MAX_TOTAL_BUFFERS
+                } else {
+                    MAX_FILE
+                };
+                let bytes = super::external_buffer_limited(base, uri, limit)?;
                 total = total
                     .checked_add(bytes.len())
                     .ok_or("Dependency size overflow")?;
@@ -166,7 +177,21 @@ fn is_large_obj(path: &Path) -> Result<bool, String> {
     Ok(metadata.len() > MAX_FILE as u64)
 }
 
-fn streamed_obj_fingerprint(path: &Path) -> Result<[u8; 16], String> {
+fn is_large_glb(path: &Path) -> Result<bool, String> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+    {
+        return Ok(false);
+    }
+    let metadata = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !metadata.is_file() {
+        return Err("Expected a regular GLB source file".into());
+    }
+    Ok(metadata.len() > MAX_FILE as u64)
+}
+
+fn streamed_source_fingerprint(path: &Path) -> Result<[u8; 16], String> {
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let hash = digest::digest_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
     Ok(hash[..16].try_into().unwrap())
@@ -180,7 +205,7 @@ struct StreamedObjSnapshot {
 }
 
 fn streamed_obj_snapshot(path: &Path) -> Result<StreamedObjSnapshot, String> {
-    let fingerprint = streamed_obj_fingerprint(path)?;
+    let fingerprint = streamed_source_fingerprint(path)?;
     let files = super::obj::snapshot_obj_file(path)?;
     let (key, dependencies) =
         key_with_fingerprint(fingerprint, path, &files, "gana-obj-stream-conversion-1");
@@ -193,15 +218,59 @@ fn streamed_obj_snapshot(path: &Path) -> Result<StreamedObjSnapshot, String> {
 }
 
 fn verify_streamed_obj(path: &Path, fingerprint: [u8; 16]) -> Result<(), String> {
-    if streamed_obj_fingerprint(path)? != fingerprint {
+    if streamed_source_fingerprint(path)? != fingerprint {
         return Err("OBJ source changed during import".into());
     }
     Ok(())
 }
 
+struct StreamedGlbSnapshot {
+    fingerprint: [u8; 16],
+    doc: json::JsonValue,
+    files: BTreeMap<String, Vec<u8>>,
+    key: String,
+    dependencies: Vec<SourceDependency>,
+}
+
+fn streamed_glb_snapshot(path: &Path) -> Result<StreamedGlbSnapshot, String> {
+    let fingerprint = streamed_source_fingerprint(path)?;
+    let (doc, _) = read_model_document(path, false)?;
+    let files = snapshot(&doc, path.parent().unwrap_or_else(|| Path::new(".")))?;
+    let (key, dependencies) =
+        key_with_fingerprint(fingerprint, path, &files, "gana-glb-stream-conversion-1");
+    Ok(StreamedGlbSnapshot {
+        fingerprint,
+        doc,
+        files,
+        key,
+        dependencies,
+    })
+}
+
+fn verify_streamed_glb(path: &Path, fingerprint: [u8; 16]) -> Result<(), String> {
+    if streamed_source_fingerprint(path)? != fingerprint {
+        return Err("GLB source changed during import".into());
+    }
+    Ok(())
+}
+
+fn convert_streamed_glb(path: &Path, snapshot: &StreamedGlbSnapshot) -> Result<MeshAsset, String> {
+    let (_, bin) = read_model_document(path, true)?;
+    let source = SourceFiles::Snapshot(&snapshot.files);
+    let buffers = load_buffers_owned(&snapshot.doc, bin, source)?;
+    let asset = super::convert(&snapshot.doc, &buffers, source_name(path), source)?;
+    verify_streamed_glb(path, snapshot.fingerprint)?;
+    Ok(asset)
+}
+
 /// Fingerprint a model and its declared local dependencies without converting it.
 /// Missing or unsafe dependencies return an error rather than a partial identity.
 pub fn model_fingerprint(path: &Path) -> Result<String, String> {
+    if is_large_glb(path)? {
+        let snapshot = streamed_glb_snapshot(path)?;
+        verify_streamed_glb(path, snapshot.fingerprint)?;
+        return Ok(snapshot.key);
+    }
     if is_large_obj(path)? {
         let snapshot = streamed_obj_snapshot(path)?;
         verify_streamed_obj(path, snapshot.fingerprint)?;
@@ -263,6 +332,11 @@ fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String
 /// Convert a source and its dependency snapshot without writing cache files.
 /// Large OBJ sources are streamed and checked for changes before returning.
 pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String> {
+    if is_large_glb(path)? {
+        let snapshot = streamed_glb_snapshot(path)?;
+        let asset = convert_streamed_glb(path, &snapshot)?;
+        return Ok((asset, snapshot.key));
+    }
     if is_large_obj(path)? {
         let snapshot = streamed_obj_snapshot(path)?;
         let asset = super::obj::convert_obj_file_snapshot(path, &snapshot.files)?;
@@ -295,6 +369,30 @@ pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String>
 
 /// Cache errors never prevent an otherwise valid import.
 pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
+    if is_large_glb(path)? {
+        let snapshot = streamed_glb_snapshot(path)?;
+        let product = cache_dir
+            .join(&snapshot.key[..2])
+            .join(format!("{}.gana-import", snapshot.key));
+        if let Some(asset) = read_product(&product, &snapshot.key, &source_name(path)) {
+            verify_streamed_glb(path, snapshot.fingerprint)?;
+            return Ok(CachedImport {
+                asset,
+                state: CacheState::Hit,
+                dependencies: snapshot.dependencies,
+            });
+        }
+        let asset = convert_streamed_glb(path, &snapshot)?;
+        let state = match write_product(&product, &snapshot.key, &asset) {
+            Ok(()) => CacheState::Built,
+            Err(error) => CacheState::Bypassed(error),
+        };
+        return Ok(CachedImport {
+            asset,
+            state,
+            dependencies: snapshot.dependencies,
+        });
+    }
     let bytes = read_file(path, MAX_FILE)?;
     let (doc, bin) = source_document(&bytes, path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
@@ -416,7 +514,7 @@ mod tests {
         let dir = TestDir::new();
         let path = dir.0.join("model.obj");
         fs::write(&path, "v 0 0 0\n").unwrap();
-        let fingerprint = streamed_obj_fingerprint(&path).unwrap();
+        let fingerprint = streamed_source_fingerprint(&path).unwrap();
         assert!(verify_streamed_obj(&path, fingerprint).is_ok());
         fs::write(&path, "v 1 0 0\n").unwrap();
         assert!(verify_streamed_obj(&path, fingerprint)

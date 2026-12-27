@@ -1,4 +1,4 @@
-use super::{number, opt_num, optional_array, read_file, source_document, MAX_FILE};
+use super::{number, opt_num, optional_array, read_model_document};
 use json::JsonValue;
 use std::{collections::BTreeSet, path::Path};
 
@@ -11,8 +11,7 @@ pub struct ImportNotice {
 
 /// Inspect static glTF compatibility without loading buffers or modifying a cache.
 pub fn inspect_gltf_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
-    let bytes = read_file(path, MAX_FILE)?;
-    let (doc, _) = source_document(&bytes, path)?;
+    let (doc, _) = read_model_document(path, false)?;
     inspect(&doc)
 }
 
