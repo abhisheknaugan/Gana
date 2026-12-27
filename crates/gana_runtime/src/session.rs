@@ -271,20 +271,31 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         origin: gana_core::WorldOrigin,
     ) -> Result<(), String> {
+        let payload = self.encode_origin_game_checkpoint(world_id, changes, catalog, origin)?;
+        store.save(slot, payload.as_bytes())
+    }
+
+    /// Encode an origin-aware checkpoint for a host-managed save envelope.
+    pub fn encode_origin_game_checkpoint(
+        &self,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: gana_core::WorldOrigin,
+    ) -> Result<String, String> {
         if self.streamed_bodies.is_some() && origin.position() != self.streamed_origin {
             return Err("Checkpoint origin does not match the streamed session".into());
         }
         let origin = origin.encode_checkpoint();
         gana_core::WorldOrigin::decode_checkpoint(&origin)?;
         let play = self.encode_game_checkpoint(world_id, changes, catalog)?;
-        let payload = format!(
+        Ok(format!(
             "gana-origin-play 1\norigin {}\n{}play {}\n{}",
             origin.len(),
             origin,
             play.len(),
             play
-        );
-        store.save(slot, payload.as_bytes())
+        ))
     }
 
     /// Restore at a frame boundary, coordinating caller-owned spatial effects.
@@ -302,13 +313,10 @@ impl PlaySession {
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
         self.load_origin_checkpoint_inner(
-            store,
-            slot,
+            store.load_migrated(slot, recovery, migrate)?,
             world_id,
-            recovery,
             catalog,
             frame,
-            migrate,
             |_, _| Ok(()),
             false,
         )
@@ -329,13 +337,10 @@ impl PlaySession {
         install: impl FnOnce(&crate::WorldChanges) -> Result<(), String>,
     ) -> Result<crate::LoadedGameSession, String> {
         self.load_origin_checkpoint_inner(
-            store,
-            slot,
+            store.load_migrated(slot, recovery, migrate)?,
             world_id,
-            recovery,
             catalog,
             CheckpointFrame::new(origin),
-            migrate,
             |changes, _| install(changes),
             true,
         )
@@ -359,24 +364,63 @@ impl PlaySession {
             return Err("Checkpoint requires a streamed session".into());
         }
         self.load_origin_checkpoint_inner(
-            store, slot, world_id, recovery, catalog, frame, migrate, install, false,
+            store.load_migrated(slot, recovery, migrate)?,
+            world_id,
+            catalog,
+            frame,
+            install,
+            false,
+        )
+    }
+
+    /// Restore an already loaded checkpoint after a host has unpacked its envelope.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_streamed_checkpoint_with_origin(
+        &mut self,
+        loaded: crate::LoadedSave,
+        world_id: u128,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Checkpoint requires a streamed session".into());
+        }
+        self.load_origin_checkpoint_inner(loaded, world_id, catalog, frame, install, false)
+    }
+
+    /// Restore an unpacked checkpoint in a headless streamed host.
+    pub fn restore_headless_checkpoint_with_origin(
+        &mut self,
+        loaded: crate::LoadedSave,
+        world_id: u128,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: &mut gana_core::WorldOrigin,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Checkpoint requires a streamed session".into());
+        }
+        self.load_origin_checkpoint_inner(
+            loaded,
+            world_id,
+            catalog,
+            CheckpointFrame::new(origin),
+            install,
+            true,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn load_origin_checkpoint_inner(
         &mut self,
-        store: &crate::SaveStore,
-        slot: &str,
+        loaded: crate::LoadedSave,
         world_id: u128,
-        recovery: crate::SaveRecovery,
         catalog: &gana_core::WorldCellCatalog,
         frame: CheckpointFrame<'_>,
-        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
         install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
         headless: bool,
     ) -> Result<crate::LoadedGameSession, String> {
-        let loaded = store.load_migrated(slot, recovery, migrate)?;
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
         let mut rest = text
             .strip_prefix("gana-origin-play 1\n")

@@ -493,6 +493,146 @@ impl StreamedGame {
         )
     }
 
+    /// Save layer metadata and resolved play state in the same atomic slot.
+    pub fn save_checkpoint_with_layers(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        layers: &gana_runtime::WorldChangeLayers,
+    ) -> Result<(), String> {
+        self.wait_for_session(session)?;
+        let empty = gana_runtime::WorldChanges::default();
+        let changes = self.preview.world.persistent_changes().unwrap_or(&empty);
+        if layers.resolved() != changes {
+            return Err("World layers do not match the live checkpoint overrides".into());
+        }
+        let play = session.encode_origin_game_checkpoint(
+            world_id,
+            changes,
+            self.preview.world.catalog(),
+            self.origin,
+        )?;
+        store.save_layered_checkpoint(slot, &play, layers)
+    }
+
+    /// Restore a layered or legacy checkpoint, committing the stack after validation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_headless_checkpoint_with_layers(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: gana_runtime::SaveRecovery,
+        history: &mut gana_runtime::WorldChangeHistory,
+        layers: &mut Option<gana_runtime::WorldChangeLayers>,
+        layer_history: Option<&mut gana_runtime::WorldLayerHistory>,
+    ) -> Result<gana_runtime::LoadedGameSession, String> {
+        self.load_layered_checkpoint(
+            session,
+            store,
+            slot,
+            world_id,
+            recovery,
+            history,
+            layers,
+            layer_history,
+            None,
+        )
+    }
+
+    /// Restore a layered checkpoint while coordinating live spatial effects.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_checkpoint_with_layers_and_effects(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: gana_runtime::SaveRecovery,
+        history: &mut gana_runtime::WorldChangeHistory,
+        layers: &mut Option<gana_runtime::WorldChangeLayers>,
+        layer_history: Option<&mut gana_runtime::WorldLayerHistory>,
+        effects: CheckpointEffects<'_>,
+    ) -> Result<gana_runtime::LoadedGameSession, String> {
+        self.load_layered_checkpoint(
+            session,
+            store,
+            slot,
+            world_id,
+            recovery,
+            history,
+            layers,
+            layer_history,
+            Some(effects),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_layered_checkpoint(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: gana_runtime::SaveRecovery,
+        history: &mut gana_runtime::WorldChangeHistory,
+        layers: &mut Option<gana_runtime::WorldChangeLayers>,
+        layer_history: Option<&mut gana_runtime::WorldLayerHistory>,
+        effects: Option<CheckpointEffects<'_>>,
+    ) -> Result<gana_runtime::LoadedGameSession, String> {
+        let (loaded, document) = store
+            .load_migrated(slot, recovery, |_, _| {
+                Err("Checkpoint migration is unavailable".into())
+            })?
+            .split_world_layers()?;
+        let catalog = self.preview.world.catalog().clone();
+        let world = &mut self.preview.world;
+        let mut next_layers = None;
+        let install = |changes: &gana_runtime::WorldChanges, position| {
+            if let Some(document) = document.as_deref() {
+                let decoded = world.decode_world_layers(document)?;
+                if decoded.resolved() != changes {
+                    return Err("Checkpoint layers do not match world overrides".into());
+                }
+                next_layers = Some(decoded);
+            }
+            world.validate_checkpoint_near(position, changes)?;
+            world.replace_changes(changes.clone())
+        };
+        let loaded = match effects {
+            Some(effects) => {
+                let frame = gana_runtime::CheckpointFrame {
+                    origin: &mut self.origin,
+                    particles: effects.particles,
+                    audio: effects.audio,
+                    listener_motion: effects.listener_motion,
+                };
+                session.restore_streamed_checkpoint_with_origin(
+                    loaded, world_id, &catalog, frame, install,
+                )?
+            }
+            None => session.restore_headless_checkpoint_with_origin(
+                loaded,
+                world_id,
+                &catalog,
+                &mut self.origin,
+                install,
+            )?,
+        };
+        *layers = next_layers;
+        self.preview.dirty = true;
+        self.pending_install = true;
+        self.body_owners.clear();
+        history.clear();
+        if let Some(history) = layer_history {
+            history.clear();
+        }
+        Ok(loaded)
+    }
+
     /// Restore a headless checkpoint and install its overlay before committing
     /// the session. The next sync rebuilds resident collision and presentation.
     pub fn load_headless_checkpoint(

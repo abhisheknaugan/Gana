@@ -203,6 +203,27 @@ pub struct LoadedSave {
     pub data: Vec<u8>,
 }
 
+impl LoadedSave {
+    /// Split an optional layer envelope from an origin-aware play checkpoint.
+    /// Legacy checkpoints pass through unchanged.
+    pub fn split_world_layers(mut self) -> Result<(Self, Option<String>), String> {
+        let text = std::str::from_utf8(&self.data).map_err(|e| e.to_string())?;
+        let Some(mut rest) = text.strip_prefix("gana-layered-play 1\n") else {
+            if text.starts_with("gana-layered-play ") {
+                return Err("Unsupported layered checkpoint".into());
+            }
+            return Ok((self, None));
+        };
+        let layers = session_section(&mut rest, "layers")?.to_owned();
+        let play = session_section(&mut rest, "play")?;
+        if !rest.is_empty() || !play.starts_with("gana-origin-play 1\n") {
+            return Err("Invalid layered checkpoint".into());
+        }
+        self.data = play.as_bytes().to_vec();
+        Ok((self, Some(layers)))
+    }
+}
+
 /// A decoded world overlay. Applying it to individual cells still validates
 /// their source transforms and ownership against the loaded world.
 pub struct LoadedWorldChanges {
@@ -312,6 +333,26 @@ pub struct SaveStore {
     version: u32,
 }
 impl SaveStore {
+    /// Store a layer document and origin-aware play payload in one atomic slot.
+    pub fn save_layered_checkpoint(
+        &self,
+        slot: &str,
+        play: &str,
+        layers: &crate::WorldChangeLayers,
+    ) -> Result<(), String> {
+        if !play.starts_with("gana-origin-play 1\n") {
+            return Err("Layered checkpoints require an origin play payload".into());
+        }
+        let layers = layers.encode()?;
+        let payload = format!(
+            "gana-layered-play 1\nlayers {}\n{}play {}\n{}",
+            layers.len(),
+            layers,
+            play.len(),
+            play
+        );
+        self.save(slot, payload.as_bytes())
+    }
     pub fn new(root: PathBuf, version: u32) -> Result<Self, String> {
         if version == 0 {
             return Err("Save version must be nonzero".into());

@@ -90,9 +90,10 @@ cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS --h
 
 Use `gana_world_layers` to inspect or edit the document. Invalid layers or
 conflicting source changes stop startup. Layer overrides are applied before
-collision is used. Quick saves store resolved overrides. The layer document
-remains a separate file and must be retained to preserve layer names and
-disabled patches.
+collision is used. Quick saves store the layer stack and resolved overrides
+in the same slot. Restoring a layered save validates both against the source
+world. Legacy saves restore their overrides without a layer stack. The combined
+save must fit the 16 MiB slot limit.
 
 Re-export older world directories before gameplay. Catalog version 2 includes
 box collider extents in the streaming bounds. Older catalogs remain readable

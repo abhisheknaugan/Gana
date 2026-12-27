@@ -121,9 +121,10 @@ impl Drop for Window {
 }
 
 pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
-    run_inner(package, session, smoke, None, None, false, None)
+    run_inner(package, session, smoke, None, None, false, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_streamed(
     package: GamePackage,
     session: PlaySession,
@@ -132,6 +133,7 @@ pub fn run_streamed(
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
+    layers: Option<gana_runtime::WorldChangeLayers>,
 ) -> Result<(), String> {
     run_inner(
         package,
@@ -141,9 +143,11 @@ pub fn run_streamed(
         world_hlod,
         distant_hlod,
         checkpoint,
+        layers,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_inner(
     package: GamePackage,
     mut session: PlaySession,
@@ -152,6 +156,7 @@ fn run_inner(
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
+    mut layers: Option<gana_runtime::WorldChangeLayers>,
 ) -> Result<(), String> {
     let checkpoint = checkpoint
         .map(|(path, id)| {
@@ -362,17 +367,29 @@ fn run_inner(
                     if save || load {
                         let slot = smoke_slot.as_deref().unwrap_or("quick");
                         let result = if save {
-                            game.save_checkpoint(&mut session, store, slot, *world_id)
+                            if let Some(layers) = &layers {
+                                game.save_checkpoint_with_layers(
+                                    &mut session,
+                                    store,
+                                    slot,
+                                    *world_id,
+                                    layers,
+                                )
+                            } else {
+                                game.save_checkpoint(&mut session, store, slot, *world_id)
+                            }
                         } else {
                             let effects = particles.as_mut().map(|(effects, _)| effects);
                             let restore = |audio: Option<&mut gana_runtime::SceneAudio>| {
-                                game.load_checkpoint_with_effects(
+                                game.load_checkpoint_with_layers_and_effects(
                                     &mut session,
                                     store,
                                     slot,
                                     *world_id,
                                     gana_runtime::SaveRecovery::PrimaryOnly,
                                     &mut checkpoint_history,
+                                    &mut layers,
+                                    None,
                                     gana_player::world::CheckpointEffects {
                                         particles: effects,
                                         audio,

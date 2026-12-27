@@ -5420,6 +5420,11 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_layers_restore_collision_and_keep_history_atomic"
           },
           {
+            "name": "Preserve world layers in atomic play checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_layers_restore_collision_and_keep_history_atomic"
+          },
+          {
             "name": "Versioned world layer documents",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_change_layers.rs#decode"

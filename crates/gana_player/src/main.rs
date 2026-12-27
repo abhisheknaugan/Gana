@@ -194,14 +194,17 @@ fn run() -> Result<(), String> {
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
-            if let Some(path) = &options.world_layers {
+            let layers = if let Some(path) = &options.world_layers {
                 let mut layers = game.current_world_layers()?;
                 let mut history = gana_runtime::WorldLayerHistory::new(1, 1)?;
                 let mut transforms = gana_runtime::WorldChangeHistory::new(1)?;
                 game.load_world_layers(path, &mut layers, &mut history, &mut transforms)?;
                 game.wait_for_session(&mut session)?;
                 println!("World layers: {} loaded", layers.layers().len());
-            }
+                Some(layers)
+            } else {
+                None
+            };
             if let Some(ticks) = options.ticks {
                 game.advance_ticks(&mut session, ticks)?;
                 if let Some(path) = &options.world_hlod {
@@ -229,11 +232,12 @@ fn run() -> Result<(), String> {
                         .checkpoint
                         .as_ref()
                         .map(|(dir, id)| (dir.as_path(), *id)),
+                    layers,
                 );
             }
             #[cfg(not(windows))]
             {
-                let _ = (package, options.checkpoint, options.distant_hlod);
+                let _ = (package, options.checkpoint, options.distant_hlod, layers);
                 return Err(
                     "Streamed player graphics require Windows. Use --headless-ticks.".into(),
                 );

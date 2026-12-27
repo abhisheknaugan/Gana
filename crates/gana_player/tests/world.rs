@@ -980,6 +980,10 @@ fn streamed_layers_restore_collision_and_keep_history_atomic() {
     assert!(game
         .redo_world_layers(&mut layers, &mut history, &mut transforms)
         .unwrap());
+    let enabled_layers = layers.clone();
+    let saves = gana_runtime::SaveStore::new(scratch.0.join("layer-saves"), 1).unwrap();
+    game.save_checkpoint_with_layers(&mut session, &saves, "enabled", 42, &layers)
+        .unwrap();
     game.edit_world_layers(
         &mut layers,
         &mut history,
@@ -992,6 +996,107 @@ fn streamed_layers_restore_collision_and_keep_history_atomic() {
     .unwrap();
     game.advance_ticks(&mut session, 1).unwrap();
     assert_eq!(position(&session)[0], platform.transform.position[0]);
+    game.save_checkpoint_with_layers(&mut session, &saves, "disabled", 42, &layers)
+        .unwrap();
+    let play = session
+        .encode_origin_game_checkpoint(42, layers.resolved(), &bundle.catalog, game.origin())
+        .unwrap();
+    saves
+        .save_layered_checkpoint("mismatch", &play, &enabled_layers)
+        .unwrap();
+    let mut checkpoint_layers = Some(layers.clone());
+    let before = session.character().clone();
+    let origin = game.origin();
+    let depths = transforms.depths();
+    assert!(game
+        .load_headless_checkpoint_with_layers(
+            &mut session,
+            &saves,
+            "mismatch",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut transforms,
+            &mut checkpoint_layers,
+            Some(&mut history),
+        )
+        .is_err());
+    assert_eq!(session.character(), &before);
+    assert_eq!(game.origin(), origin);
+    assert_eq!(transforms.depths(), depths);
+    game.edit_world_layers(
+        &mut layers,
+        &mut history,
+        &mut transforms,
+        &[WorldLayerEdit::SetEnabled {
+            id: 1,
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    game.load_headless_checkpoint_with_layers(
+        &mut session,
+        &saves,
+        "disabled",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut transforms,
+        &mut checkpoint_layers,
+        Some(&mut history),
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    layers = checkpoint_layers.take().unwrap();
+    assert!(!layers.layers()[0].enabled());
+    assert_eq!(position(&session)[0], platform.transform.position[0]);
+    checkpoint_layers = Some(layers.clone());
+    game.load_headless_checkpoint_with_layers(
+        &mut session,
+        &saves,
+        "enabled",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut transforms,
+        &mut checkpoint_layers,
+        Some(&mut history),
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(checkpoint_layers.as_ref().unwrap().layers()[0].enabled());
+    assert_eq!(position(&session)[0], moved.position[0]);
+    assert_eq!(history.depths(), (0, 0));
+    saves
+        .save("malformed", b"gana-layered-play 1\nlayers 9999\n")
+        .unwrap();
+    let before = session.character().clone();
+    assert!(game
+        .load_headless_checkpoint_with_layers(
+            &mut session,
+            &saves,
+            "malformed",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut transforms,
+            &mut checkpoint_layers,
+            Some(&mut history),
+        )
+        .is_err());
+    assert_eq!(session.character(), &before);
+    game.save_checkpoint(&mut session, &saves, "legacy", 42)
+        .unwrap();
+    checkpoint_layers = Some(layers.clone());
+    game.load_headless_checkpoint_with_layers(
+        &mut session,
+        &saves,
+        "legacy",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut transforms,
+        &mut checkpoint_layers,
+        Some(&mut history),
+    )
+    .unwrap();
+    assert!(checkpoint_layers.is_none());
     let old_depth = history.depths();
     let bad = scratch.0.join("bad-layers.gana");
     std::fs::write(&bad, "invalid").unwrap();
@@ -1794,7 +1899,9 @@ fn streamed_layers_gpu_smoke() {
         .arg(&scratch.0)
         .args(["--world-play", "--world-layers"])
         .arg(path)
-        .arg("--smoke-test")
+        .args(["--smoke-test", "--checkpoint-dir"])
+        .arg(scratch.0.join("saves"))
+        .args(["--world-id", "2a"])
         .output()
         .unwrap();
     assert!(
@@ -1802,9 +1909,7 @@ fn streamed_layers_gpu_smoke() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("Streamed gameplay viewport smoke passed")
-    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Streamed checkpoint smoke passed"));
 }
 
 #[cfg(windows)]

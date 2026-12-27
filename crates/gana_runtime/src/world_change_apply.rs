@@ -21,6 +21,11 @@ impl StreamedWorld {
         WorldChangeLayers::load_in(path, &self.store, &self.catalog)
     }
 
+    /// Validate an embedded layer document against the source world.
+    pub fn decode_world_layers(&self, text: &str) -> Result<WorldChangeLayers, String> {
+        WorldChangeLayers::decode_in(text, &self.store, &self.catalog)
+    }
+
     /// Prepare edits using the same source catalog as the live world.
     pub fn validate_world_layers(
         &self,

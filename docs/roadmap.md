@@ -53,7 +53,9 @@ restoration, collision preflight and presentation reset. Broader world edits
 and checkpoint platform qualification remain open.
 The player can start from a validated world layer document. Its runtime host
 supports layer edits, bounded undo and redo, and background preparation.
-Layer metadata remains in a separate document from play checkpoints.
+Layer-aware play checkpoints preserve layer metadata and resolved overrides
+together. Restore validates the stack before installing it and clears undo
+histories after success.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

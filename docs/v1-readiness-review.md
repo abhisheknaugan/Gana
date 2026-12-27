@@ -79,7 +79,9 @@ terrain, water and vegetation fixture passes headless spatial route checks on
 Windows. A separate headless verifier drives the actual character across the
 tile grid and back with collision and origin shifts. See the [reference world guide](reference-world.md) and
 [player guide](standalone-player.md).
-Headless checkpoints now restore transform overlays and collision together with
+Layer-aware checkpoints also preserve names and disabled patches in the same
+slot. Restore rejects mismatched layer and play overrides before installation.
+Headless checkpoints restore transform overlays and collision together with
 the origin and play state. Tests cover a fresh session and rejected overlays.
 Optional streamed cell HLOD supports offline static proxy baking, conservative
 mesh reduction and source validation. A Windows GPU smoke exercises selection.

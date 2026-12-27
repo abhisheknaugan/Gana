@@ -1627,9 +1627,12 @@ background validation against the same source catalog as collision streaming.
 Prepared edits are recorded as one bounded layer-history entry before live
 installation. A stale result, history budget failure or failed world refresh
 leaves the stack and histories unchanged. The host waits for a scene sync before
-advancing play. Layer documents retain names and disabled patches. Play
-checkpoints currently retain resolved overrides only, so hosts must manage the
-layer document separately and reconcile it after checkpoint restoration.
+advancing play. Layer-aware checkpoints store names, disabled patches and
+resolved play state in one checksummed slot. Restore validates the layer
+document against the source catalog and checks its resolved overrides against
+the play payload before installing either. Legacy checkpoints remain readable
+and clear the active layer stack. Successful restores clear both undo histories.
+The combined payload is subject to the existing 16 MiB save limit.
 
 The world_layers_bench example compares atomic batches with individual layer toggles on independent synthetic cells. One Windows release run with 8 layers and 3 iterations took 3.677 ms in batches and 27.818 ms individually. Run cargo run -p gana_runtime --release --example world_layers_bench -- 8 3. Timings include synchronous file validation and vary by machine.
 
