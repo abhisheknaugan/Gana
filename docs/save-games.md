@@ -83,6 +83,11 @@ state. The combined resident and suspended limit is 4,096 bodies. Versions 1
 and 2 cannot restore into streamed sessions. The host remains responsible for
 loading the required cells and applying returned world changes.
 
+Version 4 additionally records the authored source cell for bodies that cross
+cell boundaries. The streaming host uses those records to pin the source and
+load collision around the current or suspended body position. Invalid or
+duplicate migration records are rejected before session state is committed.
+
 The ordinary play checkpoint does not capture the world-origin frame. Restore
 it into the same local coordinate frame.
 

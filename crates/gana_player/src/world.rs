@@ -3,7 +3,7 @@ use gana_core::Scene;
 use gana_runtime::{
     StreamConfig, StreamedWorld, WorldBundle, WorldDiagnostics, WorldStreamOptions,
 };
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub fn stream_config() -> StreamConfig {
     StreamConfig {
@@ -50,7 +50,15 @@ impl WorldPreview {
     }
 
     fn poll_residency_observers(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
-        let update = self.world.update_observers(observers)?;
+        self.poll_residency_pinned(observers, &BTreeSet::new())
+    }
+
+    fn poll_residency_pinned(
+        &mut self,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<gana_core::CellCoord>,
+    ) -> Result<(), String> {
+        let update = self.world.update_observers_pinned(observers, pinned)?;
         self.dirty |= !update.loaded.is_empty() || !update.unloaded.is_empty();
         if let Some((cell, error)) = update.failed.first() {
             return Err(format!("World cell ({}, {}): {error}", cell.x, cell.z));
@@ -191,8 +199,12 @@ impl StreamedGame {
         Ok((game, package, session))
     }
 
-    fn poll(&mut self, observers: &[[f64; 2]]) -> Result<bool, String> {
-        self.preview.poll_residency_observers(observers)?;
+    fn poll(
+        &mut self,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<gana_core::CellCoord>,
+    ) -> Result<bool, String> {
+        self.preview.poll_residency_pinned(observers, pinned)?;
         let diagnostics = self.preview.diagnostics();
         if diagnostics.excluded_cells != 0 {
             return Err("Streamed gameplay exceeded the world residency budget".into());
@@ -204,6 +216,12 @@ impl StreamedGame {
             if !self.preview.missing_near(position)?.is_empty() {
                 return Err("Required nearby cells exceed the residency limit".into());
             }
+        }
+        if pinned
+            .iter()
+            .any(|cell| !self.preview.world.cells().contains_key(cell))
+        {
+            return Ok(false);
         }
         if self.preview.dirty {
             for (&cell, scene) in self.preview.world.cells() {
@@ -237,7 +255,7 @@ impl StreamedGame {
     fn wait_for_position(&mut self, position: [f64; 2]) -> Result<(), String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            if self.poll(&[position])? {
+            if self.poll(&[position], &BTreeSet::new())? {
                 return Ok(());
             }
             if std::time::Instant::now() >= deadline {
@@ -278,10 +296,9 @@ impl StreamedGame {
 
     /// Return false while loading. Call before each simulation advance.
     pub fn sync(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
-        let observers = Self::observers(session)?;
-        // Ownership migration is not yet supported. Fail before another tick
-        // or eviction can leave a moving body without its collision cell.
+        let mut observers = Self::observers(session)?;
         let size = self.preview.world.catalog().cell_size();
+        let partition = gana_core::WorldPartition::new(size)?;
         for &(id, owner, index) in &self.body_owners {
             let object = session
                 .scene()
@@ -290,16 +307,123 @@ impl StreamedGame {
                 .filter(|o| o.id == id)
                 .ok_or("Missing resident dynamic object")?;
             let p = object.transform.position;
-            if (f64::from(p[0]) / size).floor() != f64::from(owner.x)
-                || (f64::from(p[2]) / size).floor() != f64::from(owner.z)
-            {
-                return Err(format!(
-                    "Dynamic body {id} crossed its source cell; body migration is unsupported"
-                ));
+            if partition.cell_at([f64::from(p[0]), f64::from(p[2])])? != owner {
+                session.register_streamed_body_migration(
+                    id,
+                    owner,
+                    self.preview.world.catalog(),
+                )?;
             }
         }
-        if !self.poll(&observers)? {
+        let migrations = session.streamed_body_migrations()?;
+        let mut pinned = BTreeSet::new();
+        let mut active = BTreeSet::new();
+        // Follow bodies reachable from the player, camera, or another active
+        // body. The source retains authored components and constraints.
+        loop {
+            let mut changed = false;
+            for migration in &migrations {
+                if active.contains(&migration.id) {
+                    continue;
+                }
+                let bounds = self
+                    .preview
+                    .world
+                    .catalog()
+                    .coverage(migration.source)
+                    .ok_or("Missing migrating body source")?;
+                let point = [
+                    f64::from(migration.position[0]),
+                    f64::from(migration.position[2]),
+                ];
+                let near = observers.iter().any(|p| {
+                    let dx = (bounds.min[0] - p[0]).max(0.).max(p[0] - bounds.max[0]);
+                    let dz = (bounds.min[1] - p[1]).max(0.).max(p[1] - bounds.max[1]);
+                    dx.hypot(dz) <= stream_config().unload_distance
+                        || (point[0] - p[0]).hypot(point[1] - p[1])
+                            <= stream_config().unload_distance
+                });
+                if !near {
+                    continue;
+                }
+                active.insert(migration.id);
+                pinned.insert(migration.source);
+                if !observers.contains(&point) {
+                    if observers.len() >= 64 {
+                        return Err("Migrating bodies exceed the world observer budget".into());
+                    }
+                    observers.push(point);
+                }
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Cover resident bodies before the next simulation batch, including
+        // bodies still inside their source cell. The session runs at 60 Hz
+        // with at most eight catch-up steps per advance.
+        let margin = stream_config().load_distance * 0.5;
+        let migration_sources = pinned.clone();
+        for &(id, source, _) in &self.body_owners {
+            let bounds = self
+                .preview
+                .world
+                .catalog()
+                .coverage(source)
+                .ok_or("Missing body source")?;
+            let source_near = observers.iter().any(|p| {
+                let dx = (bounds.min[0] - p[0]).max(0.).max(p[0] - bounds.max[0]);
+                let dz = (bounds.min[1] - p[1]).max(0.).max(p[1] - bounds.max[1]);
+                dx.hypot(dz) <= stream_config().unload_distance
+                    || migration_sources.contains(&source)
+            });
+            if !source_near {
+                continue;
+            }
+            let body = session
+                .box_state(id)
+                .ok_or("Missing resident streamed body")?;
+            let travel = f64::from(body.velocity[0].hypot(body.velocity[2])) * (8. / 60.);
+            let radius = f64::from(body.half_extents[0].hypot(body.half_extents[2]));
+            if travel + radius > margin {
+                return Err(format!(
+                    "Streamed body {id} exceeds the collision lookahead budget"
+                ));
+            }
+            let point = [f64::from(body.position[0]), f64::from(body.position[2])];
+            // Prioritize every cell intersecting the conservative swept footprint.
+            pinned.extend(self.preview.world.catalog().near(point, travel + radius)?);
+            if !observers
+                .iter()
+                .any(|p| (point[0] - p[0]).hypot(point[1] - p[1]) <= margin)
+            {
+                if observers.len() >= 64 {
+                    return Err("Moving bodies exceed the world observer budget".into());
+                }
+                observers.push(point);
+            }
+        }
+        if !self.poll(&observers, &pinned)? {
             return Ok(false);
+        }
+        for migration in migrations.iter().filter(|m| active.contains(&m.id)) {
+            let cell = self
+                .preview
+                .world
+                .cells()
+                .get(&migration.source)
+                .ok_or("Missing pinned body source")?;
+            if !cell
+                .box_colliders
+                .iter()
+                .any(|c| c.object == migration.id && c.body.is_some())
+            {
+                return Err(format!(
+                    "Migrating body {} is missing from its authored cell",
+                    migration.id
+                ));
+            }
         }
         if self.pending_install {
             let indices: std::collections::HashMap<_, _> = self
@@ -326,6 +450,9 @@ impl StreamedGame {
             self.body_owners = owners;
             self.pending_install = false;
             self.scene_generation = self.scene_generation.wrapping_add(1);
+            // Validate newly restored bodies and their collision coverage
+            // before allowing the next simulation advance.
+            return Ok(false);
         }
         Ok(true)
     }

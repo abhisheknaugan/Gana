@@ -569,7 +569,11 @@ impl StreamedWorld {
         Ok(())
     }
 
-    fn select_budget(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
+    fn select_budget(
+        &mut self,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<CellCoord>,
+    ) -> Result<(), String> {
         if observers.is_empty()
             || observers.len() > 64
             || observers.iter().flatten().any(|v| !v.is_finite())
@@ -586,9 +590,10 @@ impl StreamedWorld {
         for &observer in observers {
             nearby.extend(self.catalog.near(observer, self.config.unload_distance)?);
         }
-        // Preserve the last successful diagnostics if a catalog query fails.
-        self.budget_excluded.clear();
-        self.budget_details.clear();
+        nearby.extend(pinned.iter().copied());
+        // Publish diagnostics only after the entire selection succeeds.
+        let mut excluded = BTreeSet::new();
+        let mut details = BTreeMap::new();
         for cell in nearby {
             let Some(bounds) = self.catalog.coverage(cell) else {
                 continue;
@@ -599,11 +604,17 @@ impl StreamedWorld {
             } else {
                 self.config.load_distance
             };
-            if distance <= limit && !self.failed.contains_key(&cell) {
+            if (pinned.contains(&cell) || distance <= limit) && !self.failed.contains_key(&cell) {
                 candidates.push((distance, cell));
             }
         }
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        candidates.sort_by(|a, b| {
+            pinned
+                .contains(&b.1)
+                .cmp(&pinned.contains(&a.1))
+                .then(a.0.total_cmp(&b.0))
+                .then(a.1.cmp(&b.1))
+        });
         let mut available = self.byte_budget.unwrap_or(u64::MAX);
         let mut memory_available = self.memory_budget.unwrap_or(u64::MAX);
         let mut selected = 0usize;
@@ -629,8 +640,14 @@ impl StreamedWorld {
             if size.is_some_and(|size| size > available)
                 || memory.is_some_and(|memory| memory > memory_available)
             {
-                self.budget_excluded.insert(cell);
-                self.budget_details.insert(
+                if pinned.contains(&cell) {
+                    return Err(format!(
+                        "Pinned world cell ({}, {}) exceeds the streaming budget",
+                        cell.x, cell.z
+                    ));
+                }
+                excluded.insert(cell);
+                details.insert(
                     cell,
                     WorldBudgetExclusion {
                         serialized_required: size,
@@ -645,6 +662,8 @@ impl StreamedWorld {
                 memory_available = memory_available.saturating_sub(memory.unwrap_or(0));
             }
         }
+        self.budget_excluded = excluded;
+        self.budget_details = details;
         Ok(())
     }
 
@@ -679,16 +698,36 @@ impl StreamedWorld {
 
     /// Stream one shared world around multiple observers within the same budgets.
     pub fn update_observers(&mut self, observers: &[[f64; 2]]) -> Result<WorldUpdate, String> {
-        self.select_budget(observers)?;
+        self.update_observers_pinned(observers, &BTreeSet::new())
+    }
+
+    /// Stream around observers while retaining explicitly required catalog cells.
+    /// Pins share the normal cell and memory budgets and take priority over distance.
+    pub fn update_observers_pinned(
+        &mut self,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<CellCoord>,
+    ) -> Result<WorldUpdate, String> {
+        if pinned.len() > self.config.max_resident
+            || pinned.iter().any(|cell| {
+                self.catalog.coverage(*cell).is_none() || self.failed.contains_key(cell)
+            })
+        {
+            return Err("Invalid or unavailable pinned world cells".into());
+        }
+        self.select_budget(observers, pinned)?;
         let excluded = self
             .failed
             .keys()
             .chain(&self.budget_excluded)
             .copied()
             .collect();
-        let plan =
-            self.streamer
-                .plan_catalog_observers_excluding(&self.catalog, observers, &excluded)?;
+        let plan = self.streamer.plan_catalog_observers_pinned_excluding(
+            &self.catalog,
+            observers,
+            pinned,
+            &excluded,
+        )?;
         let mut update = WorldUpdate::default();
         let mut submitted_count = 0;
         let mut cancelled_count = 0;
@@ -722,6 +761,7 @@ impl StreamedWorld {
                         && scene.spot_lights.is_empty()
                         && scene.localization_catalog.is_none()
                         && scene.cinematic_timeline.is_none()
+                        && scene.scene_camera.is_none()
                         && scene.visual_graph.is_none()
                         && scene.visual_ui.is_none()
                         && scene
@@ -814,6 +854,160 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn pinned_source_keeps_moving_physics_and_destination_collision_resident() {
+        use gana_core::{BoxBody, BoxCollider};
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-pinned-physics-{nonce}"));
+        let scene = Scene {
+            objects: [(1, [9., 8., 1.]), (2, [30., 4., 1.])]
+                .into_iter()
+                .map(|(id, position)| SceneObject {
+                    id,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: format!("Object {id}"),
+                    transform: Transform {
+                        position,
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            box_colliders: vec![
+                BoxCollider {
+                    object: 1,
+                    half_extents: [0.5; 3],
+                    trigger: false,
+                    body: Some(BoxBody::default()),
+                },
+                BoxCollider {
+                    object: 2,
+                    half_extents: [0.5, 10., 10.],
+                    trigger: false,
+                    body: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let mut world = StreamedWorld::new(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 2,
+                max_in_flight: 2,
+            },
+        )
+        .unwrap();
+        let source = CellCoord { x: 0, z: 0 };
+        let destination = CellCoord { x: 3, z: 0 };
+        let pins = [source].into();
+        let wait = |world: &mut StreamedWorld, pinned: &BTreeSet<CellCoord>, want_source: bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = world.update_observers_pinned(&[[30., 1.]], pinned).unwrap();
+                assert!(update.failed.is_empty());
+                if world.cells().contains_key(&source) == want_source
+                    && world.cells().contains_key(&destination)
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        };
+        wait(&mut world, &pins, true);
+        let mut play = crate::PlaySession::new_streamed_with_colliders(
+            &world.snapshot().unwrap(),
+            [0., 20., 0.],
+            &[1, 2].into(),
+        )
+        .unwrap();
+        play.set_box_velocity(1, [30., 0., 0.]).unwrap();
+        for _ in 0..60 {
+            play.advance(1. / 60.).unwrap();
+        }
+        let stopped = play.box_state(1).unwrap();
+        assert!(
+            stopped.position[0] > 25. && stopped.position[0] < 29.1,
+            "{stopped:?}"
+        );
+        play.replace_streamed_static_scene(&world.snapshot().unwrap())
+            .unwrap();
+        assert_eq!(play.box_state(1).unwrap(), stopped);
+        wait(&mut world, &BTreeSet::new(), false);
+        play.replace_streamed_static_scene(&world.snapshot().unwrap())
+            .unwrap();
+        assert!(play.box_state(1).is_none());
+        wait(&mut world, &pins, true);
+        play.replace_streamed_static_scene(&world.snapshot().unwrap())
+            .unwrap();
+        assert_eq!(play.box_state(1).unwrap(), stopped);
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pinned_cells_obey_memory_budgets_without_changing_residency_on_failure() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-pinned-budget-{nonce}"));
+        let scene = Scene {
+            objects: [1., 21.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| SceneObject {
+                    id: i as u64 + 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Cell".into(),
+                    transform: Transform {
+                        position: [x, 0., 1.],
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let config = StreamConfig {
+            load_distance: 2.,
+            unload_distance: 4.,
+            max_resident: 2,
+            max_in_flight: 2,
+        };
+        let mut world = StreamedWorld::with_memory_budget(bundle, config, 1).unwrap();
+        let before = world.diagnostics();
+        assert!(world
+            .update_observers_pinned(&[[1., 1.]], &[CellCoord { x: 9, z: 0 }].into())
+            .is_err());
+        assert_eq!(world.diagnostics(), before);
+        let pins = [CellCoord { x: 2, z: 0 }].into();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match world.update_observers_pinned(&[[1., 1.]], &pins) {
+                Err(error) => {
+                    assert!(error.contains("exceeds the streaming budget"));
+                    break;
+                }
+                Ok(update) => assert!(update.failed.is_empty()),
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(world.cells().is_empty());
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn edited_cell_cannot_escape_catalog_coverage() {

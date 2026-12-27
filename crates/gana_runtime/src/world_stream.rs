@@ -198,11 +198,38 @@ impl WorldStreamer {
         observers: &[[f64; 2]],
         excluded: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
+        self.plan_catalog_observers_pinned_excluding(catalog, observers, &BTreeSet::new(), excluded)
+    }
+
+    /// Keep specific catalog cells resident alongside the observer regions.
+    pub fn plan_catalog_observers_pinned(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<CellCoord>,
+    ) -> Result<StreamPlan, String> {
+        self.plan_catalog_observers_pinned_excluding(catalog, observers, pinned, &BTreeSet::new())
+    }
+
+    pub(crate) fn plan_catalog_observers_pinned_excluding(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observers: &[[f64; 2]],
+        pinned: &BTreeSet<CellCoord>,
+        excluded: &BTreeSet<CellCoord>,
+    ) -> Result<StreamPlan, String> {
         if self.cell_size != catalog.cell_size() {
             return Err("Partition cell size changed".into());
         }
         if observers.is_empty() || observers.len() > 64 {
             return Err("Invalid world observers".into());
+        }
+        if pinned.len() > self.config.max_resident
+            || pinned
+                .iter()
+                .any(|cell| catalog.coverage(*cell).is_none() || excluded.contains(cell))
+        {
+            return Err("Invalid or unavailable pinned world cells".into());
         }
         let mut cells = BTreeMap::new();
         for &observer in observers {
@@ -214,8 +241,14 @@ impl WorldStreamer {
                 }
             }
         }
+        for &cell in pinned {
+            cells.insert(
+                cell,
+                catalog.coverage(cell).ok_or("Unknown pinned world cell")?,
+            );
+        }
         let mut next = self.clone();
-        let plan = next.plan_inner(cells.into_iter().collect(), observers)?;
+        let plan = next.plan_inner(cells.into_iter().collect(), observers, pinned)?;
         *self = next;
         Ok(plan)
     }
@@ -226,7 +259,7 @@ impl WorldStreamer {
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
         let mut next = self.clone();
-        let result = next.plan_inner(cells, &[observer])?;
+        let result = next.plan_inner(cells, &[observer], &BTreeSet::new())?;
         *self = next;
         Ok(result)
     }
@@ -235,6 +268,7 @@ impl WorldStreamer {
         &mut self,
         cells: Vec<(CellCoord, PartitionBounds)>,
         observers: &[[f64; 2]],
+        pinned: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
         let mut candidates = Vec::new();
         for (cell, bounds) in cells {
@@ -245,11 +279,17 @@ impl WorldStreamer {
             } else {
                 self.config.load_distance
             };
-            if distance <= limit {
+            if pinned.contains(&cell) || distance <= limit {
                 candidates.push((distance, cell));
             }
         }
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        candidates.sort_by(|a, b| {
+            pinned
+                .contains(&b.1)
+                .cmp(&pinned.contains(&a.1))
+                .then(a.0.total_cmp(&b.0))
+                .then(a.1.cmp(&b.1))
+        });
         let desired: BTreeSet<_> = candidates
             .iter()
             .take(self.config.max_resident)
@@ -400,6 +440,69 @@ mod tests {
             .is_empty());
         assert!(stream.plan_catalog_observers(&catalog, &[]).is_err());
         assert_eq!(stream.resident().count(), 2);
+    }
+
+    #[test]
+    fn pinned_cells_take_priority_and_release_to_distance_planning() {
+        let cells = [0, 2, 4].map(|x| CellCoord { x, z: 0 });
+        let catalog = WorldCellCatalog::new(
+            10.,
+            cells
+                .into_iter()
+                .map(|cell| {
+                    let x = f64::from(cell.x) * 10. + 1.;
+                    (cell, PartitionBounds::new([x, 1.], [x + 1., 2.]).unwrap())
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut stream = WorldStreamer::for_catalog(
+            &catalog,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 2,
+                max_in_flight: 2,
+            },
+        )
+        .unwrap();
+        let pinned = [cells[2]].into();
+        let plan = stream
+            .plan_catalog_observers_pinned(&catalog, &[[1., 1.]], &pinned)
+            .unwrap();
+        assert_eq!(plan.requests.len(), 2);
+        assert_eq!(plan.requests[0].cell, cells[2]);
+        for request in plan.requests {
+            assert!(stream.complete(request, true));
+        }
+        assert!(stream
+            .plan_catalog_observers_pinned(&catalog, &[[21., 1.]], &pinned)
+            .unwrap()
+            .requests
+            .iter()
+            .all(|request| request.cell != cells[2]));
+        let before: Vec<_> = stream.resident().collect();
+        assert!(stream
+            .plan_catalog_observers_pinned(
+                &catalog,
+                &[[1., 1.]],
+                &[CellCoord { x: 99, z: 0 }].into()
+            )
+            .is_err());
+        assert!(stream
+            .plan_catalog_observers_pinned(&catalog, &[[1., 1.]], &cells.into())
+            .is_err());
+        assert!(stream
+            .plan_catalog_observers_pinned(&catalog, &[[f64::NAN, 1.]], &pinned)
+            .is_err());
+        assert_eq!(stream.resident().collect::<Vec<_>>(), before);
+        let released = stream
+            .plan_catalog_observers_pinned(&catalog, &[[1., 1.]], &BTreeSet::new())
+            .unwrap();
+        assert!(released
+            .requests
+            .iter()
+            .any(|r| r.cell == cells[2] && r.action == StreamAction::Unload));
     }
 
     #[test]

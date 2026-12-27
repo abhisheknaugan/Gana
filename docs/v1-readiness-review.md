@@ -73,8 +73,8 @@ supports read-only preview, headless route checks and static streamed gameplay.
 Tests exercise movement, collision, trigger transitions, global graph and UI
 state, localization, object interactions and Windows rendering. Audio and
 particle residency and global vegetation resources are integrated. Dynamic
-boxes retain state within their source cells and across play checkpoints. Body
-migration, origin rebasing, game packaging and the reference-world
+boxes cross cells with pinned sources and retain state across play checkpoints.
+Origin rebasing, game packaging and the reference-world
 traversal remain open. See the [player guide](standalone-player.md).
 
 Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.

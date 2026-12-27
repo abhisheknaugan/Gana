@@ -3037,10 +3037,19 @@ Regeneration uses the existing per-update budget.
 
 The player retains authored cell ownership for dynamic boxes. Catalog coverage
 includes the owning cell expanded by each moving box's horizontal extent.
-The session transfers body state and buoyancy between resident solvers and a
-bounded suspended-body cache. Suspended bodies pause until their source cell
-returns. Authored constraints are confined to a single cell. Runtime constraint
-topology changes are rejected at scene replacement.
+When a body crosses a cell boundary, the session records its source. The
+streamer pins that source while the body is near an active observer and loads
+collision around its current position. Pins take priority over distance and
+share the normal residency and memory budgets. Authored constraints remain
+with the source cell. Runtime constraint topology changes are rejected at
+scene replacement.
+
+The player pins cells intersecting a conservative horizontal swept footprint
+for the next eight fixed steps. It rejects motion exceeding its lookahead
+margin or the observer budget. Constraint impulses can change velocity during
+a step, so the next synchronization checks the new velocity. Once the source
+and body leave the active regions, the source can unload and the body pauses
+in the bounded cache. Returning near either location reactivates it.
 
 Play checkpoint version 3 stores resident and suspended bodies, buoyancy and
 solver settings. Restoration validates resident body definitions and authored
@@ -3048,8 +3057,10 @@ constraints before committing. Resident bodies absent from the checkpoint
 return to their authored initial state. Suspended definitions are checked on
 re-entry. The combined body budget is 4,096.
 
-The player stops when a body center crosses its source cell. Dynamic ownership
-migration and coordinated origin shifts remain open.
+Version 4 also stores the source cells of migrating bodies. The player checks
+that each pinned source contains its indexed body when it loads. This keeps
+authored components and constraints together without relocating world files.
+Coordinated origin shifts remain open.
 Scene cameras and cinematic timelines remain global across resident snapshots.
 The player streams around the character and the active camera within the same
 budgets. A camera cut can pause presentation while required cells load.

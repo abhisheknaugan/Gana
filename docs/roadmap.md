@@ -21,11 +21,12 @@ streamed gameplay with terrain, collision and global UI graphs.
 Object-specific graph visibility and interactions also survive cell changes.
 Audio voices and live particles now retain state while their cells remain
 resident. Vegetation uses global species meshes and regenerates against
-resident terrain. Dynamic boxes now retain state across cell eviction and
-re-entry within their source cells. Streamed play checkpoints preserve resident
-and suspended box state. Scene cameras and cinematic playback now stream with
-the player and camera as shared-budget observers. Ownership migration, origin
-rebasing and reference-world validation remain
+resident terrain. Dynamic boxes cross cell boundaries with their source cells
+pinned and collision loaded around their current positions. They pause and
+resume when the relevant regions leave and return to residency. Streamed play
+checkpoints preserve body state and migration records. Scene cameras and
+cinematic playback stream with shared-budget observers. Origin rebasing and
+reference-world validation remain
 open under V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.

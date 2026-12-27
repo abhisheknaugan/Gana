@@ -15,6 +15,14 @@ const MAX_UI_EVENTS: usize = 1024;
 /// TriggerEvent::other for the play-session character, which has no scene object ID.
 pub const PLAYER_TRIGGER_ID: u64 = 0;
 
+/// Authored cell retained for a body that has moved beyond that cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamedBodyMigration {
+    pub id: u64,
+    pub source: gana_core::CellCoord,
+    pub position: [f32; 3],
+}
+
 /// Caller-owned spatial state associated with a play session's local frame.
 /// Effects are shifted on restore, but their playback time is not rewound.
 pub struct CheckpointFrame<'a> {
@@ -151,6 +159,7 @@ pub struct PlaySession {
     dynamics: Option<BoxDynamics>,
     streamed_bodies: Option<std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>>,
     streamed_initial: std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>,
+    streamed_migrations: std::collections::BTreeMap<u64, gana_core::CellCoord>,
     body_objects: Vec<(usize, u64)>,
     box_objects: HashSet<u64>,
     mesh_objects: HashSet<u64>,
@@ -293,6 +302,7 @@ impl PlaySession {
             dynamics: self.dynamics.clone(),
             streamed_bodies: self.streamed_bodies.clone(),
             streamed_initial: self.streamed_initial.clone(),
+            streamed_migrations: self.streamed_migrations.clone(),
             body_objects: self.body_objects.clone(),
             box_objects: self.box_objects.clone(),
             mesh_objects: self.mesh_objects.clone(),
@@ -360,6 +370,27 @@ impl PlaySession {
         } else {
             None
         };
+        let mut migrations = self.streamed_migrations.clone();
+        if self.streamed_bodies.is_some() {
+            // A save can occur after a physics tick and before the host's next
+            // streaming synchronization. Capture crossings in that interval.
+            let partition = gana_core::WorldPartition::new(catalog.cell_size())?;
+            for (&id, initial) in &self.streamed_initial {
+                let body = self
+                    .dynamics
+                    .as_ref()
+                    .and_then(|d| d.body(id))
+                    .ok_or("Missing resident streamed body")?;
+                let cell = |p: [f32; 3]| partition.cell_at([f64::from(p[0]), f64::from(p[2])]);
+                let source = cell(initial.body.position)?;
+                if cell(body.position)? != source && !migrations.contains_key(&id) {
+                    if catalog.coverage(source).is_none() {
+                        return Err("Unknown streamed body source".into());
+                    }
+                    migrations.insert(id, source);
+                }
+            }
+        }
         self.scene.lighting.validate()?;
         if !self.character.position.iter().all(|v| v.is_finite())
             || !self.character.vertical_velocity.is_finite()
@@ -399,7 +430,13 @@ impl PlaySession {
         let yaw = self
             .view_yaw
             .map_or_else(|| "-".into(), |v| format!("{:08x}", v.to_bits()));
-        let version = if streamed_physics.is_some() { 3 } else { 2 };
+        let version = if !migrations.is_empty() {
+            4
+        } else if streamed_physics.is_some() {
+            3
+        } else {
+            2
+        };
         let mut payload = format!(
             "gana-play-checkpoint {version}\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
             x.to_bits(), y.to_bits(), z.to_bits(), self.character.vertical_velocity.to_bits(),
@@ -426,6 +463,19 @@ impl PlaySession {
                 .map_err(|e| e.to_string())?;
             payload.push_str(&physics);
         }
+        if version == 4 {
+            let mut owners = String::from("gana-streamed-migrations 1\n");
+            for (id, source) in migrations {
+                if catalog.coverage(source).is_none() {
+                    return Err("Unknown streamed body source".into());
+                }
+                writeln!(&mut owners, "{} {} {}", id, source.x, source.z)
+                    .map_err(|e| e.to_string())?;
+            }
+            writeln!(&mut payload, "streamed-migrations {}", owners.len())
+                .map_err(|e| e.to_string())?;
+            payload.push_str(&owners);
+        }
         Ok(payload)
     }
 
@@ -451,7 +501,12 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<crate::LoadedGameSession, String> {
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
-        let (body, version) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 3\n") {
+        let (body, version) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 4\n") {
+            if self.streamed_bodies.is_none() {
+                return Err("Streamed checkpoint requires a streamed session".into());
+            }
+            (body, 4)
+        } else if let Some(body) = text.strip_prefix("gana-play-checkpoint 3\n") {
             if self.streamed_bodies.is_none() {
                 return Err("Streamed checkpoint requires a streamed session".into());
             }
@@ -515,7 +570,7 @@ impl PlaySession {
         } else {
             ("", "")
         };
-        let streamed = if version == 3 {
+        let streamed = if version >= 3 {
             Some(crate::save_game::session_section(
                 &mut rest,
                 "streamed-physics",
@@ -523,6 +578,35 @@ impl PlaySession {
         } else {
             None
         };
+        let mut migrations = std::collections::BTreeMap::new();
+        if version == 4 {
+            let owners = crate::save_game::session_section(&mut rest, "streamed-migrations")?;
+            if owners.len() > 256 * 1024 {
+                return Err("Too many streamed body migrations".into());
+            }
+            let mut lines = owners.lines();
+            if lines.next() != Some("gana-streamed-migrations 1") {
+                return Err("Invalid streamed body migrations".into());
+            }
+            for line in lines {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                let [id, x, z] = fields.as_slice() else {
+                    return Err("Invalid streamed body migration".into());
+                };
+                let id = id.parse::<u64>().map_err(|_| "Invalid streamed body ID")?;
+                let source = gana_core::CellCoord {
+                    x: x.parse().map_err(|_| "Invalid streamed source")?,
+                    z: z.parse().map_err(|_| "Invalid streamed source")?,
+                };
+                if id == 0
+                    || catalog.coverage(source).is_none()
+                    || migrations.len() >= crate::dynamics::MAX_STREAMED_BODIES
+                    || migrations.insert(id, source).is_some()
+                {
+                    return Err("Invalid or duplicate streamed body migration".into());
+                }
+            }
+        }
         if version < 3 && self.streamed_bodies.is_some() {
             return Err("Legacy checkpoints lack streamed physics state".into());
         }
@@ -546,6 +630,9 @@ impl PlaySession {
                 current.validate_stream_constraints(&self.scene)?;
             }
             let (settings, mut states) = BoxDynamics::decode_streamed_checkpoint(physics)?;
+            if migrations.keys().any(|id| !states.contains_key(id)) {
+                return Err("Migrating body is missing from checkpoint".into());
+            }
             let mut next = self.dynamics.clone().unwrap_or_default();
             next.copy_stream_settings(&settings);
             let ids: Vec<_> = next.bodies().map(|body| body.id).collect();
@@ -658,6 +745,7 @@ impl PlaySession {
         self.dynamics = dynamics;
         if let Some(archive) = restored_archive {
             self.streamed_bodies = Some(archive);
+            self.streamed_migrations = migrations;
         }
         self.cinematic = cinematic;
         self.behaviors = behaviors;
@@ -938,6 +1026,7 @@ impl PlaySession {
             dynamics: None,
             streamed_bodies: None,
             streamed_initial: Default::default(),
+            streamed_migrations: Default::default(),
             body_objects: Vec::new(),
             box_objects: HashSet::new(),
             mesh_objects: HashSet::new(),
@@ -1026,6 +1115,68 @@ impl PlaySession {
             .into_iter()
             .flat_map(BoxDynamics::bodies)
             .filter_map(|body| Some((body.id, dynamics?.streamed_state(body.id)?)))
+            .collect()
+    }
+
+    /// Record the authored source of a body crossing a cell boundary. The
+    /// streaming host must retain that source while the body is active.
+    pub fn register_streamed_body_migration(
+        &mut self,
+        id: u64,
+        source: gana_core::CellCoord,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<(), String> {
+        if self.streamed_bodies.is_none() || catalog.coverage(source).is_none() {
+            return Err("Invalid streamed body source".into());
+        }
+        if let Some(&previous) = self.streamed_migrations.get(&id) {
+            return if previous == source {
+                Ok(())
+            } else {
+                Err("Streamed body source changed".into())
+            };
+        }
+        let initial = self
+            .streamed_initial
+            .get(&id)
+            .ok_or("Missing authored streamed body")?;
+        let body = self
+            .dynamics
+            .as_ref()
+            .and_then(|d| d.body(id))
+            .ok_or("Missing resident streamed body")?;
+        let partition = gana_core::WorldPartition::new(catalog.cell_size())?;
+        let cell_at = |p: [f32; 3]| partition.cell_at([f64::from(p[0]), f64::from(p[2])]);
+        if cell_at(initial.body.position)? != source || cell_at(body.position)? == source {
+            return Err("Streamed body does not cross its authored source cell".into());
+        }
+        self.streamed_migrations.insert(id, source);
+        Ok(())
+    }
+
+    /// Return current or suspended positions for registered migrating bodies.
+    pub fn streamed_body_migrations(&self) -> Result<Vec<StreamedBodyMigration>, String> {
+        self.streamed_migrations
+            .iter()
+            .map(|(&id, &source)| {
+                let position = self
+                    .dynamics
+                    .as_ref()
+                    .and_then(|d| d.body(id))
+                    .map(|b| b.position)
+                    .or_else(|| {
+                        self.streamed_bodies
+                            .as_ref()?
+                            .get(&id)
+                            .map(|s| s.body.position)
+                    })
+                    .ok_or("Missing migrating streamed body state")?;
+                Ok(StreamedBodyMigration {
+                    id,
+                    source,
+                    position,
+                })
+            })
             .collect()
     }
 
@@ -3471,6 +3622,69 @@ mod tests {
             expected.body
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn streamed_migration_checkpoint_restores_suspended_ownership_atomically() {
+        use gana_core::{CellCoord, WorldSceneCells};
+        let mut scene = streamed_physics_scene();
+        scene.objects[0].transform.position[0] = 99.9;
+        scene.objects[1].transform.position[0] = 98.;
+        let catalog = WorldSceneCells::split(&scene, 100.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let source = CellCoord { x: 0, z: 0 };
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        assert!(play
+            .register_streamed_body_migration(1, source, &catalog)
+            .is_err());
+        play.set_box_velocity(1, [20., 0., 0.]).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let before_sync = play
+            .encode_game_checkpoint(42, &crate::WorldChanges::default(), &catalog)
+            .unwrap();
+        assert!(before_sync.starts_with("gana-play-checkpoint 4\n"));
+        play.register_streamed_body_migration(1, source, &catalog)
+            .unwrap();
+        let expected = play.streamed_body_migrations().unwrap();
+        let mut early =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        early
+            .restore_game_checkpoint(streamed_loaded(before_sync), 42, &catalog)
+            .unwrap();
+        assert_eq!(early.streamed_body_migrations().unwrap(), expected);
+        play.replace_streamed_static_scene(&Scene::default())
+            .unwrap();
+        let payload = play
+            .encode_game_checkpoint(42, &crate::WorldChanges::default(), &catalog)
+            .unwrap();
+        assert!(payload.starts_with("gana-play-checkpoint 4\n"));
+        let mut fresh = PlaySession::new_streamed_with_colliders(
+            &Scene::default(),
+            [0., 20., 0.],
+            &[1, 2].into(),
+        )
+        .unwrap();
+        fresh
+            .restore_game_checkpoint(streamed_loaded(payload.clone()), 42, &catalog)
+            .unwrap();
+        assert_eq!(fresh.streamed_body_migrations().unwrap(), expected);
+        let corrupt = payload.replace(
+            "gana-streamed-migrations 1\n1 0 0\n",
+            "gana-streamed-migrations 1\n1 9 9\n",
+        );
+        assert_ne!(corrupt, payload);
+        assert!(fresh
+            .restore_game_checkpoint(streamed_loaded(corrupt), 42, &catalog)
+            .is_err());
+        assert_eq!(fresh.streamed_body_migrations().unwrap(), expected);
+        fresh.replace_streamed_static_scene(&scene).unwrap();
+        assert_eq!(fresh.box_state(1).unwrap().position, expected[0].position);
+        assert_eq!(fresh.streamed_body_migrations().unwrap(), expected);
     }
 
     #[test]

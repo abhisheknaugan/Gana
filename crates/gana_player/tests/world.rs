@@ -297,7 +297,7 @@ fn streamed_audio_assets_follow_world_cell_residency() {
 }
 
 #[test]
-fn streamed_dynamic_body_crossing_reports_unsupported_migration() {
+fn streamed_dynamic_body_crosses_cells_and_collides_with_destination() {
     let mut scene = Scene::default();
     scene.objects.push(SceneObject {
         id: 1,
@@ -316,12 +316,156 @@ fn streamed_dynamic_body_crossing_reports_unsupported_migration() {
         trigger: false,
         body: Some(gana_core::BoxBody::default()),
     });
+    scene.objects.push(SceneObject {
+        id: 2,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Destination wall".into(),
+        transform: Transform {
+            position: [103., 5., 2.],
+            ..Default::default()
+        },
+    });
+    scene.box_colliders.push(BoxCollider {
+        object: 2,
+        half_extents: [0.5, 10., 10.],
+        trigger: false,
+        body: None,
+    });
+    scene.objects.push(SceneObject {
+        id: 3,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Constraint anchor".into(),
+        transform: Transform {
+            position: [95., 5., 2.],
+            ..Default::default()
+        },
+    });
+    scene.box_colliders.push(BoxCollider {
+        object: 3,
+        half_extents: [0.5; 3],
+        trigger: false,
+        body: None,
+    });
+    scene.box_distance_limits.push(gana_core::BoxDistanceLimit {
+        a: 1,
+        b: 3,
+        min_distance: 2.,
+        max_distance: 10.,
+    });
     let scratch = Scratch::scene(&scene, 100.);
     let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
     session.set_box_velocity(1, [20., 0., 0.]).unwrap();
-    game.advance_ticks(&mut session, 1).unwrap();
-    let error = game.sync(&mut session).unwrap_err();
-    assert!(error.contains("crossed its source cell"), "{error}");
+    game.advance_ticks(&mut session, 30).unwrap();
+    let body = session.box_state(1).unwrap();
+    assert!(
+        body.position[0] > 100. && body.position[0] < 102.1,
+        "{body:?}"
+    );
+    let migrations = session.streamed_body_migrations().unwrap();
+    assert_eq!(migrations.len(), 1);
+    assert_eq!(migrations[0].source, gana_core::CellCoord { x: 0, z: 0 });
+    assert_eq!(session.distance_limit_diagnostics().len(), 1);
+}
+
+#[test]
+fn streamed_physics_rejects_motion_beyond_collision_lookahead() {
+    let scene = Scene {
+        objects: vec![SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Fast box".into(),
+            transform: Transform {
+                position: [1., 2., 1.],
+                ..Default::default()
+            },
+        }],
+        box_colliders: vec![BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(gana_core::BoxBody::default()),
+        }],
+        ..Default::default()
+    };
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.set_box_velocity(1, [2000., 0., 0.]).unwrap();
+    let before = session.box_state(1).unwrap();
+    assert!(game
+        .sync(&mut session)
+        .unwrap_err()
+        .contains("collision lookahead budget"));
+    assert_eq!(session.box_state(1).unwrap(), before);
+}
+
+#[test]
+fn streamed_migrating_body_pins_source_and_resumes_after_eviction() {
+    let mut scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [500., 0.1, 1.],
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: 0.,
+        }),
+        ..Default::default()
+    };
+    for (id, position, half_extents, body) in [
+        (
+            1,
+            [250., 2., 1.],
+            [0.5; 3],
+            Some(gana_core::BoxBody::default()),
+        ),
+        (2, [800., 4., 1.], [0.5, 10., 10.], None),
+        (3, [500., -0.5, 1.], [1000., 0.5, 10.], None),
+    ] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Physics {id}"),
+            transform: Transform {
+                position,
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(BoxCollider {
+            object: id,
+            half_extents,
+            trigger: false,
+            body,
+        });
+    }
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.set_box_velocity(1, [600., 0., 0.]).unwrap();
+    game.advance_ticks(&mut session, 60).unwrap();
+    let x = session.box_state(1).unwrap().position[0];
+    assert!((798. ..800.).contains(&x), "{x}");
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 1800).unwrap();
+    assert!(session.character().position[0] > 640.);
+    assert!(session.box_state(1).is_some(), "source must remain pinned");
+    session.input().set_key(87, false);
+    session.input().set_key(83, true);
+    game.advance_ticks(&mut session, 12_000).unwrap();
+    assert!(session.box_state(1).is_none());
+    let sleeping = session.streamed_body_migrations().unwrap()[0];
+    session.input().set_key(83, false);
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 12_000).unwrap();
+    let resumed = session.box_state(1).unwrap();
+    assert!((resumed.position[0] - sleeping.position[0]).abs() < 0.1);
+    assert_eq!(
+        session.streamed_body_migrations().unwrap()[0].source,
+        gana_core::CellCoord { x: 2, z: 0 }
+    );
 }
 
 #[test]

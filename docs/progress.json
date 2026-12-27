@@ -4776,9 +4776,39 @@
             "evidence": "crates/gana_core/src/world_cells.rs#moving_boxes_expand_catalog_coverage_to_their_entire_cell"
           },
           {
-            "name": "Reject unsupported streamed body migration",
+            "name": "Move a constrained streamed body into destination collision",
             "status": "done",
-            "evidence": "crates/gana_player/tests/world.rs#streamed_dynamic_body_crossing_reports_unsupported_migration"
+            "evidence": "crates/gana_player/tests/world.rs#streamed_dynamic_body_crosses_cells_and_collides_with_destination"
+          },
+          {
+            "name": "Prioritize and release explicitly pinned world cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_stream.rs#pinned_cells_take_priority_and_release_to_distance_planning"
+          },
+          {
+            "name": "Enforce memory budgets for pinned cells",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#pinned_cells_obey_memory_budgets_without_changing_residency_on_failure"
+          },
+          {
+            "name": "Retain source physics and destination collision together",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/world_runtime.rs#pinned_source_keeps_moving_physics_and_destination_collision_resident"
+          },
+          {
+            "name": "Resume migrating bodies after their source is evicted",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_migrating_body_pins_source_and_resumes_after_eviction"
+          },
+          {
+            "name": "Restore suspended migration ownership from checkpoints",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_migration_checkpoint_restores_suspended_ownership_atomically"
+          },
+          {
+            "name": "Reject motion beyond streamed collision lookahead",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_physics_rejects_motion_beyond_collision_lookahead"
           },
           {
             "name": "Keep streamed physics unchanged when the body budget is full",

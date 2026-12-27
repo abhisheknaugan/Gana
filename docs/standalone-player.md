@@ -108,13 +108,15 @@ species meshes are stored globally, with sites regenerated against resident
 terrain in budgeted updates. Re-export worlds created before vegetation was
 included in the global scene.
 
-Dynamic boxes retain position, velocity and buoyancy while resident. On eviction
-they pause in a bounded cache and resume when their source cell returns.
-Authored distance limits must connect objects in the same cell. Runtime changes
-to constraint topology are unsupported. Bodies must keep their centers inside
-their source cell. Crossing the boundary stops gameplay with an error until
-ownership migration is implemented. Re-export older worlds containing moving
-boxes to include their full cell coverage. Streamed play checkpoints store
+Dynamic boxes can cross cell boundaries. Their authored source cell stays pinned
+while the body is near the player, camera or another active body. Collision
+cells around the moving body are also pinned. When both source and body leave
+the active regions, the body pauses in a bounded cache and resumes on return.
+Pins share the normal streaming budgets. The player rejects movement exceeding
+its horizontal collision lookahead or the 64-observer limit. Authored distance
+limits must connect objects in the same cell. Runtime changes to constraint
+topology are unsupported. Re-export older worlds containing moving boxes to
+include their full cell coverage. Streamed play checkpoints store
 resident and suspended box states and solver settings. Restore at a frame
 boundary and apply the returned world changes through the streaming host.
 The combined body cache is limited to 4,096 bodies. Coordinated origin shifts
