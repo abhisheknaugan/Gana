@@ -274,7 +274,7 @@ mod tests {
             std::env::temp_dir().join(format!("gana-filters-{}-{nonce}", std::process::id()));
         scene_io::save_bundle(&bundle, &scene).unwrap();
         let manifest = std::fs::read_to_string(bundle.join("scene.gana-scene")).unwrap();
-        assert!(manifest.starts_with("gana-scene 58\n"));
+        assert!(manifest.starts_with("gana-scene 61\n"));
         assert_eq!(scene_io::load_bundle(&bundle).unwrap(), scene);
         std::fs::remove_file(bundle.join("scene.gana-scene")).unwrap();
         std::fs::remove_dir(bundle).unwrap();

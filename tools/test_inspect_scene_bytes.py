@@ -9,6 +9,17 @@ from inspect_scene_bytes import CHUNK, INLINE_LIMIT, inspect_scene
 
 
 class SceneByteTests(unittest.TestCase):
+    def test_bundle_reference_records_are_counted_without_opening_payloads(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "scene.gana-scene"
+            data = b"gana-scene 61\nmesh-external 12 34\nterrain-external 56 78\n"
+            path.write_bytes(data)
+            result = inspect_scene(path)
+        self.assertEqual(result["version"], 61)
+        self.assertEqual(result["input_bytes"], len(data))
+        self.assertEqual(result["category_bytes"]["external_mesh_references"], len(b"mesh-external 12 34\n"))
+        self.assertEqual(result["category_bytes"]["external_terrain_references"], len(b"terrain-external 56 78\n"))
+
     def test_counts_lines_and_mesh_parts_without_decoding_large_payload(self):
         data = (b"gana-scene 54\r\nmesh 1 526f636b 1 1 1 1 0\n"
                 b"m material\nx 256 256 " + b"a" * (CHUNK * 3) +

@@ -341,6 +341,8 @@ pub const MENUS: &[(&str, &[Item])] = &[
             command("Open scene", Command::Open),
             command("Save scene", Command::Save),
             command("Save scene as", Command::SaveAs),
+            command("Open scene bundle", Command::OpenBundle),
+            command("Save scene as bundle", Command::SaveBundleAs),
             command("Import mesh", Command::ImportMesh),
             command("Open asset folder", Command::OpenAssetFolder),
         ],

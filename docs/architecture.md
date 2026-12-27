@@ -3289,3 +3289,11 @@ be able to select hardware profiles and override budgets. Input validation and
 device limits remain necessary. Report the owner and reason for a rejected
 operation, and provide a partitioned or lower cost path where supported.
 External asset storage and coordinated eviction remain planned work.
+
+Scene bundles now store nonterrain meshes in separate revisioned documents.
+The manifest references each document by mesh ID and content fingerprint.
+Updates write documents before replacing the manifest, preserving prior
+revisions for existing readers. The editor exposes bundle creation and opening
+from the File menu. The current mesh documents retain the text encoding and
+are loaded eagerly. Binary cooking, shared storage across world cells and
+incremental mesh residency remain open work. See [scene size inspection](scene-size-inspection.md).

@@ -251,6 +251,8 @@ pub enum Command {
     Open,
     Save,
     SaveAs,
+    OpenBundle,
+    SaveBundleAs,
     AddCube,
     AddTerrain,
     AddWater,
@@ -388,7 +390,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 419] = [
+pub static COMMANDS: [(Command, &str, &str); 421] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1099,6 +1101,8 @@ pub static COMMANDS: [(Command, &str, &str); 419] = [
     (Command::Open, "Open scene", "Ctrl+O"),
     (Command::Save, "Save scene", "Ctrl+S"),
     (Command::SaveAs, "Save scene as", "Ctrl+Shift+S"),
+    (Command::OpenBundle, "Open scene bundle", ""),
+    (Command::SaveBundleAs, "Save scene as bundle", ""),
     (Command::AddCube, "Add cube", ""),
     (Command::AddTerrain, "Add terrain", ""),
     (Command::AddWater, "Add water surface", ""),

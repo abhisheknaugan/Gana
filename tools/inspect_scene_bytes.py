@@ -57,7 +57,7 @@ def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> di
         lines = records(stream)
         header, size = next(lines, (b"", 0))
         match = re.fullmatch(rb"gana-scene ([0-9]+)\r?\n?", header)
-        if not match or not 1 <= int(match[1]) <= 54:
+        if not match or not 1 <= int(match[1]) <= 61:
             raise ValueError("Unsupported scene header")
         version = int(match[1])
         categories["header"] = size
@@ -86,6 +86,8 @@ def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> di
                 finish_mesh()
                 current = None
                 category = {b"terrain": "terrain", b"terrain-mesh": "terrain_mesh_references",
+                            b"terrain-external": "external_terrain_references",
+                            b"mesh-external": "external_mesh_references",
                             b"object": "objects"}.get(tag, "other")
             if current is not None and category == "meshes":
                 current["bytes"] += size

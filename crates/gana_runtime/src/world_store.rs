@@ -446,8 +446,12 @@ impl WorldBundle {
             .map(|(&cell, scene)| {
                 let bundled = terrain_bundles && !scene.terrains.is_empty();
                 let bytes = if bundled {
-                    scene_io::bundle_encoded_size(scene)
-                        .map(|size| size.manifest_bytes + size.terrain_bytes)
+                    scene_io::bundle_encoded_size(scene).and_then(|size| {
+                        size.manifest_bytes
+                            .checked_add(size.terrain_bytes)
+                            .and_then(|n| n.checked_add(size.mesh_bytes))
+                            .ok_or("Bundle size overflow".into())
+                    })
                 } else {
                     scene_io::encode(scene).map(|text| text.len())
                 };

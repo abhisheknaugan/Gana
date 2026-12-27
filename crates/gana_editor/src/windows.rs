@@ -1015,7 +1015,11 @@ fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
         e.path.clone()
     };
     let Some(path) = path else { return false };
-    let result = scene_io::save(&path, &e.scene);
+    let result = if path.is_dir() {
+        scene_io::update_bundle(&path, &e.scene)
+    } else {
+        scene_io::save(&path, &e.scene)
+    };
     match result {
         Ok(()) => {
             e.path = Some(path);
@@ -1027,6 +1031,46 @@ fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
             e.status = "Save failed".into();
             alert(hwnd, &err);
             false
+        }
+    }
+}
+
+fn scene_bundle_dialog(hwnd: Handle, e: &mut Editor, save: bool) {
+    if save {
+        let Some(path) = choose_dialog(
+            hwnd,
+            true,
+            wide("Gana scene bundle (*.gana-bundle)\0*.gana-bundle\0\0"),
+            wide("Save scene as a new bundle"),
+            "gana-bundle",
+        ) else {
+            return;
+        };
+        match scene_io::save_bundle(&path, &e.scene) {
+            Ok(()) => {
+                e.path = Some(path);
+                e.dirty = false;
+                e.status = "Scene bundle saved".into();
+            }
+            Err(error) => {
+                e.status = error.clone();
+                alert(hwnd, &error);
+            }
+        }
+    } else {
+        let Some(path) = choose_folder(hwnd, "Choose a Gana scene bundle folder") else {
+            return;
+        };
+        match scene_io::load_bundle(&path) {
+            Ok(scene) if can_discard(hwnd, e) => {
+                e.replace_scene(scene, Some(path));
+                e.status = "Scene bundle opened".into();
+            }
+            Ok(_) => {}
+            Err(error) => {
+                e.status = error.clone();
+                alert(hwnd, &error);
+            }
         }
     }
 }
@@ -3454,6 +3498,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SaveAs => {
             save(hwnd, e, true);
         }
+        Command::OpenBundle => scene_bundle_dialog(hwnd, e, false),
+        Command::SaveBundleAs => scene_bundle_dialog(hwnd, e, true),
         Command::AddCube => e.add_cube(),
         Command::AddTerrain => e.add_terrain(),
         Command::AddWater => e.add_water(),

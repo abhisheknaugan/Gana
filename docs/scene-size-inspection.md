@@ -13,7 +13,7 @@ data. The largest meshes include material, texture, vertex and triangle byte
 counts. Negative headroom means the file exceeds the 32 MiB inline scene limit.
 
 The scanner reads long records in bounded chunks and never changes the input.
-It recognizes scene headers through version 54 and reports record sizes without
+It recognizes scene headers through version 61 and reports record sizes without
 validating their contents. It cannot inspect unsaved editor state or determine
 which assets are referenced. Use the engine's `gana_scene_inspect` command on
 loadable scenes for validated asset usage and current-encoding size estimates.
@@ -30,5 +30,22 @@ The budget applies to the current inline encoding even for bundle input.
 An encoding error or exceeded budget exits with status 1 after reporting the
 result. JSON mesh IDs are decimal strings. `--top` and `--unreferenced-only`
 filter the mesh list while totals continue to cover the whole scene.
-Input bytes for a bundle include the manifest and referenced terrain documents,
-excluding retained revisions. The command loads the scene into memory.
+The engine inspection command includes the manifest and referenced mesh and
+terrain documents, excluding retained revisions. It loads the scene into memory.
+The byte scanner counts only the file passed to it, including reference records.
+
+## Scene bundles with external meshes
+
+Use **File > Save scene as bundle** to create a new folder containing the
+scene manifest and separate, revisioned mesh and terrain documents. Use
+**File > Open scene bundle** to reopen the folder. Saving an open bundle updates
+its manifest after writing the new documents. Older revisions remain available
+to existing readers. The destination of a new bundle must not already exist.
+
+Bundle manifests use scene version 61. Legacy single-file scenes and older
+terrain bundles remain readable. Mesh documents currently use the existing text
+mesh encoding, with a 256 MiB per-document safety bound. Bundle loading still
+assembles meshes in memory and does not yet stream mesh payloads incrementally.
+The single-file save path retains its 32 MiB limit. Measure memory and load time
+with representative assets before treating bundles as a complete streaming
+solution.

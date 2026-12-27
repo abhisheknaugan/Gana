@@ -15,6 +15,108 @@ const MAX_OBJECTS: usize = 100_000;
 pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_BUNDLE_TERRAIN_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_BUNDLE_TERRAIN_SAMPLES: usize = 4 * 1024 * 1024;
+const MAX_BUNDLE_MESH_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
+
+fn mesh_document_name(id: u64, fingerprint: u64) -> String {
+    format!("mesh-{id}-{fingerprint}.gana-mesh")
+}
+
+fn external_mesh_reference(line: &str) -> Result<(u64, u64), String> {
+    let fields: Vec<_> = line.split_whitespace().collect();
+    let ["mesh-external", id, fingerprint] = fields.as_slice() else {
+        return Err("Invalid external mesh reference".into());
+    };
+    Ok((
+        id.parse().map_err(|_| "Invalid external mesh identity")?,
+        fingerprint
+            .parse()
+            .map_err(|_| "Invalid external mesh fingerprint")?,
+    ))
+}
+
+fn mesh_document(asset: &crate::MeshAsset) -> Result<String, String> {
+    let mut document = String::new();
+    mesh_io::encode(asset, &mut document)?;
+    if document.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES {
+        return Err(format!(
+            "Mesh {} exceeds the bundle document limit",
+            asset.id
+        ));
+    }
+    Ok(document)
+}
+
+fn read_external_mesh(
+    directory: &Path,
+    id: u64,
+    fingerprint: u64,
+) -> Result<crate::MeshAsset, String> {
+    let path = directory.join(mesh_document_name(id, fingerprint));
+    let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file() || metadata.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 {
+        return Err("Invalid external mesh file".into());
+    }
+    let mut document = String::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
+        .read_to_string(&mut document)
+        .map_err(|e| e.to_string())?;
+    if document.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES
+        || terrain_document_fingerprint(&document) != fingerprint
+    {
+        return Err("External mesh document fingerprint mismatch".into());
+    }
+    let mut lines = document.lines();
+    let header = lines.next().ok_or("Empty external mesh document")?;
+    let asset = mesh_io::decode(header, &mut lines, 60)?;
+    if asset.id != id || lines.next().is_some() {
+        return Err("External mesh identity or document length mismatch".into());
+    }
+    Ok(asset)
+}
+
+fn write_external_mesh(
+    directory: &Path,
+    asset: &crate::MeshAsset,
+    fingerprint: u64,
+) -> Result<(), String> {
+    let document = mesh_document(asset)?;
+    if terrain_document_fingerprint(&document) != fingerprint {
+        return Err("Mesh changed while preparing bundle".into());
+    }
+    let path = directory.join(mesh_document_name(asset.id, fingerprint));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => {
+            let result = file
+                .write_all(document.as_bytes())
+                .and_then(|()| file.sync_all());
+            drop(file);
+            if let Err(error) = result {
+                let _ = std::fs::remove_file(path);
+                return Err(error.to_string());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            read_external_mesh(directory, asset.id, fingerprint)?;
+            let mut existing = String::new();
+            std::fs::File::open(path)
+                .map_err(|e| e.to_string())?
+                .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
+                .read_to_string(&mut existing)
+                .map_err(|e| e.to_string())?;
+            if existing != document {
+                return Err("Mesh document name conflict".into());
+            }
+        }
+        Err(error) => return Err(error.to_string()),
+    }
+    Ok(())
+}
 
 /// The exact text bytes contributed by one mesh record or terrain mesh reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -497,16 +599,26 @@ impl BundleSceneLoad {
         if !self.pending.is_empty() {
             return Err("Bundle terrain loading is incomplete".into());
         }
-        let size =
-            self.loaded
-                .values()
-                .try_fold(self.manifest.len() as u64, |total, (_, bytes)| {
-                    total
-                        .checked_add(*bytes as u64)
-                        .ok_or("Terrain bundle exceeds its budget")
-                })?;
-        decode_with_terrains(&self.manifest, None, Some(&mut self.loaded))
-            .map(|(scene, _)| (scene, size))
+        let mesh_sizes = bundle_mesh_reference_sizes(&self.reader.directory, &self.manifest)?;
+        let mesh_bytes = mesh_sizes.values().try_fold(0u64, |n, size| {
+            n.checked_add(*size).ok_or("Mesh bundle size overflow")
+        })?;
+        let size = self
+            .loaded
+            .values()
+            .try_fold(self.manifest.len() as u64, |total, (_, bytes)| {
+                total
+                    .checked_add(*bytes as u64)
+                    .ok_or("Terrain bundle exceeds its budget")
+            })?
+            .checked_add(mesh_bytes)
+            .ok_or("Bundle size overflow")?;
+        decode_with_terrains(
+            &self.manifest,
+            Some(&self.reader.directory),
+            Some(&mut self.loaded),
+        )
+        .map(|(scene, _)| (scene, size))
     }
 }
 
@@ -534,10 +646,21 @@ fn account_bundle_terrain(
 /// Save a new directory containing a scene manifest and external terrain documents.
 /// The destination must not exist. The manifest is written after its dependencies.
 pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
-    let (manifest, references, _) = prepare_bundle(scene)?;
+    let PreparedBundle {
+        manifest,
+        references,
+        meshes,
+        ..
+    } = prepare_bundle(scene)?;
     std::fs::create_dir(directory).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
     let result = (|| {
+        for asset in &scene.assets {
+            if let Some(&fingerprint) = meshes.get(&asset.id) {
+                write_external_mesh(directory, asset, fingerprint)?;
+                written.push(directory.join(mesh_document_name(asset.id, fingerprint)));
+            }
+        }
         for terrain in &scene.terrains {
             let path = directory.join(terrain_document_name(
                 terrain.mesh,
@@ -566,20 +689,31 @@ pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
 pub struct BundleEncodedSize {
     pub manifest_bytes: usize,
     pub terrain_bytes: usize,
+    pub mesh_bytes: usize,
 }
 
 /// Validate and measure a bundle without writing files.
 pub fn bundle_encoded_size(scene: &Scene) -> Result<BundleEncodedSize, String> {
-    let (manifest, _, terrain_bytes) = prepare_bundle(scene)?;
+    let PreparedBundle {
+        manifest,
+        sizes: (terrain_bytes, mesh_bytes),
+        ..
+    } = prepare_bundle(scene)?;
     Ok(BundleEncodedSize {
         manifest_bytes: manifest.len(),
         terrain_bytes,
+        mesh_bytes,
     })
 }
 
-fn prepare_bundle(
-    scene: &Scene,
-) -> Result<(String, std::collections::HashMap<u64, u64>, usize), String> {
+struct PreparedBundle {
+    manifest: String,
+    references: std::collections::HashMap<u64, u64>,
+    meshes: std::collections::HashMap<u64, u64>,
+    sizes: (usize, usize),
+}
+
+fn prepare_bundle(scene: &Scene) -> Result<PreparedBundle, String> {
     let mut references = std::collections::HashMap::new();
     let mut totals = (0, 0);
     for terrain in &scene.terrains {
@@ -592,11 +726,29 @@ fn prepare_bundle(
             return Err("Duplicate terrain asset".into());
         }
     }
-    Ok((
-        encode_with_terrain_refs(scene, Some(&references))?,
+    let mut meshes = std::collections::HashMap::new();
+    let mut mesh_bytes = 0usize;
+    for asset in &scene.assets {
+        if scene.terrain(asset.id).is_some() {
+            continue;
+        }
+        let document = mesh_document(asset)?;
+        mesh_bytes = mesh_bytes
+            .checked_add(document.len())
+            .ok_or("Mesh bundle size overflow")?;
+        if meshes
+            .insert(asset.id, terrain_document_fingerprint(&document))
+            .is_some()
+        {
+            return Err("Duplicate external mesh".into());
+        }
+    }
+    Ok(PreparedBundle {
+        manifest: encode_with_terrain_refs(scene, Some(&references), Some(&meshes))?,
         references,
-        totals.0,
-    ))
+        meshes,
+        sizes: (totals.0, mesh_bytes),
+    })
 }
 
 /// Update an existing bundle. Terrain files are immutable and the manifest is
@@ -609,7 +761,17 @@ pub fn update_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
     }
     // Reject an incomplete or unrelated destination before changing it.
     load_bundle(directory)?;
-    let (manifest, references, _) = prepare_bundle(scene)?;
+    let PreparedBundle {
+        manifest,
+        references,
+        meshes,
+        ..
+    } = prepare_bundle(scene)?;
+    for asset in &scene.assets {
+        if let Some(&fingerprint) = meshes.get(&asset.id) {
+            write_external_mesh(directory, asset, fingerprint)?;
+        }
+    }
     for terrain in &scene.terrains {
         let path = directory.join(terrain_document_name(
             terrain.mesh,
@@ -661,7 +823,16 @@ pub fn load_bundle(directory: &Path) -> Result<Scene, String> {
 pub fn load_bundle_with_size(directory: &Path) -> Result<(Scene, u64), String> {
     let text = read_bundle_manifest(directory)?;
     let (scene, terrain_bytes) = decode_with_bundle(&text, Some(directory))?;
-    Ok((scene, (text.len() + terrain_bytes) as u64))
+    let mesh_bytes = bundle_mesh_reference_sizes(directory, &text)?
+        .values()
+        .try_fold(0u64, |n, size| {
+            n.checked_add(*size).ok_or("Mesh bundle size overflow")
+        })?;
+    let size = (text.len() as u64)
+        .checked_add(terrain_bytes as u64)
+        .and_then(|n| n.checked_add(mesh_bytes))
+        .ok_or("Bundle size overflow")?;
+    Ok((scene, size))
 }
 
 fn read_bundle_manifest(directory: &Path) -> Result<String, String> {
@@ -696,7 +867,9 @@ fn read_bundle_manifest_cancellable(
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     if !matches!(
         text.lines().next(),
-        Some("gana-scene 54" | "gana-scene 56" | "gana-scene 58" | "gana-scene 60")
+        Some(
+            "gana-scene 54" | "gana-scene 56" | "gana-scene 58" | "gana-scene 60" | "gana-scene 61"
+        )
     ) {
         return Err("Unsupported scene bundle".into());
     }
@@ -750,6 +923,33 @@ fn bundle_reference_sizes(
         }
         sizes.insert(name, metadata.len());
     }
+    sizes.extend(bundle_mesh_reference_sizes(directory, manifest)?);
+    Ok(sizes)
+}
+
+fn bundle_mesh_reference_sizes(
+    directory: &Path,
+    manifest: &str,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    let mut sizes = std::collections::HashMap::new();
+    let mut ids = std::collections::HashSet::new();
+    for line in manifest
+        .lines()
+        .filter(|line| line.starts_with("mesh-external "))
+    {
+        let (id, fingerprint) = external_mesh_reference(line)?;
+        if !ids.insert(id) {
+            return Err("Duplicate external mesh".into());
+        }
+        let name = mesh_document_name(id, fingerprint);
+        let metadata =
+            std::fs::symlink_metadata(directory.join(&name)).map_err(|e| e.to_string())?;
+        if !metadata.file_type().is_file() || metadata.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64
+        {
+            return Err("Invalid external mesh file".into());
+        }
+        sizes.insert(name, metadata.len());
+    }
     Ok(sizes)
 }
 
@@ -785,7 +985,7 @@ pub fn bundle_inventory(directory: &Path) -> Result<BundleInventory, String> {
             continue;
         }
         let metadata = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
-        let canonical = name
+        let terrain_name = name
             .strip_prefix("terrain-")
             .and_then(|s| s.strip_suffix(".gana-terrain"))
             .and_then(|s| s.split_once('-'))
@@ -793,6 +993,15 @@ pub fn bundle_inventory(directory: &Path) -> Result<BundleInventory, String> {
                 Some((id.parse::<u64>().ok()?, fingerprint.parse::<u64>().ok()?))
             })
             .is_some_and(|(id, fingerprint)| terrain_document_name(id, fingerprint) == name);
+        let mesh_name = name
+            .strip_prefix("mesh-")
+            .and_then(|s| s.strip_suffix(".gana-mesh"))
+            .and_then(|s| s.split_once('-'))
+            .and_then(|(id, fingerprint)| {
+                Some((id.parse::<u64>().ok()?, fingerprint.parse::<u64>().ok()?))
+            })
+            .is_some_and(|(id, fingerprint)| mesh_document_name(id, fingerprint) == name);
+        let canonical = terrain_name || mesh_name;
         if !metadata.file_type().is_file() || !canonical {
             inventory.other_entries += 1;
         } else if references.contains_key(name) {
@@ -844,12 +1053,13 @@ pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
 }
 
 pub fn encode(scene: &Scene) -> Result<String, String> {
-    encode_with_terrain_refs(scene, None)
+    encode_with_terrain_refs(scene, None, None)
 }
 
 fn encode_with_terrain_refs(
     scene: &Scene,
     terrain_refs: Option<&std::collections::HashMap<u64, u64>>,
+    mesh_refs: Option<&std::collections::HashMap<u64, u64>>,
 ) -> Result<String, String> {
     if scene.objects.len() > MAX_OBJECTS {
         return Err("Scene has too many objects".into());
@@ -879,7 +1089,9 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if scene.vegetation_density.is_some() && terrain_refs.is_some() {
+    let mut out = if mesh_refs.is_some() {
+        String::from("gana-scene 61\n")
+    } else if scene.vegetation_density.is_some() && terrain_refs.is_some() {
         String::from("gana-scene 60\n")
     } else if scene.vegetation_density.is_some() {
         String::from("gana-scene 59\n")
@@ -1106,6 +1318,12 @@ fn encode_with_terrain_refs(
     for asset in &scene.assets {
         if scene.terrain(asset.id).is_some() {
             encode_terrain_mesh_reference(asset, &mut out)?;
+        } else if let Some(refs) = mesh_refs {
+            let fingerprint = refs
+                .get(&asset.id)
+                .ok_or("Missing external mesh reference")?;
+            writeln!(&mut out, "mesh-external {} {fingerprint}", asset.id)
+                .map_err(|e| e.to_string())?;
         } else {
             mesh_io::encode(asset, &mut out)?;
         }
@@ -1206,6 +1424,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 61") => 61,
         Some("gana-scene 60") => 60,
         Some("gana-scene 59") => 59,
         Some("gana-scene 58") => 58,
@@ -1854,6 +2073,14 @@ fn decode_with_terrains(
             scene.assets.push(asset);
             continue;
         }
+        if version >= 61 && line.starts_with("mesh-external ") {
+            let (id, fingerprint) = external_mesh_reference(line)?;
+            let root = bundle.ok_or("External mesh requires loading the scene bundle")?;
+            scene
+                .assets
+                .push(read_external_mesh(root, id, fingerprint)?);
+            continue;
+        }
         if version >= 3 && line.starts_with("mesh ") {
             scene
                 .assets
@@ -2122,6 +2349,106 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "large asset bundle stress test"]
+    fn mesh_bundle_exceeds_legacy_scene_limit() {
+        let mut scene = Scene::default();
+        for color in 0..5u8 {
+            let mut pixels = vec![255; 1024 * 1024 * 4];
+            pixels[0] = color;
+            let mesh = crate::Mesh::new(
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap()
+            .with_materials(vec![crate::Material::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0., 0.], [1., 0.], [0., 1.]],
+                vec![crate::Texture::new(1024, 1024, pixels).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap();
+            scene
+                .add_asset(crate::MeshAsset::new(format!("Texture {color}"), mesh).unwrap())
+                .unwrap();
+        }
+        assert!(encode(&scene).is_err());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "gana-large-mesh-bundle-{}-{nonce}",
+            std::process::id()
+        ));
+        save_bundle(&directory, &scene).unwrap();
+        assert!(bundle_serialized_size(&directory).unwrap() > MAX_SCENE_BYTES as u64);
+        assert!(
+            std::fs::metadata(directory.join("scene.gana-scene"))
+                .unwrap()
+                .len()
+                < 4096
+        );
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn mesh_bundle_preserves_revisions_sizes_and_rejects_corruption() {
+        let mesh = crate::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        scene
+            .add_asset(crate::MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-mesh-bundle-{}-{nonce}", std::process::id()));
+        let expected = bundle_encoded_size(&scene).unwrap();
+        assert!(expected.mesh_bytes > 0);
+        save_bundle(&directory, &scene).unwrap();
+        let manifest = std::fs::read_to_string(directory.join("scene.gana-scene")).unwrap();
+        assert!(manifest.contains("mesh-external "));
+        assert!(!manifest.lines().any(|line| line.starts_with("mesh ")));
+        assert!(decode(&manifest).is_err());
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        assert_eq!(
+            bundle_serialized_size(&directory).unwrap(),
+            (expected.manifest_bytes + expected.mesh_bytes) as u64
+        );
+        let snapshot = BundleSceneLoad::open(&directory).unwrap();
+        let original = scene.clone();
+        scene.assets[0].name = "Renamed".into();
+        update_bundle(&directory, &scene).unwrap();
+        assert_eq!(snapshot.finish().unwrap(), original);
+        assert_eq!(load_bundle(&directory).unwrap(), scene);
+        let inventory = bundle_inventory(&directory).unwrap();
+        assert_eq!(inventory.referenced_documents, 1);
+        assert_eq!(inventory.retained_documents, 1);
+        let (id, fingerprint) = external_mesh_reference(
+            std::fs::read_to_string(directory.join("scene.gana-scene"))
+                .unwrap()
+                .lines()
+                .find(|line| line.starts_with("mesh-external "))
+                .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join(mesh_document_name(id, fingerprint)),
+            "corrupt",
+        )
+        .unwrap();
+        assert!(load_bundle(&directory).unwrap_err().contains("fingerprint"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn terrain_bundles_round_trip_and_reject_missing_or_changed_documents() {
@@ -3054,7 +3381,7 @@ mod vegetation_scene_tests {
         save_bundle(&dir, &scene).unwrap();
         assert!(std::fs::read_to_string(dir.join("scene.gana-scene"))
             .unwrap()
-            .starts_with("gana-scene 60\n"));
+            .starts_with("gana-scene 61\n"));
         assert_eq!(load_bundle(&dir).unwrap(), scene);
         std::fs::remove_dir_all(dir).unwrap();
     }
