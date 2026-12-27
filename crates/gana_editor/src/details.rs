@@ -18,6 +18,7 @@ pub enum Section {
     Components,
     Emission,
     ColorChannels,
+    Vegetation,
 }
 
 impl Section {
@@ -74,6 +75,9 @@ pub enum Action {
     ResetCollisionFilter,
     AddDistanceLimit,
     RemoveDistanceLimit(usize),
+    AddVegetationSpecies,
+    RemoveVegetationSpecies(u32),
+    ClearVegetation,
     Trigger,
     Dynamic,
     MeshRay,
@@ -302,6 +306,22 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             Row::ReadOnly("Type", kind.into()),
         ],
     );
+    if o.mesh.is_some_and(|id| e.scene.terrain(id).is_some()) {
+        section(
+            Section::Vegetation,
+            "Vegetation",
+            crate::vegetation_fields::terrain_rows(&e.scene),
+        );
+    } else if o.mesh.is_some_and(|id| e.scene.asset(id).is_some()) {
+        section(
+            Section::Vegetation,
+            "Vegetation",
+            vec![Row::Action(
+                "Use mesh as vegetation species",
+                Action::AddVegetationSpecies,
+            )],
+        );
+    }
     if let Some(field) = o.mesh.and_then(|id| e.scene.terrain(id)) {
         let (width, depth, spacing) = field.dimensions();
         section(

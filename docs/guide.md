@@ -27,6 +27,19 @@ On Windows, the editor command opens the native editor window. On other platform
 
 Press Ctrl+I to import a static glTF, GLB or OBJ model. For the textured OBJ example, keep courtyard.mtl and paving.png beside courtyard.obj. See the asset import guide for supported material fields and limits.
 
+## Vegetation profiles
+
+Place an imported mesh in the scene and select Use mesh as vegetation species
+in its Vegetation section. Repeat for each species. Select a terrain to edit
+the scene-wide profile, including spacing, density, slope, seed, detail
+distances and species weights and scales. Each mesh can be bound once.
+Remove a species or clear the profile from the terrain inspector. Changes
+support undo and are saved with the scene.
+
+The standalone player generates and renders vegetation from this profile.
+The editor does not yet display the generated instances in its viewport.
+Density painting is not connected to this profile workflow.
+
 ## Box distance limits
 
 Select a solid box and choose Add distance limit in Collision or search for

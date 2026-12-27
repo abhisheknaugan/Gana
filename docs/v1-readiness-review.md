@@ -62,7 +62,7 @@ Expose tile layout, spacing and cost in the editor and test a seam-crossing edit
 
 ## V1-10
 
-**Open G01.** Species profiles, density maps and runtime instance preparation exist. The editor scatter controls do not expose the profile and density authoring workflow. See [vegetation profiles](../crates/gana_core/src/vegetation_profile.rs), [density maps](../crates/gana_core/src/vegetation_density.rs), [scene vegetation](../crates/gana_runtime/src/scene_vegetation.rs) and [terrain tools](../crates/gana_editor/src/terrain_toolbar.rs).
+**Open G01.** Species profiles, density maps and runtime instance preparation exist. The editor now binds meshes and edits the scene profile. Generated viewport preview and density painting remain open. See [vegetation profiles](../crates/gana_core/src/vegetation_profile.rs), [density maps](../crates/gana_core/src/vegetation_density.rs), [scene vegetation](../crates/gana_runtime/src/scene_vegetation.rs) and [terrain tools](../crates/gana_editor/src/terrain_toolbar.rs).
 
 Connect species, seeded placement, exclusions and density editing to saved scenes. Verify viewport and player submission under traversal budgets.
 

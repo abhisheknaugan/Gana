@@ -3830,6 +3830,9 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             }
             Action::AddBox => e.edit_box_collider(0),
             Action::AddDistanceLimit => e.begin_distance_limit(),
+            Action::AddVegetationSpecies => crate::vegetation_fields::add_species(e),
+            Action::RemoveVegetationSpecies(id) => crate::vegetation_fields::remove_species(e, id),
+            Action::ClearVegetation => crate::vegetation_fields::clear(e),
             Action::RemoveDistanceLimit(index) => e.remove_distance_limit(index),
             Action::RemoveBox => e.edit_box_collider(2),
             Action::ResetCollisionFilter => crate::details::reset_collision_filter(e),

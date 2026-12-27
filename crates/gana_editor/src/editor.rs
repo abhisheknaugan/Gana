@@ -1455,6 +1455,8 @@ pub enum Field {
     Collider(usize),
     CollisionFilter(usize),
     DistanceLimit(usize, bool),
+    Vegetation(usize),
+    VegetationSpecies(u32, usize),
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
@@ -5835,6 +5837,16 @@ impl Editor {
             });
             return;
         }
+        if matches!(field, Field::Vegetation(_) | Field::VegetationSpecies(..)) {
+            if let Some(text) = crate::vegetation_fields::value(&self.scene, field) {
+                self.edit = Some(Edit {
+                    field,
+                    text,
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::DistanceLimit(index, maximum) = field {
             if let Some(limit) = self.scene.box_distance_limits.get(index) {
                 let value = if maximum {
@@ -6327,6 +6339,8 @@ impl Editor {
                 | Field::Collider(_)
                 | Field::CollisionFilter(_)
                 | Field::DistanceLimit(..)
+                | Field::Vegetation(_)
+                | Field::VegetationSpecies(..)
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::PostProcessing(_)
@@ -6711,6 +6725,21 @@ impl Editor {
         if edit.field == Field::DetailsSearch {
             self.details.query = edit.text;
             self.details.scroll = 0;
+            return;
+        }
+        if matches!(
+            edit.field,
+            Field::Vegetation(_) | Field::VegetationSpecies(..)
+        ) {
+            match crate::vegetation_fields::apply(&self.scene, edit.field, &edit.text) {
+                Ok(next) if next != self.scene => {
+                    self.checkpoint();
+                    self.scene = next;
+                    self.status = "Vegetation profile updated".into();
+                }
+                Ok(_) => {}
+                Err(error) => self.status = error,
+            }
             return;
         }
         if let Field::DistanceLimit(index, maximum) = edit.field {

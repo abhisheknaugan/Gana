@@ -1186,6 +1186,11 @@ continuous simulation. Prefab capture, placement and linked synchronization
 preserve filters and their collider overrides. Terrain, mesh and character
 queries retain their existing behavior. Angular joints remain open.
 
+The editor binds selected scene meshes to vegetation species and exposes
+scene-wide placement, detail and species parameters on terrain. Profile edits
+support undo and save with the scene. The standalone player renders the
+generated vegetation. Editor viewport preview and density painting remain open.
+
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports
 in-memory verification for glTF, GLB and OBJ. The editor can apply watched
