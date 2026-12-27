@@ -3864,6 +3864,11 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Render alpha-cutout vegetation in editor scene and shadow passes",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/windows.rs#depth_cutout_pixels"
+            },
+            {
               "name": "Render vegetation in editor directional shadow maps",
               "status": "done",
               "evidence": "crates/gana_editor/src/shadows.rs#vegetation_casters_expand_shadow_depth_without_camera_visibility"

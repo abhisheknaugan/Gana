@@ -38,6 +38,8 @@ thread_local! {
     static VEGETATION_INSTANCES: Cell<usize> = const { Cell::new(0) };
     static VEGETATION_SHADOW_INSTANCES: Cell<usize> = const { Cell::new(0) };
     static VEGETATION_SHADOWS_DISABLED: Cell<bool> = const { Cell::new(false) };
+    static VEGETATION_CUTOUTS_DISABLED: Cell<bool> = const { Cell::new(false) };
+    static VEGETATION_DEPTH_CUTOUTS_DISABLED: Cell<bool> = const { Cell::new(false) };
     static TERRAIN_DRAWS: Cell<usize> = const { Cell::new(0) };
     static TERRAIN_SHADOW_DRAWS: Cell<usize> = const { Cell::new(0) };
     static HLOD: RefCell<crate::hlod_preview::HlodPreview> = RefCell::new(Default::default());
@@ -59,6 +61,12 @@ pub fn vegetation_shadow_instances() -> usize {
 
 pub fn disable_vegetation_shadows_for_smoke(disabled: bool) {
     VEGETATION_SHADOWS_DISABLED.with(|value| value.set(disabled));
+    shadows::invalidate();
+}
+
+pub fn disable_vegetation_cutouts_for_smoke(disabled: bool, depth: bool) {
+    VEGETATION_CUTOUTS_DISABLED.set(disabled);
+    VEGETATION_DEPTH_CUTOUTS_DISABLED.set(depth);
     shadows::invalidate();
 }
 
@@ -985,6 +993,80 @@ fn depth_mesh(asset: &gana_core::MeshAsset) {
     }
 }
 
+fn vegetation_depth_material(
+    asset: &gana_core::MeshAsset,
+    material: Option<Material>,
+    slot: Option<u32>,
+    instanced: bool,
+) -> bool {
+    let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material);
+    let base = texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color);
+    bind_texture(base);
+    let enabled = if instanced {
+        normal_preview::enable_depth_instances()
+    } else {
+        normal_preview::enable_depth_single()
+    };
+    if enabled
+        && base.is_some()
+        && surface.material.base_color[3] >= 1.
+        && !VEGETATION_DEPTH_CUTOUTS_DISABLED.get()
+    {
+        normal_preview::set_alpha_cutoff(instanced, true, 0.5);
+    }
+    enabled
+}
+
+fn vegetation_depth_mesh(asset: &gana_core::MeshAsset, material: Option<Material>) {
+    if let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+        for &run in runs.iter() {
+            if !vegetation_depth_material(asset, material, run.slot, false) {
+                bind_texture(None);
+                depth_mesh(asset);
+                return;
+            }
+            mesh_buffer::draw(buffers, run);
+        }
+    } else {
+        let mut current = None;
+        for (index, triangle) in asset.mesh.triangles().iter().enumerate() {
+            let slot = asset.mesh.triangle_materials().get(index).copied();
+            if current != Some(slot) {
+                if current.is_some() {
+                    unsafe {
+                        glEnd();
+                    }
+                }
+                normal_preview::disable();
+                if !vegetation_depth_material(asset, material, slot, false) {
+                    bind_texture(None);
+                    depth_mesh(asset);
+                    return;
+                }
+                unsafe {
+                    glBegin(0x0004);
+                }
+                current = Some(slot);
+            }
+            for &v in triangle {
+                if let Some(uv) = asset.mesh.texcoords().get(v as usize) {
+                    unsafe {
+                        glTexCoord2f(uv[0], uv[1]);
+                    }
+                }
+                vertex(asset.mesh.vertices()[v as usize]);
+            }
+        }
+        if current.is_some() {
+            unsafe {
+                glEnd();
+            }
+        }
+    }
+    normal_preview::disable();
+    bind_texture(None);
+}
+
 fn shadow_geometry_tiles(
     e: &Editor,
     transforms: &[gana_core::Affine],
@@ -1134,22 +1216,19 @@ fn shadow_geometry_tiles(
                 continue;
             }
             VEGETATION_SHADOW_INSTANCES.with(|count| count.set(count.get() + worlds.len()));
-            if let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
+            if let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
                 if let Some(instances) =
                     instancing::upload((asset.id, None, usize::MAX - index, true), &worlds)
                 {
                     if normal_preview::enable_depth_instances() {
-                        instancing::draw_shadow(
-                            buffers,
-                            instances,
-                            mesh_buffer::Run {
-                                slot: None,
-                                first: 0,
-                                count: (asset.mesh.triangles().len() * 3) as i32,
-                            },
-                            worlds.len(),
-                        );
                         normal_preview::disable();
+                        for &run in runs.iter() {
+                            if vegetation_depth_material(asset, batch.material, run.slot, true) {
+                                instancing::draw_shadow(buffers, instances, run, worlds.len());
+                            }
+                        }
+                        normal_preview::disable();
+                        bind_texture(None);
                         continue;
                     }
                 }
@@ -1159,7 +1238,7 @@ fn shadow_geometry_tiles(
                     glPushMatrix();
                     glMultMatrixf(world.matrix().as_ptr());
                 }
-                depth_mesh(asset);
+                vegetation_depth_mesh(asset, batch.material);
                 unsafe {
                     glPopMatrix();
                 }
@@ -1175,6 +1254,7 @@ fn bind_mesh_material(
     light: SceneLighting,
     shadow: Option<shadows::Binding>,
     instanced: bool,
+    cutout: bool,
 ) -> (Material, bool) {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material_override);
     let base_id = texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color);
@@ -1209,6 +1289,14 @@ fn bind_mesh_material(
         false,
         instanced,
     );
+    if shader
+        && cutout
+        && base_id.is_some()
+        && surface.material.base_color[3] >= 1.
+        && !VEGETATION_CUTOUTS_DISABLED.get()
+    {
+        normal_preview::set_alpha_cutoff(instanced, false, 0.5);
+    }
     (surface.material, shader)
 }
 
@@ -1265,10 +1353,27 @@ fn draw_mesh(
     light: SceneLighting,
     shadow: Option<shadows::Binding>,
 ) {
+    draw_mesh_mode(material_override, asset, light, shadow, false);
+}
+
+fn draw_mesh_mode(
+    material_override: Option<Material>,
+    asset: &gana_core::MeshAsset,
+    light: SceneLighting,
+    shadow: Option<shadows::Binding>,
+    cutout: bool,
+) {
     if let Some((name, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
         for &run in runs.iter() {
-            let (material, shader) =
-                bind_mesh_material(material_override, asset, run.slot, light, shadow, false);
+            let (material, shader) = bind_mesh_material(
+                material_override,
+                asset,
+                run.slot,
+                light,
+                shadow,
+                false,
+                cutout,
+            );
             if shader {
                 mesh_buffer::draw(name, run);
             } else {
@@ -1306,8 +1411,15 @@ fn draw_mesh(
                     }
                 }
                 normal_preview::disable();
-                (material, shader) =
-                    bind_mesh_material(material_override, asset, slot, light, shadow, false);
+                (material, shader) = bind_mesh_material(
+                    material_override,
+                    asset,
+                    slot,
+                    light,
+                    shadow,
+                    false,
+                    cutout,
+                );
                 unsafe {
                     glBegin(0x0004);
                 }
@@ -1374,6 +1486,7 @@ fn draw_instances(
             light,
             shadow,
             true,
+            false,
         );
         if !shader {
             normal_preview::disable();
@@ -1491,8 +1604,15 @@ fn draw_vegetation(
                 instancing::upload((asset.id, material, usize::MAX - index, false), &worlds)
             {
                 for &run in runs.iter() {
-                    let (_, shader) =
-                        bind_mesh_material(batch.material, asset, run.slot, light, shadow, true);
+                    let (_, shader) = bind_mesh_material(
+                        batch.material,
+                        asset,
+                        run.slot,
+                        light,
+                        shadow,
+                        true,
+                        true,
+                    );
                     if !shader {
                         break;
                     }
@@ -1509,7 +1629,7 @@ fn draw_vegetation(
                     glPushMatrix();
                     glMultMatrixf(world.matrix().as_ptr());
                 }
-                draw_mesh(batch.material, asset, light, shadow);
+                draw_mesh_mode(batch.material, asset, light, shadow, true);
                 unsafe {
                     glPopMatrix();
                 }

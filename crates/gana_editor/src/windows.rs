@@ -4733,6 +4733,18 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, unshadowed.as_mut_ptr().cast());
                         render::disable_vegetation_shadows_for_smoke(false);
                         let shadow_pixels = shadowed.as_chunks::<4>().0.iter().zip(unshadowed.as_chunks::<4>().0).filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 3)).count();
+                        render::disable_vegetation_cutouts_for_smoke(true, true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
+                        let depth_cutout_pixels = shadowed.as_chunks::<4>().0.iter().zip(before.as_chunks::<4>().0).filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 3)).count();
+                        render::disable_vegetation_cutouts_for_smoke(true, false);
+                        render::disable_vegetation_shadows_for_smoke(true);
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
+                        let scene_cutout_pixels = unshadowed.as_chunks::<4>().0.iter().zip(before.as_chunks::<4>().0).filter(|(a,b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 3)).count();
+                        render::disable_vegetation_cutouts_for_smoke(false, false);
+                        render::disable_vegetation_shadows_for_smoke(false);
+                        render::draw(&win.editor, w, h, win.font);
                         glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
                         let profile = win.editor.scene.vegetation_profile.take();
                         render::draw(&win.editor, w, h, win.font);
@@ -4740,8 +4752,8 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         win.editor.scene.vegetation_profile = profile;
                         let changed = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
                         let error = glGetError();
-                        println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, {shadow_instances} shadow instances, {shadow_pixels} shadow pixels, pending {pending}, OpenGL error {error}");
-                        if instances == 0 || erased_instances != 0 || restored_instances == 0 || shadow_instances == 0 || shadow_pixels < 10 || changed < 10 || pending || error != 0 {
+                        println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, {shadow_instances} shadow instances, {shadow_pixels} shadow pixels, {scene_cutout_pixels} scene cutout pixels, {depth_cutout_pixels} depth cutout pixels, pending {pending}, OpenGL error {error}");
+                        if instances == 0 || erased_instances != 0 || restored_instances == 0 || shadow_instances == 0 || shadow_pixels < 10 || scene_cutout_pixels < 10 || depth_cutout_pixels < 10 || changed < 10 || pending || error != 0 {
                             win.smoke_error = Some("Vegetation preview did not render successfully".into());
                         }
                         render::draw(&win.editor, w, h, win.font);
@@ -8962,6 +8974,18 @@ pub fn run() -> Result<(), String> {
                 [0., 2.5, 0.],
             ],
             vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]],
+        )?
+        .with_materials(vec![gana_core::Material::default()], vec![0; 4])?
+        .with_textures(
+            vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.], [0.5, 0.5]],
+            vec![gana_core::Texture::new(
+                8,
+                8,
+                (0..64)
+                    .flat_map(|i| [90, 160, 70, if i % 8 < 4 { 255 } else { 0 }])
+                    .collect(),
+            )?],
+            vec![Some(0)],
         )?;
         let asset = gana_core::MeshAsset::new("Vegetation test mesh".into(), mesh)?;
         editor.import_asset(asset);

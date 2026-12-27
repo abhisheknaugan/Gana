@@ -47,18 +47,27 @@ void main() {
 const DEPTH_INSTANCE_VERTEX: &str = r#"
 #version 120
 attribute vec3 vertex_position;
+attribute vec2 vertex_uv;
 attribute vec4 model0;
 attribute vec4 model1;
 attribute vec4 model2;
 attribute vec4 model3;
+varying vec2 uv;
 void main() {
     mat4 model = mat4(model0, model1, model2, model3);
+    uv = vertex_uv;
     gl_Position = gl_ProjectionMatrix * gl_ModelViewMatrix * model * vec4(vertex_position, 1.0);
 }
 "#;
 const DEPTH_FRAGMENT: &str = r#"
 #version 120
-void main() { gl_FragColor = vec4(1.0); }
+uniform sampler2D base_map;
+uniform float alpha_cutoff;
+varying vec2 uv;
+void main() {
+    if (alpha_cutoff > 0.0 && texture2D(base_map, uv).a < alpha_cutoff) discard;
+    gl_FragColor = vec4(1.0);
+}
 "#;
 const FRAGMENT: &str = r#"
 #version 120
@@ -72,6 +81,7 @@ uniform int has_occlusion_map;
 uniform float occlusion_strength;
 uniform int has_metallic_roughness;
 uniform int has_base;
+uniform float alpha_cutoff;
 uniform int has_normal;
 uniform vec4 base_color;
 uniform vec3 emissive;
@@ -279,6 +289,7 @@ void main() {
         color *= srgb_to_linear(sample_color.rgb);
         alpha *= sample_color.a;
     }
+    if (alpha_cutoff > 0.0 && alpha < alpha_cutoff) discard;
     float r = roughness;
     float m = metallic;
     if (has_metallic_roughness != 0) {
@@ -394,6 +405,7 @@ struct Api {
     occlusion_strength: i32,
     has_metallic_roughness: i32,
     has_base: i32,
+    alpha_cutoff: i32,
     has_normal: i32,
     base_color: i32,
     emissive: i32,
@@ -480,7 +492,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
     let uniform3f = load!("glUniform3f", Uniform3f);
     let uniform_matrix = load!("glUniformMatrix4fv", UniformMatrix);
     let active_texture = load!("glActiveTexture", ActiveTexture);
-    let vertex = if depth_only {
+    let vertex = if depth_only && instanced {
         DEPTH_INSTANCE_VERTEX
     } else if instanced {
         INSTANCE_VERTEX
@@ -587,6 +599,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         occlusion_strength: loc("occlusion_strength"),
         has_metallic_roughness: loc("has_metallic_roughness"),
         has_base: loc("has_base"),
+        alpha_cutoff: loc("alpha_cutoff"),
         has_normal: loc("has_normal"),
         base_color: loc("base_color"),
         emissive: loc("emissive"),
@@ -659,6 +672,7 @@ thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+    static DEPTH_SINGLE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -833,6 +847,7 @@ pub fn enable_mode(
             (api.uniform1i)(api.base_map, 0);
             (api.uniform1i)(api.normal_map, 1);
             (api.uniform1i)(api.has_base, i32::from(textures.has_base));
+            (api.uniform1f)(api.alpha_cutoff, 0.);
             (api.uniform1i)(api.has_normal, i32::from(textures.normal_id.is_some()));
             if FORCE_UPLOAD.get() || api.last_material != Some(material) {
                 let [r, g, b, a] = material.base_color;
@@ -970,16 +985,48 @@ pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
 }
 
 pub fn enable_depth_instances() -> bool {
-    DEPTH_API.with(|cell| {
+    enable_depth(true)
+}
+
+fn enable_depth(instanced: bool) -> bool {
+    let update = |cell: &RefCell<Option<Option<Api>>>| {
         let mut state = cell.borrow_mut();
-        let Some(api) = state.get_or_insert_with(|| unsafe { initialize(true, true) }) else {
+        let Some(api) = state.get_or_insert_with(|| unsafe { initialize(instanced, true) }) else {
             return false;
         };
         unsafe {
             (api.use_program)(api.program);
+            (api.uniform1i)(api.base_map, 0);
+            (api.uniform1f)(api.alpha_cutoff, 0.);
         }
         true
-    })
+    };
+    if instanced {
+        DEPTH_API.with(update)
+    } else {
+        DEPTH_SINGLE_API.with(update)
+    }
+}
+
+pub fn enable_depth_single() -> bool {
+    enable_depth(false)
+}
+
+/// Set the cutoff on the currently bound preview or depth program.
+pub fn set_alpha_cutoff(instanced: bool, depth: bool, cutoff: f32) {
+    let cell = match (instanced, depth) {
+        (true, true) => &DEPTH_API,
+        (false, true) => &DEPTH_SINGLE_API,
+        (true, false) => &INSTANCE_API,
+        (false, false) => &API,
+    };
+    cell.with(|cell| {
+        if let Some(Some(api)) = cell.borrow().as_ref() {
+            unsafe {
+                (api.uniform1f)(api.alpha_cutoff, cutoff);
+            }
+        }
+    });
 }
 
 pub fn disable() {
@@ -992,6 +1039,7 @@ pub fn disable() {
         .with(get)
         .or_else(|| INSTANCE_API.with(get))
         .or_else(|| DEPTH_API.with(get))
+        .or_else(|| DEPTH_SINGLE_API.with(get))
     {
         unsafe {
             use_program(0);
@@ -1015,6 +1063,7 @@ pub fn shutdown() {
     API.with(close);
     INSTANCE_API.with(close);
     DEPTH_API.with(close);
+    DEPTH_SINGLE_API.with(close);
     BOUND_SHADOWS.set(None);
     FORCE_UPLOAD.set(false);
 }

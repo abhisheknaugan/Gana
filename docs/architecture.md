@@ -3241,8 +3241,11 @@ invalidates resident chunks within changed interpolation bounds. The editor
 paints a shared scene mask through terrain hits in world space, with one undo
 checkpoint per stroke. New grid space defaults to full density.
 
-Editor directional shadow passes include opaque generated vegetation within
+Editor directional shadow passes include generated vegetation within
 the streaming distance, including casters outside the camera frustum. The
 shadow fit includes their light-space bounds and the cache key tracks their
-transforms. Cutout texture shadows and standalone player shadow integration
-remain separate work.
+transforms. Textured opaque vegetation uses a 0.5 alpha cutoff in both scene and
+shadow passes, per material run. Transparent material factors retain their
+existing handling. If the preview shader is unavailable the compatibility
+path may render solid silhouettes. Standalone player shadow integration
+remains separate work.
