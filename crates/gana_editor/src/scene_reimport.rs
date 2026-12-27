@@ -72,6 +72,11 @@ pub fn plan(root: &Path, paths: &[String], scene: &Scene) -> Result<Vec<AssetSou
         })
         .cloned()
         .collect();
+    if sources.iter().any(|source| source.section.is_some()) {
+        return Err(
+            "Affected sectioned models require Reimport source on a selected section".into(),
+        );
+    }
     sources.sort_by_key(|source| source.id);
     if sources.len() > MAX_SOURCES {
         return Err(format!(

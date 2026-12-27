@@ -988,7 +988,12 @@ fn read_bundle_manifest_cancellable(
     if !matches!(
         text.lines().next(),
         Some(
-            "gana-scene 54" | "gana-scene 56" | "gana-scene 58" | "gana-scene 60" | "gana-scene 61"
+            "gana-scene 54"
+                | "gana-scene 56"
+                | "gana-scene 58"
+                | "gana-scene 60"
+                | "gana-scene 61"
+                | "gana-scene 62"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1209,7 +1214,9 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if mesh_refs.is_some() {
+    let mut out = if scene.asset_sources.iter().any(|s| s.section.is_some()) {
+        String::from("gana-scene 62\n")
+    } else if mesh_refs.is_some() {
         String::from("gana-scene 61\n")
     } else if scene.vegetation_density.is_some() && terrain_refs.is_some() {
         String::from("gana-scene 60\n")
@@ -1452,7 +1459,16 @@ fn encode_with_terrain_refs(
         }
     }
     for source in &scene.asset_sources {
-        write!(&mut out, "source {} {} ", source.id, source.mesh).map_err(|e| e.to_string())?;
+        if let Some(section) = source.section {
+            write!(
+                &mut out,
+                "source-section {} {} {} {} ",
+                source.id, source.mesh, section.index, section.count
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            write!(&mut out, "source {} {} ", source.id, source.mesh).map_err(|e| e.to_string())?;
+        }
         for byte in source.path.as_bytes() {
             write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
         }
@@ -1545,6 +1561,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 62") => 62,
         Some("gana-scene 61") => 61,
         Some("gana-scene 60") => 60,
         Some("gana-scene 59") => 59,
@@ -2211,6 +2228,36 @@ fn decode_with_terrains(
                 .push(mesh_io::decode(line, &mut lines, version)?);
             continue;
         }
+        if version >= 62 && line.starts_with("source-section ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 6
+                || parts[5].len() > 8192
+                || parts[5].len() % 2 != 0
+                || !parts[5].is_ascii()
+            {
+                return Err("Invalid section source".into());
+            }
+            let bytes = parts[5]
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    let hex = std::str::from_utf8(pair).map_err(|_| "Invalid section source")?;
+                    u8::from_str_radix(hex, 16).map_err(|_| "Invalid section source")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            scene.asset_sources.push(AssetSource {
+                id: parts[1].parse().map_err(|_| "Invalid section source")?,
+                mesh: parts[2].parse().map_err(|_| "Invalid section source")?,
+                section: Some(crate::SourceSection {
+                    index: parts[3].parse().map_err(|_| "Invalid section source")?,
+                    count: parts[4].parse().map_err(|_| "Invalid section source")?,
+                }),
+                path: String::from_utf8(bytes).map_err(|_| "Invalid section source")?,
+            });
+            continue;
+        }
         if version >= 10 && line.starts_with("source ") {
             let parts: Vec<_> = line.split_whitespace().collect();
             if parts.len() != 4
@@ -2234,6 +2281,7 @@ fn decode_with_terrains(
                 id: parts[1].parse().map_err(|_| "Invalid asset source")?,
                 mesh: parts[2].parse().map_err(|_| "Invalid asset source")?,
                 path: String::from_utf8(bytes).map_err(|_| "Invalid asset source")?,
+                section: None,
             });
             continue;
         }

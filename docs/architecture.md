@@ -3315,6 +3315,9 @@ Buffer views remain memory resident during conversion. See the
 
 The optional static glTF section importer partitions primitives by triangle
 order and remaps vertices into engine-sized meshes. It preserves surface data
-and bakes node transforms. The editor places sections atomically as baked
-objects and the command-line tool writes a scene bundle. Source-linked section
-reimport remains open. See [sectioned models](asset-import.md#sectioned-static-models).
+and bakes node transforms. The editor places linked sections atomically and
+the command-line tool writes a scene bundle. Scene format 62 stores section
+indices and counts alongside source links. Manual reimport replaces the group
+atomically, retaining instance transforms and rejecting changed counts.
+Dependency-directed and CLI reimport of section groups remain open. See
+[sectioned models](asset-import.md#sectioned-static-models).

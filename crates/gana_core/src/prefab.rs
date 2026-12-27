@@ -511,7 +511,7 @@ impl Prefab {
                 merge_terrain(&mut result, terrain)?;
             }
             if let Some(source) = scene.asset_sources.iter().find(|s| s.mesh == mesh) {
-                result.register_source(mesh, source.path.clone())?;
+                result.register_source_part(mesh, source.path.clone(), source.section)?;
             }
         }
         for chain in chains {
@@ -579,7 +579,7 @@ impl Prefab {
             next.add_lod_chain(chain.clone())?;
         }
         for source in &self.scene.asset_sources {
-            next.register_source(source.mesh, source.path.clone())?;
+            next.register_source_part(source.mesh, source.path.clone(), source.section)?;
         }
         for collider in &self.scene.box_colliders {
             next.box_colliders.push(crate::BoxCollider {
@@ -864,7 +864,7 @@ impl Prefab {
             next.add_lod_chain(chain.clone())?;
         }
         for source in &self.scene.asset_sources {
-            next.register_source(source.mesh, source.path.clone())?;
+            next.register_source_part(source.mesh, source.path.clone(), source.section)?;
         }
         for clip in &self.scene.audio_clips {
             merge_audio_clip(&mut next, clip)?;

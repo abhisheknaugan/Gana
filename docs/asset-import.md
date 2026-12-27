@@ -115,7 +115,13 @@ placeable meshes. Triangle order, materials, UVs and imported normals are
 preserved. Node transforms are baked into the geometry. The editor adds all
 sections as one undoable operation.
 
-Sectioned imports currently create baked assets without source reimport links.
+Imported sections retain a link to the original file. Select any section and
+use Reimport source or Relink source to update the linked group in one undoable
+operation. Existing instances retain their transforms. Section correspondence
+uses import order, so review placement if the source was reordered. A changed
+section count or identical output meshes is rejected without changing the scene.
+Affected LOD chains need rebuilding. Section groups are not yet supported by
+dependency-directed batch reimport or the single-mesh reimport CLI.
 Save with File > Save scene as bundle for larger scenes. To generate a bundle
 outside the editor, run
 

@@ -8,6 +8,14 @@ pub struct AssetSource {
     pub mesh: u64,
     /// Original file path. Embedded meshes remain usable when this file is absent.
     pub path: String,
+    /// A stable position within a sectioned static import.
+    pub section: Option<SourceSection>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceSection {
+    pub index: u32,
+    pub count: u32,
 }
 
 /// Scene references affected when a mesh is changed or removed.
@@ -158,19 +166,34 @@ impl Scene {
     pub(crate) fn validate_sources(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut meshes = HashSet::new();
-        let mut paths = HashSet::new();
+        let mut paths = HashMap::new();
+        let mut sections = HashSet::new();
         let assets: HashSet<_> = self.assets.iter().map(|a| a.id).collect();
         for source in &self.asset_sources {
             if source.id == 0
                 || !ids.insert(source.id)
                 || !meshes.insert(source.mesh)
                 || !assets.contains(&source.mesh)
-                || !paths.insert(&source.path)
                 || source.path.trim().is_empty()
                 || source.path.len() > 4096
                 || source.path.contains('\0')
             {
                 return Err("Invalid or duplicate asset source".into());
+            }
+            let kind = source.section.map(|section| section.count);
+            if let Some(previous) = paths.insert(&source.path, kind) {
+                if previous != kind || kind.is_none() {
+                    return Err("Conflicting asset source paths".into());
+                }
+            }
+            if let Some(section) = source.section {
+                if section.count == 0
+                    || section.count > 100_000
+                    || section.index >= section.count
+                    || !sections.insert((&source.path, section.index))
+                {
+                    return Err("Invalid or duplicate source section".into());
+                }
             }
         }
         Ok(())
@@ -178,6 +201,15 @@ impl Scene {
 
     /// Register one source per mesh. Identical meshes share their existing source.
     pub fn register_source(&mut self, mesh: u64, path: String) -> Result<u64, String> {
+        self.register_source_part(mesh, path, None)
+    }
+
+    pub fn register_source_part(
+        &mut self,
+        mesh: u64,
+        path: String,
+        section: Option<SourceSection>,
+    ) -> Result<u64, String> {
         if path.trim().is_empty()
             || path.len() > 4096
             || path.contains('\0')
@@ -185,7 +217,21 @@ impl Scene {
         {
             return Err("Invalid asset source".into());
         }
-        if let Some(source) = self.asset_sources.iter().find(|s| s.path == path) {
+        if section.is_some_and(|s| s.count == 0 || s.count > 100_000 || s.index >= s.count) {
+            return Err("Invalid source section".into());
+        }
+        if self
+            .asset_sources
+            .iter()
+            .any(|s| s.path == path && s.section.map(|p| p.count) != section.map(|p| p.count))
+        {
+            return Err("Conflicting asset source paths".into());
+        }
+        if let Some(source) = self
+            .asset_sources
+            .iter()
+            .find(|s| s.path == path && s.section == section)
+        {
             return if source.mesh == mesh {
                 Ok(source.id)
             } else {
@@ -203,7 +249,12 @@ impl Scene {
             .unwrap_or(0)
             .checked_add(1)
             .ok_or("No source IDs available")?;
-        self.asset_sources.push(AssetSource { id, mesh, path });
+        self.asset_sources.push(AssetSource {
+            id,
+            mesh,
+            path,
+            section,
+        });
         Ok(id)
     }
 
@@ -220,6 +271,9 @@ impl Scene {
             .iter()
             .position(|s| s.id == source_id)
             .ok_or("Missing asset source")?;
+        if next.asset_sources[index].section.is_some() {
+            return Err("Reimport the complete source section group".into());
+        }
         let old = next.asset_sources[index].mesh;
         if asset.id != old && next.terrains.iter().any(|terrain| terrain.mesh == old) {
             return Err("Cannot replace a generated terrain mesh through source reimport".into());
@@ -260,6 +314,96 @@ impl Scene {
         *self = next;
         Ok(())
     }
+
+    /// Replace all available sections of a source in one transaction. Section
+    /// order is the correspondence contract. Changed section counts require
+    /// manual review because existing instances cannot be matched safely.
+    pub fn reimport_source_sections(
+        &mut self,
+        source_id: u64,
+        assets: Vec<MeshAsset>,
+        path: String,
+    ) -> Result<(), String> {
+        let source = self
+            .asset_sources
+            .iter()
+            .find(|s| s.id == source_id)
+            .ok_or("Missing asset source")?;
+        let count = source.section.ok_or("Source is not sectioned")?.count as usize;
+        if assets.len() != count {
+            return Err(
+                "Section count changed. Import the updated model separately to review placement"
+                    .into(),
+            );
+        }
+        let group: Vec<_> = self
+            .asset_sources
+            .iter()
+            .filter(|s| s.path == source.path)
+            .cloned()
+            .collect();
+        let mut new_ids = HashSet::new();
+        if assets.iter().any(|a| !new_ids.insert(a.id)) {
+            return Err("Updated sections contain identical meshes".into());
+        }
+        let group_ids: HashSet<_> = group.iter().map(|s| s.id).collect();
+        if self
+            .asset_sources
+            .iter()
+            .any(|s| !group_ids.contains(&s.id) && (s.path == path || new_ids.contains(&s.mesh)))
+        {
+            return Err("Another source owns this path or mesh".into());
+        }
+        let mut next = self.clone();
+        let mut replacements = HashMap::new();
+        for part in &group {
+            let index = part.section.ok_or("Invalid source section group")?.index as usize;
+            let new = assets.get(index).ok_or("Invalid source section index")?.id;
+            if self
+                .terrains
+                .iter()
+                .any(|t| t.mesh == part.mesh || t.mesh == new)
+            {
+                return Err("Cannot replace a generated terrain mesh".into());
+            }
+            replacements.insert(part.mesh, new);
+        }
+        for asset in assets {
+            next.add_asset(asset)?;
+        }
+        for object in &mut next.objects {
+            if let Some(new) = object.mesh.and_then(|id| replacements.get(&id)) {
+                object.mesh = Some(*new);
+            }
+        }
+        for binding in &mut next.vegetation_mesh_bindings {
+            if let Some(new) = replacements.get(&binding.mesh) {
+                binding.mesh = *new;
+            }
+        }
+        for part in &mut next.asset_sources {
+            if group_ids.contains(&part.id) {
+                part.mesh = replacements[&part.mesh];
+                part.path = path.clone();
+            }
+        }
+        let changed: HashSet<_> = replacements
+            .iter()
+            .filter_map(|(&old, &new)| (old != new).then_some(old))
+            .collect();
+        next.lod_chains.retain(|c| {
+            !changed.contains(&c.base) && !c.levels.iter().any(|l| changed.contains(&l.mesh))
+        });
+        next.assets
+            .retain(|a| !changed.contains(&a.id) || new_ids.contains(&a.id));
+        next.validate_assets()?;
+        next.validate_vegetation_bindings()?;
+        next.validate_terrains()?;
+        next.validate_mesh_ray_colliders()?;
+        next.validate_box_colliders()?;
+        *self = next;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +421,61 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn section_sources_round_trip_and_reimport_atomically() {
+        let mut scene = Scene::default();
+        let mut ids = Vec::new();
+        for (index, size) in [1., 2.].into_iter().enumerate() {
+            let mesh = scene.add_asset(triangle(size)).unwrap();
+            ids.push(
+                scene
+                    .register_source_part(
+                        mesh,
+                        "model.glb".into(),
+                        Some(SourceSection {
+                            index: index as u32,
+                            count: 2,
+                        }),
+                    )
+                    .unwrap(),
+            );
+            scene.objects.push(SceneObject {
+                id: index as u64 + 1,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Section".into(),
+                transform: Transform::default(),
+            });
+        }
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 62\n"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let dir = std::env::temp_dir().join(format!("gana-section-source-{}", std::process::id()));
+        scene_io::save_bundle(&dir, &scene).unwrap();
+        assert_eq!(scene_io::load_bundle(&dir).unwrap(), scene);
+        std::fs::remove_dir_all(dir).unwrap();
+        let before = scene.clone();
+        assert!(scene
+            .reimport_source_sections(ids[0], vec![triangle(3.)], "new.glb".into())
+            .is_err());
+        assert_eq!(scene, before);
+        assert!(scene
+            .reimport_source(ids[0], triangle(3.), "model.glb".into())
+            .is_err());
+        scene
+            .reimport_source_sections(ids[1], vec![triangle(3.), triangle(4.)], "new.glb".into())
+            .unwrap();
+        assert_eq!(scene.objects[0].mesh, Some(triangle(3.).id));
+        assert_eq!(scene.objects[1].mesh, Some(triangle(4.).id));
+        assert!(scene.asset_sources.iter().all(|s| s.path == "new.glb"));
+        assert_eq!(scene.asset_sources[1].id, ids[1]);
+        assert_eq!(
+            scene_io::decode(&scene_io::encode(&scene).unwrap()).unwrap(),
+            scene
+        );
     }
 
     #[test]

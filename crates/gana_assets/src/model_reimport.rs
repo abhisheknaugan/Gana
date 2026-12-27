@@ -101,6 +101,9 @@ fn plan_with_root(
                     .any(|ext| s.eq_ignore_ascii_case(ext))
             });
         if affected.contains(&id) && model {
+            if source.section.is_some() {
+                return Err("Sectioned models require a grouped source reimport".into());
+            }
             plans.push(ModelReimportPlan {
                 registry_id: id,
                 scene_source: source.id,

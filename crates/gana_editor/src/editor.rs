@@ -5030,7 +5030,7 @@ impl Editor {
     pub fn import_asset(&mut self, asset: MeshAsset) {
         self.import_with_source(asset, None);
     }
-    pub fn import_mesh_sections(&mut self, assets: Vec<MeshAsset>) {
+    pub fn import_mesh_sections(&mut self, assets: Vec<MeshAsset>, path: Option<String>) {
         if assets.is_empty() || assets.len() > 100_000usize.saturating_sub(self.scene.objects.len())
         {
             self.status = "Mesh sections exceed the scene object limit".into();
@@ -5056,6 +5056,16 @@ impl Editor {
                     return;
                 }
             };
+            if let Some(path) = &path {
+                let section = gana_core::SourceSection {
+                    index: index as u32,
+                    count: count as u32,
+                };
+                if let Err(error) = next.register_source_part(mesh, path.clone(), Some(section)) {
+                    self.status = error;
+                    return;
+                }
+            }
             next.objects.push(SceneObject {
                 id,
                 parent: None,
@@ -5072,7 +5082,7 @@ impl Editor {
         self.project_view = false;
         self.reveal_selection();
         self.focus();
-        self.status = format!("Imported {count} mesh sections without source links");
+        self.status = format!("Imported {count} mesh sections");
     }
     pub fn import_with_source(&mut self, asset: MeshAsset, path: Option<String>) {
         let mut next = self.scene.clone();
@@ -5407,6 +5417,55 @@ impl Editor {
                 } else {
                     "Source reimported".into()
                 };
+            }
+            Err(error) => self.status = error,
+        }
+    }
+    pub fn reimport_mesh_sections(&mut self, source: u64, assets: Vec<MeshAsset>, path: String) {
+        let Some(link) = self.scene.asset_sources.iter().find(|s| s.id == source) else {
+            self.status = "Missing asset source".into();
+            return;
+        };
+        let meshes: std::collections::HashSet<_> = self
+            .scene
+            .asset_sources
+            .iter()
+            .filter(|s| s.path == link.path)
+            .map(|s| s.mesh)
+            .collect();
+        if self
+            .hlod_groups
+            .iter()
+            .any(|g| meshes.contains(&g.proxy_mesh))
+        {
+            self.status = "Source sections are used as an HLOD proxy".into();
+            return;
+        }
+        let changed = self
+            .scene
+            .asset_sources
+            .iter()
+            .filter(|s| s.path == link.path)
+            .any(|s| {
+                s.section
+                    .and_then(|part| assets.get(part.index as usize))
+                    .is_some_and(|asset| asset.id != s.mesh)
+            });
+        let mut next = self.scene.clone();
+        match next.reimport_source_sections(source, assets, path) {
+            Ok(()) => {
+                self.checkpoint();
+                self.scene = next;
+                if changed && !self.hlod_groups.is_empty() {
+                    self.hlod_dirty = true;
+                    self.hlod_preview = false;
+                }
+                self.status = if changed {
+                    "Source sections reimported; rebuild affected HLOD proxies and LOD chains"
+                } else {
+                    "Source sections unchanged"
+                }
+                .into();
             }
             Err(error) => self.status = error,
         }
@@ -8028,15 +8087,45 @@ mod tests {
         let before = editor.scene.clone();
         let mut invalid = make(2.);
         invalid.id ^= 1;
-        editor.import_mesh_sections(vec![make(1.), invalid]);
+        editor.import_mesh_sections(vec![make(1.), invalid], None);
         assert_eq!(editor.scene, before);
-        editor.import_mesh_sections(vec![make(1.), make(2.)]);
+        editor.import_mesh_sections(vec![make(1.), make(2.)], None);
         assert_eq!(editor.scene.objects.len(), before.objects.len() + 2);
         let imported = editor.scene.clone();
         editor.undo();
         assert_eq!(editor.scene, before);
         editor.redo();
         assert_eq!(editor.scene, imported);
+    }
+
+    #[test]
+    fn linked_mesh_sections_reimport_as_one_undoable_edit() {
+        let make = |height| {
+            MeshAsset::new(
+                "Section".into(),
+                gana_core::Mesh::new(
+                    vec![[0., 0., 0.], [1., 0., 0.], [0., height, 0.]],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let mut editor = Editor::default();
+        editor.import_mesh_sections(vec![make(1.), make(2.)], Some("model.glb".into()));
+        let before = editor.scene.clone();
+        let source = editor.scene.asset_sources[1].id;
+        editor.reimport_mesh_sections(source, vec![make(3.), make(4.)], "model.glb".into());
+        assert_eq!(
+            editor.status,
+            "Source sections reimported; rebuild affected HLOD proxies and LOD chains"
+        );
+        assert_eq!(editor.scene.asset_sources[0].mesh, make(3.).id);
+        assert_eq!(editor.scene.asset_sources[1].mesh, make(4.).id);
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene.asset_sources[1].mesh, make(4.).id);
     }
 
     #[test]

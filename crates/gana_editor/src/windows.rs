@@ -1211,19 +1211,19 @@ fn import_gltf_sections(hwnd: Handle, e: &mut Editor) {
         alert(hwnd, "Section import requires a glTF or GLB file.");
         return;
     }
-    let proceed = unsafe {
-        MessageBoxW(
-            hwnd,
-            wide("Import baked mesh sections? Source reimport links are not created.").as_ptr(),
-            wide("Import glTF sections").as_ptr(),
-            0x04 | 0x30,
-        ) == 6
+    let path = match path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => {
+            alert(hwnd, &error.to_string());
+            return;
+        }
     };
-    if !proceed {
+    let Some(source_path) = path.to_str().map(str::to_owned) else {
+        alert(hwnd, "Source path must be valid Unicode.");
         return;
-    }
+    };
     match gana_assets::import_gltf_sections(&path) {
-        Ok(sections) => e.import_mesh_sections(sections),
+        Ok(sections) => e.import_mesh_sections(sections, Some(source_path)),
         Err(error) => {
             e.status = "Section import failed".into();
             alert(hwnd, &error);
@@ -1280,6 +1280,18 @@ fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {
         .iter()
         .find(|s| std::path::Path::new(&s.path).canonicalize().ok().as_ref() == Some(&path))
     {
+        if source.section.is_some() {
+            let mut parts: Vec<_> = e
+                .scene
+                .asset_sources
+                .iter()
+                .filter(|part| part.path == source.path)
+                .filter_map(|part| Some((part.section?.index, e.scene.asset(part.mesh)?.clone())))
+                .collect();
+            parts.sort_by_key(|(index, _)| *index);
+            e.import_mesh_sections(parts.into_iter().map(|(_, asset)| asset).collect(), None);
+            return;
+        }
         let mesh = source.mesh;
         e.place_asset(mesh);
         return;
@@ -1960,6 +1972,16 @@ fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
         source.path.clone()
     };
     let path_ref = std::path::Path::new(&path);
+    if source.section.is_some() {
+        match gana_assets::import_gltf_sections(path_ref) {
+            Ok(sections) => e.reimport_mesh_sections(source.id, sections, path),
+            Err(error) => {
+                e.status = "Section reimport failed".into();
+                alert(hwnd, &error);
+            }
+        }
+        return;
+    }
     let result = import_static_model(path_ref).map(|(asset, _)| asset);
     match result {
         Ok(asset) => e.reimport_asset(source.id, asset, path),
