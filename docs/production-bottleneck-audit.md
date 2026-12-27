@@ -1,5 +1,8 @@
 # Production bottleneck audit
 
+The later [V1 production review](v1-production-review.md) records additional
+integration findings, measured checks and the scope freeze decision.
+
 ## Purpose and evidence
 
 Gana should let developers author large worlds and choose their quality and hardware targets. The engine should manage the working set, explain pressure and provide ways to recover. A finite machine still needs bounded allocations, validated input and explicit failure handling. Those protections should apply to individual operations and resident data, with partitioning or external storage for larger projects.

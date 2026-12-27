@@ -5,6 +5,17 @@ on:
   pull_request:
 
 jobs:
+  production-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Review production risk markers
+        run: |
+          rustc --edition 2021 tools/production_review.rs -o /tmp/production-review
+          /tmp/production-review check
+          rustc --edition 2021 --test tools/production_review.rs -o /tmp/production-review-test
+          /tmp/production-review-test
   check:
     strategy:
       matrix:
