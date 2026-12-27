@@ -2001,6 +2001,18 @@ fn world_cli_checks_routes_and_rejects_invalid_arguments() {
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
 fn dense_vegetation_frame_profile_gpu() {
+    dense_vegetation_profile(false);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
+fn moving_vegetation_frame_profile_gpu() {
+    dense_vegetation_profile(true);
+}
+
+#[cfg(windows)]
+fn dense_vegetation_profile(moving: bool) {
     let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 2,
         seed: 42,
@@ -2017,12 +2029,15 @@ fn dense_vegetation_frame_profile_gpu() {
     let scratch = Scratch::scene(&scene, 1000.);
     let path = scratch.0.join("dense-profile.gana");
     gana_core::scene_io::save(&path, &scene).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gana_player"));
+    command
         .arg("--scene")
         .arg(path)
-        .args(["--profile-frames", "180"])
-        .output()
-        .unwrap();
+        .args(["--profile-frames", "180"]);
+    if moving {
+        command.args(["--profile-traverse", "300", "0"]);
+    }
+    let output = command.output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2040,11 +2055,15 @@ fn dense_vegetation_frame_profile_gpu() {
     let mut settled_cpu = Vec::new();
     let mut settled_gpu = Vec::new();
     let mut first_settled = None;
+    let mut late_loads = 0;
+    let mut late_cpu = Vec::new();
+    let mut late_gpu = Vec::new();
     for (index, row) in rows.into_iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
         assert_eq!(columns.len(), 25);
         let pending = columns[20].parse::<usize>().unwrap();
-        loaded += columns[21].parse::<usize>().unwrap();
+        let frame_loaded = columns[21].parse::<usize>().unwrap();
+        loaded += frame_loaded;
         let tested = columns[22].parse::<usize>().unwrap();
         let visible = columns[23].parse::<usize>().unwrap();
         let bytes = columns[24].parse::<usize>().unwrap();
@@ -2060,10 +2079,24 @@ fn dense_vegetation_frame_profile_gpu() {
                 settled_gpu.push(columns[19].parse::<u64>().unwrap());
             }
         }
+        if index >= 120 {
+            late_loads += frame_loaded;
+            late_cpu.push(columns[18].parse::<u64>().unwrap());
+            if !columns[19].is_empty() {
+                late_gpu.push(columns[19].parse::<u64>().unwrap());
+            }
+        }
         gpu_samples += usize::from(!columns[19].is_empty());
     }
     assert!(peak_visible > 1000, "Peak visible {peak_visible}: {stderr}");
-    assert!(settled > 0, "Vegetation did not converge: {stderr}");
+    if !moving {
+        assert!(settled > 0, "Vegetation did not converge: {stderr}");
+    } else {
+        assert!(
+            late_loads > 0,
+            "Traversal did not stream new chunks: {stderr}"
+        );
+    }
     assert!(gpu_samples > 0, "No GPU samples: {stderr}");
     assert!(peak_bytes > 0 && loaded > 0);
     let p95 = |values: &mut Vec<u64>| {
@@ -2075,6 +2108,11 @@ fn dense_vegetation_frame_profile_gpu() {
     println!(
         "Peak visible {peak_visible}, tested {peak_tested}, instance bytes {peak_bytes}, loaded {loaded}, first settled {first_settled:?}, settled frames {settled}, GPU samples {gpu_samples}, settled CPU/GPU p95 ns {:?}/{:?}\n{stderr}",
         p95(&mut settled_cpu), p95(&mut settled_gpu)
+    );
+    println!(
+        "Moving {moving}, final 60 frames loaded {late_loads}, CPU/GPU p95 ns {:?}/{:?}",
+        p95(&mut late_cpu),
+        p95(&mut late_gpu)
     );
 }
 

@@ -27,6 +27,29 @@ impl EscapeLatch {
     }
 }
 
+fn profile_camera_offset(frame: usize, total: usize, offset: [f32; 2]) -> [f32; 3] {
+    let fraction =
+        frame.min(total.saturating_sub(1)) as f64 / total.saturating_sub(1).max(1) as f64;
+    [
+        (f64::from(offset[0]) * fraction) as f32,
+        0.,
+        (f64::from(offset[1]) * fraction) as f32,
+    ]
+}
+
+#[cfg(test)]
+mod profile_route_tests {
+    use super::profile_camera_offset;
+
+    #[test]
+    fn traversal_includes_both_endpoints() {
+        assert_eq!(profile_camera_offset(0, 5, [20., -8.]), [0., 0., 0.]);
+        assert_eq!(profile_camera_offset(2, 5, [20., -8.]), [10., 0., -4.]);
+        assert_eq!(profile_camera_offset(4, 5, [20., -8.]), [20., 0., -8.]);
+        assert_eq!(profile_camera_offset(8, 5, [20., -8.]), [20., 0., -8.]);
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         0x0010 => {
@@ -133,6 +156,7 @@ pub fn run(
     smoke: bool,
     clustered: bool,
     profile_frames: Option<usize>,
+    profile_traverse: Option<[f32; 2]>,
 ) -> Result<(), String> {
     run_inner(
         package,
@@ -140,6 +164,7 @@ pub fn run(
         smoke,
         clustered,
         profile_frames,
+        profile_traverse,
         None,
         None,
         false,
@@ -167,6 +192,7 @@ pub fn run_streamed(
         smoke,
         clustered,
         profile_frames,
+        None,
         Some(game),
         world_hlod,
         distant_hlod,
@@ -182,6 +208,7 @@ fn run_inner(
     smoke: bool,
     clustered: bool,
     profile_frames: Option<usize>,
+    profile_traverse: Option<[f32; 2]>,
     mut game: Option<gana_player::world::StreamedGame>,
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
@@ -306,27 +333,35 @@ fn run_inner(
                     ]
                 };
                 match msg.message {
-                    0x0201 => {
+                    0x0201 if profile_traverse.is_none() => {
                         session.ui_input(gana_runtime::UiInput::PointerDown(point()));
                     }
-                    0x0202 => {
+                    0x0202 if profile_traverse.is_none() => {
                         session.ui_input(gana_runtime::UiInput::PointerUp(point()));
                     }
                     0x0008 => {
                         session.ui_input(gana_runtime::UiInput::CancelPointer);
                         mouse.release();
                     }
-                    0x0100 if (msg.lparam & (1 << 30)) == 0 && msg.wparam == 9 => {
+                    0x0100
+                        if profile_traverse.is_none()
+                            && (msg.lparam & (1 << 30)) == 0
+                            && msg.wparam == 9 =>
+                    {
                         session.ui_input(gana_runtime::UiInput::FocusNext);
                     }
-                    0x0100 if (msg.lparam & (1 << 30)) == 0 && msg.wparam == 13 => {
+                    0x0100
+                        if profile_traverse.is_none()
+                            && (msg.lparam & (1 << 30)) == 0
+                            && msg.wparam == 13 =>
+                    {
                         session.ui_input(gana_runtime::UiInput::Activate);
                     }
-                    0x0204 => {
+                    0x0204 if profile_traverse.is_none() => {
                         mouse.capture(window.hwnd);
                     }
                     0x0205 => mouse.release(),
-                    0x00ff => {
+                    0x00ff if profile_traverse.is_none() => {
                         if let Some([dx, dy]) = mouse.delta(msg.lparam) {
                             yaw += dx * 0.003;
                             pitch = (pitch - dy * 0.003).clamp(-1.55, 1.55);
@@ -349,15 +384,20 @@ fn run_inner(
                 }
             }
             for key in [65, 68, 87, 83, 32, 69] {
-                session
-                    .input()
-                    .set_key(key, focused && GetAsyncKeyState(key as i32) < 0);
+                session.input().set_key(
+                    key,
+                    focused && profile_traverse.is_none() && GetAsyncKeyState(key as i32) < 0,
+                );
             }
             if !focused {
                 mouse.release();
             }
             session.set_view_direction(yaw, pitch)?;
-            let simulation_dt = if smoke { 1. / 60. } else { dt };
+            let simulation_dt = if smoke || profile_traverse.is_some() {
+                1. / 60.
+            } else {
+                dt
+            };
             if let Some(game) = &mut game {
                 if game.needs_rebase(&session)? {
                     let effects = particles.as_mut().map(|(effects, _)| effects);
@@ -581,7 +621,7 @@ fn run_inner(
                 },
                 ..CameraRig::default()
             };
-            let camera = session.render_camera(
+            let mut camera = session.render_camera(
                 &rig,
                 yaw,
                 pitch,
@@ -589,6 +629,9 @@ fn run_inner(
                 [width as u32, height as u32],
                 [0.1, 2000.],
             )?;
+            if let (Some(offset), Some(total)) = (profile_traverse, profile_frames) {
+                camera = camera.translated(profile_camera_offset(frames, total, offset))?;
+            }
             let position = camera.terrain_view(500., 2., 16, 65536)?.camera;
             if let Some(output) = &audio {
                 let forward = camera.forward();

@@ -405,3 +405,7 @@ Vegetation profiles append "vegetation_cpu_ns" and "vegetation_gpu_ns" to the CS
 Run the interactive reference-scene check with "cargo test --release -p gana_player --test world vegetation_frame_profile_gpu -- --ignored --nocapture". It requires a Windows OpenGL session with timestamp support.
 
 Vegetation profile CSV also reports pending and loaded chunks, tested and visible instances, and resident instance payload bytes. The dense reference check captures 180 frames and reports settled CPU and GPU p95 values after streaming converges. Run "cargo test --release -p gana_player --test world dense_vegetation_frame_profile_gpu -- --ignored --nocapture" on an interactive Windows OpenGL session.
+
+For a repeatable moving scene capture, use "--profile-frames 180 --profile-traverse 300 0" with "--scene PATH". The two offsets are world X and Z units from the initial camera. The camera translates linearly over the rendered frames at fixed elevation relative to its normal pose. Simulation advances at 1/60 second per frame and interactive movement and pointer input are ignored. Escape still closes the player. This option is for scene captures and does not drive streamed world gameplay or move the character.
+
+Run the dense moving reference check with "cargo test --release -p gana_player --test world moving_vegetation_frame_profile_gpu -- --ignored --nocapture". It requires an interactive Windows OpenGL session.

@@ -35,6 +35,7 @@ struct Options {
     smoke: bool,
     clustered_lighting: bool,
     profile_frames: Option<usize>,
+    profile_traverse: Option<[f32; 2]>,
     ticks: Option<u32>,
 }
 
@@ -44,6 +45,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut smoke = false;
     let mut clustered_lighting = false;
     let mut profile_frames = None;
+    let mut profile_traverse = None;
     let mut ticks = None;
     let mut world = None;
     let mut world_check = false;
@@ -136,6 +138,27 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             smoke = true;
         } else if arg == "--clustered-lighting" {
             clustered_lighting = true;
+        } else if arg == "--profile-traverse" {
+            if profile_traverse.is_some() {
+                return Err("Duplicate profile traversal".into());
+            }
+            let mut read_axis = || -> Result<f32, String> {
+                let value = args.next().ok_or("Expected X and Z profile offsets")?;
+                let value: f32 = value
+                    .to_str()
+                    .ok_or("Invalid profile offset")?
+                    .parse()
+                    .map_err(|_| "Invalid profile offset")?;
+                if !value.is_finite() {
+                    return Err("Profile offsets must be finite".into());
+                }
+                Ok(value)
+            };
+            let offset = [read_axis()?, read_axis()?];
+            if offset == [0.; 2] {
+                return Err("Profile traversal must move the camera".into());
+            }
+            profile_traverse = Some(offset);
         } else if arg == "--profile-frames" {
             if profile_frames.is_some() {
                 return Err("Duplicate frame profile option".into());
@@ -173,6 +196,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     }
     if profile_frames.is_some() && (smoke || world_smoke || ticks.is_some() || world_check) {
         return Err("Frame profiling requires an interactive graphics session".into());
+    }
+    if profile_traverse.is_some() && (world.is_some() || profile_frames.is_none_or(|n| n < 2)) {
+        return Err("--profile-traverse requires a scene and at least two profile frames".into());
     }
     if world.is_some()
         && (scene.is_some() || (smoke && !world_play) || (ticks.is_some() && !world_play))
@@ -232,6 +258,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         smoke,
         clustered_lighting,
         profile_frames,
+        profile_traverse,
         ticks,
     })
 }
@@ -239,7 +266,11 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
 fn run() -> Result<(), String> {
     let options = options(std::env::args_os().skip(1))?;
     #[cfg(not(windows))]
-    let _ = (options.clustered_lighting, options.profile_frames);
+    let _ = (
+        options.clustered_lighting,
+        options.profile_frames,
+        options.profile_traverse,
+    );
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
@@ -365,6 +396,7 @@ fn run() -> Result<(), String> {
             options.smoke,
             options.clustered_lighting,
             options.profile_frames,
+            options.profile_traverse,
         )
     }
     #[cfg(not(windows))]
@@ -426,6 +458,58 @@ mod tests {
         assert!(parse(&["--scene", "s", "--profile-frames", "1", "--smoke-test"]).is_err());
         assert!(parse(&["--world", "w", "--world-check", "--profile-frames", "1"]).is_err());
         assert!(parse(&["--scene", "s", "--profile-frames", "10000"]).is_ok());
+        assert!(parse(&[
+            "--scene",
+            "s",
+            "--profile-frames",
+            "2",
+            "--profile-traverse",
+            "20",
+            "-8"
+        ])
+        .is_ok());
+        for args in [
+            vec!["--scene", "s", "--profile-traverse", "1", "2"],
+            vec![
+                "--scene",
+                "s",
+                "--profile-frames",
+                "1",
+                "--profile-traverse",
+                "1",
+                "2",
+            ],
+            vec![
+                "--scene",
+                "s",
+                "--profile-frames",
+                "2",
+                "--profile-traverse",
+                "NaN",
+                "1",
+            ],
+            vec![
+                "--scene",
+                "s",
+                "--profile-frames",
+                "2",
+                "--profile-traverse",
+                "0",
+                "0",
+            ],
+            vec![
+                "--world",
+                "w",
+                "--world-play",
+                "--profile-frames",
+                "2",
+                "--profile-traverse",
+                "1",
+                "2",
+            ],
+        ] {
+            assert!(parse(&args).is_err());
+        }
         assert!(
             parse(&["--scene", "s", "--clustered-lighting"])
                 .unwrap()

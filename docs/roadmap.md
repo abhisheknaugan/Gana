@@ -1314,3 +1314,5 @@ Dense vegetation batches now reject clearly off-screen instances before construc
 Player profiling now exposes vegetation CPU and GPU intervals. Dense-world and hardware qualification remain open under B11.
 
 Dense stationary vegetation now reuses unchanged culled batches within a CPU cache budget. Moving-view and larger-world qualification remain open.
+
+Scene profiling now supports repeatable moving-camera captures. The dense moving reference test passes on RTX 4070. Streamed-world and larger-scene qualification remain open under B11.

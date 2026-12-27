@@ -260,6 +260,18 @@ impl RenderCamera {
         )
     }
 
+    /// Move the camera through the existing scene without rebasing world geometry.
+    pub fn translated(self, offset: [f32; 3]) -> Result<Self, String> {
+        let position = std::array::from_fn(|i| self.position[i] + offset[i]);
+        Self::perspective(
+            position,
+            [self.right, self.up, self.forward],
+            self.vertical_fov,
+            self.viewport,
+            [self.near, self.far],
+        )
+    }
+
     /// Return a world-space unit ray for OpenGL normalized device coordinates.
     /// Coordinates outside the viewport are allowed for drag operations.
     pub fn ray_at_ndc(self, ndc: [f32; 2]) -> Option<[f32; 3]> {
@@ -576,6 +588,17 @@ mod tests {
             [0.1, 1000.],
         )
         .is_err());
+    }
+
+    #[test]
+    fn translated_camera_moves_without_rebasing_scene() {
+        let camera = camera();
+        let offset = [4., 0., -2.];
+        let translated = camera.translated(offset).unwrap();
+        assert_eq!(camera.projection_matrix(), translated.projection_matrix());
+        assert_eq!(camera.forward(), translated.forward());
+        assert_ne!(camera.view_projection(), translated.view_projection());
+        assert!(camera.translated([f32::NAN, 0., 0.]).is_err());
     }
 
     #[test]
