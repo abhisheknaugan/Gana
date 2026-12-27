@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    const USAGE: &str = "Usage: gana_world_hlod WORLD NEW_OUTPUT DISTANCE [--grid 1..1024]";
+    const USAGE: &str =
+        "Usage: gana_world_hlod WORLD NEW_OUTPUT DISTANCE [--grid 1..1024] [--hierarchical]";
     let world = PathBuf::from(args.next().ok_or(USAGE)?);
     let output = PathBuf::from(args.next().ok_or(USAGE)?);
     let distance: f32 = args
@@ -14,27 +15,33 @@ fn run() -> Result<(), String> {
         .ok_or(USAGE)?
         .parse()
         .map_err(|_| USAGE)?;
-    let grid = match args.next() {
-        None => None,
-        Some(flag) if flag == "--grid" => Some(
-            args.next()
-                .ok_or(USAGE)?
-                .to_str()
-                .ok_or(USAGE)?
-                .parse::<u32>()
-                .map_err(|_| USAGE)?,
-        ),
-        Some(_) => return Err(USAGE.into()),
-    };
-    if args.next().is_some()
-        || !distance.is_finite()
-        || distance <= 0.
-        || grid.is_some_and(|n| !(1..=1024).contains(&n))
-    {
+    let mut grid = None;
+    let mut hierarchical = false;
+    while let Some(flag) = args.next() {
+        if flag == "--grid" && grid.is_none() {
+            grid = Some(
+                args.next()
+                    .ok_or(USAGE)?
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .parse::<u32>()
+                    .map_err(|_| USAGE)?,
+            );
+        } else if flag == "--hierarchical" && !hierarchical {
+            hierarchical = true;
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    if !distance.is_finite() || distance <= 0. || grid.is_some_and(|n| !(1..=1024).contains(&n)) {
         return Err(USAGE.into());
     }
     let bundle = WorldBundle::open(&world)?;
-    let report = WorldHlodBundle::bake_with_grid(&bundle, &output, distance, grid)?;
+    let report = if hierarchical {
+        WorldHlodBundle::bake_hierarchical(&bundle, &output, distance, grid)?
+    } else {
+        WorldHlodBundle::bake_with_grid(&bundle, &output, distance, grid)?
+    };
     println!("{report:#?}");
     Ok(())
 }

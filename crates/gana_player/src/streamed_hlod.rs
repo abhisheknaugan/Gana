@@ -47,9 +47,11 @@ fn prepare(
         if !current() {
             return Ok(None);
         }
-        if let Some((asset, group)) = bundle.load_cell(cell, &source, origin)? {
-            scene.add_asset(asset)?;
-            groups.push(group);
+        if let Some(cell_groups) = bundle.load_cell_groups(cell, &source, origin)? {
+            for (asset, group) in cell_groups {
+                scene.add_asset(asset)?;
+                groups.push(group);
+            }
         }
     }
     if !current() {

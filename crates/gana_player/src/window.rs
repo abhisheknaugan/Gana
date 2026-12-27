@@ -166,6 +166,7 @@ fn run_inner(
     let world_hlod = world_hlod.map(StreamedHlodWorker::open).transpose()?;
     let mut streamed_hlod: Option<PreparedHlod> = None;
     let mut requested_hlod = None;
+    let mut smoke_hlod_selected = false;
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -587,6 +588,9 @@ fn run_inner(
                 scene.objects.clone_from(&session.scene().objects);
                 scene.lighting.clone_from(&session.scene().lighting);
                 let selection = tree.select(position)?;
+                if smoke && !selection.proxies.is_empty() {
+                    smoke_hlod_selected = true;
+                }
                 renderer.render_world_hlod(
                     scene,
                     &mut terrain,
@@ -713,6 +717,9 @@ fn run_inner(
                 }
                 if streamed_hlod.is_some() {
                     println!("Streamed HLOD background preparation smoke passed");
+                    if smoke_hlod_selected {
+                        println!("Streamed HLOD proxy selection smoke passed");
+                    }
                 }
                 if checkpoint.is_some() {
                     if !smoke_checkpoint_loaded {

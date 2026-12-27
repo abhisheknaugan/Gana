@@ -17,6 +17,7 @@ struct Entry {
     mesh: u64,
     anchor: [f32; 3],
     members: Vec<u64>,
+    children: Vec<(u64, Vec<u64>)>,
 }
 
 /// Counts produced by an offline world proxy bake.
@@ -29,6 +30,9 @@ pub struct WorldHlodReport {
     pub triangles: usize,
     pub proxy_triangles: usize,
     pub simplified_cells: usize,
+    pub child_proxies: usize,
+    pub child_triangles: usize,
+    pub simplified_children: usize,
 }
 
 /// An immutable index of separately stored static cell proxies.
@@ -36,7 +40,7 @@ pub struct WorldHlodBundle {
     root: PathBuf,
     distance: f32,
     entries: BTreeMap<CellCoord, Entry>,
-    cache: BTreeMap<CellCoord, (MeshAsset, u64, u64)>,
+    cache: BTreeMap<CellCoord, (Scene, u64, u64)>,
     clock: u64,
 }
 
@@ -137,6 +141,26 @@ impl WorldHlodBundle {
         distance: f32,
         grid: Option<u32>,
     ) -> Result<WorldHlodReport, String> {
+        Self::bake_levels(world, output, distance, grid, false)
+    }
+
+    /// Bake a root and two spatial child proxies for cells with at least four objects.
+    pub fn bake_hierarchical(
+        world: &WorldBundle,
+        output: &Path,
+        distance: f32,
+        grid: Option<u32>,
+    ) -> Result<WorldHlodReport, String> {
+        Self::bake_levels(world, output, distance, grid, true)
+    }
+
+    fn bake_levels(
+        world: &WorldBundle,
+        output: &Path,
+        distance: f32,
+        grid: Option<u32>,
+        hierarchical: bool,
+    ) -> Result<WorldHlodReport, String> {
         if !distance.is_finite() || distance <= 0. {
             return Err("Invalid HLOD distance".into());
         }
@@ -145,7 +169,8 @@ impl WorldHlodBundle {
         }
         std::fs::create_dir(output).map_err(|e| format!("Could not create HLOD directory: {e}"))?;
         let mut report = WorldHlodReport::default();
-        let mut index = format!("gana-world-hlod 1\ndistance {distance}\n");
+        let version = if hierarchical { 2 } else { 1 };
+        let mut index = format!("gana-world-hlod {version}\ndistance {distance}\n");
         let size = world.catalog.cell_size();
         for cell in world.catalog.cells() {
             let scene = world.store.load(cell)?;
@@ -183,6 +208,52 @@ impl WorldHlodBundle {
             report.proxy_triangles += mesh.triangles().len();
             let mut proxy = Scene::default();
             let mesh_id = proxy.add_asset(MeshAsset::new("Cell HLOD".into(), mesh)?)?;
+            let mut children = Vec::new();
+            if hierarchical && members.len() >= 4 {
+                let transforms = scene.world_transforms()?;
+                let positions: BTreeMap<_, _> = scene
+                    .objects
+                    .iter()
+                    .zip(transforms)
+                    .map(|(object, transform)| (object.id, transform.point([0.; 3])))
+                    .collect();
+                let mut remaining = members[1..].to_vec();
+                let extent = |axis: usize| {
+                    let (lo, hi) = remaining
+                        .iter()
+                        .map(|id| positions[id][axis])
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                            (lo.min(v), hi.max(v))
+                        });
+                    hi - lo
+                };
+                let axis = if extent(0) >= extent(2) { 0 } else { 2 };
+                remaining.sort_by(|a, b| {
+                    positions[a][axis]
+                        .total_cmp(&positions[b][axis])
+                        .then(a.cmp(b))
+                });
+                let split = remaining.len().div_ceil(2);
+                for subset in [&remaining[..split], &remaining[split..]] {
+                    let child = HlodGroup {
+                        id: subset[0],
+                        parent: Some(members[0]),
+                        objects: subset.to_vec(),
+                        ..group.clone()
+                    };
+                    let (mut mesh, _) = bake_hlod_proxy(&scene, &child)?;
+                    if let Some(grid) = grid {
+                        if let Ok((reduced, _)) = mesh.generate_lod(grid) {
+                            mesh = reduced;
+                            report.simplified_children += 1;
+                        }
+                    }
+                    report.child_triangles += mesh.triangles().len();
+                    let child_mesh =
+                        proxy.add_asset(MeshAsset::new("Cell HLOD child".into(), mesh)?)?;
+                    children.push((child_mesh, subset.to_vec()));
+                }
+            }
             scene_io::save(&cell_file(output, cell), &proxy)?;
             index.push_str(&format!(
                 "cell {} {} {} {} {} {} {}",
@@ -198,6 +269,14 @@ impl WorldHlodBundle {
                 index.push_str(&format!(" {id}"));
             }
             index.push('\n');
+            for (mesh, objects) in children {
+                index.push_str(&format!("child {} {} {mesh}", cell.x, cell.z));
+                for object in objects {
+                    index.push_str(&format!(" {object}"));
+                }
+                index.push('\n');
+                report.child_proxies += 1;
+            }
             if index.len() as u64 > MAX_INDEX_BYTES {
                 return Err("World HLOD index exceeds size limit".into());
             }
@@ -214,9 +293,11 @@ impl WorldHlodBundle {
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let text = read_text(&root.join("index.gana-hlod"), MAX_INDEX_BYTES)?;
         let mut lines = text.lines();
-        if lines.next() != Some("gana-world-hlod 1") {
-            return Err("Invalid world HLOD header".into());
-        }
+        let hierarchical = match lines.next() {
+            Some("gana-world-hlod 1") => false,
+            Some("gana-world-hlod 2") => true,
+            _ => return Err("Invalid world HLOD header".into()),
+        };
         let distance: f32 = lines
             .next()
             .and_then(|s| s.strip_prefix("distance "))
@@ -230,6 +311,36 @@ impl WorldHlodBundle {
         let mut assigned = BTreeSet::new();
         for line in lines {
             let parts: Vec<_> = line.split_whitespace().collect();
+            if hierarchical && parts.first() == Some(&"child") {
+                if !(5..=4 + MAX_MEMBERS).contains(&parts.len()) {
+                    return Err("Invalid world HLOD child".into());
+                }
+                let cell = CellCoord {
+                    x: parts[1].parse().map_err(|_| "Invalid HLOD cell")?,
+                    z: parts[2].parse().map_err(|_| "Invalid HLOD cell")?,
+                };
+                let mesh = parts[3].parse::<u64>().map_err(|_| "Invalid HLOD mesh")?;
+                let members: Vec<_> = parts[4..]
+                    .iter()
+                    .map(|s| s.parse::<u64>().map_err(|_| "Invalid HLOD member"))
+                    .collect::<Result<_, _>>()?;
+                let entry: &mut Entry = entries.get_mut(&cell).ok_or("Missing HLOD parent")?;
+                let mut seen: BTreeSet<_> = entry
+                    .children
+                    .iter()
+                    .flat_map(|(_, ids)| ids.iter().copied())
+                    .collect();
+                if mesh == 0
+                    || entry.children.len() >= 2
+                    || members.iter().any(|id| {
+                        *id == entry.members[0] || !entry.members.contains(id) || !seen.insert(*id)
+                    })
+                {
+                    return Err("Invalid world HLOD child members".into());
+                }
+                entry.children.push((mesh, members));
+                continue;
+            }
             if parts.len() < 10
                 || parts.len() > 8 + MAX_MEMBERS
                 || parts[0] != "cell"
@@ -264,12 +375,26 @@ impl WorldHlodBundle {
                             mesh,
                             anchor,
                             members,
+                            children: Vec::new(),
                         },
                     )
                     .is_some()
             {
                 return Err("Duplicate or invalid world HLOD entry".into());
             }
+        }
+        if entries.values().any(|entry| {
+            !entry.children.is_empty()
+                && (entry.children.len() != 2
+                    || entry
+                        .children
+                        .iter()
+                        .map(|(_, ids)| ids.len())
+                        .sum::<usize>()
+                        + 1
+                        != entry.members.len())
+        }) {
+            return Err("Incomplete world HLOD hierarchy".into());
         }
         Ok(Self {
             root,
@@ -287,6 +412,22 @@ impl WorldHlodBundle {
         source: &Scene,
         origin: WorldOrigin,
     ) -> Result<Option<(MeshAsset, HlodGroup)>, String> {
+        let members = self.entries.get(&cell).map(|entry| entry.members.clone());
+        let Some(mut groups) = self.load_cell_groups(cell, source, origin)? else {
+            return Ok(None);
+        };
+        let (asset, mut root) = groups.remove(0);
+        root.objects = members.ok_or("Missing HLOD parent")?;
+        Ok(Some((asset, root)))
+    }
+
+    /// Load the validated root and optional child proxies for one resident cell.
+    pub fn load_cell_groups(
+        &mut self,
+        cell: CellCoord,
+        source: &Scene,
+        origin: WorldOrigin,
+    ) -> Result<Option<Vec<(MeshAsset, HlodGroup)>>, String> {
         let Some(entry) = self.entries.get(&cell) else {
             return Ok(None);
         };
@@ -297,19 +438,23 @@ impl WorldHlodBundle {
             return Ok(None);
         }
         self.clock = self.clock.saturating_add(1);
-        let asset = if let Some((asset, _, used)) = self.cache.get_mut(&cell) {
+        let proxy = if let Some((proxy, _, used)) = self.cache.get_mut(&cell) {
             *used = self.clock;
-            asset.clone()
+            proxy.clone()
         } else {
             let text = read_text(
                 &cell_file(&self.root, cell),
                 scene_io::MAX_SCENE_BYTES as u64,
             )?;
             let proxy = scene_io::decode(&text)?;
-            let asset = proxy
-                .asset(entry.mesh)
-                .ok_or("Missing world HLOD mesh")?
-                .clone();
+            if proxy.asset(entry.mesh).is_none()
+                || entry
+                    .children
+                    .iter()
+                    .any(|(mesh, _)| proxy.asset(*mesh).is_none())
+            {
+                return Err("Missing world HLOD mesh".into());
+            }
             let bytes = text.len() as u64;
             while self.cache.values().map(|(_, size, _)| *size).sum::<u64>() + bytes > CACHE_BYTES {
                 let oldest = self
@@ -324,17 +469,25 @@ impl WorldHlodBundle {
                 }
             }
             if bytes <= CACHE_BYTES {
-                self.cache.insert(cell, (asset.clone(), bytes, self.clock));
+                self.cache.insert(cell, (proxy.clone(), bytes, self.clock));
             }
-            asset
+            proxy
         };
+        let asset = proxy
+            .asset(entry.mesh)
+            .ok_or("Missing world HLOD mesh")?
+            .clone();
         let [lo, hi] = asset.mesh.bounds();
         let radius = (0..3).map(|i| (hi[i] - lo[i]) * 0.5).fold(0f32, f32::hypot);
         let position = origin.to_local(entry.anchor.map(f64::from))?;
         let group = HlodGroup {
             id: entry.members[0],
             parent: None,
-            objects: entry.members.clone(),
+            objects: if entry.children.is_empty() {
+                entry.members.clone()
+            } else {
+                vec![entry.members[0]]
+            },
             proxy_mesh: entry.mesh,
             transform: Transform {
                 position,
@@ -345,6 +498,26 @@ impl WorldHlodBundle {
         if !group.min_distance.is_finite() {
             return Err("Invalid world HLOD bounds".into());
         }
-        Ok(Some((asset, group)))
+        let mut groups = vec![(asset, group)];
+        let root_distance = groups[0].1.min_distance;
+        for (mesh, members) in &entry.children {
+            let asset = proxy.asset(*mesh).ok_or("Missing world HLOD mesh")?.clone();
+            let [lo, hi] = asset.mesh.bounds();
+            let radius = (0..3).map(|i| (hi[i] - lo[i]) * 0.5).fold(0f32, f32::hypot);
+            let distance = (self.distance * 0.5 + radius).min(root_distance * 0.9);
+            if !distance.is_finite() || distance <= 0. {
+                return Err("Invalid world HLOD child bounds".into());
+            }
+            let child = HlodGroup {
+                id: members[0],
+                parent: Some(entry.members[0]),
+                objects: members.clone(),
+                proxy_mesh: *mesh,
+                transform: groups[0].1.transform.clone(),
+                min_distance: distance,
+            };
+            groups.push((asset, child));
+        }
+        Ok(Some(groups))
     }
 }

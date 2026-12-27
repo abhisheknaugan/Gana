@@ -216,9 +216,11 @@ impl StreamedGame {
         let mut scene = session.scene().clone();
         let mut groups = Vec::new();
         for (&cell, source) in self.preview.world.cells() {
-            if let Some((asset, group)) = bundle.load_cell(cell, source, self.origin)? {
-                scene.add_asset(asset)?;
-                groups.push(group);
+            if let Some(cell_groups) = bundle.load_cell_groups(cell, source, self.origin)? {
+                for (asset, group) in cell_groups {
+                    scene.add_asset(asset)?;
+                    groups.push(group);
+                }
             }
         }
         let tree = gana_runtime::HlodTree::new(&scene, &groups)?;

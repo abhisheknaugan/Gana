@@ -170,6 +170,7 @@ Bake a new proxy directory from an exported world, then pass it to streamed play
 
 ```powershell
 cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --grid 32
+cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --hierarchical --grid 32
 cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY
 ```
 
@@ -189,7 +190,12 @@ prepared proxy tree. New requests supersede older work. A proxy error is logged
 and source geometry remains available until the next scene change. The worker
 caches proxy files with a 64 MiB serialized-size budget. This budget excludes
 decoded and GPU allocations. The headless verification path remains synchronous.
-Unloaded-cell scenery and multilevel HLOD remain open.
+The optional `--hierarchical` bake splits eligible cells with at least four
+objects into two spatial child groups and a cell root. At intermediate distances
+the children can replace their source objects. Farther away the root replaces the
+whole cell. Smaller cells retain a single proxy. Both index versions are accepted.
+Changes to any source invalidate the entire cell hierarchy. Unloaded-cell scenery
+and hierarchies spanning multiple cells remain open.
 
 ## Speed probe
 

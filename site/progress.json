@@ -5715,6 +5715,11 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_hlod_worker_reports_corrupt_proxy_without_affecting_simulation"
           },
           {
+            "name": "Select spatial child and root proxies in streamed cells",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_hlod_hierarchy_selects_children_and_invalidates_on_edit"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

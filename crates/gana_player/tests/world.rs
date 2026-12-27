@@ -43,6 +43,19 @@ fn hlod_world_scene() -> Scene {
     scene
 }
 
+fn hlod_hierarchy_scene() -> Scene {
+    let mut scene = hlod_world_scene();
+    let template = scene.objects[0].clone();
+    for id in 3..=6 {
+        let mut object = template.clone();
+        object.id = id;
+        object.name = format!("Static {id}");
+        object.transform.position[0] = (id as f32 - 1.) * 4.;
+        scene.objects.push(object);
+    }
+    scene
+}
+
 #[test]
 fn streamed_hlod_selects_proxies_and_falls_back_after_edits() {
     let scene = hlod_world_scene();
@@ -170,6 +183,69 @@ fn streamed_hlod_worker_reports_corrupt_proxy_without_affecting_simulation() {
 }
 
 #[test]
+fn streamed_hlod_hierarchy_selects_children_and_invalidates_on_edit() {
+    let scene = hlod_hierarchy_scene();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let output = scratch.0.join("hierarchical");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report =
+        gana_runtime::WorldHlodBundle::bake_hierarchical(&world, &output, 30., None).unwrap();
+    assert_eq!(report.baked_cells, 1);
+    assert_eq!(report.child_proxies, 2);
+    assert!(report.child_triangles > 0);
+    let mut bundle = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let (render_scene, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert!(render_scene.assets.len() >= session.scene().assets.len());
+    let near = tree.select([10., 2., 100.]).unwrap();
+    assert!(near.proxies.is_empty());
+    let middle = tree.select([10., 2., 130.]).unwrap();
+    assert_eq!(middle.proxies.len(), 2);
+    assert_eq!(middle.hidden.len(), 5);
+    let far = tree.select([10., 2., 200.]).unwrap();
+    assert_eq!(far.proxies.len(), 1);
+    assert_eq!(far.hidden.len(), 6);
+    let mut moved = scene.objects[0].transform.clone();
+    moved.position[0] += 1.;
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.edit_world_transforms(
+        &mut history,
+        &[(gana_core::CellCoord { x: 0, z: 0 }, 1, moved)],
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert!(tree.select([10., 2., 200.]).unwrap().proxies.is_empty());
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    game.advance_ticks(&mut session, 1).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    worker.request(&game, &session).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "hierarchical HLOD timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(
+        prepared.tree.select([10., 2., 200.]).unwrap().hidden.len(),
+        6
+    );
+    let index = output.join("index.gana-hlod");
+    let text = std::fs::read_to_string(&index).unwrap();
+    let broken = text
+        .lines()
+        .filter(|line| !line.starts_with("child "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut broken = format!("{broken}\nchild 0 0 42 999999\n");
+    broken.push_str("child 0 0 43 2\n");
+    std::fs::write(index, broken).unwrap();
+    assert!(gana_runtime::WorldHlodBundle::open(&output).is_err());
+}
+
+#[test]
 fn streamed_hlod_grid_reduces_geometry_and_rejects_corruption() {
     let mut scene = hlod_world_scene();
     let mut vertices = Vec::new();
@@ -266,6 +342,35 @@ fn streamed_hlod_gpu_smoke() {
     );
     assert!(String::from_utf8_lossy(&result.stdout)
         .contains("Streamed HLOD background preparation smoke passed"));
+    assert!(String::from_utf8_lossy(&result.stdout)
+        .contains("Streamed HLOD proxy selection smoke passed"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an interactive Windows OpenGL session"]
+fn streamed_hlod_hierarchy_gpu_smoke() {
+    let scratch = Scratch::scene(&hlod_hierarchy_scene(), 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report =
+        gana_runtime::WorldHlodBundle::bake_hierarchical(&world, &output, 30., None).unwrap();
+    assert_eq!(report.child_proxies, 2);
+    let result = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .arg("--world-hlod")
+        .arg(&output)
+        .args(["--world-play", "--smoke-test"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout)
+        .contains("Streamed HLOD proxy selection smoke passed"));
 }
 
 #[test]

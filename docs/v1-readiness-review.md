@@ -99,8 +99,12 @@ with source geometry used while preparation is pending or fails. Tests cover
 superseded requests, cancellation, corrupt proxies and recovery. Snapshot copies
 and GPU uploads remain on the presentation path.
 
-Run representative vehicle movement with HLOD and full memory measurements. Add unloaded-cell
-and multilevel HLOD. Extend persistent
+An optional version 2 bake provides a cell root and two spatial children for
+cells with at least four static objects. Tests exercise near, intermediate and
+far selection, edit invalidation, worker loading and malformed child records.
+
+Run representative vehicle movement with HLOD and full memory measurements. Add
+unloaded-cell scenery and cross-cell HLOD. Extend persistent
 edits beyond authored transforms and qualify interactive checkpoints on broader worlds.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish

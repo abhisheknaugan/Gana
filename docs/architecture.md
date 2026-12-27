@@ -3127,6 +3127,16 @@ between cells and cannot interrupt an active file read. Snapshot cloning and
 GPU uploads still occur on the presentation path. Headless verification retains
 the synchronous preparation API.
 
+The optional version 2 world HLOD index adds two child proxies beneath a cell
+root. The baker partitions static members along their widest horizontal extent.
+The root contains all source geometry, while its direct membership retains one
+source object and the children partition the remainder. This keeps group
+membership disjoint for the shared HLOD selector. Root and child meshes share
+one cell file and cache entry. Source signature validation covers the entire
+cell before any level is installed. Version 1 single-level bundles remain valid.
+This hierarchy is confined to resident cells and does not provide distant
+scenery for unloaded cells.
+
 The headless speed verifier uses the streamed character collision path at
 configurable travel speeds. It can select resident HLOD proxies and enforce an
 estimated cell memory ceiling before each simulation tick. Its temporary speed
