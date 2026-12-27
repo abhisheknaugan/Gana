@@ -334,3 +334,13 @@ rendering and terrain. Results vary by machine and build profile.
 ```powershell
 cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmark -- --ignored --nocapture
 ```
+
+## GPU payload diagnostics
+
+The Windows world preview title reports estimated GPU payload and texture
+evictions. The player smoke test prints a payload estimate. The estimate covers
+main and shadow mesh and instance buffers, vegetation, complete-chain textures
+and the shadow depth image. It excludes driver overhead, other framebuffer
+attachments and transient resources. Current-frame textures are protected from
+automatic eviction. A working set larger than the texture budget still fails
+with a budget error. Visible mesh retention can increase uploads at boundaries.

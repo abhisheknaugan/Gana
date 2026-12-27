@@ -145,7 +145,59 @@ pub struct PlayerShadows {
     reuse_count: u64,
 }
 
+/// Estimated GPU payloads owned by the player presentation paths. Driver
+/// allocations, framebuffers and transient storage are excluded.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct PlayerGpuMemory {
+    scene: usize,
+    shadow: usize,
+    vegetation: usize,
+    textures: usize,
+}
+
+impl PlayerGpuMemory {
+    pub(crate) fn total(self) -> usize {
+        self.scene
+            .saturating_add(self.shadow)
+            .saturating_add(self.vegetation)
+            .saturating_add(self.textures)
+    }
+}
+
 impl PlayerShadows {
+    pub(crate) fn gpu_memory(
+        &self,
+        scene: &GlSceneRenderer,
+        vegetation: Option<&GlVegetationRenderer>,
+        textures: &GlTextureDevice,
+    ) -> PlayerGpuMemory {
+        let main = scene.memory();
+        let shadow = self.scene.memory();
+        let depth = self.target.as_ref().map_or(0, |target| {
+            let size = target.resolution() as usize;
+            size.saturating_mul(size).saturating_mul(4)
+        });
+        let shadow_vegetation = self.vegetation.as_ref().map(|v| v.memory());
+        let vegetation = vegetation.map(|v| v.memory());
+        let vegetation_bytes =
+            [vegetation, shadow_vegetation]
+                .into_iter()
+                .flatten()
+                .fold(0usize, |sum, v| {
+                    sum.saturating_add(v.mesh_bytes)
+                        .saturating_add(v.instance_bytes)
+                });
+        PlayerGpuMemory {
+            scene: main.mesh_bytes.saturating_add(main.instance_bytes),
+            shadow: shadow
+                .mesh_bytes
+                .saturating_add(shadow.instance_bytes)
+                .saturating_add(depth),
+            vegetation: vegetation_bytes,
+            textures: textures.bytes(),
+        }
+    }
+
     /// # Safety
     /// All APIs must refer to the current context through destruction.
     pub unsafe fn new(
@@ -155,6 +207,9 @@ impl PlayerShadows {
         draws: GlDrawApi,
         material: GlMaterialApi,
     ) -> Result<Self, String> {
+        let mut scene =
+            unsafe { GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)? };
+        scene.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         Ok(Self {
             api,
             textures,
@@ -162,9 +217,7 @@ impl PlayerShadows {
             draws,
             target: None,
             depth: unsafe { GlMaterialProgram::new_depth(material)? },
-            scene: unsafe {
-                GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?
-            },
+            scene,
             terrain: SceneTerrain::new(32)?,
             vegetation: None,
             cached: None,

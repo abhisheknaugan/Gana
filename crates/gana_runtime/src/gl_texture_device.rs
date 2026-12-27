@@ -34,6 +34,18 @@ struct Entry {
     name: u32,
     bytes: usize,
     source: Texture,
+    frame: Option<u64>,
+    last_use: u64,
+}
+
+/// Payload accounting for the complete-chain texture cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlTextureMemory {
+    pub resident_bytes: usize,
+    pub budget_bytes: usize,
+    pub resident_textures: usize,
+    pub evictions: u64,
+    pub pressure_failures: u64,
 }
 
 /// Owns complete mip chains. Budget counts RGBA payload bytes across levels.
@@ -42,6 +54,10 @@ pub struct GlTextureDevice {
     entries: BTreeMap<SurfaceTextureKey, Entry>,
     bytes: usize,
     budget: usize,
+    frame: Option<u64>,
+    clock: u64,
+    evictions: u64,
+    pressure_failures: u64,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -56,6 +72,10 @@ impl GlTextureDevice {
             entries: BTreeMap::new(),
             bytes: 0,
             budget,
+            frame: None,
+            clock: 0,
+            evictions: 0,
+            pressure_failures: 0,
             _thread: PhantomData,
         }
     }
@@ -63,18 +83,53 @@ impl GlTextureDevice {
     pub fn bytes(&self) -> usize {
         self.bytes
     }
+
+    /// Begin a frame shared by all consumers of this device. Textures used in
+    /// this frame are protected from automatic eviction until the next frame.
+    /// Without this call, uploads retain the original strict budget behavior.
+    pub fn begin_frame(&mut self) {
+        let next = self.frame.unwrap_or(0).wrapping_add(1);
+        if next == 0 {
+            for entry in self.entries.values_mut() {
+                entry.frame = None;
+            }
+        }
+        self.frame = Some(next);
+    }
+
+    pub fn memory(&self) -> GlTextureMemory {
+        GlTextureMemory {
+            resident_bytes: self.bytes,
+            budget_bytes: self.budget,
+            resident_textures: self.entries.len(),
+            evictions: self.evictions,
+            pressure_failures: self.pressure_failures,
+        }
+    }
     pub fn name(&self, key: SurfaceTextureKey) -> Option<u32> {
         self.entries.get(&key).map(|e| e.name)
     }
 
     pub fn ensure(&mut self, key: SurfaceTextureKey, source: &Texture) -> Result<bool, String> {
+        self.ensure_protected(key, source, &BTreeSet::new())
+    }
+
+    fn ensure_protected(
+        &mut self,
+        key: SurfaceTextureKey,
+        source: &Texture,
+        protected: &BTreeSet<SurfaceTextureKey>,
+    ) -> Result<bool, String> {
         if source.content_id() != key.content {
             return Err("Texture content key mismatch".into());
         }
-        if let Some(entry) = self.entries.get(&key) {
+        self.clock = self.clock.saturating_add(1);
+        if let Some(entry) = self.entries.get_mut(&key) {
             if entry.source != *source {
                 return Err("Texture content ID collision".into());
             }
+            entry.frame = self.frame;
+            entry.last_use = self.clock;
             return Ok(false);
         }
         let error = unsafe { (self.api.get_error)() };
@@ -93,11 +148,39 @@ impl GlTextureDevice {
             w = (w / 2).max(1);
             h = (h / 2).max(1);
         }
-        let total = self
-            .bytes
-            .checked_add(bytes)
-            .filter(|n| *n <= self.budget)
-            .ok_or("Texture device budget exceeded")?;
+        if bytes > self.budget {
+            self.pressure_failures = self.pressure_failures.saturating_add(1);
+            return Err("Texture exceeds device budget".into());
+        }
+        if self.bytes > self.budget - bytes {
+            let mut candidates: Vec<_> = self
+                .entries
+                .iter()
+                .filter(|(key, entry)| {
+                    self.frame.is_some() && entry.frame != self.frame && !protected.contains(key)
+                })
+                .map(|(&key, entry)| (entry.last_use, key, entry.bytes))
+                .collect();
+            candidates.sort_unstable();
+            let mut remaining = self.bytes;
+            let mut remove = Vec::new();
+            for (_, key, size) in candidates {
+                if remaining <= self.budget - bytes {
+                    break;
+                }
+                remaining -= size;
+                remove.push(key);
+            }
+            if remaining > self.budget - bytes {
+                self.pressure_failures = self.pressure_failures.saturating_add(1);
+                return Err("Texture device budget exceeded by current frame".into());
+            }
+            for key in remove {
+                self.remove(key);
+                self.evictions = self.evictions.saturating_add(1);
+            }
+        }
+        let total = self.bytes + bytes;
         let levels = source.mipmaps(key.usage);
         let mut name = 0;
         unsafe {
@@ -145,6 +228,8 @@ impl GlTextureDevice {
                 name,
                 bytes,
                 source: source.clone(),
+                frame: self.frame,
+                last_use: self.clock,
             },
         );
         self.bytes = total;
@@ -160,8 +245,9 @@ impl GlTextureDevice {
         surface: RenderSurface,
     ) -> Result<SurfaceTextureSet, String> {
         let keys = SurfaceTextureSet::resolve(mesh, surface)?;
+        let protected: BTreeSet<_> = keys.units().into_iter().flatten().collect();
         for (key, image) in SurfaceTextureSet::images(mesh, surface)? {
-            self.ensure(key, image)?;
+            self.ensure_protected(key, image, &protected)?;
         }
         let mut names = [0; 5];
         for (name, key) in names.iter_mut().zip(keys.units()) {
@@ -587,6 +673,53 @@ mod tests {
         });
         device.unbind_surface().unwrap();
         GL.with(|s| assert_eq!(s.borrow().bindings[&0x84c0], 0));
+    }
+
+    #[test]
+    fn frame_retention_evicts_old_textures_and_preserves_current_uses() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 40) };
+        let images: Vec<_> = (0..4)
+            .map(|i| Texture::new(2, 2, vec![i; 16]).unwrap())
+            .collect();
+        let keys: Vec<_> = images
+            .iter()
+            .map(|image| SurfaceTextureKey {
+                content: image.content_id(),
+                usage: TextureUsage::Color,
+            })
+            .collect();
+        device.begin_frame();
+        device.ensure(keys[0], &images[0]).unwrap();
+        device.ensure(keys[1], &images[1]).unwrap();
+        device.begin_frame();
+        device.ensure(keys[1], &images[1]).unwrap();
+        device.ensure(keys[2], &images[2]).unwrap();
+        assert!(device.name(keys[0]).is_none());
+        assert!(device.ensure(keys[3], &images[3]).is_err());
+        assert!(device.name(keys[1]).is_some() && device.name(keys[2]).is_some());
+        assert_eq!(device.memory().evictions, 1);
+        assert_eq!(device.memory().pressure_failures, 1);
+        device.begin_frame();
+        // A surface can protect a key even before it has been bound this frame.
+        let protected = BTreeSet::from([keys[1]]);
+        device
+            .ensure_protected(keys[0], &images[0], &protected)
+            .unwrap();
+        assert!(device.name(keys[1]).is_some());
+        assert!(device.name(keys[2]).is_none());
+        assert_eq!(device.memory().resident_bytes, 40);
+        assert_eq!(device.memory().evictions, 2);
+        GL.with(|s| assert_eq!(s.borrow().live.len(), 2));
     }
 
     #[test]

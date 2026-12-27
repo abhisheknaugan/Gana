@@ -202,6 +202,7 @@ fn run_inner(
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
+        renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         let mut vegetation = if package.scene.vegetation_profile.is_some() {
             Some(gana_runtime::GlVegetationRenderer::new(
                 buffers,
@@ -578,6 +579,7 @@ fn run_inner(
                 )?;
             }
             let frame = camera.scene_material_frame(session.scene(), &mut lights)?;
+            textures.begin_frame();
             let shadow = shadows.render(
                 ShadowSource::Session(&mut session),
                 camera,
@@ -760,6 +762,10 @@ fn run_inner(
             }
             if let Some(ui) = session.ui() {
                 overlay::draw(session.scene(), ui.draws(), &mut textures, width, height)?;
+            }
+            if smoke && frames == 0 {
+                let memory = shadows.gpu_memory(&renderer, vegetation.as_ref(), &textures);
+                println!("Player GPU payload: {} bytes", memory.total());
             }
             if smoke && (game.is_none() || session.ui().is_some()) && frames == 0 {
                 let mut ui_pixel = [0u8; 4];

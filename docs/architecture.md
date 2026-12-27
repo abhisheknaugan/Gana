@@ -3345,3 +3345,22 @@ shows cache usage and reuse counts. Inline cells remain compatible and do not
 provide separately reusable mesh pages. This is cooked scene paging across cells.
 Source conversion still retains geometry in memory. See the
 [world guide](reference-world.md) for export and measurement commands.
+
+## Player GPU resource retention
+
+The Windows player retains mesh buffers for the current draw plan in its main
+and shadow renderers. Vegetation uses the same policy for its own draw plan.
+This can cause uploads at visibility boundaries. The complete-chain texture
+device supports a shared frame boundary across shadow, scene, vegetation,
+particles and UI. Under pressure it evicts least recently used textures from
+earlier frames. Textures used in the current frame and all keys in the current
+material are protected. If the current frame cannot fit, the upload reports a
+budget error. A failed upload may leave earlier evictions in place. Devices
+that never begin a frame retain strict budget behavior.
+
+The world preview reports an estimated GPU payload total for main and shadow
+mesh and instance buffers, vegetation buffers, complete-chain textures and
+the shadow depth image. The depth image estimate uses four bytes per pixel.
+Driver overhead, other framebuffer attachments, transient allocations and
+other presentation resources are excluded. This estimate is not device-wide
+VRAM usage. Aggregate budget enforcement and hardware pressure validation remain open.

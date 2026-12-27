@@ -222,7 +222,7 @@ pub use gl_scene_renderer::{
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
-pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice};
+pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice, GlTextureMemory};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{

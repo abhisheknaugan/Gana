@@ -627,6 +627,28 @@ unsafe fn mesh_to_hdr_smoke(
     let mut renderer =
         unsafe { GlSceneRenderer::new(buffer_api, draw_api, 1024 * 1024, 1024 * 1024)? };
     let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024 * 1024) };
+    // Exercise real GL deletion and frame protection with a one-texture budget.
+    {
+        use gana_core::TextureUsage;
+        use gana_runtime::SurfaceTextureKey;
+        let mut cache = unsafe { GlTextureDevice::new(texture_api, 20) };
+        let first = Texture::new(2, 2, vec![32; 16])?;
+        let second = Texture::new(2, 2, vec![64; 16])?;
+        let key = |image: &Texture| SurfaceTextureKey {
+            content: image.content_id(),
+            usage: TextureUsage::Color,
+        };
+        cache.begin_frame();
+        cache.ensure(key(&first), &first)?;
+        if cache.ensure(key(&second), &second).is_ok() {
+            return Err("GPU texture cache evicted a current-frame texture".into());
+        }
+        cache.begin_frame();
+        cache.ensure(key(&second), &second)?;
+        if cache.name(key(&first)).is_some() || cache.memory().evictions != 1 {
+            return Err("GPU texture cache did not reclaim the old frame".into());
+        }
+    }
     let red_material = Material {
         base_color: [0.5, 0.2, 0.1, 1.0],
         emissive: [0.8, 0.05, 0.02],

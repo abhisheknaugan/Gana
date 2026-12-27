@@ -1242,3 +1242,7 @@ V1-04 and V1-23 now support verified mesh document reuse across streamed world
 cells. Asset bundle export externalizes meshes and terrain, and the editor and
 player use a bounded mesh cache. Source conversion paging and aggregate GPU
 residency remain open. The production audit tracks these independently.
+
+V1-11 and V1-27 now include player draw-plan mesh retention, frame-protected
+texture eviction and a GPU payload estimate in world preview. Aggregate
+budget enforcement, driver memory measurement and hardware validation remain open.

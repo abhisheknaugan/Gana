@@ -37,6 +37,7 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
+        renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
         let mut terrain = SceneTerrain::new(32)?;
         let mut lights = MaterialLightSelector::default();
@@ -120,6 +121,7 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 [0.1, 2000.],
             )?;
             let frame = camera.scene_material_frame(world.scene(), &mut lights)?;
+            textures.begin_frame();
             let shadow = shadows.render(
                 ShadowSource::Scene(world.scene()),
                 camera,
@@ -184,9 +186,11 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 SetWindowTextW(
                     window.hwnd,
                     wide(&format!(
-                        "Gana World Preview | {} cells | {} MiB",
+                        "Gana World Preview | {} cells | {} MiB CPU | {} MiB GPU payload | {} texture evictions",
                         diagnostics.resident_cells,
-                        diagnostics.estimated_bytes / (1024 * 1024)
+                        diagnostics.estimated_bytes / (1024 * 1024),
+                        shadows.gpu_memory(&renderer, None, &textures).total() / (1024 * 1024),
+                        textures.memory().evictions
                     ))
                     .as_ptr(),
                 );
