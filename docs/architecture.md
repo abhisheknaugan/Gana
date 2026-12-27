@@ -2935,6 +2935,8 @@ The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized
 on demand. Scene assets are checked separately so edits remain visible. The
 cache uses memory proportional to the number of matching source entries.
+The editor splits scanned models from media by moving their paths into the
+respective catalogs. Model paths are stored once in the editor catalog pair.
 The registry maintains a derived reverse index when dependencies change and
 rebuilds it when loading a registry. Queries visit affected assets and their
 dependents without rebuilding the full graph. The index consumes additional

@@ -1,5 +1,5 @@
 //! Cancellable source catalog discovery outside the editor window thread.
-use gana_assets::{ContentCatalog, ContentFolderScan, ContentKind, ProjectAsset, ProjectCatalog};
+use gana_assets::{ContentCatalog, ContentFolderScan, ProjectCatalog};
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -38,25 +38,12 @@ impl CatalogScanJob {
                         }
                     }
                     assets.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-                    let root = scan.root().to_owned();
-                    let models = assets
-                        .iter()
-                        .filter(|a| a.kind == ContentKind::Model)
-                        .map(|a| ProjectAsset {
-                            relative_path: a.relative_path.clone(),
-                            bytes: a.bytes,
-                        })
-                        .collect();
-                    Ok((
-                        ContentCatalog {
-                            root: root.clone(),
-                            assets,
-                        },
-                        ProjectCatalog {
-                            root,
-                            assets: models,
-                        },
-                    ))
+                    let content = ContentCatalog {
+                        root: scan.root().to_owned(),
+                        assets,
+                    };
+                    let (models, media) = content.split_models();
+                    Ok((media, models))
                 })();
                 let _ = sender.send(result);
             })
@@ -111,10 +98,19 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         };
-        assert_eq!(content.assets.len(), 2);
+        assert_eq!(content.assets.len(), 1);
         assert_eq!(models.assets.len(), 1);
+        assert_eq!(content.assets[0].relative_path, Path::new("rock.png"));
+        assert_eq!(models.assets[0].relative_path, Path::new("models/tree.obj"));
         assert_eq!(content.root, models.root);
         assert_eq!(job.entries(), 3);
+        let mut editor = crate::editor::Editor::default();
+        editor.project_catalog = Some(models);
+        editor.content_catalog = Some(content);
+        let (items, total) = crate::browser::page(&editor, 0, 10);
+        assert_eq!(total, 2);
+        assert_eq!(items[0].0, crate::browser::Item::Project(0));
+        assert_eq!(items[1].0, crate::browser::Item::Media(0));
         drop(job);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(CatalogScanJob::start(&root).is_err());

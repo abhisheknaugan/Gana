@@ -34,6 +34,38 @@ pub struct ContentCatalog {
 }
 
 impl ContentCatalog {
+    /// Separate model entries for the project browser without duplicating paths.
+    /// Both resulting catalogs preserve the input order.
+    pub fn split_models(self) -> (ProjectCatalog, Self) {
+        let model_count = self
+            .assets
+            .iter()
+            .filter(|a| a.kind == ContentKind::Model)
+            .count();
+        let mut models = Vec::with_capacity(model_count);
+        let mut media = Vec::with_capacity(self.assets.len() - model_count);
+        for asset in self.assets {
+            if asset.kind == ContentKind::Model {
+                models.push(ProjectAsset {
+                    relative_path: asset.relative_path,
+                    bytes: asset.bytes,
+                });
+            } else {
+                media.push(asset);
+            }
+        }
+        (
+            ProjectCatalog {
+                root: self.root.clone(),
+                assets: models,
+            },
+            Self {
+                root: self.root,
+                assets: media,
+            },
+        )
+    }
+
     /// Search source paths without decoding assets. Results follow the catalog's stable order.
     pub fn matching(&self, query: &str, kind: Option<ContentKind>) -> Vec<&ContentAsset> {
         let query = query.to_lowercase();
@@ -85,20 +117,7 @@ impl ProjectCatalog {
 
 /// Scan without importing models. Symlinks and inaccessible entries are handled explicitly.
 pub fn scan_asset_folder(root: &Path) -> Result<ProjectCatalog, String> {
-    let catalog = scan_content_folder(root)?;
-    let assets: Vec<_> = catalog
-        .assets
-        .into_iter()
-        .filter(|a| a.kind == ContentKind::Model)
-        .map(|a| ProjectAsset {
-            relative_path: a.relative_path,
-            bytes: a.bytes,
-        })
-        .collect();
-    Ok(ProjectCatalog {
-        root: catalog.root,
-        assets,
-    })
+    Ok(scan_content_folder(root)?.split_models().0)
 }
 
 /// Incremental directory traversal. Each batch bounds filesystem operations,
@@ -206,6 +225,58 @@ pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splitting_models_moves_paths_and_preserves_order() {
+        let assets = [
+            ("a.obj", ContentKind::Model),
+            ("b.png", ContentKind::Texture),
+            ("c.glb", ContentKind::Model),
+            ("d.ogg", ContentKind::Audio),
+        ]
+        .into_iter()
+        .map(|(path, kind)| ContentAsset {
+            relative_path: path.into(),
+            bytes: 7,
+            kind,
+        })
+        .collect::<Vec<_>>();
+        let model_path = assets[0]
+            .relative_path
+            .as_os_str()
+            .as_encoded_bytes()
+            .as_ptr();
+        let (models, media) = ContentCatalog {
+            root: "content".into(),
+            assets,
+        }
+        .split_models();
+        assert_eq!(
+            models
+                .assets
+                .iter()
+                .map(|a| a.relative_path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("a.obj"), Path::new("c.glb")]
+        );
+        assert_eq!(
+            media
+                .assets
+                .iter()
+                .map(|a| a.relative_path.as_path())
+                .collect::<Vec<_>>(),
+            [Path::new("b.png"), Path::new("d.ogg")]
+        );
+        assert_eq!(
+            model_path,
+            models.assets[0]
+                .relative_path
+                .as_os_str()
+                .as_encoded_bytes()
+                .as_ptr()
+        );
+        assert_eq!(models.root, media.root);
+    }
 
     #[test]
     #[ignore = "Creates a large temporary source catalog"]

@@ -72,6 +72,8 @@ keeps the completed catalog in memory.
 Browser search reuses matching source indices while the query and catalog
 remain unchanged. Scrolling and selection reuse the results. Scene assets
 continue to reflect edits immediately.
+The editor keeps model and media entries in separate catalogs without copying
+model paths between them.
 
 In Project view, click a model to focus it and inspect its source metadata. Use Import or place model in Details to import or place it. Search Index focused project model to record its source and declared dependencies. Inspect project dependency impact shows the focused model's dependencies and affected assets. Inspect file dependency impact lets you choose an indexed file inside the project folder. Save project asset registry and Load project asset registry persist the index explicitly. Save project asset registry as writes a separate file when the original has changed externally. Registry changes are tracked separately from scene undo. Index focused project model runs on the editor thread. Index all project models runs in the background and reports progress. Cancel project indexing discards staged changes. A finished batch keeps successful updates and reports failed models. Save the registry explicitly to persist the results.
 
