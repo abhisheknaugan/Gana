@@ -87,6 +87,24 @@ storage and large-world scene sizing remain open work.
 
 ## Wavefront OBJ
 
+OBJ statements are read incrementally, including for inspection and large
+source imports. Sources over 64 MiB use a streamed fingerprint and a separate
+cache key version. Cached import and reimport check the source fingerprint again
+before returning the result. Physical lines and continued statements are bounded
+to 1 MiB. Mesh vertex and triangle limits still apply. Material dependencies are
+snapshotted in memory with their existing limits. glTF and GLB retain their
+current source limits.
+
+Run the large OBJ regression explicitly with
+
+```text
+cargo test -p gana_assets --lib streamed_obj_exceeds_legacy_source_limit_and_reuses_cache -- --ignored
+```
+
+The synthetic fixture exceeds 64 MiB using comments and checks import, cache
+reuse and reimport fingerprints. It does not establish support for meshes
+exceeding the vertex or triangle limits.
+
 Import `examples/assets/courtyard.obj` from the repository to try a concave textured polygon. Keep its MTL and PNG beside it. OBJ import supports positions, two-component UVs, explicit normals, positive and negative indices, and simple polygons with up to 128 corners. It triangulates concave polygons. MTL supports Kd, Ke, Ns, Pr, Pm, d and local PNG map_Kd and map_Ke. The norm extension supplies a tangent-space normal map. map_Pr and map_Pm supply linear roughness and metallic values from the red channel. The importer packs them into the engine's green and blue channels. Both maps must have matching dimensions. A missing map uses a neutral channel. Explicit Pr, Ns and Pm factors multiply the maps. Smoothing groups generate area-weighted normals across UV seams. Explicit normals take precedence. Texture options and other MTL maps are unsupported. Height maps declared with bump or map_Bump are not converted to normals. Without an explicit factor, a supplied roughness or metallic map uses a factor of 1. Emission maps multiply the Ke factor. Inspect source dependencies to see compatibility notices for ignored OBJ and MTL features. Dependencies must remain inside the source folder. OBJ imports can be indexed, reimported and cached. Source, MTL and PNG changes invalidate the converted product. Run `cargo run -p gana_editor -- --obj-smoke-test` on Windows to check the example renders. Use `--obj-surface-smoke-test` to compare normal and emission map rendering on obj-surface.obj.
 
 ## Supported geometry

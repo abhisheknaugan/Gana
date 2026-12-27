@@ -3299,3 +3299,9 @@ with fingerprints based on the decoded text for compatibility. Budgeted bundle
 loads stage mesh and terrain documents before scene assembly. The assembled
 scene still retains all its meshes. Native binary cooking, shared storage across world cells and
 incremental mesh residency remain open work. See [scene size inspection](scene-size-inspection.md).
+
+OBJ source parsing and inspection now read bounded statements from a buffered
+file. Large OBJ cache and reimport paths use a streamed source fingerprint and
+check it again before returning. Material dependencies remain bounded in-memory
+snapshots. Geometry limits and glTF source limits remain in place. See the
+[asset import guide](asset-import.md#wavefront-obj) for the stress test and limits.

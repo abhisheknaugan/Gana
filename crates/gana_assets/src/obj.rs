@@ -6,6 +6,7 @@ use super::{
 use gana_core::{Material, Mesh, MeshAsset, NormalTexture, SurfaceTextures, Texture};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, Read};
 use std::path::{Component, Path, PathBuf};
 
 // Keep diagnostics tied to the first physical line of a continued statement.
@@ -17,6 +18,9 @@ fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, st
     std::iter::from_fn(move || {
         let (index, first) = lines.next()?;
         let line_no = index + 1;
+        if first.len() > 1024 * 1024 {
+            return Some(Err(format!("Line {line_no}: physical line exceeds 1 MiB")));
+        }
         let Some(prefix) = content(first).strip_suffix('\\') else {
             return Some(Ok((line_no, Cow::Borrowed(first))));
         };
@@ -30,6 +34,9 @@ fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, st
             let Some((_, next)) = lines.next() else {
                 return Some(Err(format!("Line {line_no}: unterminated continuation")));
             };
+            if next.len() > 1024 * 1024 {
+                return Some(Err(format!("Line {line_no}: physical line exceeds 1 MiB")));
+            }
             let next = content(next).trim_start();
             let continuation = next.strip_suffix('\\');
             let part = continuation.unwrap_or(next);
@@ -45,6 +52,85 @@ fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, st
             }
         }
     })
+}
+
+// Read one bounded logical statement at a time, including continued lines.
+fn stream_logical_lines(
+    mut reader: impl BufRead,
+) -> impl Iterator<Item = Result<(usize, Cow<'static, str>), String>> {
+    fn physical_line(reader: &mut impl BufRead) -> Result<Option<String>, String> {
+        let mut bytes = Vec::new();
+        Read::take(reader, 1024 * 1024 + 3)
+            .read_until(b'\n', &mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        if bytes.len() == 1024 * 1024 + 3 && bytes.last() != Some(&b'\n') {
+            return Err("OBJ physical line exceeds 1 MiB".into());
+        }
+        let line = String::from_utf8(bytes).map_err(|_| "Expected UTF-8 Wavefront source")?;
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.len() > 1024 * 1024 {
+            return Err("OBJ physical line exceeds 1 MiB".into());
+        }
+        Ok(Some(line.to_owned()))
+    }
+    fn content(line: &str) -> &str {
+        line.split('#').next().unwrap_or("").trim_end()
+    }
+    let mut line_no = 0usize;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let result = (|| {
+            let Some(first) = physical_line(&mut reader)? else {
+                return Ok(None);
+            };
+            line_no += 1;
+            let start = line_no;
+            let Some(prefix) = content(&first).strip_suffix('\\') else {
+                return Ok(Some((start, Cow::Owned(first))));
+            };
+            let mut joined = prefix.to_owned();
+            loop {
+                let next = physical_line(&mut reader)?
+                    .ok_or_else(|| format!("Line {start}: unterminated continuation"))?;
+                line_no += 1;
+                let next = content(&next).trim_start();
+                let continuation = next.strip_suffix('\\');
+                let part = continuation.unwrap_or(next);
+                if joined.len().saturating_add(part.len()).saturating_add(1) > 1024 * 1024 {
+                    return Err(format!("Line {start}: continued statement exceeds 1 MiB"));
+                }
+                joined.push(' ');
+                joined.push_str(part);
+                if continuation.is_none() {
+                    return Ok(Some((start, Cow::Owned(joined))));
+                }
+            }
+        })();
+        match result {
+            Ok(Some(line)) => Some(Ok(line)),
+            Ok(None) => {
+                done = true;
+                None
+            }
+            Err(error) => {
+                done = true;
+                Some(Err(error))
+            }
+        }
+    })
+}
+
+fn source_lines(
+    path: &Path,
+) -> Result<impl Iterator<Item = Result<(usize, Cow<'static, str>), String>>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(stream_logical_lines(std::io::BufReader::new(file)))
 }
 
 fn text(path: &Path, limit: usize) -> Result<String, String> {
@@ -99,10 +185,9 @@ fn material_libraries(arg: &str) -> Result<Vec<&str>, String> {
 
 /// Inspect the MTL files and diffuse maps declared by a Wavefront source.
 pub fn inspect_obj_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
-    let data = text(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let mut libraries = std::collections::BTreeSet::new();
-    for line in logical_lines(&data) {
+    for line in source_lines(path)? {
         let (_, line) = line?;
         let (op, arg) = statement(&line);
         if op == "mtllib" {
@@ -198,6 +283,18 @@ fn child_name(parent: &str, child: &str) -> Result<String, String> {
 
 pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let source = std::str::from_utf8(bytes).map_err(|_| "Expected UTF-8 Wavefront source")?;
+    snapshot_obj_lines(logical_lines(source), base)
+}
+
+pub(super) fn snapshot_obj_file(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    snapshot_obj_lines(source_lines(path)?, base)
+}
+
+fn snapshot_obj_lines<'a>(
+    lines: impl Iterator<Item = Result<(usize, Cow<'a, str>), String>>,
+    base: &Path,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
     let mut total = 0usize;
     let mut add = |name: &str, limit: usize, files: &mut BTreeMap<String, Vec<u8>>| {
@@ -217,7 +314,7 @@ pub(super) fn snapshot_obj(bytes: &[u8], base: &Path) -> Result<BTreeMap<String,
         Ok(())
     };
     let mut libraries = std::collections::BTreeSet::new();
-    for line in logical_lines(source) {
+    for line in lines {
         let (_, line) = line?;
         let (op, arg) = statement(&line);
         if op == "mtllib" {
@@ -272,7 +369,6 @@ fn statement(line: &str) -> (&str, &str) {
 
 /// Report OBJ and MTL features that the static importer cannot represent.
 pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
-    let source = text(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let mut notices = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -282,7 +378,7 @@ pub fn inspect_obj_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Strin
             notices.push(ImportNotice { location, message });
         }
     };
-    for line in logical_lines(&source) {
+    for line in source_lines(path)? {
         let (i, line) = line?;
         let (op, arg) = statement(&line);
         let location = format!("OBJ line {i}");
@@ -688,8 +784,7 @@ impl ObjMaterials {
 /// Import static OBJ polygons, explicit normals, UVs and supported MTL texture maps.
 pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let bytes = read_file(path, MAX_FILE)?;
-    convert_obj(path, &bytes, ObjFiles::Live(base))
+    convert_obj_lines(path, source_lines(path)?, ObjFiles::Live(base))
 }
 
 pub(super) fn convert_obj_snapshot(
@@ -700,8 +795,23 @@ pub(super) fn convert_obj_snapshot(
     convert_obj(path, bytes, ObjFiles::Snapshot(files))
 }
 
+pub(super) fn convert_obj_file_snapshot(
+    path: &Path,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<MeshAsset, String> {
+    convert_obj_lines(path, source_lines(path)?, ObjFiles::Snapshot(files))
+}
+
 fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAsset, String> {
     let data = std::str::from_utf8(bytes).map_err(|_| "Expected UTF-8 Wavefront source")?;
+    convert_obj_lines(path, logical_lines(data), files)
+}
+
+fn convert_obj_lines<'a>(
+    path: &Path,
+    lines: impl Iterator<Item = Result<(usize, Cow<'a, str>), String>>,
+    files: ObjFiles<'_>,
+) -> Result<MeshAsset, String> {
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
     let mut normals = Vec::new();
@@ -718,7 +828,7 @@ fn convert_obj(path: &Path, bytes: &[u8], files: ObjFiles<'_>) -> Result<MeshAss
     let mut smoothing = None;
     let mut has_normals = false;
     let mut missing_uv_materials = std::collections::BTreeSet::new();
-    for line in logical_lines(data) {
+    for line in lines {
         let (line_no, line) = line?;
         let (op, arg) = statement(&line);
         let mut parse = || -> Result<(), String> {
@@ -911,6 +1021,57 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn streamed_statements_match_in_memory_and_reject_bad_lines() {
+        let source = "v 0 0 0\r\nf 1 \\\n 2 3 # face\n# comment\n";
+        let expected: Vec<_> = logical_lines(source)
+            .map(|line| line.map(|(n, s)| (n, s.into_owned())))
+            .collect();
+        let actual: Vec<_> = stream_logical_lines(std::io::Cursor::new(source))
+            .map(|line| line.map(|(n, s)| (n, s.into_owned())))
+            .collect();
+        assert_eq!(actual, expected);
+        assert!(stream_logical_lines(std::io::Cursor::new([0xff]))
+            .next()
+            .unwrap()
+            .is_err());
+        let oversized = vec![b'x'; 1024 * 1024 + 1];
+        assert!(stream_logical_lines(std::io::Cursor::new(oversized))
+            .next()
+            .unwrap()
+            .is_err());
+        assert!(stream_logical_lines(std::io::Cursor::new("f 1 \\"))
+            .next()
+            .unwrap()
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "large source import stress test"]
+    fn streamed_obj_exceeds_legacy_source_limit_and_reuses_cache() {
+        let dir = Temp::new();
+        let path = dir.0.join("large.obj");
+        let mut file = std::fs::File::create(&path).unwrap();
+        let mut comment = vec![b' '; 64 * 1024];
+        comment[0] = b'#';
+        *comment.last_mut().unwrap() = b'\n';
+        for _ in 0..=1024 {
+            std::io::Write::write_all(&mut file, &comment).unwrap();
+        }
+        std::io::Write::write_all(&mut file, b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        drop(file);
+        assert!(std::fs::metadata(&path).unwrap().len() > MAX_FILE as u64);
+        let cache = dir.0.join("cache");
+        let built = super::super::import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(built.state, super::super::CacheState::Built);
+        let hit = super::super::import_obj_cached(&path, &cache).unwrap();
+        assert_eq!(hit.state, super::super::CacheState::Hit);
+        assert_eq!(hit.asset, built.asset);
+        let (snapshot, fingerprint) = super::super::import_model_snapshot(&path).unwrap();
+        assert_eq!(snapshot, built.asset);
+        assert_eq!(super::super::model_fingerprint(&path).unwrap(), fingerprint);
     }
 
     #[test]

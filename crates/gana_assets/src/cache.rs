@@ -114,6 +114,15 @@ fn key(
     files: &BTreeMap<String, Vec<u8>>,
     version: &str,
 ) -> (String, Vec<SourceDependency>) {
+    key_with_fingerprint(digest::fingerprint(bytes), path, files, version)
+}
+
+fn key_with_fingerprint(
+    source_fingerprint: [u8; 16],
+    path: &Path,
+    files: &BTreeMap<String, Vec<u8>>,
+    version: &str,
+) -> (String, Vec<SourceDependency>) {
     let mut manifest = Vec::new();
     fn field(out: &mut Vec<u8>, value: &[u8]) {
         out.extend_from_slice(&(value.len() as u64).to_le_bytes());
@@ -129,7 +138,7 @@ fn key(
             .to_ascii_lowercase()
             .as_bytes(),
     );
-    field(&mut manifest, &digest::fingerprint(bytes));
+    field(&mut manifest, &source_fingerprint);
     let mut dependencies = Vec::with_capacity(files.len());
     for (uri, data) in files {
         let hash = digest::fingerprint(data);
@@ -143,9 +152,61 @@ fn key(
     (digest::hex(&digest::digest(&manifest)), dependencies)
 }
 
+fn is_large_obj(path: &Path) -> Result<bool, String> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("obj"))
+    {
+        return Ok(false);
+    }
+    let metadata = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !metadata.is_file() {
+        return Err("Expected a regular OBJ source file".into());
+    }
+    Ok(metadata.len() > MAX_FILE as u64)
+}
+
+fn streamed_obj_fingerprint(path: &Path) -> Result<[u8; 16], String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let hash = digest::digest_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    Ok(hash[..16].try_into().unwrap())
+}
+
+struct StreamedObjSnapshot {
+    fingerprint: [u8; 16],
+    files: BTreeMap<String, Vec<u8>>,
+    key: String,
+    dependencies: Vec<SourceDependency>,
+}
+
+fn streamed_obj_snapshot(path: &Path) -> Result<StreamedObjSnapshot, String> {
+    let fingerprint = streamed_obj_fingerprint(path)?;
+    let files = super::obj::snapshot_obj_file(path)?;
+    let (key, dependencies) =
+        key_with_fingerprint(fingerprint, path, &files, "gana-obj-stream-conversion-1");
+    Ok(StreamedObjSnapshot {
+        fingerprint,
+        files,
+        key,
+        dependencies,
+    })
+}
+
+fn verify_streamed_obj(path: &Path, fingerprint: [u8; 16]) -> Result<(), String> {
+    if streamed_obj_fingerprint(path)? != fingerprint {
+        return Err("OBJ source changed during import".into());
+    }
+    Ok(())
+}
+
 /// Fingerprint a model and its declared local dependencies without converting it.
 /// Missing or unsafe dependencies return an error rather than a partial identity.
 pub fn model_fingerprint(path: &Path) -> Result<String, String> {
+    if is_large_obj(path)? {
+        let snapshot = streamed_obj_snapshot(path)?;
+        verify_streamed_obj(path, snapshot.fingerprint)?;
+        return Ok(snapshot.key);
+    }
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let extension = path
@@ -199,9 +260,15 @@ fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String
 }
 
 /// Convert from a snapshot of the source and its declared local dependencies.
-/// Convert from the same immutable source and dependency bytes used to compute
-/// the returned fingerprint. No cache files are written.
+/// Convert a source and its dependency snapshot without writing cache files.
+/// Large OBJ sources are streamed and checked for changes before returning.
 pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String> {
+    if is_large_obj(path)? {
+        let snapshot = streamed_obj_snapshot(path)?;
+        let asset = super::obj::convert_obj_file_snapshot(path, &snapshot.files)?;
+        verify_streamed_obj(path, snapshot.fingerprint)?;
+        return Ok((asset, snapshot.key));
+    }
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let extension = path
@@ -269,6 +336,34 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
 
 /// Convert OBJ from a bounded snapshot of its material libraries and textures.
 pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
+    if is_large_obj(path)? {
+        let StreamedObjSnapshot {
+            fingerprint,
+            files,
+            key,
+            dependencies,
+        } = streamed_obj_snapshot(path)?;
+        let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
+        if let Some(asset) = read_product(&product, &key, &source_name(path)) {
+            verify_streamed_obj(path, fingerprint)?;
+            return Ok(CachedImport {
+                asset,
+                state: CacheState::Hit,
+                dependencies,
+            });
+        }
+        let asset = super::obj::convert_obj_file_snapshot(path, &files)?;
+        verify_streamed_obj(path, fingerprint)?;
+        let state = match write_product(&product, &key, &asset) {
+            Ok(()) => CacheState::Built,
+            Err(error) => CacheState::Bypassed(error),
+        };
+        return Ok(CachedImport {
+            asset,
+            state,
+            dependencies,
+        });
+    }
     let bytes = read_file(path, MAX_FILE)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = super::obj::snapshot_obj(&bytes, base)?;
@@ -314,6 +409,19 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn streamed_source_verification_rejects_changes() {
+        let dir = TestDir::new();
+        let path = dir.0.join("model.obj");
+        fs::write(&path, "v 0 0 0\n").unwrap();
+        let fingerprint = streamed_obj_fingerprint(&path).unwrap();
+        assert!(verify_streamed_obj(&path, fingerprint).is_ok());
+        fs::write(&path, "v 1 0 0\n").unwrap();
+        assert!(verify_streamed_obj(&path, fingerprint)
+            .unwrap_err()
+            .contains("changed"));
     }
     fn external_fixture(dir: &Path) -> PathBuf {
         let example = include_str!("../../../examples/assets/normal-quad.gltf");

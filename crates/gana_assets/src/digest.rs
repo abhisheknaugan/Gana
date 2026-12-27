@@ -1,5 +1,9 @@
 // SHA-256 for reproducible, content-addressed import products.
 pub(super) fn digest(input: &[u8]) -> [u8; 32] {
+    digest_reader(input).expect("reading a byte slice cannot fail")
+}
+
+pub(super) fn digest_reader(mut input: impl std::io::Read) -> std::io::Result<[u8; 32]> {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -54,16 +58,34 @@ pub(super) fn digest(input: &[u8]) -> [u8; 32] {
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
     ];
-    let (chunks, remainder) = input.as_chunks::<64>();
-    for chunk in chunks {
-        block(&mut h, chunk, &K);
-    }
+    let mut chunk = [0u8; 64];
+    let mut length = 0u64;
+    let remainder = loop {
+        let mut filled = 0;
+        while filled < chunk.len() {
+            match input.read(&mut chunk[filled..]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    filled += n;
+                    length = length.checked_add(n as u64).ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, "Input too long")
+                    })?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        if filled < chunk.len() {
+            break &chunk[..filled];
+        }
+        block(&mut h, &chunk, &K);
+    };
     let mut tail = remainder.to_vec();
     tail.push(0x80);
     while tail.len() % 64 != 56 {
         tail.push(0);
     }
-    tail.extend_from_slice(&(input.len() as u64).wrapping_mul(8).to_be_bytes());
+    tail.extend_from_slice(&length.wrapping_mul(8).to_be_bytes());
     for chunk in tail.as_chunks::<64>().0 {
         block(&mut h, chunk, &K);
     }
@@ -71,7 +93,7 @@ pub(super) fn digest(input: &[u8]) -> [u8; 32] {
     for (bytes, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
         bytes.copy_from_slice(&word.to_be_bytes());
     }
-    out
+    Ok(out)
 }
 pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
@@ -84,6 +106,27 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reader_digest_handles_short_reads_and_errors() {
+        struct ShortReader<'a>(&'a [u8]);
+        impl std::io::Read for ShortReader<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = out.len().min(self.0.len()).min(7);
+                out[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                Ok(n)
+            }
+        }
+        struct FailingReader;
+        impl std::io::Read for FailingReader {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("read failed"))
+            }
+        }
+        let data = vec![b'a'; 1000];
+        assert_eq!(digest_reader(ShortReader(&data)).unwrap(), digest(&data));
+        assert!(digest_reader(FailingReader).is_err());
+    }
     #[test]
     fn sha256_matches_standard_vectors() {
         assert_eq!(
