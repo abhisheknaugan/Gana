@@ -1,7 +1,7 @@
 //! Shared height-gradient normals for aligned terrain tiles.
-use super::layout;
+use super::layout_with_pairs;
 #[cfg(test)]
-use super::{boundaries, report, Tile};
+use super::{boundaries, layout, report, Tile};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -87,7 +87,7 @@ pub struct TerrainSeamBake {
 
 impl TerrainSeamBake {
     pub fn new(scene: &crate::Scene, objects: &[u64]) -> Result<Self, String> {
-        let layout = layout(scene, objects)?;
+        let (layout, pairs) = layout_with_pairs(scene, objects)?;
         let tiles: Vec<_> = layout
             .iter()
             .map(|tile| BakeTile {
@@ -99,33 +99,30 @@ impl TerrainSeamBake {
         let mut neighbors: Vec<_> = (0..tiles.len()).map(|i| vec![i]).collect();
         let mut segments = Vec::new();
         let mut remaining = 0;
-        for (a, first) in tiles.iter().enumerate() {
+        for [a, b] in pairs {
+            let first = &tiles[a];
+            let second = &tiles[b];
             let (aw, ad, _) = first.field.dimensions();
-            for (b, second) in tiles.iter().enumerate().skip(a + 1) {
-                let (bw, bd, _) = second.field.dimensions();
-                let start = [
-                    first.grid[0].max(second.grid[0]),
-                    first.grid[1].max(second.grid[1]),
-                ];
-                let end = [
-                    (first.grid[0] + aw as i64 - 1).min(second.grid[0] + bw as i64 - 1),
-                    (first.grid[1] + ad as i64 - 1).min(second.grid[1] + bd as i64 - 1),
-                ];
-                if start[0] > end[0] || start[1] > end[1] {
-                    continue;
-                }
-                let width = (end[0] - start[0] + 1) as usize;
-                let count = width * (end[1] - start[1] + 1) as usize;
-                neighbors[a].push(b);
-                neighbors[b].push(a);
-                segments.push(Segment {
-                    pair: [a, b],
-                    start,
-                    width,
-                    count,
-                });
-                remaining += count;
-            }
+            let (bw, bd, _) = second.field.dimensions();
+            let start = [
+                first.grid[0].max(second.grid[0]),
+                first.grid[1].max(second.grid[1]),
+            ];
+            let end = [
+                (first.grid[0] + aw as i64 - 1).min(second.grid[0] + bw as i64 - 1),
+                (first.grid[1] + ad as i64 - 1).min(second.grid[1] + bd as i64 - 1),
+            ];
+            let width = (end[0] - start[0] + 1) as usize;
+            let count = width * (end[1] - start[1] + 1) as usize;
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+            segments.push(Segment {
+                pair: [a, b],
+                start,
+                width,
+                count,
+            });
+            remaining += count;
         }
         for list in &mut neighbors {
             list.sort_unstable();

@@ -56,14 +56,24 @@ took 1.12 ms total, with a 0.049 ms peak step. This excludes runtime publication
 and chunk rebuilding. Run
 `cargo test --release -p gana_core --lib benchmark_incremental_seam_samples -- --ignored --nocapture`.
 Layout validation and pair setup remain synchronous. Normal-map publication now
-shares immutable samples with render caches. Object-map assembly, comparison of
-changed sets and resident chunk invalidation remain synchronous. Run
+shares immutable samples with render caches. Object-map assembly and comparison
+of changed sets remain synchronous. Run
 `cargo test --release -p gana_runtime --lib benchmark_shared_seam_publication -- --ignored --nocapture`
 to compare sample copying and validation with shared-set publication.
 On the Ryzen 9 7900X, 20 synthetic publications of 256 tiles took 8.63 ms
 with sample copying and validation, and 0.112 ms with shared-set cloning.
 This isolates publication data preparation and excludes cache invalidation,
 rendering and GPU uploads.
+Layout validation and seam construction now reuse one pair search. On the
+Ryzen 9 7900X, 100 synthetic 256-tile setup searches took 2.81 ms with separate
+scans and 1.57 ms with shared discovery. Run
+`cargo test --release -p gana_core --lib benchmark_shared_terrain_pair_search -- --ignored --nocapture`.
+An attempted spatial sweep was slower on this fixture and was not retained.
+Normal changes now invalidate only chunks containing changed border samples.
+For 256 resident chunks and ten changes, the synthetic test rebuilt 2,560 chunks
+in 8.99 ms with full invalidation and 10 chunks in 0.332 ms with targeted
+invalidation. Run
+`cargo test --release -p gana_core --lib benchmark_targeted_border_invalidation -- --ignored --nocapture`.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the

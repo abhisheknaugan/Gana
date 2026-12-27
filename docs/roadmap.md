@@ -1279,5 +1279,6 @@ Surface texture baking now advances under a per-prepare row budget in the
 player. Shared-border normal calculation also advances under a sample budget.
 Normal-map publication shares immutable samples with render caches. Terrain
 texture hashing and weight generation advance with the surface row budget.
-Seam setup and remaining publication work still need profiling and bounded
-scheduling where measurements justify it.
+Seam setup shares pair discovery with layout validation. Normal updates rebuild
+only affected resident chunks. Remaining setup and publication work still need
+profiling and bounded scheduling where measurements justify it.

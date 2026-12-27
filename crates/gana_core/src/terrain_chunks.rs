@@ -565,8 +565,30 @@ impl TerrainChunkCache {
         if self.edge_normals.shares_storage(&normals) || self.edge_normals == normals {
             return Ok(false);
         }
+        // A changed sample can belong to the chunks on either side of a grid
+        // boundary. Interior chunks cannot use border overrides.
+        let changed = self
+            .edge_normals
+            .iter()
+            .filter_map(|(point, normal)| (normals.get(point) != Some(normal)).then_some(*point))
+            .chain(
+                normals
+                    .keys()
+                    .filter(|point| !self.edge_normals.contains_key(*point))
+                    .copied(),
+            );
+        let cells = self.grid.cells;
+        for [x, z] in changed {
+            for cx in [x / cells, x.saturating_sub(1) / cells] {
+                for cz in [z / cells, z.saturating_sub(1) / cells] {
+                    let coord = [cx, cz];
+                    if self.chunks.contains_key(&coord) {
+                        self.pending_dirty.insert(coord);
+                    }
+                }
+            }
+        }
         self.edge_normals = normals;
-        self.pending_dirty.extend(self.chunks.keys().copied());
         self.last_built.clear();
         Ok(true)
     }
@@ -1383,16 +1405,14 @@ mod tests {
         let mut normals = TerrainEdgeNormals::new();
         normals.insert([0, 0], [1., 0., 0.]);
         cache.set_edge_normals(normals).unwrap();
-        for _ in 0..4 {
-            assert_eq!(
-                cache
-                    .update_screen_work_budgeted(&field, None, false, view, 1)
-                    .unwrap()
-                    .built,
-                1
-            );
-            assert_eq!(cache.assets().count(), 4);
-        }
+        assert_eq!(
+            cache
+                .update_screen_work_budgeted(&field, None, false, view, 1)
+                .unwrap()
+                .built,
+            1
+        );
+        assert_eq!(cache.assets().count(), 4);
         assert_eq!(
             cache
                 .update_screen_work_budgeted(&field, None, false, view, 1)
@@ -1404,6 +1424,58 @@ mod tests {
             cache.chunks.chunks.get(&[0, 0]).unwrap().normals[0],
             [1., 0., 0.]
         );
+    }
+
+    #[test]
+    fn border_normal_changes_invalidate_only_incident_chunks() {
+        let field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let mut cache = TerrainChunkCache::new(&field, 4).unwrap();
+        cache.update(&field, [0.; 3], 100., None).unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        normals.insert([0, 4], [1., 0., 0.]);
+        assert!(cache.set_edge_normals(normals.clone()).unwrap());
+        assert_eq!(cache.pending_dirty, [[0, 0], [0, 1]].into_iter().collect());
+        assert_eq!(cache.update(&field, [0.; 3], 100., None).unwrap().built, 2);
+        normals.insert([16, 9], [0., 0., 1.]);
+        assert!(cache.set_edge_normals(normals).unwrap());
+        assert_eq!(cache.pending_dirty, [[3, 2]].into_iter().collect());
+        assert!(cache.set_edge_normals(TerrainEdgeNormals::new()).unwrap());
+        assert_eq!(
+            cache.pending_dirty,
+            [[0, 0], [0, 1], [3, 2]].into_iter().collect()
+        );
+        assert_eq!(cache.update(&field, [0.; 3], 100., None).unwrap().built, 3);
+    }
+
+    #[test]
+    #[ignore = "synthetic border normal invalidation benchmark"]
+    fn benchmark_targeted_border_invalidation() {
+        use std::time::Instant;
+        let field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        for targeted in [false, true] {
+            let mut cache = TerrainChunkCache::new(&field, 16).unwrap();
+            cache.update(&field, [0.; 3], 1000., None).unwrap();
+            let start = Instant::now();
+            let mut builds = 0;
+            for _ in 0..5 {
+                let mut normals = TerrainEdgeNormals::new();
+                normals.insert([0, 8], [1., 0., 0.]);
+                cache.set_edge_normals(normals).unwrap();
+                if !targeted {
+                    cache.pending_dirty.extend(cache.chunks.keys().copied());
+                }
+                builds += cache.update(&field, [0.; 3], 1000., None).unwrap().built;
+                cache.set_edge_normals(TerrainEdgeNormals::new()).unwrap();
+                if !targeted {
+                    cache.pending_dirty.extend(cache.chunks.keys().copied());
+                }
+                builds += cache.update(&field, [0.; 3], 1000., None).unwrap().built;
+            }
+            eprintln!(
+                "256 resident chunks, targeted={targeted}, builds={builds}, elapsed={:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

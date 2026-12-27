@@ -5195,6 +5195,16 @@
             "evidence": "crates/gana_core/src/terrain_chunks.rs#shared_border_normals_validate_once_and_match_cache_dimensions"
           },
           {
+            "name": "Reuse terrain tile pair discovery for validation and seam construction",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seams.rs#shared_pair_search_matches_reference_for_touching_and_overlapping_tiles"
+          },
+          {
+            "name": "Invalidate only chunks containing changed border normals",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#border_normal_changes_invalidate_only_incident_chunks"
+          },
+          {
             "name": "Refresh terrain seams when field storage changes under the same mesh ID",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"

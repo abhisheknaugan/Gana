@@ -3468,7 +3468,9 @@ normal maps into immutable, dimension-tagged sets. Runtime and render caches
 share their samples through reference counting. External normal maps are
 validated when constructing a set, and cache installation checks dimensions.
 Publishing still assembles object maps and compares changed sets synchronously.
-Resident chunk invalidation also remains synchronous.
+Layout validation and seam construction share a single touching-pair search.
+Border normal changes mark only resident chunks containing changed samples.
+Chunks sharing a sample are both marked, and existing pending edits are retained.
 
 Unpainted terrain samples its default layer weights directly during surface
 baking. The weight texture is generated in budgeted rows without allocating a

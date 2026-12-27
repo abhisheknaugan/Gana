@@ -49,6 +49,27 @@ struct Tile<'a> {
 }
 
 fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, String> {
+    layout_with_pairs(scene, ids).map(|(tiles, _)| tiles)
+}
+
+/// Find touching tiles once for both layout validation and seam construction.
+/// Bounds are inclusive so shared edges and corners are included.
+fn touching_pairs(bounds: &[([i64; 2], [i64; 2])]) -> Vec<[usize; 2]> {
+    let mut pairs = Vec::new();
+    for (i, a) in bounds.iter().enumerate() {
+        for (j, b) in bounds.iter().enumerate().skip(i + 1) {
+            if a.0[0] <= b.1[0] && b.0[0] <= a.1[0] && a.0[1] <= b.1[1] && b.0[1] <= a.1[1] {
+                pairs.push([i, j]);
+            }
+        }
+    }
+    pairs
+}
+
+fn layout_with_pairs<'a>(
+    scene: &'a crate::Scene,
+    ids: &[u64],
+) -> Result<(Vec<Tile<'a>>, Vec<[usize; 2]>), String> {
     if ids.is_empty() || ids.len() > super::MAX_TERRAINS {
         return Err("Select between 1 and 256 terrain objects".into());
     }
@@ -125,21 +146,29 @@ fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, Str
             tile.grid[axis] = coordinate.round() as i64;
         }
     }
+    let bounds: Vec<_> = tiles
+        .iter()
+        .map(|tile| {
+            let (width, depth, _) = tile.field.dimensions();
+            (
+                tile.grid,
+                [
+                    tile.grid[0] + (width - 1) as i64,
+                    tile.grid[1] + (depth - 1) as i64,
+                ],
+            )
+        })
+        .collect();
+    let pairs = touching_pairs(&bounds);
     // Shared edges and corners are allowed. Overlapping interiors are ambiguous.
-    for (i, a) in tiles.iter().enumerate() {
-        let (aw, ad, _) = a.field.dimensions();
-        for b in &tiles[i + 1..] {
-            let (bw, bd, _) = b.field.dimensions();
-            let overlap = |axis: usize, a_size: usize, b_size: usize| {
-                a.grid[axis] < b.grid[axis] + (b_size - 1) as i64
-                    && b.grid[axis] < a.grid[axis] + (a_size - 1) as i64
-            };
-            if overlap(0, aw, bw) && overlap(1, ad, bd) {
-                return Err("Terrain objects overlap in their interiors".into());
-            }
+    for &[a, b] in &pairs {
+        if (0..2).all(|axis| {
+            bounds[a].0[axis] < bounds[b].1[axis] && bounds[b].0[axis] < bounds[a].1[axis]
+        }) {
+            return Err("Terrain objects overlap in their interiors".into());
         }
     }
-    Ok(tiles)
+    Ok((tiles, pairs))
 }
 
 type Boundary = BTreeMap<(i64, i64), Vec<(usize, usize)>>;
@@ -396,6 +425,81 @@ fn install_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reference_touching_pairs(bounds: &[([i64; 2], [i64; 2])]) -> Vec<[usize; 2]> {
+        let mut pairs = Vec::new();
+        for i in 0..bounds.len() {
+            for j in i + 1..bounds.len() {
+                if (0..2).all(|axis| {
+                    bounds[i].0[axis] <= bounds[j].1[axis] && bounds[j].0[axis] <= bounds[i].1[axis]
+                }) {
+                    pairs.push([i, j]);
+                }
+            }
+        }
+        pairs
+    }
+
+    #[test]
+    fn shared_pair_search_matches_reference_for_touching_and_overlapping_tiles() {
+        let mut seed = 42u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 32) % 100) as i64
+        };
+        for count in [0, 1, 8, 64, 256] {
+            let bounds: Vec<_> = (0..count)
+                .map(|_| {
+                    let start = [next() - 50, next() - 50];
+                    (start, [start[0] + next() % 12, start[1] + next() % 12])
+                })
+                .collect();
+            assert_eq!(touching_pairs(&bounds), reference_touching_pairs(&bounds));
+        }
+        let edges = [([0, 0], [2, 2]), ([2, 0], [4, 2]), ([2, 2], [4, 4])];
+        assert_eq!(touching_pairs(&edges), reference_touching_pairs(&edges));
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain tile pair benchmark"]
+    fn benchmark_shared_terrain_pair_search() {
+        use std::{hint::black_box, time::Instant};
+        let bounds: Vec<_> = (0..16)
+            .flat_map(|z| (0..16).map(move |x| ([x * 16, z * 16], [x * 16 + 16, z * 16 + 16])))
+            .collect();
+        for shared in [false, true] {
+            let start = Instant::now();
+            for _ in 0..100 {
+                if shared {
+                    let pairs = touching_pairs(black_box(&bounds));
+                    black_box(pairs.iter().any(|&[a, b]| {
+                        (0..2).all(|axis| {
+                            bounds[a].0[axis] < bounds[b].1[axis]
+                                && bounds[b].0[axis] < bounds[a].1[axis]
+                        })
+                    }));
+                } else {
+                    let mut overlaps = 0;
+                    for i in 0..bounds.len() {
+                        for j in i + 1..bounds.len() {
+                            if (0..2).all(|axis| {
+                                bounds[i].0[axis] < bounds[j].1[axis]
+                                    && bounds[j].0[axis] < bounds[i].1[axis]
+                            }) {
+                                overlaps += 1;
+                            }
+                        }
+                    }
+                    black_box(overlaps);
+                    black_box(reference_touching_pairs(black_box(&bounds)));
+                }
+            }
+            eprintln!(
+                "256 tiles, 100 setup searches, shared={shared}: {:?}",
+                start.elapsed()
+            );
+        }
+    }
 
     /// Synthetic CPU benchmark. Includes mesh regeneration for the stroke.
     #[test]
