@@ -1,5 +1,6 @@
 //! Windows presentation for the standalone runtime.
 use crate::{
+    frame_profile::FrameProfile,
     gl,
     lighting::PlayerLighting,
     overlay, particles,
@@ -131,9 +132,19 @@ pub fn run(
     session: PlaySession,
     smoke: bool,
     clustered: bool,
+    profile_frames: Option<usize>,
 ) -> Result<(), String> {
     run_inner(
-        package, session, smoke, clustered, None, None, false, None, None,
+        package,
+        session,
+        smoke,
+        clustered,
+        profile_frames,
+        None,
+        None,
+        false,
+        None,
+        None,
     )
 }
 
@@ -144,6 +155,7 @@ pub fn run_streamed(
     game: gana_player::world::StreamedGame,
     smoke: bool,
     clustered: bool,
+    profile_frames: Option<usize>,
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
@@ -154,6 +166,7 @@ pub fn run_streamed(
         session,
         smoke,
         clustered,
+        profile_frames,
         Some(game),
         world_hlod,
         distant_hlod,
@@ -168,6 +181,7 @@ fn run_inner(
     mut session: PlaySession,
     smoke: bool,
     clustered: bool,
+    profile_frames: Option<usize>,
     mut game: Option<gana_player::world::StreamedGame>,
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
@@ -241,6 +255,7 @@ fn run_inner(
             Some(gana_runtime::HlodTree::new(&package.scene, &package.hlod)?)
         };
         let mut lights = PlayerLighting::new(&mut program, clustered);
+        let mut profile = FrameProfile::new(profile_frames)?;
         let (mut yaw, mut pitch) = package
             .scene
             .player_start
@@ -590,6 +605,9 @@ fn run_inner(
                     false,
                 )?;
             }
+            if let Some(profile) = &mut profile {
+                profile.begin()?;
+            }
             let frame = lights.frame(camera, session.scene(), &mut program)?;
             if smoke && frames == 0 {
                 println!("Player lighting: {}", lights.description());
@@ -825,6 +843,9 @@ fn run_inner(
                     return Err("Player smoke scene did not render visible geometry".into());
                 }
             }
+            if let Some(profile) = &mut profile {
+                profile.end()?;
+            }
             let error = glGetError();
             if error != 0 {
                 return Err(format!("Player OpenGL error {error}"));
@@ -833,6 +854,12 @@ fn run_inner(
                 return Err("Could not present player frame".into());
             }
             frames += 1;
+            if let Some(profile) = &mut profile {
+                if profile.complete() {
+                    profile.report()?;
+                    break 'render;
+                }
+            }
             if smoke && frames >= 3 {
                 if world_hlod.is_some()
                     && session.graph_state().is_none()

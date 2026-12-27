@@ -1,5 +1,6 @@
 //! Read-only streamed world flythrough for Windows.
 use crate::{
+    frame_profile::FrameProfile,
     gl,
     lighting::PlayerLighting,
     shadows::{PlayerShadows, ShadowSource},
@@ -20,6 +21,7 @@ pub fn run(
     observer: Option<[f64; 2]>,
     smoke: bool,
     clustered: bool,
+    profile_frames: Option<usize>,
 ) -> Result<(), String> {
     let mut world = WorldPreview::open(path)?;
     let mut position = world.start_position();
@@ -46,6 +48,7 @@ pub fn run(
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
         let mut terrain = SceneTerrain::new(32)?;
         let mut lights = PlayerLighting::new(&mut program, clustered);
+        let mut profile = FrameProfile::new(profile_frames)?;
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
         let (mut yaw, mut pitch) = world
             .scene()
@@ -125,6 +128,12 @@ pub fn run(
                 [width as u32, height as u32],
                 [0.1, 2000.],
             )?;
+            let profiling_frame = diagnostics.resident_cells > 0;
+            if profiling_frame {
+                if let Some(profile) = &mut profile {
+                    profile.begin()?;
+                }
+            }
             let frame = lights.frame(camera, world.scene(), &mut program)?;
             textures.begin_frame();
             let shadow = shadows.render(
@@ -169,12 +178,23 @@ pub fn run(
                     return Err("World smoke scene did not render visible geometry".into());
                 }
             }
+            if profiling_frame {
+                if let Some(profile) = &mut profile {
+                    profile.end()?;
+                }
+            }
             let error = glGetError();
             if error != 0 {
                 return Err(format!("World preview OpenGL error {error}"));
             }
             if SwapBuffers(window.dc) == 0 {
                 return Err("Could not present world preview".into());
+            }
+            if let Some(profile) = &mut profile {
+                if profile.complete() {
+                    profile.report()?;
+                    break 'render;
+                }
             }
             if smoke && diagnostics.resident_cells > 0 {
                 loaded_frames += 1;

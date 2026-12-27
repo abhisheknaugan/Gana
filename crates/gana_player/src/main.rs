@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod frame_profile;
+#[cfg(windows)]
 mod gl;
 #[cfg(windows)]
 mod lighting;
@@ -30,6 +32,7 @@ struct Options {
     observers: Vec<[f64; 2]>,
     smoke: bool,
     clustered_lighting: bool,
+    profile_frames: Option<usize>,
     ticks: Option<u32>,
 }
 
@@ -38,6 +41,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut scene = None;
     let mut smoke = false;
     let mut clustered_lighting = false;
+    let mut profile_frames = None;
     let mut ticks = None;
     let mut world = None;
     let mut world_check = false;
@@ -130,6 +134,20 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             smoke = true;
         } else if arg == "--clustered-lighting" {
             clustered_lighting = true;
+        } else if arg == "--profile-frames" {
+            if profile_frames.is_some() {
+                return Err("Duplicate frame profile option".into());
+            }
+            let count = args.next().ok_or("Expected a frame profile count")?;
+            let count: usize = count
+                .to_str()
+                .ok_or("Invalid frame profile count")?
+                .parse()
+                .map_err(|_| "Invalid frame profile count")?;
+            if !(1..=10_000).contains(&count) {
+                return Err("Frame profile count must be between 1 and 10000".into());
+            }
+            profile_frames = Some(count);
         } else if arg == "--headless-ticks" {
             let value = args.next().ok_or("Expected a tick count")?;
             let count: u32 = value
@@ -150,6 +168,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     }
     if clustered_lighting && (ticks.is_some() || world_check) {
         return Err("Clustered lighting requires an interactive graphics session".into());
+    }
+    if profile_frames.is_some() && (smoke || world_smoke || ticks.is_some() || world_check) {
+        return Err("Frame profiling requires an interactive graphics session".into());
     }
     if world.is_some()
         && (scene.is_some() || (smoke && !world_play) || (ticks.is_some() && !world_play))
@@ -208,6 +229,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         observers,
         smoke,
         clustered_lighting,
+        profile_frames,
         ticks,
     })
 }
@@ -215,7 +237,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
 fn run() -> Result<(), String> {
     let options = options(std::env::args_os().skip(1))?;
     #[cfg(not(windows))]
-    let _ = options.clustered_lighting;
+    let _ = (options.clustered_lighting, options.profile_frames);
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
@@ -271,6 +293,7 @@ fn run() -> Result<(), String> {
                     game,
                     options.smoke,
                     options.clustered_lighting,
+                    options.profile_frames,
                     options.world_hlod.as_deref(),
                     options.distant_hlod,
                     options
@@ -303,6 +326,7 @@ fn run() -> Result<(), String> {
                 options.observers.first().copied(),
                 options.world_smoke,
                 options.clustered_lighting,
+                options.profile_frames,
             );
         }
         #[cfg(not(windows))]
@@ -333,7 +357,13 @@ fn run() -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        window::run(package, session, options.smoke, options.clustered_lighting)
+        window::run(
+            package,
+            session,
+            options.smoke,
+            options.clustered_lighting,
+            options.profile_frames,
+        )
     }
     #[cfg(not(windows))]
     {
@@ -369,6 +399,31 @@ mod tests {
         ])
         .is_err());
         assert!(parse(&["--world", "w", "--world-check", "--clustered-lighting"]).is_err());
+        assert!(parse(&["--scene", "s", "--profile-frames"]).is_err());
+        for count in ["0", "10001", "invalid"] {
+            assert!(parse(&["--scene", "s", "--profile-frames", count]).is_err());
+        }
+        assert!(parse(&[
+            "--scene",
+            "s",
+            "--profile-frames",
+            "1",
+            "--profile-frames",
+            "2"
+        ])
+        .is_err());
+        assert!(parse(&[
+            "--scene",
+            "s",
+            "--profile-frames",
+            "1",
+            "--headless-ticks",
+            "1"
+        ])
+        .is_err());
+        assert!(parse(&["--scene", "s", "--profile-frames", "1", "--smoke-test"]).is_err());
+        assert!(parse(&["--world", "w", "--world-check", "--profile-frames", "1"]).is_err());
+        assert!(parse(&["--scene", "s", "--profile-frames", "10000"]).is_ok());
         assert!(
             parse(&["--scene", "s", "--clustered-lighting"])
                 .unwrap()

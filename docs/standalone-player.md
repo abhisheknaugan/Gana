@@ -357,3 +357,21 @@ Outside the grid, the renderer uses uniform lights. If cluster preparation
 fails, the player logs the reason and uses uniforms for the rest of the
 session. The current grid has a 32 MiB payload budget. Local light shadows
 and broad hardware qualification remain open.
+
+## Frame profiling
+
+Use `--profile-frames N` with an interactive scene or world to capture 1 to
+10,000 rendered frames and close the player after the capture.
+
+```powershell
+cargo run --release -p gana_player -- --world WORLD --world-play --profile-frames 300
+```
+
+The player prints a CSV block with frame number, CPU render submission time and
+GPU elapsed time in nanoseconds to standard output. A percentile summary goes to
+standard error. GPU queries are collected asynchronously. Blank GPU values mean
+the query ring was busy or the result did not arrive before the final timeout.
+CPU timing covers rendering submission, excluding simulation, streaming updates
+and buffer swap. GPU timing covers the submitted rendering commands and excludes
+presentation. These measurements do not report total frame time or GPU memory.
+Use the same workload, build profile, hardware and settings for comparisons.

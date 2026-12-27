@@ -2000,6 +2000,43 @@ fn world_cli_checks_routes_and_rejects_invalid_arguments() {
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
+fn world_frame_profile_gpu() {
+    let scratch = Scratch::world();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--observer", "1", "1", "--profile-frames", "8"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (_, csv) = stdout
+        .split_once("frame,cpu_render_ns,gpu_render_ns")
+        .expect("profile header");
+    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(rows.len(), 8, "{stdout}");
+    let mut gpu_samples = 0;
+    for (frame, row) in rows.iter().enumerate() {
+        let columns: Vec<_> = row.split(',').collect();
+        assert_eq!(columns.len(), 3);
+        assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
+        assert!(columns[1].parse::<u64>().unwrap() > 0);
+        if !columns[2].is_empty() {
+            columns[2].parse::<u64>().unwrap();
+            gpu_samples += 1;
+        }
+    }
+    assert!(gpu_samples > 0, "No GPU samples: {stdout}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Frame profile ns p50/p95/p99/max"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
 fn world_preview_gpu_smoke() {
     let scratch = Scratch::world();
     let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))

@@ -50,6 +50,29 @@ pub unsafe fn cluster_api() -> Result<gana_runtime::GlClusterApi, String> {
         get_error: native::glGetError,
     })
 }
+
+/// # Safety
+/// The player OpenGL context must remain current through timer destruction.
+pub unsafe fn frame_timer_api() -> Result<gana_runtime::GlFrameTimerApi, String> {
+    Ok(gana_runtime::GlFrameTimerApi {
+        gen_queries: gl!("glGenQueries", unsafe extern "system" fn(i32, *mut u32)),
+        delete_queries: gl!(
+            "glDeleteQueries",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        begin_query: gl!("glBeginQuery", unsafe extern "system" fn(u32, u32)),
+        end_query: gl!("glEndQuery", unsafe extern "system" fn(u32)),
+        get_query_u32: gl!(
+            "glGetQueryObjectuiv",
+            unsafe extern "system" fn(u32, u32, *mut u32)
+        ),
+        get_query_u64: gl!(
+            "glGetQueryObjectui64v",
+            unsafe extern "system" fn(u32, u32, *mut u64)
+        ),
+        get_error: native::glGetError,
+    })
+}
 pub unsafe fn shadow_api() -> Result<gana_runtime::GlShadowApi, String> {
     Ok(gana_runtime::GlShadowApi {
         gen_framebuffers: gl!(
