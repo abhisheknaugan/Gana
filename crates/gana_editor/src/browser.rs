@@ -10,6 +10,7 @@ pub struct Browser {
 pub enum Item {
     Mesh(u64),
     Project(usize),
+    Media(usize),
 }
 
 /// Scene instances live in the hierarchy. This browser lists reusable content.
@@ -42,6 +43,16 @@ pub fn page(e: &Editor, start: usize, limit: usize) -> (Vec<(Item, String, &'sta
                 &asset.relative_path.to_string_lossy(),
                 "Project model",
             );
+        }
+    }
+    if let Some(catalog) = &e.content_catalog {
+        for (i, asset) in catalog.assets.iter().enumerate() {
+            let kind = match asset.kind {
+                gana_assets::ContentKind::Model => continue,
+                gana_assets::ContentKind::Texture => "Texture",
+                gana_assets::ContentKind::Audio => "Audio",
+            };
+            add(Item::Media(i), &asset.relative_path.to_string_lossy(), kind);
         }
     }
     for asset in &e.scene.assets {
@@ -141,6 +152,31 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn media_is_searchable_and_exposes_contextual_actions() {
+        let mut e = Editor::default();
+        e.content_catalog = Some(gana_assets::ContentCatalog {
+            root: std::path::PathBuf::from("content"),
+            assets: vec![gana_assets::ContentAsset {
+                relative_path: std::path::PathBuf::from("wind.ogg"),
+                bytes: 123,
+                kind: gana_assets::ContentKind::Audio,
+            }],
+        });
+        assert_eq!(page(&e, 0, 10).0[0].0, Item::Media(0));
+        e.browser.query = "wind".into();
+        assert_eq!(page(&e, 0, 10).1, 1);
+        e.content_focus = Some(0);
+        let rows = crate::details::rows(&e);
+        assert!(rows.iter().any(|row| matches!(
+            row,
+            crate::details::Row::Action(_, crate::details::Action::PreviewContentAudio)
+        )));
+        assert!(rows.iter().any(|row| matches!(
+            row,
+            crate::details::Row::Action(_, crate::details::Action::AttachContentAudio)
+        )));
+    }
     #[test]
     fn scene_objects_are_not_content() {
         let mut e = Editor::default();

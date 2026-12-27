@@ -1,0 +1,5 @@
+[source.crates-io]
+replace-with = "vendored-registry"
+
+[source.vendored-registry]
+directory = "vendor/registry"

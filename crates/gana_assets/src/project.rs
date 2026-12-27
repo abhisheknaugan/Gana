@@ -17,7 +17,7 @@ impl ContentKind {
         match extension.as_str() {
             "gltf" | "glb" | "obj" => Some(Self::Model),
             "png" | "jpg" | "jpeg" | "tga" | "bmp" => Some(Self::Texture),
-            "wav" => Some(Self::Audio),
+            "wav" | "ogg" | "oga" => Some(Self::Audio),
             _ => None,
         }
     }
@@ -169,18 +169,16 @@ mod tests {
             "Textures/rock.JPEG",
             "Textures/mud.tga",
             "wind.WAV",
+            "music.OGG",
             "ignored.txt",
         ] {
             std::fs::write(root.join(path), b"test").unwrap();
         }
         let catalog = scan_content_folder(&root).unwrap();
-        assert_eq!(catalog.assets.len(), 4);
+        assert_eq!(catalog.assets.len(), 5);
         assert_eq!(catalog.matching("ROCK", None).len(), 2);
         assert_eq!(catalog.matching("", Some(ContentKind::Texture)).len(), 2);
-        assert_eq!(
-            catalog.matching("", Some(ContentKind::Audio))[0].relative_path,
-            PathBuf::from("wind.WAV")
-        );
+        assert_eq!(catalog.matching("", Some(ContentKind::Audio)).len(), 2);
         assert_eq!(scan_asset_folder(&root).unwrap().assets.len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }

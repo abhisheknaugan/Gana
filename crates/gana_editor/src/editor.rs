@@ -1624,6 +1624,8 @@ pub struct Editor {
     pub asset_query: String,
     pub project_view: bool,
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
+    pub content_catalog: Option<gana_assets::ContentCatalog>,
+    pub content_focus: Option<usize>,
     pub project_registry: crate::project_registry::ProjectRegistry,
     pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
     pub automatic_scene_reimport: bool,
@@ -1770,6 +1772,8 @@ impl Default for Editor {
             asset_query: String::new(),
             project_view: false,
             project_catalog: None,
+            content_catalog: None,
+            content_focus: None,
             project_registry: Default::default(),
             scene_reimport: None,
             automatic_scene_reimport: false,
@@ -5614,6 +5618,7 @@ impl Editor {
     pub fn reveal_selection(&mut self) {
         self.details.asset_mode = false;
         self.details.project_mode = false;
+        self.content_focus = None;
         self.details.query.clear();
         self.dock.visible = true;
         self.dock.inspector_visible = true;

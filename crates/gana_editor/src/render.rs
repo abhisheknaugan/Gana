@@ -5884,6 +5884,7 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
     for (n, (item, name, kind)) in items.iter().enumerate() {
         let r = layout.cell(n);
         let selected = match item {
+            Item::Media(i) => e.content_focus == Some(*i),
             Item::Mesh(id) => e.details.asset_mode && e.details.asset == Some(*id),
             Item::Project(i) => {
                 e.details.project_mode

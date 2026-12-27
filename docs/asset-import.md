@@ -1,5 +1,19 @@
 # Asset import
 
+## Audio and content browser
+
+Open an asset folder in the editor to list models, textures and audio in the
+Content browser. Select an audio source to preview it or attach it to the
+selected scene object in Details. WAV and mono or stereo Ogg Vorbis (`.ogg`,
+`.oga`) are accepted at 8–192 kHz. Other codecs in Ogg containers are unsupported.
+Audio is currently decoded to PCM in memory, with a 128 MiB source limit and a
+64 Mi-sample decoded limit. This path does not stream long tracks. Vorbis samples
+outside the playback range are clamped to [-1, 1].
+
+The generated `examples/assets/audio-tone.ogg` contains a synthetic 440 Hz tone
+for decoder tests. The Rust decoder uses Lewton, with upstream license notices
+in `vendor/registry`.
+
 Inspect a local static model before importing it into a scene.
 
 ```text

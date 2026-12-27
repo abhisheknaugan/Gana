@@ -1299,8 +1299,25 @@ fn show_project_assets(e: &mut Editor) {
     e.status = "Project assets shown".into();
 }
 fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
-    match gana_assets::scan_asset_folder(root) {
-        Ok(catalog) => {
+    match gana_assets::scan_content_folder(root) {
+        Ok(content) => {
+            let models = content
+                .assets
+                .iter()
+                .filter(|a| a.kind == gana_assets::ContentKind::Model)
+                .map(|a| gana_assets::ProjectAsset {
+                    relative_path: a.relative_path.clone(),
+                    bytes: a.bytes,
+                })
+                .collect::<Vec<_>>();
+            if models.len() > 20_000 {
+                e.status = "Asset folder exceeds 20000 models".into();
+                return;
+            }
+            let catalog = gana_assets::ProjectCatalog {
+                root: content.root.clone(),
+                assets: models,
+            };
             let count = catalog.assets.len();
             if e.project_catalog
                 .as_ref()
@@ -1309,6 +1326,8 @@ fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
                 e.project_registry = Default::default();
             }
             e.project_catalog = Some(catalog);
+            e.content_catalog = Some(content);
+            e.content_focus = None;
             show_project_assets(e);
             e.status = format!("Project assets -- {count} models");
         }
@@ -3189,13 +3208,13 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             let path = choose_dialog(
                 hwnd,
                 false,
-                wide("WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0"),
+                wide("Audio (*.wav;*.ogg;*.oga)\0*.wav;*.ogg;*.oga\0All files (*.*)\0*.*\0"),
                 wide("Preview audio"),
                 "wav",
             );
             if let Some(path) = path {
                 let result =
-                    gana_assets::import_wav(&path).and_then(audio_output::AudioPreview::play);
+                    gana_assets::import_audio(&path).and_then(audio_output::AudioPreview::play);
                 match result {
                     Ok(preview) => {
                         // The command dispatcher owns the editor. The window stores the output worker.
@@ -3218,12 +3237,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             } else if let Some(path) = choose_dialog(
                 hwnd,
                 false,
-                wide("WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0"),
+                wide("Audio (*.wav;*.ogg;*.oga)\0*.wav;*.ogg;*.oga\0All files (*.*)\0*.*\0"),
                 wide("Attach audio"),
                 "wav",
             ) {
                 if let Err(error) =
-                    gana_assets::import_wav(&path).and_then(|clip| e.attach_audio(clip))
+                    gana_assets::import_audio(&path).and_then(|clip| e.attach_audio(clip))
                 {
                     e.status = error.clone();
                     alert(hwnd, &error);
@@ -3814,6 +3833,42 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                 }
             }
             Action::AttachAudio => execute(hwnd, e, Command::AttachAudio),
+            Action::PreviewContentAudio | Action::AttachContentAudio | Action::UseContentDecal => {
+                let path = e.content_focus.and_then(|i| {
+                    let catalog = e.content_catalog.as_ref()?;
+                    let path = catalog
+                        .root
+                        .join(&catalog.assets.get(i)?.relative_path)
+                        .canonicalize()
+                        .ok()?;
+                    path.starts_with(&catalog.root).then_some(path)
+                });
+                let result = if let Some(path) = path {
+                    match action {
+                        Action::PreviewContentAudio => gana_assets::import_audio(&path)
+                            .and_then(audio_output::AudioPreview::play)
+                            .map(|preview| {
+                                AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
+                                unsafe {
+                                    SetTimer(hwnd, 7, 100, 0);
+                                }
+                                e.status = format!("Playing {}", path.display());
+                            }),
+                        Action::AttachContentAudio => {
+                            gana_assets::import_audio(&path).and_then(|clip| e.attach_audio(clip))
+                        }
+                        Action::UseContentDecal => gana_assets::import_texture(&path)
+                            .map(|texture| e.set_decal_texture(texture)),
+                        _ => unreachable!(),
+                    }
+                } else {
+                    Err("Content source is unavailable".into())
+                };
+                if let Err(error) = result {
+                    e.status = error.clone();
+                    alert(hwnd, &error);
+                }
+            }
             Action::AudioLoop => e.edit_audio(1),
             Action::AudioSpatial => e.edit_audio(2),
             Action::ChooseColor => {
@@ -3880,7 +3935,21 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
             .map(|i| i.0);
         e.commit_edit();
         match item {
+            Some(Item::Media(i)) => {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                e.asset_view = false;
+                e.project_view = false;
+                e.details.asset_mode = false;
+                e.details.project_mode = false;
+                e.content_focus = Some(i);
+                e.details.query.clear();
+                e.details.scroll = 0;
+                e.dock.visible = true;
+                e.dock.inspector_visible = true;
+                e.status = "Content asset selected".into();
+            }
             Some(Item::Mesh(id)) => {
+                e.content_focus = None;
                 open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
                 e.asset_view = false;
                 e.project_view = false;
@@ -3894,6 +3963,7 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
                 e.status = "Mesh asset selected".into();
             }
             Some(Item::Project(i)) => {
+                e.content_focus = None;
                 let result = e
                     .project_catalog
                     .as_ref()

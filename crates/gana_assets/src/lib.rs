@@ -12,6 +12,7 @@ mod mip_archive;
 mod mip_cache;
 mod model_reimport;
 mod obj;
+mod ogg;
 mod png;
 /// Import a bounded PNG as an RGBA texture.
 pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
@@ -120,6 +121,7 @@ pub use model_reimport::{
     ModelReimportPlan,
 };
 pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
+pub use ogg::{decode_ogg, import_audio, import_ogg};
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,
     ProjectAsset, ProjectCatalog,

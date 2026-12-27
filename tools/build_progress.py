@@ -192,6 +192,7 @@ def main():
     args = parser.parse_args()
     groups = load_groups()
     page = render(groups)
+    release, _ = v1.load(groups)
     outputs = {
         SITE / "index.html": page,
         SITE / "progress.html": page,
@@ -199,6 +200,7 @@ def main():
         SITE / "v1-release.json": (ROOT / "docs/v1-release.json").read_text(encoding="utf-8"),
         SITE / "v1-check-routing.json": (ROOT / "docs/v1-check-routing.json").read_text(encoding="utf-8"),
         ROOT / "docs/status-badges.svg": graphics.badges(groups),
+        ROOT / "docs/v1-status.svg": graphics.release_badge(v1.summary(release)),
         ROOT / "docs/status-map.svg": graphics.feature_map(groups),
     }
     if not args.check:

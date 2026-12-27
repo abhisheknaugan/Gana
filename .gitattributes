@@ -10,3 +10,6 @@
 /site/progress.html linguist-generated -linguist-detectable
 /site/progress.json linguist-generated=true
 /docs/status-*.svg linguist-generated=true
+/docs/v1-status.svg linguist-generated=true
+# Cargo verifies vendored source bytes against its checksum manifests.
+/vendor/registry/** -text

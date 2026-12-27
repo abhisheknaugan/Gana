@@ -70,6 +70,9 @@ impl Details {
 pub enum Action {
     PlaceAsset,
     ImportModel,
+    PreviewContentAudio,
+    AttachContentAudio,
+    UseContentDecal,
     AddBox,
     RemoveBox,
     ResetCollisionFilter,
@@ -193,6 +196,44 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         .map_or(e.details.query.as_str(), |v| v.text.as_str())
         .trim()
         .to_lowercase();
+    if let Some(index) = e.content_focus {
+        if let Some(asset) = e.content_catalog.as_ref().and_then(|c| c.assets.get(index)) {
+            let collapsed = query.is_empty() && e.details.collapsed(Section::Asset);
+            if collapsed {
+                return vec![Row::Section(Section::Asset, "Content asset", true)];
+            }
+            let mut rows = vec![
+                Row::Section(Section::Asset, "Content asset", false),
+                Row::ReadOnly("Path", asset.relative_path.to_string_lossy().into_owned()),
+                Row::ReadOnly("Source bytes", asset.bytes.to_string()),
+            ];
+            match asset.kind {
+                gana_assets::ContentKind::Audio => {
+                    rows.push(Row::Action("Preview audio", Action::PreviewContentAudio));
+                    rows.push(Row::Action(
+                        "Attach to selected object",
+                        Action::AttachContentAudio,
+                    ));
+                }
+                gana_assets::ContentKind::Texture => {
+                    rows.push(Row::Action(
+                        "Use as selected decal",
+                        Action::UseContentDecal,
+                    ));
+                }
+                gana_assets::ContentKind::Model => {}
+            }
+            if !query.is_empty() {
+                rows.retain(|row| match row {
+                    Row::ReadOnly(name, _) | Row::Action(name, _) => {
+                        name.to_lowercase().contains(&query)
+                    }
+                    _ => true,
+                });
+            }
+            return rows;
+        }
+    }
     if e.details.project_mode || (e.asset_view && e.project_view) {
         let Some(asset) = e.project_catalog.as_ref().and_then(|c| {
             c.assets.iter().find(|a| {

@@ -119,7 +119,7 @@ pub fn validate_content(root: &Path, relative: &Path) -> Result<ContentValidatio
             }
         }
         ContentKind::Audio => {
-            let clip = crate::import_wav(&path)?;
+            let clip = crate::import_audio(&path)?;
             ContentDetails::Audio {
                 sample_rate: clip.sample_rate(),
                 channels: clip.channels(),
