@@ -1268,27 +1268,16 @@ impl PlaySession {
         Ok(())
     }
 
-    /// Validate the streamed gameplay subset. Global UI, localization and graphs
-    /// may persist across cells. Cinematic operations and other stateful
-    /// cell systems require a separate lifecycle.
+    /// Validate global presentation data used by streamed gameplay.
     pub fn validate_streamed_static_scene(scene: &Scene) -> Result<(), String> {
-        if scene.cinematic_timeline.is_some() || scene.scene_camera.is_some() {
-            return Err(
-                "Streamed gameplay does not yet support cinematics or scene cameras".into(),
-            );
+        if let Some(timeline) = &scene.cinematic_timeline {
+            crate::CinematicTimeline::decode(timeline)?;
+        }
+        if let Some(camera) = scene.scene_camera {
+            camera.validate()?;
         }
         if let Some(text) = &scene.visual_graph {
-            let graph = Graph::decode(text)?;
-            if graph.nodes.iter().any(|node| {
-                matches!(
-                    node.kind,
-                    crate::NodeKind::PlaySceneCinematic
-                        | crate::NodeKind::CinematicMarker
-                        | crate::NodeKind::NamedCinematicMarker(_)
-                )
-            }) {
-                return Err("Streamed graphs cannot reference cinematics yet".into());
-            }
+            Graph::decode(text)?;
         }
         Ok(())
     }
@@ -1297,11 +1286,14 @@ impl PlaySession {
     /// character, input, fixed clock, water time and pending trigger events.
     /// Authored object edits are replaced by the supplied snapshot.
     pub fn replace_streamed_static_scene(&mut self, scene: &Scene) -> Result<(), String> {
-        Self::validate_streamed_static_scene(&self.scene)?;
-        Self::validate_streamed_static_scene(scene)?;
+        if self.streamed_bodies.is_none() {
+            Self::validate_streamed_static_scene(scene)?;
+        }
         if self.scene.visual_graph != scene.visual_graph
             || self.scene.visual_ui != scene.visual_ui
             || self.scene.localization_catalog != scene.localization_catalog
+            || self.scene.cinematic_timeline != scene.cinematic_timeline
+            || self.scene.scene_camera != scene.scene_camera
             || self.scene.vegetation_profile != scene.vegetation_profile
             || self.scene.vegetation_mesh_bindings != scene.vegetation_mesh_bindings
         {
@@ -1322,7 +1314,6 @@ impl PlaySession {
         if (self.streamed_bodies.is_none()
             && (self.dynamics.is_some() || scene.box_colliders.iter().any(|c| c.body.is_some())))
             || self.behaviors.is_some()
-            || self.cinematic.is_some()
         {
             return Err("Session contains stateful systems unsupported by static streaming".into());
         }
@@ -4536,6 +4527,105 @@ mod tests {
         play.set_paused(true);
         play.step_once().unwrap();
         assert!(play.cinematic_pose().unwrap().unwrap().position[0].abs() < 0.001);
+    }
+
+    #[test]
+    fn streamed_cinematic_graph_and_checkpoint_survive_cell_replacement() {
+        use crate::{
+            CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, ExecLink, ExecPort,
+            GraphNode, NodeKind, TimelineEvent,
+        };
+        use gana_core::{SceneObject, WorldSceneCells};
+        let camera = CameraSequence::new(
+            vec![CameraKey {
+                time: 0.,
+                position: [20., 3., 0.],
+                rotation: Default::default(),
+                vertical_fov: 60.,
+            }],
+            CameraInterpolation::Linear,
+        )
+        .unwrap();
+        let timeline = CinematicTimeline::new(
+            camera,
+            vec![TimelineEvent {
+                time: 2. / 60.,
+                name: "cue".into(),
+            }],
+            1.,
+        )
+        .unwrap();
+        let graph = Graph {
+            nodes: vec![
+                GraphNode {
+                    id: 1,
+                    kind: NodeKind::Start,
+                },
+                GraphNode {
+                    id: 2,
+                    kind: NodeKind::PlaySceneCinematic,
+                },
+                GraphNode {
+                    id: 3,
+                    kind: NodeKind::CinematicMarker,
+                },
+                GraphNode {
+                    id: 4,
+                    kind: NodeKind::Emit(42),
+                },
+            ],
+            exec: vec![
+                ExecLink {
+                    from: 1,
+                    port: ExecPort::Next,
+                    to: 2,
+                },
+                ExecLink {
+                    from: 3,
+                    port: ExecPort::Next,
+                    to: 4,
+                },
+            ],
+            data: vec![],
+        };
+        let mut scene = Scene {
+            cinematic_timeline: Some(timeline.encode().unwrap()),
+            visual_graph: Some(graph.encode().unwrap()),
+            ..Default::default()
+        };
+        let empty = scene.clone();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Cell".into(),
+            transform: Default::default(),
+        });
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0.; 3], &[1].into()).unwrap();
+        assert!(play.cinematic_pose().unwrap().is_some());
+        play.advance(1. / 60.).unwrap();
+        let payload = play
+            .encode_game_checkpoint(1, &crate::WorldChanges::default(), &catalog)
+            .unwrap();
+        play.replace_streamed_static_scene(&empty).unwrap();
+        play.advance(2. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![42]);
+        play.restore_game_checkpoint(streamed_loaded(payload), 1, &catalog)
+            .unwrap();
+        play.replace_streamed_static_scene(&scene).unwrap();
+        play.advance(2. / 60.).unwrap();
+        assert_eq!(play.drain_graph_signals(), vec![42]);
+        assert_eq!(play.drain_cinematic_events()[0].name, "cue");
+        let mut changed = scene.clone();
+        changed.cinematic_timeline = None;
+        assert!(play.replace_streamed_static_scene(&changed).is_err());
+        assert!(play.cinematic_pose().unwrap().is_some());
     }
 
     #[test]

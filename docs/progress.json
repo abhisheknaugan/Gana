@@ -4701,9 +4701,29 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_gameplay_gpu_smoke"
           },
           {
-            "name": "Reject graph operations on unloaded objects and cinematics",
+            "name": "Reject missing graph objects and unbound cinematic actions",
             "status": "done",
-            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_rejects_cinematics_and_missing_export_objects"
+            "evidence": "crates/gana_player/tests/world.rs#streamed_graph_rejects_missing_export_objects_and_cinematic_bindings"
+          },
+          {
+            "name": "Stream around both the player and the cinematic camera",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_cinematics_follow_camera_and_keep_player_cells_resident"
+          },
+          {
+            "name": "Load the authored scene camera and reject global changes",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_scene_camera_loads_its_view_and_rejects_global_changes"
+          },
+          {
+            "name": "Preserve cinematic graph events and checkpoints across cell changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_cinematic_graph_and_checkpoint_survive_cell_replacement"
+          },
+          {
+            "name": "Require a separate Escape press to close after skipping a cinematic",
+            "status": "done",
+            "evidence": "crates/gana_player/src/window.rs#escape_requires_release_before_another_action"
           },
           {
             "name": "Filter hidden streamed geometry in the player renderer",

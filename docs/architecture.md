@@ -60,7 +60,9 @@ bounded index. Gameplay validates the index against the graph and checks each
 owner as it loads. Visibility state stays in the graph across eviction.
 Rendering filters instances by graph visibility while preserving transforms
 and collision. The player bypasses HLOD proxies for graph scenes.
-Cinematic graph operations remain unsupported in streamed gameplay.
+Scene cameras and cinematic timelines are global. Streamed gameplay observes
+both the player and the active camera, and retains cinematic playback and graph
+marker state across cell changes.
 Catalog version 2 includes box collider bounds. Other stateful systems require
 separate cell lifecycle integration and are rejected in this mode.
 A headless route check uses the runtime traversal verifier. See
@@ -3048,4 +3050,7 @@ re-entry. The combined body budget is 4,096.
 
 The player stops when a body center crosses its source cell. Dynamic ownership
 migration and coordinated origin shifts remain open.
-Cinematics and scene cameras still require streamed lifecycle integration.
+Scene cameras and cinematic timelines remain global across resident snapshots.
+The player streams around the character and the active camera within the same
+budgets. A camera cut can pause presentation while required cells load.
+Changing global camera or timeline definitions during streaming is rejected.

@@ -7,6 +7,18 @@ use gana_runtime::{
 use gana_win32::*;
 use std::{ptr, time::Instant};
 
+#[derive(Default)]
+struct EscapeLatch(bool);
+
+impl EscapeLatch {
+    fn pressed(&mut self, focused: bool, down: bool) -> bool {
+        let down = focused && down;
+        let pressed = down && !self.0;
+        self.0 = down;
+        pressed
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
         0x0010 => {
@@ -183,6 +195,7 @@ fn run_inner(
         let mut listener_motion = ListenerMotion::default();
         let mut last = Instant::now();
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
+        let mut escape = EscapeLatch::default();
         let mut frames = 0;
         'render: loop {
             let mut msg = Msg::default();
@@ -232,8 +245,12 @@ fn run_inner(
             let dt = (now - last).as_secs_f64().min(0.1);
             last = now;
             let focused = GetForegroundWindow() == window.hwnd;
-            if focused && GetAsyncKeyState(27) < 0 {
-                break;
+            if escape.pressed(focused, focused && GetAsyncKeyState(27) < 0) {
+                if session.cinematic_pose()?.is_some() {
+                    session.stop_cinematic();
+                } else {
+                    break;
+                }
             }
             for key in [65, 68, 87, 83, 32, 69] {
                 session
@@ -249,9 +266,13 @@ fn run_inner(
                 Some(game) => game.sync(&mut session)?,
                 None => true,
             };
+            if !ready {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                continue;
+            }
             if let Some(game) = &game {
                 let generation = Some(game.scene_generation());
-                if ready && generation != presentation_generation {
+                if generation != presentation_generation {
                     if let Some(output) = &audio {
                         output.sync_resident(session.scene())?;
                     } else if !session.scene().audio_emitters.is_empty()
@@ -272,9 +293,7 @@ fn run_inner(
                     presentation_generation = generation;
                 }
             }
-            if ready {
-                session.advance(simulation_dt)?;
-            }
+            session.advance(simulation_dt)?;
             if let Some((effects, _)) = &mut particles {
                 effects.advance(session.scene(), simulation_dt)?;
             }
@@ -285,6 +304,11 @@ fn run_inner(
             session.drain_cinematic_events();
             if let Some(behavior) = session.scene_behaviors_mut() {
                 behavior.service_standalone_actions();
+            }
+            if let Some(game) = &game {
+                if !game.presentation_ready(&session)? {
+                    continue;
+                }
             }
             let mut rect = Rect::default();
             if GetClientRect(window.hwnd, &mut rect) == 0 {
@@ -463,4 +487,19 @@ fn run_inner(
     };
     drop(window);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EscapeLatch;
+
+    #[test]
+    fn escape_requires_release_before_another_action() {
+        let mut escape = EscapeLatch::default();
+        assert!(!escape.pressed(false, true));
+        assert!(escape.pressed(true, true));
+        assert!(!escape.pressed(true, true));
+        assert!(!escape.pressed(true, false));
+        assert!(escape.pressed(true, true));
+    }
 }

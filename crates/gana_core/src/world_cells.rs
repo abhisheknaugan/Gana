@@ -61,6 +61,7 @@ impl WorldSceneCells {
                 || !cell.spot_lights.is_empty()
                 || cell.localization_catalog.is_some()
                 || cell.cinematic_timeline.is_some()
+                || cell.scene_camera.is_some()
                 || cell.visual_graph.is_some()
                 || cell.visual_ui.is_some()
             {
@@ -629,6 +630,11 @@ mod tests {
             ],
             localization_catalog: Some("gana-localization 1\nfallback en\n".into()),
             cinematic_timeline: Some("gana-cinematic 1\n".into()),
+            scene_camera: Some(crate::SceneCamera {
+                position: [3., 4., 5.],
+                yaw: 0.,
+                pitch: 0.,
+            }),
             visual_graph: Some("gana-graph 1\nnode 1 start\n".into()),
             visual_ui: Some("gana-ui 1\n".into()),
             ..Default::default()
@@ -661,6 +667,10 @@ mod tests {
         let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
         assert_eq!(combined.localization_catalog, scene.localization_catalog);
         assert_eq!(combined.cinematic_timeline, scene.cinematic_timeline);
+        assert_eq!(combined.scene_camera, scene.scene_camera);
         assert_eq!(combined.visual_ui, scene.visual_ui);
+        let mut invalid_cell = split.cells[&first].clone();
+        invalid_cell.scene_camera = scene.scene_camera;
+        assert!(WorldSceneCells::combine(&split.global, [&invalid_cell]).is_err());
     }
 }

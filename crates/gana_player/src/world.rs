@@ -46,7 +46,11 @@ impl WorldPreview {
     }
 
     fn poll_residency(&mut self, observer: [f64; 2]) -> Result<(), String> {
-        let update = self.world.update(observer)?;
+        self.poll_residency_observers(&[observer])
+    }
+
+    fn poll_residency_observers(&mut self, observers: &[[f64; 2]]) -> Result<(), String> {
+        let update = self.world.update_observers(observers)?;
         self.dirty |= !update.loaded.is_empty() || !update.unloaded.is_empty();
         if let Some((cell, error)) = update.failed.first() {
             return Err(format!("World cell ({}, {}): {error}", cell.x, cell.z));
@@ -187,8 +191,8 @@ impl StreamedGame {
         Ok((game, package, session))
     }
 
-    fn poll(&mut self, position: [f64; 2]) -> Result<bool, String> {
-        self.preview.poll_residency(position)?;
+    fn poll(&mut self, observers: &[[f64; 2]]) -> Result<bool, String> {
+        self.preview.poll_residency_observers(observers)?;
         let diagnostics = self.preview.diagnostics();
         if diagnostics.excluded_cells != 0 {
             return Err("Streamed gameplay exceeded the world residency budget".into());
@@ -196,8 +200,10 @@ impl StreamedGame {
         if diagnostics.pending_loads != 0 {
             return Ok(false);
         }
-        if !self.preview.missing_near(position)?.is_empty() {
-            return Err("Required nearby cells exceed the residency limit".into());
+        for &position in observers {
+            if !self.preview.missing_near(position)?.is_empty() {
+                return Err("Required nearby cells exceed the residency limit".into());
+            }
         }
         if self.preview.dirty {
             for (&cell, scene) in self.preview.world.cells() {
@@ -231,7 +237,7 @@ impl StreamedGame {
     fn wait_for_position(&mut self, position: [f64; 2]) -> Result<(), String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            if self.poll(position)? {
+            if self.poll(&[position])? {
                 return Ok(());
             }
             if std::time::Instant::now() >= deadline {
@@ -241,12 +247,38 @@ impl StreamedGame {
         }
     }
 
-    /// Return false while loading. Call before each simulation advance.
-    pub fn sync(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
+    fn observers(session: &gana_runtime::PlaySession) -> Result<Vec<[f64; 2]>, String> {
         let p = session.character().position;
         if p.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
             return Err("Streamed gameplay exceeds the supported local coordinate range".into());
         }
+        let mut observers = vec![[f64::from(p[0]), f64::from(p[2])]];
+        let camera = session
+            .cinematic_pose()?
+            .map(|pose| pose.position)
+            .or(session.scene_camera_pose()?.map(|pose| pose.position));
+        if let Some(camera) = camera {
+            if camera.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
+                return Err("Streamed camera exceeds the supported local coordinate range".into());
+            }
+            observers.push([f64::from(camera[0]), f64::from(camera[2])]);
+        }
+        Ok(observers)
+    }
+
+    /// Check for a camera cut or movement into an unloaded area after a tick.
+    pub fn presentation_ready(&self, session: &gana_runtime::PlaySession) -> Result<bool, String> {
+        for observer in Self::observers(session)? {
+            if !self.preview.missing_near(observer)?.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Return false while loading. Call before each simulation advance.
+    pub fn sync(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
+        let observers = Self::observers(session)?;
         // Ownership migration is not yet supported. Fail before another tick
         // or eviction can leave a moving body without its collision cell.
         let size = self.preview.world.catalog().cell_size();
@@ -266,7 +298,7 @@ impl StreamedGame {
                 ));
             }
         }
-        if !self.poll([f64::from(p[0]), f64::from(p[2])])? {
+        if !self.poll(&observers)? {
             return Ok(false);
         }
         if self.pending_install {

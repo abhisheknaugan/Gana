@@ -15,7 +15,9 @@ the scene. Existing game folders are never overwritten.
 
 Run the exported executable directly. Use WASD to move, Space to jump, E to
 interact, and hold the right mouse button to look. Click UI controls or use Tab
-and Enter to navigate them. Escape closes the player.
+and Enter to navigate them. Escape stops an active cinematic and returns to
+the normal camera. Press Escape again to close the player. Skipping does not
+fire future cinematic markers.
 
 For command-line execution, supply a scene explicitly:
 
@@ -87,7 +89,10 @@ Global UI, localization and graphs can run across cell changes. Graphs can
 handle UI clicks, change locale and sun intensity, emit signals, set object
 visibility and handle object interactions. Visibility is retained when an object
 unloads and returns. Hidden objects remain collidable, as in the editor.
-Cinematic actions are rejected in streamed gameplay.
+Scene cameras and cinematic graph actions are supported. The player streams
+around both the character and the active camera. Camera cuts can pause
+presentation while nearby cells load. Cinematic playback and marker events
+survive cell changes. Both observers share the residency budget.
 
 World export validates graph object references and writes a bounded
 `world.gana-graph-objects` index. Re-export older worlds with object-specific
@@ -115,7 +120,7 @@ boundary and apply the returned world changes through the streaming host.
 The combined body cache is limited to 4,096 bodies. Coordinated origin shifts
 remain unsupported for streamed sessions.
 
-Cinematics and scene cameras remain unsupported in this mode.
+Global camera and timeline definitions must remain unchanged during streaming.
 Export Player still produces a scene package. Full streamed gameplay and
 large-world release validation remain open under V1-11 and V1-23.
 

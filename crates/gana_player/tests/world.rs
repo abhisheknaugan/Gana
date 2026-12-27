@@ -660,7 +660,7 @@ fn streamed_global_graph_ui_and_locale_survive_cell_replacement() {
 }
 
 #[test]
-fn streamed_graph_rejects_cinematics_and_missing_export_objects() {
+fn streamed_graph_rejects_missing_export_objects_and_cinematic_bindings() {
     use gana_runtime::{DataLink, ExecLink, ExecPort, Graph, GraphNode, NodeKind, PlaySession};
     let graph = Graph {
         nodes: vec![
@@ -704,7 +704,102 @@ fn streamed_graph_rejects_cinematics_and_missing_export_objects() {
         visual_graph: Some(cinematic.encode().unwrap()),
         ..Default::default()
     };
-    assert!(PlaySession::validate_streamed_static_scene(&scene).is_err());
+    assert!(PlaySession::validate_streamed_static_scene(&scene).is_ok());
+    assert!(
+        PlaySession::new_streamed_with_colliders(&scene, [0.; 3], &Default::default()).is_err()
+    );
+}
+
+#[test]
+fn streamed_cinematics_follow_camera_and_keep_player_cells_resident() {
+    use gana_runtime::{
+        CameraInterpolation, CameraKey, CameraSequence, CinematicTimeline, TimelineEvent,
+    };
+    let mut scene = Scene::default();
+    for (id, x) in [(1, 1.), (2, 1201.), (3, 2401.)] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Marker {id}"),
+            transform: Transform {
+                position: [x, 2., 1.],
+                ..Default::default()
+            },
+        });
+    }
+    let camera = CameraSequence::new(
+        vec![
+            CameraKey {
+                time: 0.,
+                position: [1201., 2., 1.],
+                rotation: Default::default(),
+                vertical_fov: 60.,
+            },
+            CameraKey {
+                time: 1.,
+                position: [2401., 2., 1.],
+                rotation: Default::default(),
+                vertical_fov: 60.,
+            },
+        ],
+        CameraInterpolation::Linear,
+    )
+    .unwrap();
+    let timeline = CinematicTimeline::new(
+        camera,
+        vec![TimelineEvent {
+            time: 0.5,
+            name: "middle".into(),
+        }],
+        1.,
+    )
+    .unwrap();
+    scene.cinematic_timeline = Some(timeline.encode().unwrap());
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.start_scene_cinematic(false).unwrap();
+    assert!(!game.presentation_ready(&session).unwrap());
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(game.presentation_ready(&session).unwrap());
+    assert!(session.scene().objects.iter().any(|o| o.id == 1));
+    assert!(session.scene().objects.iter().any(|o| o.id == 2));
+    game.advance_ticks(&mut session, 60).unwrap();
+    assert!(session.scene().objects.iter().any(|o| o.id == 1));
+    assert!(session.scene().objects.iter().any(|o| o.id == 3));
+    assert!(!session.scene().objects.iter().any(|o| o.id == 2));
+    session.stop_cinematic();
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(!session.scene().objects.iter().any(|o| o.id == 3));
+}
+
+#[test]
+fn streamed_scene_camera_loads_its_view_and_rejects_global_changes() {
+    let mut scene = Scene::default();
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Camera target".into(),
+        transform: Transform {
+            position: [1201., 2., 1.],
+            ..Default::default()
+        },
+    });
+    scene.scene_camera = Some(gana_core::SceneCamera {
+        position: [1201., 2., 1.],
+        yaw: 0.,
+        pitch: 0.,
+    });
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(session.scene().objects.iter().any(|o| o.id == 1));
+    let mut changed = session.scene().clone();
+    changed.scene_camera.as_mut().unwrap().position[0] = 0.;
+    assert!(session.replace_streamed_static_scene(&changed).is_err());
+    assert!(game.sync(&mut session).unwrap());
 }
 
 fn object_graph_scene() -> Scene {
