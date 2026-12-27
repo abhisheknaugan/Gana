@@ -149,6 +149,7 @@ pub struct PlaySession {
     view_pitch: f32,
     colliders: Option<CollisionWorld>,
     dynamics: Option<BoxDynamics>,
+    streamed_bodies: Option<std::collections::BTreeMap<u64, crate::dynamics::StreamedBodyState>>,
     body_objects: Vec<(usize, u64)>,
     box_objects: HashSet<u64>,
     mesh_objects: HashSet<u64>,
@@ -289,6 +290,7 @@ impl PlaySession {
             view_pitch: self.view_pitch,
             colliders: self.colliders.clone(),
             dynamics: self.dynamics.clone(),
+            streamed_bodies: self.streamed_bodies.clone(),
             body_objects: self.body_objects.clone(),
             box_objects: self.box_objects.clone(),
             mesh_objects: self.mesh_objects.clone(),
@@ -332,6 +334,15 @@ impl PlaySession {
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<String, String> {
+        if self.streamed_bodies.is_some()
+            && (self
+                .dynamics
+                .as_ref()
+                .is_some_and(|d| d.bodies().next().is_some())
+                || self.streamed_bodies.as_ref().is_some_and(|b| !b.is_empty()))
+        {
+            return Err("Streamed game checkpoints require a world residency checkpoint".into());
+        }
         self.scene.lighting.validate()?;
         if !self.character.position.iter().all(|v| v.is_finite())
             || !self.character.vertical_velocity.is_finite()
@@ -413,6 +424,15 @@ impl PlaySession {
         world_id: u128,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_some()
+            && (self
+                .dynamics
+                .as_ref()
+                .is_some_and(|d| d.bodies().next().is_some())
+                || self.streamed_bodies.as_ref().is_some_and(|b| !b.is_empty()))
+        {
+            return Err("Streamed game restoration requires a world residency checkpoint".into());
+        }
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
         let (body, version_two) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 2\n")
         {
@@ -700,6 +720,11 @@ impl PlaySession {
         particles_coordinated: bool,
         audio_coordinated: bool,
     ) -> Result<(), String> {
+        if self.streamed_bodies.is_some() {
+            return Err(
+                "World origin shifts for streamed sessions require coordinated world frames".into(),
+            );
+        }
         let unsupported = [
             (
                 !particles_coordinated && !self.scene.particle_emitters.is_empty(),
@@ -850,6 +875,7 @@ impl PlaySession {
             view_pitch: 0.,
             colliders: None,
             dynamics: None,
+            streamed_bodies: None,
             body_objects: Vec::new(),
             box_objects: HashSet::new(),
             mesh_objects: HashSet::new(),
@@ -918,13 +944,16 @@ impl PlaySession {
         spawn: [f32; 3],
         known_objects: &HashSet<u64>,
     ) -> Result<Self, String> {
-        Self::new_with_colliders_inner(
+        Self::validate_streamed_static_scene(scene)?;
+        let mut session = Self::new_with_colliders_inner(
             scene,
             spawn,
             &scene.box_colliders,
             true,
             Some(known_objects),
-        )
+        )?;
+        session.streamed_bodies = Some(Default::default());
+        Ok(session)
     }
 
     fn new_with_colliders_inner(
@@ -1057,6 +1086,11 @@ impl PlaySession {
         Ok(session)
     }
 
+    /// Inspect the current state of a resident dynamic box.
+    pub fn box_state(&self, id: u64) -> Option<DynamicBox> {
+        self.dynamics.as_ref()?.body(id).copied()
+    }
+
     /// Set a dynamic box's world-space velocity for subsequent simulation ticks.
     pub fn set_box_velocity(&mut self, id: u64, velocity: [f32; 3]) -> Result<(), String> {
         self.dynamics
@@ -1165,12 +1199,10 @@ impl PlaySession {
     /// may persist across cells. Cinematic operations and other stateful
     /// cell systems require a separate lifecycle.
     pub fn validate_streamed_static_scene(scene: &Scene) -> Result<(), String> {
-        if scene.box_colliders.iter().any(|c| c.body.is_some())
-            || !scene.box_distance_limits.is_empty()
-            || scene.cinematic_timeline.is_some()
-            || scene.scene_camera.is_some()
-        {
-            return Err("Streamed gameplay does not yet support dynamic bodies, cinematics or scene cameras".into());
+        if scene.cinematic_timeline.is_some() || scene.scene_camera.is_some() {
+            return Err(
+                "Streamed gameplay does not yet support cinematics or scene cameras".into(),
+            );
         }
         if let Some(text) = &scene.visual_graph {
             let graph = Graph::decode(text)?;
@@ -1214,27 +1246,72 @@ impl PlaySession {
         if self.graph_definition != authored_graph {
             return Err("The active graph differs from the streamed world graph".into());
         }
-        if self.dynamics.is_some() || self.behaviors.is_some() || self.cinematic.is_some() {
+        if (self.streamed_bodies.is_none()
+            && (self.dynamics.is_some() || scene.box_colliders.iter().any(|c| c.body.is_some())))
+            || self.behaviors.is_some()
+            || self.cinematic.is_some()
+        {
             return Err("Session contains stateful systems unsupported by static streaming".into());
         }
         // Global graph, UI and locale already belong to this session. Avoid
         // restarting them while rebuilding the resident collision indexes.
-        let candidate = Self::new_with_colliders_inner(
+        let mut candidate = Self::new_with_colliders_inner(
             scene,
             self.character.position,
             &scene.box_colliders,
             false,
             None,
         )?;
+        let mut archived = self.streamed_bodies.clone();
+        if let Some(archived) = &mut archived {
+            let previous = self.dynamics.as_ref();
+            if let Some(previous) = previous {
+                previous.validate_stream_constraints(&self.scene)?;
+            }
+            let mut next = candidate.dynamics.take().unwrap_or_default();
+            if let Some(previous) = previous {
+                next.copy_stream_settings(previous);
+            }
+            for body in previous.into_iter().flat_map(BoxDynamics::bodies) {
+                if next.body(body.id).is_none() {
+                    archived.insert(
+                        body.id,
+                        previous
+                            .and_then(|d| d.streamed_state(body.id))
+                            .ok_or("Missing streamed body state")?,
+                    );
+                }
+            }
+            let ids: Vec<_> = next.bodies().map(|body| body.id).collect();
+            for id in ids {
+                let state = previous
+                    .and_then(|d| d.streamed_state(id))
+                    .or_else(|| archived.remove(&id));
+                if let Some(state) = state {
+                    next.restore_streamed_state(state)?;
+                }
+            }
+            if archived.len() > 4096 {
+                return Err("Streamed physics suspended-body budget exceeded".into());
+            }
+            if previous.is_some() || next.bodies().next().is_some() {
+                candidate.dynamics = Some(next);
+            }
+            candidate.apply_bodies();
+        }
         let world = candidate
             .colliders
             .as_ref()
             .ok_or("Missing static collision world")?;
         let mut overlaps = self.trigger_overlaps.clone();
         let mut events = self.trigger_events.clone();
+        let dynamic = candidate
+            .dynamics
+            .as_ref()
+            .map(CollisionWorld::dynamic_queries);
         Self::collect_triggers(
             world,
-            None,
+            dynamic.as_ref(),
             &self.character,
             &[],
             None,
@@ -1249,6 +1326,9 @@ impl PlaySession {
             }
         }
         self.scene = candidate.scene;
+        self.dynamics = candidate.dynamics;
+        self.streamed_bodies = archived;
+        self.body_objects = candidate.body_objects;
         if let Some(intensity) = self.graph_state().and_then(GraphState::sun_intensity) {
             self.scene.lighting.intensity = intensity;
         }
@@ -3125,6 +3205,128 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn streamed_physics_scene() -> Scene {
+        use gana_core::{BoxBody, BoxCollider, BoxDistanceLimit, SceneObject, Transform};
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 2.), (2, 5.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Body {id}"),
+                transform: Transform {
+                    position: [x, 10., 2.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: Some(BoxBody::default()),
+            });
+        }
+        scene.box_distance_limits.push(BoxDistanceLimit {
+            a: 1,
+            b: 2,
+            min_distance: 2.,
+            max_distance: 4.,
+        });
+        scene
+    }
+
+    #[test]
+    fn streamed_bodies_keep_motion_constraints_and_settings_across_eviction() {
+        let scene = streamed_physics_scene();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.set_box_velocity(1, [1., 2., 0.]).unwrap();
+        play.set_body_buoyancy(1, Some(crate::Buoyancy::default()))
+            .unwrap();
+        play.set_box_solver_iterations(8).unwrap();
+        play.advance(1. / 60.).unwrap();
+        let before = play.dynamics.as_ref().unwrap().streamed_state(1).unwrap();
+        play.replace_streamed_static_scene(&scene).unwrap();
+        assert_eq!(play.dynamics.as_ref().unwrap().body(1), Some(&before.body));
+        assert_eq!(
+            play.scene.objects[0].transform.position,
+            before.body.position
+        );
+        assert_eq!(play.distance_limit_diagnostics().len(), 1);
+        play.replace_streamed_static_scene(&Scene::default())
+            .unwrap();
+        assert_eq!(play.streamed_bodies.as_ref().unwrap().len(), 2);
+        assert!(play.dynamics.as_ref().unwrap().body(1).is_none());
+        play.advance(0.1).unwrap();
+        play.replace_streamed_static_scene(&scene).unwrap();
+        let restored = play.dynamics.as_ref().unwrap().streamed_state(1).unwrap();
+        assert_eq!(restored.body, before.body);
+        assert_eq!(restored.buoyancy, before.buoyancy);
+        assert_eq!(play.dynamics.as_ref().unwrap().solver_iterations(), 8);
+        assert!(play.streamed_bodies.as_ref().unwrap().is_empty());
+        assert_eq!(play.distance_limit_diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn streamed_physics_rejects_changed_topology_without_mutation() {
+        let scene = streamed_physics_scene();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.remove_distance_limit(1, 2).unwrap();
+        let before = *play.dynamics.as_ref().unwrap().body(1).unwrap();
+        assert!(play
+            .replace_streamed_static_scene(&Scene::default())
+            .is_err());
+        assert_eq!(play.dynamics.as_ref().unwrap().body(1), Some(&before));
+        assert!(play.streamed_bodies.as_ref().unwrap().is_empty());
+        let mut invalid = scene.clone();
+        invalid.objects[0].transform.rotation[0] = 1.;
+        assert!(
+            PlaySession::new_streamed_with_colliders(&invalid, [0., 20., 0.], &[1, 2].into())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn streamed_physics_rejects_changed_body_definitions_on_reentry() {
+        let scene = streamed_physics_scene();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        play.set_box_velocity(1, [2., 0., 0.]).unwrap();
+        play.replace_streamed_static_scene(&Scene::default())
+            .unwrap();
+        let mut changed = scene.clone();
+        changed.box_colliders[0].body.as_mut().unwrap().mass = 2.;
+        assert!(play.replace_streamed_static_scene(&changed).is_err());
+        assert!(play.scene().objects.is_empty());
+        assert_eq!(play.streamed_bodies.as_ref().unwrap().len(), 2);
+        play.replace_streamed_static_scene(&scene).unwrap();
+        assert_eq!(play.box_state(1).unwrap().velocity, [2., 0., 0.]);
+        assert!(play.shift_local_frame([1., 0., 0.], false, false).is_err());
+    }
+
+    #[test]
+    fn streamed_physics_cache_budget_failure_is_atomic() {
+        let scene = streamed_physics_scene();
+        let mut play =
+            PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())
+                .unwrap();
+        let state = play.dynamics.as_ref().unwrap().streamed_state(1).unwrap();
+        let archive = play.streamed_bodies.as_mut().unwrap();
+        for id in 100..4196 {
+            archive.insert(id, state);
+        }
+        assert!(play
+            .replace_streamed_static_scene(&Scene::default())
+            .is_err());
+        assert!(play.box_state(1).is_some());
+        assert_eq!(play.streamed_bodies.as_ref().unwrap().len(), 4096);
+    }
 
     #[test]
     fn streamed_terrain_comparison_ignores_unrelated_cells() {

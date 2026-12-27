@@ -4745,6 +4745,26 @@
             "status": "done",
             "evidence": "crates/gana_runtime/src/session.rs#streamed_terrain_comparison_ignores_unrelated_cells"
           },
+          {
+            "name": "Preserve streamed box motion and constraints across eviction",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_physics_reenters_with_authored_constraints"
+          },
+          {
+            "name": "Cover moving boxes throughout their source cell",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#moving_boxes_expand_catalog_coverage_to_their_entire_cell"
+          },
+          {
+            "name": "Reject unsupported streamed body migration",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_dynamic_body_crossing_reports_unsupported_migration"
+          },
+          {
+            "name": "Keep streamed physics unchanged when the suspended cache is full",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_physics_cache_budget_failure_is_atomic"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",

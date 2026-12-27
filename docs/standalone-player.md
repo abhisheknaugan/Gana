@@ -74,7 +74,7 @@ cargo run -p gana_player -- --world path/to/world --world-play --headless-ticks 
 ```
 
 Gameplay uses the authored player start and the normal movement controls.
-It streams static meshes, terrain and box collision, including triggers and
+It streams meshes, terrain and box collision, including triggers and
 mesh ray queries. Simulation waits while cells load. A nearby-cell check stops
 play if required collision data cannot fit within the residency limit.
 The current local coordinate range is 100 km from the origin.
@@ -103,7 +103,16 @@ species meshes are stored globally, with sites regenerated against resident
 terrain in budgeted updates. Re-export worlds created before vegetation was
 included in the global scene.
 
-Dynamic bodies, cinematics and scene cameras remain unsupported in this mode.
+Dynamic boxes retain position, velocity and buoyancy while resident. On eviction
+they pause in a bounded cache and resume when their source cell returns.
+Authored distance limits must connect objects in the same cell. Runtime changes
+to constraint topology are unsupported. Bodies must keep their centers inside
+their source cell. Crossing the boundary stops gameplay with an error until
+ownership migration is implemented. Re-export older worlds containing moving
+boxes to include their full cell coverage. Streamed physics checkpoints and
+coordinated origin shifts remain open.
+
+Cinematics and scene cameras remain unsupported in this mode.
 Export Player still produces a scene package. Full streamed gameplay and
 large-world release validation remain open under V1-11 and V1-23.
 

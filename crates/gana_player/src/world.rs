@@ -139,6 +139,7 @@ pub struct StreamedGame {
     pending_install: bool,
     graph_objects: gana_runtime::WorldGraphObjects,
     scene_generation: u64,
+    body_owners: Vec<(u64, gana_core::CellCoord, usize)>,
 }
 
 impl StreamedGame {
@@ -166,6 +167,7 @@ impl StreamedGame {
             pending_install: true,
             graph_objects,
             scene_generation: 0,
+            body_owners: Default::default(),
         };
         let spawn = game
             .preview
@@ -245,11 +247,51 @@ impl StreamedGame {
         if p.iter().any(|v| !v.is_finite() || v.abs() > 100_000.) {
             return Err("Streamed gameplay exceeds the supported local coordinate range".into());
         }
+        // Ownership migration is not yet supported. Fail before another tick
+        // or eviction can leave a moving body without its collision cell.
+        let size = self.preview.world.catalog().cell_size();
+        for &(id, owner, index) in &self.body_owners {
+            let object = session
+                .scene()
+                .objects
+                .get(index)
+                .filter(|o| o.id == id)
+                .ok_or("Missing resident dynamic object")?;
+            let p = object.transform.position;
+            if (f64::from(p[0]) / size).floor() != f64::from(owner.x)
+                || (f64::from(p[2]) / size).floor() != f64::from(owner.z)
+            {
+                return Err(format!(
+                    "Dynamic body {id} crossed its source cell; body migration is unsupported"
+                ));
+            }
+        }
         if !self.poll([f64::from(p[0]), f64::from(p[2])])? {
             return Ok(false);
         }
         if self.pending_install {
+            let indices: std::collections::HashMap<_, _> = self
+                .preview
+                .scene()
+                .objects
+                .iter()
+                .enumerate()
+                .map(|(index, object)| (object.id, index))
+                .collect();
+            let mut owners = Vec::new();
+            for (&owner, cell) in self.preview.world.cells() {
+                for collider in cell.box_colliders.iter().filter(|c| c.body.is_some()) {
+                    owners.push((
+                        collider.object,
+                        owner,
+                        *indices
+                            .get(&collider.object)
+                            .ok_or("Missing streamed dynamic object")?,
+                    ));
+                }
+            }
             session.replace_streamed_static_scene(self.preview.scene())?;
+            self.body_owners = owners;
             self.pending_install = false;
             self.scene_generation = self.scene_generation.wrapping_add(1);
         }

@@ -3029,5 +3029,17 @@ Vegetation profiles, mesh bindings and bound species meshes are global world
 resources. Shared meshes are checked against cell copies during combination.
 The play session retains vegetation upload history across cell changes and
 invalidates generated sites when terrain storage or transforms change.
-Regeneration uses the existing per-update budget. Dynamic bodies, cinematics
-and scene cameras still require streamed lifecycle integration.
+Regeneration uses the existing per-update budget.
+
+## Streamed box physics
+
+The player retains authored cell ownership for dynamic boxes. Catalog coverage
+includes the owning cell expanded by each moving box's horizontal extent.
+The session transfers body state and buoyancy between resident solvers and a
+bounded suspended-body cache. Suspended bodies pause until their source cell
+returns. Authored constraints are confined to a single cell. Runtime constraint
+topology changes are rejected at scene replacement.
+
+The player stops when a body center crosses its source cell. Dynamic ownership
+migration, streamed checkpoints and coordinated origin shifts remain open.
+Cinematics and scene cameras still require streamed lifecycle integration.

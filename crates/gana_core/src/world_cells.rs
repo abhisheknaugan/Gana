@@ -12,6 +12,19 @@ pub struct WorldSceneCells {
 }
 
 impl WorldSceneCells {
+    fn include_moving_box(
+        bounds: &mut PartitionBounds,
+        cell: PartitionBounds,
+        collider: &crate::BoxCollider,
+        object: &crate::SceneObject,
+    ) {
+        for (axis, local) in [(0, 0), (1, 2)] {
+            let extent = f64::from(collider.half_extents[local] * object.transform.scale[local]);
+            bounds.min[axis] = bounds.min[axis].min(cell.min[axis] - extent);
+            bounds.max[axis] = bounds.max[axis].max(cell.max[axis] + extent);
+        }
+    }
+
     /// Combine resident cells with global data, deduplicating shared resources.
     pub fn combine<'a>(
         global: &Scene,
@@ -170,6 +183,18 @@ impl WorldSceneCells {
                 coverage = Some(bounds);
             }
         }
+        // A moving body may travel anywhere in its owning cell. Keep that
+        // cell discoverable even after it leaves its authored bounds.
+        if let Some(bounds) = &mut coverage {
+            for collider in scene.box_colliders.iter().filter(|c| c.body.is_some()) {
+                let object = scene
+                    .objects
+                    .iter()
+                    .find(|o| o.id == collider.object)
+                    .ok_or("Missing dynamic object")?;
+                Self::include_moving_box(bounds, index.cell_bounds(owner), collider, object);
+            }
+        }
         Ok(coverage)
     }
 
@@ -217,6 +242,16 @@ impl WorldSceneCells {
                 .ok_or("Missing world cell")?
                 .box_colliders
                 .push(*collider);
+            if collider.body.is_some() {
+                let bounds = index.cell_bounds(*cell);
+                let existing = coverage.get_mut(cell).ok_or("Missing world coverage")?;
+                let object = scene
+                    .objects
+                    .iter()
+                    .find(|o| o.id == collider.object)
+                    .ok_or("Missing dynamic object")?;
+                Self::include_moving_box(existing, bounds, collider, object);
+            }
         }
         for limit in &scene.box_distance_limits {
             let a = owners.get(&limit.a).ok_or("Missing distance limit owner")?;
@@ -497,6 +532,42 @@ mod tests {
             WorldSceneCells::combine(&split.global, split.cells.values().take(1)).unwrap();
         assert_eq!(resident.audio_emitters.len(), 1);
         resident.validate_audio().unwrap();
+    }
+
+    #[test]
+    fn moving_boxes_expand_catalog_coverage_to_their_entire_cell() {
+        let mut scene = Scene::default();
+        scene.objects.push(crate::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Moving box".into(),
+            transform: crate::Transform {
+                position: [1., 0., 1.],
+                scale: [2.; 3],
+                ..Default::default()
+            },
+        });
+        scene.box_colliders.push(crate::BoxCollider {
+            object: 1,
+            half_extents: [0.5; 3],
+            trigger: false,
+            body: Some(crate::BoxBody::default()),
+        });
+        let split = WorldSceneCells::split(&scene, 100.).unwrap();
+        let owner = CellCoord { x: 0, z: 0 };
+        let bounds = split.coverage[&owner];
+        assert_eq!(bounds.min, [-1., -1.]);
+        assert_eq!(bounds.max, [101., 101.]);
+        assert_eq!(
+            WorldSceneCells::coverage_in_cell(&split.cells[&owner], 100., owner).unwrap(),
+            Some(bounds)
+        );
+        assert_eq!(
+            split.catalog().unwrap().near([99., 99.], 0.).unwrap(),
+            vec![owner]
+        );
     }
 
     #[test]

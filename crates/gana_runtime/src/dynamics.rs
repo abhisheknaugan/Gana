@@ -462,6 +462,12 @@ pub struct BoxDynamics {
     solver_iterations: u8,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamedBodyState {
+    pub body: DynamicBox,
+    pub buoyancy: Option<Buoyancy>,
+}
+
 impl Default for BoxDynamics {
     fn default() -> Self {
         Self {
@@ -478,6 +484,62 @@ impl Default for BoxDynamics {
 }
 
 impl BoxDynamics {
+    pub(crate) fn streamed_state(&self, id: u64) -> Option<StreamedBodyState> {
+        Some(StreamedBodyState {
+            body: *self.bodies.get(&id)?,
+            buoyancy: self.buoyancy.get(&id).copied(),
+        })
+    }
+
+    pub(crate) fn restore_streamed_state(
+        &mut self,
+        state: StreamedBodyState,
+    ) -> Result<(), String> {
+        state.body.validate()?;
+        let current = self
+            .bodies
+            .get(&state.body.id)
+            .ok_or("Missing streamed body")?;
+        if current.half_extents != state.body.half_extents
+            || current.mass != state.body.mass
+            || current.restitution != state.body.restitution
+            || current.friction != state.body.friction
+        {
+            return Err("Streamed body definition changed".into());
+        }
+        self.set_buoyancy(state.body.id, state.buoyancy)?;
+        self.bodies.insert(state.body.id, state.body);
+        Ok(())
+    }
+
+    pub(crate) fn copy_stream_settings(&mut self, previous: &Self) {
+        self.gravity = previous.gravity;
+        self.continuous_pairs = previous.continuous_pairs;
+        self.solver_iterations = previous.solver_iterations;
+    }
+
+    pub(crate) fn validate_stream_constraints(
+        &self,
+        scene: &gana_core::Scene,
+    ) -> Result<(), String> {
+        if !self.joints.is_empty()
+            || self.limit_joints.len() != scene.box_distance_limits.len()
+            || scene.box_distance_limits.iter().any(|limit| {
+                self.limit_joints
+                    .get(&(limit.a.min(limit.b), limit.a.max(limit.b)))
+                    .is_none_or(|joint| {
+                        joint.min_distance != limit.min_distance
+                            || joint.max_distance != limit.max_distance
+                    })
+            })
+        {
+            return Err(
+                "Runtime constraint topology changes are unsupported during world streaming".into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn encode_checkpoint(&self) -> String {
         use std::fmt::Write;
         let [x, y, z] = self.gravity;

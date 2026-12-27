@@ -297,6 +297,81 @@ fn streamed_audio_assets_follow_world_cell_residency() {
 }
 
 #[test]
+fn streamed_dynamic_body_crossing_reports_unsupported_migration() {
+    let mut scene = Scene::default();
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Moving box".into(),
+        transform: Transform {
+            position: [99.9, 5., 2.],
+            ..Default::default()
+        },
+    });
+    scene.box_colliders.push(BoxCollider {
+        object: 1,
+        half_extents: [0.5; 3],
+        trigger: false,
+        body: Some(gana_core::BoxBody::default()),
+    });
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.set_box_velocity(1, [20., 0., 0.]).unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    let error = game.sync(&mut session).unwrap_err();
+    assert!(error.contains("crossed its source cell"), "{error}");
+}
+
+#[test]
+fn streamed_physics_reenters_with_authored_constraints() {
+    let mut scene = Scene::default();
+    for (id, position) in [(1, [1., 2., 1.]), (2, [3., 2., 1.]), (3, [0., -0.5, 100.])] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Physics {id}"),
+            transform: Transform {
+                position,
+                ..Default::default()
+            },
+        });
+    }
+    for (object, half_extents, body) in [
+        (1, [0.5; 3], Some(gana_core::BoxBody::default())),
+        (2, [0.5; 3], None),
+        (3, [20., 0.5, 1000.], None),
+    ] {
+        scene.box_colliders.push(BoxCollider {
+            object,
+            half_extents,
+            trigger: false,
+            body,
+        });
+    }
+    scene.box_distance_limits.push(gana_core::BoxDistanceLimit {
+        a: 1,
+        b: 2,
+        min_distance: 1.,
+        max_distance: 3.,
+    });
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 6200).unwrap();
+    assert!(session.box_state(1).is_none());
+    session.input().set_key(87, false);
+    session.input().set_key(83, true);
+    game.advance_ticks(&mut session, 6200).unwrap();
+    assert!(session.box_state(1).is_some());
+    assert_eq!(session.distance_limit_diagnostics().len(), 1);
+    assert!(session.distance_limit_diagnostics()[0].error.abs() < 0.1);
+}
+
+#[test]
 fn streamed_vegetation_keeps_global_species_meshes_without_resident_cells() {
     let mut scene = Scene::default();
     let mesh = Mesh::new(
