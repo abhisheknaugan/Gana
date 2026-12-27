@@ -198,6 +198,34 @@ impl PlaySession {
         audio: Option<&mut crate::SceneAudio>,
         listener_motion: Option<&mut crate::ListenerMotion>,
     ) -> Result<Option<[f32; 3]>, String> {
+        self.rebase_streamed_origin_inner(
+            origin,
+            observer,
+            particles,
+            audio,
+            listener_motion,
+            false,
+        )
+    }
+
+    /// Rebase a headless host that owns no external audio or particle state.
+    pub fn rebase_streamed_origin_headless(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+    ) -> Result<Option<[f32; 3]>, String> {
+        self.rebase_streamed_origin_inner(origin, observer, None, None, None, true)
+    }
+
+    fn rebase_streamed_origin_inner(
+        &mut self,
+        origin: &mut gana_core::WorldOrigin,
+        observer: [f64; 3],
+        particles: Option<&mut crate::SceneParticles>,
+        audio: Option<&mut crate::SceneAudio>,
+        listener_motion: Option<&mut crate::ListenerMotion>,
+        headless: bool,
+    ) -> Result<Option<[f32; 3]>, String> {
         if self.streamed_bodies.is_none() || self.streamed_origin != origin.position() {
             return Err("Origin does not match the streamed session".into());
         }
@@ -216,8 +244,8 @@ impl PlaySession {
         }
         self.shift_local_frame_inner(
             delta,
-            particles.is_some(),
-            audio.is_some(),
+            particles.is_some() || headless,
+            audio.is_some() || headless,
             Some(next.position()),
         )?;
         if let Some(p) = particles {
@@ -273,6 +301,59 @@ impl PlaySession {
         frame: CheckpointFrame<'_>,
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
+        self.load_origin_checkpoint_inner(
+            store,
+            slot,
+            world_id,
+            recovery,
+            catalog,
+            frame,
+            migrate,
+            |_| Ok(()),
+            false,
+        )
+    }
+
+    /// Restore a headless session after the host installs the validated world
+    /// overlay. A rejected overlay leaves the session and origin unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_headless_game_checkpoint_with_origin(
+        &mut self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: &mut gana_core::WorldOrigin,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+        install: impl FnOnce(&crate::WorldChanges) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        self.load_origin_checkpoint_inner(
+            store,
+            slot,
+            world_id,
+            recovery,
+            catalog,
+            CheckpointFrame::new(origin),
+            migrate,
+            install,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_origin_checkpoint_inner(
+        &mut self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+        install: impl FnOnce(&crate::WorldChanges) -> Result<(), String>,
+        headless: bool,
+    ) -> Result<crate::LoadedGameSession, String> {
         let loaded = store.load_migrated(slot, recovery, migrate)?;
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
         let mut rest = text
@@ -313,8 +394,8 @@ impl PlaySession {
         if shifted {
             candidate.shift_local_frame_inner(
                 delta,
-                frame.particles.is_some(),
-                frame.audio.is_some(),
+                frame.particles.is_some() || headless,
+                frame.audio.is_some() || headless,
                 self.streamed_bodies.as_ref().map(|_| target.position()),
             )?;
         }
@@ -325,6 +406,7 @@ impl PlaySession {
             data: play.as_bytes().to_vec(),
         };
         let result = candidate.restore_game_checkpoint(inner, world_id, catalog)?;
+        install(&result.changes)?;
         if shifted {
             if let Some(p) = frame.particles {
                 p.shift_origin(delta)?;

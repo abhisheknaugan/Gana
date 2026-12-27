@@ -146,6 +146,24 @@ The gameplay GPU smoke fixture starts beyond this threshold and exercises
 particle rendering after the shift. Headless callers can explicitly coordinate
 rebasing through `StreamedGame::rebase_at_character`.
 
+## Headless world checkpoints
+
+`StreamedGame::edit_world_transforms` applies validated authored transform
+overrides using a bounded `WorldChangeHistory`. Undo and redo schedule the
+resident scene and collision refresh. Call `sync` before advancing simulation
+after an edit, or use `advance_ticks` to wait for the refresh.
+
+`save_headless_checkpoint` saves the play state, current origin and active
+overrides together in a `SaveStore` slot. `load_headless_checkpoint` checks the
+caller-supplied world identity, installs the overrides and restores the session.
+It clears the supplied edit history only on success. Sync before resuming.
+Use `SaveRecovery::AllowBackup` to opt into backup recovery.
+
+These helpers assume there is no external audio or particle playback. The
+interactive window must coordinate its audio lock, particles and listener
+through the effect-aware origin APIs. Transform overrides must remain inside
+their authored cell coverage. Other kinds of world edits are still open.
+
 ## Static streaming cost
 
 The snapshot rebuild currently reconstructs collision and terrain indexes when

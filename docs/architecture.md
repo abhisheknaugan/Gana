@@ -3099,3 +3099,12 @@ The player walk verifier drives the normal character controller through a
 serpentine route, waits for streamed cells and coordinates origin shifts.
 Its JSON report measures simulated travel and estimated resident cell memory.
 It runs without a renderer or audio device.
+
+The headless player installs persistent transform overrides through the
+streamer and refreshes collision before advancing. Its checkpoint combines
+play state, origin and the active overrides. Restore validates a candidate
+session and installs the world overlay before committing it. A failed overlay
+installation leaves the session and origin unchanged. The caller's edit history
+is cleared only after a successful restore. Headless origin operations assume
+no external audio or particle state. Interactive hosts use the effect-aware
+operations and coordinate their presentation state explicitly.

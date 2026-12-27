@@ -11,6 +11,200 @@ use std::{
 static SCRATCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[test]
+fn streamed_checkpoint_restores_edits_collision_and_origin() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let platform = scene
+        .objects
+        .iter()
+        .find(|o| o.name == "Arrival platform")
+        .unwrap();
+    let mut moved = platform.transform.clone();
+    moved.position[0] += 2.;
+    let scratch = Scratch::scene(&scene, 1000.);
+    let store = gana_runtime::SaveStore::new(scratch.0.join("saves"), 1).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let mut history = gana_runtime::WorldChangeHistory::new(32).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 0 };
+    game.edit_world_transforms(&mut history, &[(cell, platform.id, moved.clone())])
+        .unwrap();
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    assert!(game.redo_world_edit(&mut history).unwrap());
+    let walk = game.verify_walk(&mut session, 2100.).unwrap();
+    assert!(walk.origin_shifts > 0);
+    game.save_headless_checkpoint(&mut session, &store, "walk", 42)
+        .unwrap();
+    let saved_position = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    let mut other = moved.clone();
+    other.position[0] += 2.;
+    game.edit_world_transforms(&mut history, &[(cell, platform.id, other)])
+        .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(game
+        .load_headless_checkpoint(
+            &mut session,
+            &store,
+            "walk",
+            99,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut history,
+        )
+        .is_err());
+    game.load_headless_checkpoint(
+        &mut session,
+        &store,
+        "walk",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut history,
+    )
+    .unwrap();
+    assert!(!game.undo_world_edit(&mut history).unwrap());
+    game.advance_ticks(&mut session, 1).unwrap();
+    let restored = session
+        .scene()
+        .objects
+        .iter()
+        .find(|o| o.id == platform.id)
+        .unwrap();
+    let world = game.origin().to_world(restored.transform.position).unwrap();
+    assert_eq!(world[0], f64::from(moved.position[0]));
+    let ray = game
+        .origin()
+        .to_local([world[0], world[1] + 10., world[2]])
+        .unwrap();
+    let hit = session
+        .raycast_colliders(ray, [0., -1., 0.], 20., false, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.object, platform.id);
+    let actual = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    assert!((actual[0] - saved_position[0]).abs() < 0.2);
+
+    let (mut fresh, _, mut fresh_session) = StreamedGame::start(&scratch.0).unwrap();
+    let bundle = WorldBundle::open(&scratch.0).unwrap();
+    let mut origin = fresh.origin();
+    let before = fresh_session.character().clone();
+    assert!(fresh_session
+        .load_headless_game_checkpoint_with_origin(
+            &store,
+            "walk",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &bundle.catalog,
+            &mut origin,
+            |_, _| Err("unsupported migration".into()),
+            |_| Err("overlay rejected".into()),
+        )
+        .is_err());
+    assert_eq!(fresh_session.character(), &before);
+    assert_eq!(origin.position(), fresh.origin().position());
+    let mut fresh_history = gana_runtime::WorldChangeHistory::new(32).unwrap();
+    let original = bundle.store.load(cell).unwrap();
+    let mut changed = original.clone();
+    changed
+        .objects
+        .iter_mut()
+        .find(|o| o.id == platform.id)
+        .unwrap()
+        .transform
+        .position[2] += 1.;
+    bundle.store.save(cell, &changed).unwrap();
+    let rejected = fresh.load_headless_checkpoint(
+        &mut fresh_session,
+        &store,
+        "walk",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut fresh_history,
+    );
+    bundle.store.save(cell, &original).unwrap();
+    assert!(rejected.is_err());
+    assert_eq!(fresh_session.character(), &before);
+    assert_eq!(fresh.origin().position(), origin.position());
+    fresh
+        .load_headless_checkpoint(
+            &mut fresh_session,
+            &store,
+            "walk",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut fresh_history,
+        )
+        .unwrap();
+    fresh.advance_ticks(&mut fresh_session, 1).unwrap();
+    assert_eq!(fresh.origin().position(), game.origin().position());
+    let object = fresh_session
+        .scene()
+        .objects
+        .iter()
+        .find(|o| o.id == platform.id)
+        .unwrap();
+    assert_eq!(
+        fresh.origin().to_world(object.transform.position).unwrap()[0],
+        f64::from(moved.position[0])
+    );
+
+    // Save while the edited cell is evicted, then restore from a fresh host.
+    fresh_session.set_view_yaw(0.).unwrap();
+    fresh_session.input().set_stick(0, [-1., 0.], 0.).unwrap();
+    fresh.advance_ticks(&mut fresh_session, 25_000).unwrap();
+    fresh_session.input().clear();
+    let far = fresh
+        .origin()
+        .to_world(fresh_session.character().position)
+        .unwrap();
+    assert!(far[0] > 2500.);
+    fresh
+        .save_headless_checkpoint(&mut fresh_session, &store, "far", 42)
+        .unwrap();
+    let (mut distant, _, mut distant_session) = StreamedGame::start(&scratch.0).unwrap();
+    distant
+        .load_headless_checkpoint(
+            &mut distant_session,
+            &store,
+            "far",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut fresh_history,
+        )
+        .unwrap();
+    distant.advance_ticks(&mut distant_session, 1).unwrap();
+    let restored_far = distant
+        .origin()
+        .to_world(distant_session.character().position)
+        .unwrap();
+    assert!((restored_far[0] - far[0]).abs() < 0.1);
+    assert!(!distant_session.scene().terrains.is_empty());
+    distant_session.set_view_yaw(0.).unwrap();
+    distant_session.input().set_stick(0, [1., 0.], 0.).unwrap();
+    distant.advance_ticks(&mut distant_session, 25_000).unwrap();
+    distant_session.input().clear();
+    let object = distant_session
+        .scene()
+        .objects
+        .iter()
+        .find(|o| o.id == platform.id)
+        .unwrap();
+    assert_eq!(
+        distant
+            .origin()
+            .to_world(object.transform.position)
+            .unwrap()[0],
+        f64::from(moved.position[0])
+    );
+}
+
+#[test]
 fn reference_walk_uses_character_collision_and_returns() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 1,

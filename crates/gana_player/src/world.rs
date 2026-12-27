@@ -169,6 +169,92 @@ pub struct WalkVerification {
 }
 
 impl StreamedGame {
+    /// Edit authored transforms in global coordinates. Call sync before advancing
+    /// simulation so the resident collision snapshot is refreshed.
+    pub fn edit_world_transforms(
+        &mut self,
+        history: &mut gana_runtime::WorldChangeHistory,
+        updates: &[(gana_core::CellCoord, u64, gana_core::Transform)],
+    ) -> Result<(), String> {
+        self.preview.world.edit_world_transforms(history, updates)?;
+        self.preview.dirty = true;
+        self.pending_install = true;
+        Ok(())
+    }
+
+    /// Undo a live world edit and schedule the collision snapshot refresh.
+    pub fn undo_world_edit(
+        &mut self,
+        history: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<bool, String> {
+        let changed = self.preview.world.undo_world_edit(history)?;
+        self.preview.dirty |= changed;
+        self.pending_install |= changed;
+        Ok(changed)
+    }
+
+    /// Redo a live world edit and schedule the collision snapshot refresh.
+    pub fn redo_world_edit(
+        &mut self,
+        history: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<bool, String> {
+        let changed = self.preview.world.redo_world_edit(history)?;
+        self.preview.dirty |= changed;
+        self.pending_install |= changed;
+        Ok(changed)
+    }
+
+    /// Save the current headless session and its active world overrides together.
+    pub fn save_headless_checkpoint(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+    ) -> Result<(), String> {
+        self.wait_for_session(session)?;
+        let empty = gana_runtime::WorldChanges::default();
+        let changes = self.preview.world.persistent_changes().unwrap_or(&empty);
+        session.save_game_checkpoint_with_origin(
+            store,
+            slot,
+            world_id,
+            changes,
+            self.preview.world.catalog(),
+            self.origin,
+        )
+    }
+
+    /// Restore a headless checkpoint and install its overlay before committing
+    /// the session. The next sync rebuilds resident collision and presentation.
+    pub fn load_headless_checkpoint(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: gana_runtime::SaveRecovery,
+        history: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<gana_runtime::LoadedGameSession, String> {
+        let catalog = self.preview.world.catalog().clone();
+        let world = &mut self.preview.world;
+        let loaded = session.load_headless_game_checkpoint_with_origin(
+            store,
+            slot,
+            world_id,
+            recovery,
+            &catalog,
+            &mut self.origin,
+            |_, _| Err("Checkpoint migration is unavailable".into()),
+            |changes| world.replace_changes(changes.clone()),
+        )?;
+        self.preview.dirty = true;
+        self.pending_install = true;
+        self.body_owners.clear();
+        history.clear();
+        Ok(loaded)
+    }
+
     /// Walk along world X and return using the normal character controller.
     /// The caller chooses a distance contained within the authored world.
     pub fn verify_walk(
@@ -267,8 +353,8 @@ impl StreamedGame {
                 [(-dx / remaining) as f32, (-dz / remaining) as f32],
                 0.,
             )?;
-            if self
-                .rebase_at_character(session, None, None, None)?
+            if session
+                .rebase_streamed_origin_headless(&mut self.origin, position)?
                 .is_some()
             {
                 result.origin_shifts += 1;

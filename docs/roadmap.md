@@ -30,7 +30,9 @@ rebases its local frame as the character travels. A deterministic 10 km fixture
 covers every tile in headless spatial route checks with cell memory limits.
 The headless walk verifier traverses the reference tile grid and exercises
 the character controller and origin shifts. Vehicle movement, HLOD, persisted
-edits and release validation remain open under V1-11 and V1-23.
+edits beyond transforms and release validation remain open under V1-11 and V1-23.
+Headless checkpoints restore streamed transform overlays and collision with
+origin-aware play state.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 
