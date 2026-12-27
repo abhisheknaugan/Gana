@@ -3864,6 +3864,11 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Preview generated vegetation in the editor viewport",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/vegetation_preview.rs#vegetation_preview_streams_and_refreshes_after_edits"
+            },
+            {
               "name": "Author vegetation profiles and mesh bindings in the inspector",
               "status": "done",
               "evidence": "crates/gana_editor/src/vegetation_fields.rs#vegetation_bindings_and_edits_survive_save_play_and_undo"

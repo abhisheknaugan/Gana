@@ -4686,6 +4686,31 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         return;
                     }
                     render::draw(&win.editor, w, h, win.font);
+                    if !win.painted && std::env::args().any(|a| a == "--vegetation-smoke-test") {
+                        for _ in 0..64 {
+                            if !render::vegetation_pending() { break; }
+                            render::draw(&win.editor, w, h, win.font);
+                        }
+                        let instances = render::vegetation_instances();
+                        let pending = render::vegetation_pending();
+                        let geometry = win.editor.dock.geometry_in(w, h);
+                        let width = geometry.viewport_width;
+                        let height = win.editor.dock.viewport_height(h);
+                        let mut before = vec![0u8; width as usize * height as usize * 4];
+                        let mut after = vec![0u8; before.len()];
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, before.as_mut_ptr().cast());
+                        let profile = win.editor.scene.vegetation_profile.take();
+                        render::draw(&win.editor, w, h, win.font);
+                        glReadPixels(geometry.viewport_x, BOTTOM, width, height, 0x1908, 0x1401, after.as_mut_ptr().cast());
+                        win.editor.scene.vegetation_profile = profile;
+                        let changed = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
+                        let error = glGetError();
+                        println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, pending {pending}, OpenGL error {error}");
+                        if instances == 0 || changed < 10 || pending || error != 0 {
+                            win.smoke_error = Some("Vegetation preview did not render successfully".into());
+                        }
+                        render::draw(&win.editor, w, h, win.font);
+                    }
                     if !win.painted && std::env::args().any(|a| a == "--sky-smoke-test") {
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let height = win.editor.dock.viewport_height(h);
@@ -5917,6 +5942,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         SetTimer(hwnd, 5, 16, 0);
                     } else {
                         KillTimer(hwnd, 5);
+                    }
+                    if render::vegetation_pending() {
+                        SetTimer(hwnd, 14, 33, 0);
+                    } else {
+                        KillTimer(hwnd, 14);
                     }
                     if win.smoke && !win.detached_smoke && !win.painted {
                         win.painted = true;
@@ -8062,6 +8092,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             TIMER if wp == 5 => {
                 KillTimer(hwnd, 5);
             }
+            TIMER if wp == 14 => {
+                if !render::vegetation_pending() {
+                    KillTimer(hwnd, 14);
+                }
+            }
             TIMER if wp == 6 => {
                 let Some(preview) = &mut e.character_preview else {
                     KillTimer(hwnd, 6);
@@ -8626,6 +8661,7 @@ pub fn run() -> Result<(), String> {
     let spot_smoke = std::env::args().any(|a| a == "--spot-light-smoke-test");
     let terrain_smoke = std::env::args().any(|a| a == "--terrain-smoke-test");
     let terrain_lod_smoke = std::env::args().any(|a| a == "--terrain-lod-smoke-test");
+    let vegetation_smoke = std::env::args().any(|a| a == "--vegetation-smoke-test");
     let hlod_smoke = std::env::args().any(|a| a == "--hlod-smoke-test");
     let play_smoke = std::env::args().any(|a| a == "--play-smoke-test");
     let graph_smoke = std::env::args().any(|a| a == "--graph-smoke-test");
@@ -8877,6 +8913,26 @@ pub fn run() -> Result<(), String> {
         if terrain_lod_smoke {
             editor.selected = None;
         }
+    }
+    if vegetation_smoke {
+        let mesh = gana_core::Mesh::new(
+            vec![
+                [-0.7, 0., -0.7],
+                [0.7, 0., -0.7],
+                [0.7, 0., 0.7],
+                [-0.7, 0., 0.7],
+                [0., 2.5, 0.],
+            ],
+            vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]],
+        )?;
+        let asset = gana_core::MeshAsset::new("Vegetation test mesh".into(), mesh)?;
+        editor.import_asset(asset);
+        crate::vegetation_fields::add_species(&mut editor);
+        if editor.scene.vegetation_mesh_bindings.is_empty() {
+            return Err(editor.status.clone());
+        }
+        editor.add_terrain();
+        editor.selected = None;
     }
     if play_smoke {
         editor.add_terrain();
@@ -9630,6 +9686,7 @@ pub fn run() -> Result<(), String> {
             || spot_smoke
             || terrain_smoke
             || terrain_lod_smoke
+            || vegetation_smoke
             || hlod_smoke
             || play_smoke
             || graph_smoke

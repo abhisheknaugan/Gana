@@ -36,9 +36,10 @@ distances and species weights and scales. Each mesh can be bound once.
 Remove a species or clear the profile from the terrain inspector. Changes
 support undo and are saved with the scene.
 
-The standalone player generates and renders vegetation from this profile.
-The editor does not yet display the generated instances in its viewport.
-Density painting is not connected to this profile workflow.
+The editor viewport and standalone player generate and render vegetation from
+this profile. The editor refreshes placements when terrain or profile settings
+change and reports preview errors in the status bar. Density painting is not
+connected to this profile workflow.
 
 ## Box distance limits
 

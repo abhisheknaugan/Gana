@@ -3227,3 +3227,9 @@ Edits use scene validation and undo checkpoints. Duplication and terrain
 scatter copy masks to new object IDs. Deleting objects or removing their
 box collider removes the corresponding filter. Trigger boxes retain their
 stored masks for later use when switched back to solid.
+
+The editor maintains a bounded vegetation stream per rendered scene. It
+rebuilds the stream when the profile, mesh bindings, or transformed terrain
+changes. Visible batches use the editor mesh and instancing paths, with
+individual draws as a fallback. A timer requests frames only while generation
+is pending. Density-map authoring remains separate.

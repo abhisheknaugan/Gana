@@ -1189,7 +1189,8 @@ queries retain their existing behavior. Angular joints remain open.
 The editor binds selected scene meshes to vegetation species and exposes
 scene-wide placement, detail and species parameters on terrain. Profile edits
 support undo and save with the scene. The standalone player renders the
-generated vegetation. Editor viewport preview and density painting remain open.
+generated vegetation. The editor now streams and renders a frustum-culled viewport
+preview, refreshing when the terrain or profile changes. Density painting remains open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports

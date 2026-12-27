@@ -32,7 +32,7 @@ Reviewed on 2026-12-26. Sources describe public interfaces and workflows. Forum 
 | Lighting | Scene sun, environment, point lights and spot lights | Lighting workspace |
 | Audio | Emitter editing and preview | Audio workspace or Details |
 | Effects | Render settings, particles and water | Effects workspace |
-| Vegetation | Bind scene meshes as species; edit scene-wide placement, detail distances, weights and scales from the terrain inspector | Generated viewport preview and density painting |
+| Vegetation | Bind scene meshes as species; edit scene-wide placement, detail distances, weights and scales from the terrain inspector | Density painting |
 | Terrain | Sculpt, paint and terrain tools | Terrain workspace |
 | Scripting | Scene graph, node library, connections and play actions | Scripting workspace |
 | Project settings | Defaults for the project | Edit menu |
