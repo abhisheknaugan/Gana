@@ -970,7 +970,7 @@ mod tests {
         scene.terrains[0].field.paint([0., 0.], 3., 1., 1).unwrap();
         let mut terrain = SceneTerrain::with_frame_budgets(8, 16, 3).unwrap();
         assert!(terrain.set_surface_row_budget(Some(0)).is_err());
-        for _ in 0..5 {
+        for _ in 0..11 {
             let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
             assert_eq!(terrain.surface_rows_processed(), 3);
             assert_eq!(terrain.surface_deferred_objects(), 2);
@@ -978,7 +978,7 @@ mod tests {
             assert_eq!(terrain.pending_surface_bakes(), 1);
         }
         terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
-        assert_eq!(terrain.surface_rows_processed(), 2);
+        assert_eq!(terrain.surface_rows_processed(), 1);
         assert_eq!(terrain.surface_deferred_objects(), 0);
         let old = terrain.instances[&1].cache.shared_surface();
         assert!(Arc::ptr_eq(
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(terrain.pending_surface_bakes(), 1);
         let obsolete = TerrainSurfaceKey::of(&scene.terrains[0].field);
         scene.terrains[0].field.paint([0., 0.], 3., 1., 3).unwrap();
-        for _ in 0..6 {
+        for _ in 0..12 {
             terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
             assert!(terrain.surface_rows_processed() <= 3);
         }
@@ -1031,10 +1031,15 @@ mod tests {
         terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
         assert_eq!(terrain.surface_rows_processed(), 20);
         assert_eq!(terrain.pending_surface_bakes(), 1);
+        let removed_key = TerrainSurfaceKey::of(&scene.terrains[0].field);
         scene.objects.remove(1);
         scene.objects[0].mesh = Some(mesh);
         terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
         assert!(terrain.surface_rows_processed() <= 20);
+        assert!(!terrain.surface_bakes.contains_key(&removed_key));
+        assert_eq!(terrain.pending_surface_bakes(), 1);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert_eq!(terrain.surface_rows_processed(), 14);
         assert!(terrain.surface_bakes.is_empty());
         assert!(terrain.instances.contains_key(&1));
         terrain.set_surface_row_budget(None).unwrap();

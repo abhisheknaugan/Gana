@@ -3449,8 +3449,10 @@ cache surface. Unused surfaces are released when their last cache is removed.
 player and its shadow renderer each use a separate 64-row budget per prepare.
 Runtime caches keep the previous surface and meshes while an edit is baking.
 New terrain becomes available after its bake finishes. Obsolete pending bakes
-are discarded when their inputs leave the scene. Row counts cover pixel work.
-Texture finalization, hashing and weight copies remain synchronous.
+are discarded when their inputs leave the scene. Row counts cover pixel work,
+including weight texture generation. Texture hashes advance with each batch.
+Finalization transfers the pixel buffer without copying it. Small material flags
+and surface assembly remain synchronous.
 The runtime reports processed rows and deferred objects. Player smoke checks
 wait for deferred surfaces before checking visible geometry.
 
@@ -3469,5 +3471,5 @@ Publishing still assembles object maps and compares changed sets synchronously.
 Resident chunk invalidation also remains synchronous.
 
 Unpainted terrain samples its default layer weights directly during surface
-baking. Surface assembly creates the required weight texture without allocating
-a separate heightfield-sized array of default weights.
+baking. The weight texture is generated in budgeted rows without allocating a
+separate heightfield-sized array of default weights.

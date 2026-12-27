@@ -12,45 +12,95 @@ pub enum TextureUsage {
 pub struct Texture {
     width: u32,
     height: u32,
-    pixels: Arc<[u8]>,
+    pixels: Arc<Vec<u8>>,
     id: u64,
 }
 
 pub const MAX_TEXTURE_SIDE: u32 = 1024;
 pub const MAX_TEXTURE_BYTES: usize = 8 * 1024 * 1024;
 
-impl Texture {
-    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
-        heap.shared(self.pixels.as_ptr() as usize, self.pixels.len());
+struct TextureHash(u64);
+
+impl TextureHash {
+    fn new(width: u32, height: u32) -> Self {
+        let mut hash = Self(0xcbf29ce484222325);
+        hash.update(&width.to_le_bytes());
+        hash.update(&height.to_le_bytes());
+        hash
     }
 
-    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, String> {
-        if width == 0
-            || height == 0
-            || width > MAX_TEXTURE_SIDE
-            || height > MAX_TEXTURE_SIDE
-            || pixels.len() != width as usize * height as usize * 4
-        {
+    fn update(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+}
+
+/// Internal append-only texture construction for budgeted producers.
+pub(crate) struct TextureBuilder {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    hash: TextureHash,
+}
+
+impl TextureBuilder {
+    pub(crate) fn new(width: u32, height: u32) -> Result<Self, String> {
+        if !Texture::valid_dimensions(width, height) {
             return Err("Invalid texture dimensions or pixel data".into());
         }
         Ok(Self {
             width,
             height,
-            id: Self::hash(width, height, &pixels),
-            pixels: pixels.into(),
+            pixels: Vec::with_capacity(width as usize * height as usize * 4),
+            hash: TextureHash::new(width, height),
         })
     }
-    fn hash(width: u32, height: u32, pixels: &[u8]) -> u64 {
-        let mut hash = 0xcbf29ce484222325u64;
-        for byte in width
-            .to_le_bytes()
-            .iter()
-            .chain(&height.to_le_bytes())
-            .chain(pixels)
-        {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+
+    /// The writer must only append to the buffer and leave existing bytes intact.
+    pub(crate) fn append_with<T>(&mut self, write: impl FnOnce(&mut Vec<u8>) -> T) -> T {
+        let start = self.pixels.len();
+        let result = write(&mut self.pixels);
+        self.hash.update(&self.pixels[start..]);
+        result
+    }
+
+    pub(crate) fn finish(self) -> Result<Texture, String> {
+        if self.pixels.len() != self.width as usize * self.height as usize * 4 {
+            return Err("Invalid texture dimensions or pixel data".into());
         }
-        hash
+        Ok(Texture {
+            width: self.width,
+            height: self.height,
+            pixels: Arc::new(self.pixels),
+            id: self.hash.0,
+        })
+    }
+}
+
+impl Texture {
+    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
+        heap.shared(self.pixels.as_ptr() as usize, self.pixels.capacity());
+    }
+
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, String> {
+        if !Self::valid_dimensions(width, height)
+            || pixels.len() != width as usize * height as usize * 4
+        {
+            return Err("Invalid texture dimensions or pixel data".into());
+        }
+        let mut hash = TextureHash::new(width, height);
+        hash.update(&pixels);
+        Ok(Self {
+            width,
+            height,
+            id: hash.0,
+            pixels: Arc::new(pixels),
+        })
+    }
+
+    fn valid_dimensions(width: u32, height: u32) -> bool {
+        width > 0 && height > 0 && width <= MAX_TEXTURE_SIDE && height <= MAX_TEXTURE_SIDE
     }
     pub fn content_id(&self) -> u64 {
         self.id
@@ -224,6 +274,70 @@ impl TextureMipSource for Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_texture_preserves_content_ids_and_owns_the_buffer() {
+        let pixels: Vec<_> = (0..7 * 5 * 4).map(|i| i as u8).collect();
+        let address = pixels.as_ptr();
+        let texture = Texture::new(7, 5, pixels).unwrap();
+        assert_eq!(texture.pixels().as_ptr(), address);
+        let mut builder = TextureBuilder::new(7, 5).unwrap();
+        for chunk in texture.pixels().chunks(13) {
+            builder.append_with(|pixels| pixels.extend_from_slice(chunk));
+        }
+        assert_eq!(builder.finish().unwrap(), texture);
+        let mut legacy = 0xcbf29ce484222325u64;
+        for &byte in 7u32
+            .to_le_bytes()
+            .iter()
+            .chain(&5u32.to_le_bytes())
+            .chain(texture.pixels())
+        {
+            legacy = (legacy ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(texture.content_id(), legacy);
+        assert!(TextureBuilder::new(0, 5).is_err());
+        assert!(TextureBuilder::new(7, 5).unwrap().finish().is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic texture finalization benchmark"]
+    fn benchmark_streaming_texture_finalization() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let source: Vec<_> = (0..1024 * 1024 * 4).map(|i| i as u8).collect();
+        for streaming in [false, true] {
+            let total = Instant::now();
+            let mut peak = Duration::ZERO;
+            let mut finish = Duration::ZERO;
+            for _ in 0..8 {
+                if streaming {
+                    let mut builder = TextureBuilder::new(1024, 1024).unwrap();
+                    for chunk in source.chunks(1024 * 4 * 16) {
+                        let start = Instant::now();
+                        builder.append_with(|pixels| pixels.extend_from_slice(chunk));
+                        peak = peak.max(start.elapsed());
+                    }
+                    let start = Instant::now();
+                    black_box(builder.finish().unwrap());
+                    finish += start.elapsed();
+                } else {
+                    let mut pixels = Vec::with_capacity(source.len());
+                    for chunk in source.chunks(1024 * 4 * 16) {
+                        let start = Instant::now();
+                        pixels.extend_from_slice(chunk);
+                        peak = peak.max(start.elapsed());
+                    }
+                    let start = Instant::now();
+                    black_box(Texture::new(1024, 1024, pixels).unwrap());
+                    finish += start.elapsed();
+                }
+            }
+            eprintln!("streaming={streaming}, peak row batch={peak:?}, total finalization={finish:?}, total={:?}", total.elapsed());
+        }
+    }
 
     #[test]
     fn fit_within_preserves_aspect_and_filter_semantics() {

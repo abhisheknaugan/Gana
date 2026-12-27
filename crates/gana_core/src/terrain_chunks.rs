@@ -393,6 +393,7 @@ impl TerrainSurface {
         color: Option<Texture>,
         mut normal_map: Option<Texture>,
         mut roughness_map: Option<Texture>,
+        weights: Option<Texture>,
     ) -> Result<Self, String> {
         let (width, depth, _) = field.dimensions();
         let mut result = Self {
@@ -411,22 +412,12 @@ impl TerrainSurface {
             metallic_roughness_textures: Vec::new(),
         };
         if field.has_layer_maps() {
-            let weights = field.paint_weights();
-            let weight_pixels = if let Some(weights) = weights {
-                weights.iter().flatten().copied().collect()
-            } else {
-                let mut pixels = Vec::with_capacity(width * depth * 4);
-                for _ in 0..width * depth {
-                    pixels.extend_from_slice(&super::DEFAULT_TERRAIN_WEIGHTS);
-                }
-                pixels
-            };
             result
                 .textures
                 .push(color.ok_or("Missing terrain color bake")?);
             result
                 .textures
-                .push(Texture::new(width as u32, depth as u32, weight_pixels)?);
+                .push(weights.ok_or("Missing terrain weight bake")?);
             let flags = field
                 .layers
                 .iter()
@@ -493,7 +484,7 @@ impl TerrainSurface {
             if roughness.is_some() {
                 result.metallic_roughness_textures.push(roughness);
             }
-        } else if let Some(weights) = field.paint_weights() {
+        } else if field.paint_weights().is_some() {
             result.materials.push(Material {
                 base_color: [1.; 4],
                 ..Material::default()
@@ -502,11 +493,9 @@ impl TerrainSurface {
             result
                 .textures
                 .push(color.ok_or("Missing terrain color bake")?);
-            result.textures.push(Texture::new(
-                width as u32,
-                depth as u32,
-                weights.iter().flatten().copied().collect(),
-            )?);
+            result
+                .textures
+                .push(weights.ok_or("Missing terrain weight bake")?);
         }
         Ok(result)
     }
@@ -1767,6 +1756,27 @@ mod tests {
         assert_eq!(a.materials, b.materials);
         assert_eq!(a.normal_textures, b.normal_textures);
         assert_eq!(a.metallic_roughness_textures, b.metallic_roughness_textures);
+    }
+
+    #[test]
+    fn terrain_weight_textures_consume_surface_rows() {
+        let mut field = HeightField::flat(33, 17, 1., 0.).unwrap();
+        field
+            .set_layer_texture(0, Some(Texture::new(1, 1, vec![30, 90, 40, 255]).unwrap()))
+            .unwrap();
+        let mut bake = TerrainSurfaceBake::new(&field);
+        assert_eq!(bake.remaining_rows(), layers::PREVIEW_SIDE + 17);
+        assert!(!bake.step(layers::PREVIEW_SIDE).unwrap());
+        assert_eq!(bake.remaining_rows(), 17);
+        assert!(!bake.step(16).unwrap());
+        assert!(bake.step(1).unwrap());
+        let surface = bake.finish().unwrap();
+        assert!(surface.textures[1]
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == super::super::DEFAULT_TERRAIN_WEIGHTS));
     }
 
     #[test]

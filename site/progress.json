@@ -5225,6 +5225,16 @@
             "evidence": "crates/gana_core/src/terrain_chunks.rs#implicit_terrain_weights_match_explicit_surface_bakes"
           },
           {
+            "name": "Budget terrain weight texture generation alongside other surface rows",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#terrain_weight_textures_consume_surface_rows"
+          },
+          {
+            "name": "Preserve texture content IDs during incremental hashing",
+            "status": "done",
+            "evidence": "crates/gana_core/src/texture.rs#streaming_texture_preserves_content_ids_and_owns_the_buffer"
+          },
+          {
             "name": "Budget surface rows while retaining existing terrain during edits",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#surface_rows_are_shared_and_old_terrain_survives_pending_edits"
