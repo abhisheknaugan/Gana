@@ -26,6 +26,9 @@ dependencies = [
 [[package]]
 name = "gana_core"
 version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+]
 
 [[package]]
 name = "gana_editor"

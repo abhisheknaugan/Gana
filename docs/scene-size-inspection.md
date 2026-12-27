@@ -43,8 +43,9 @@ its manifest after writing the new documents. Older revisions remain available
 to existing readers. The destination of a new bundle must not already exist.
 
 Bundle manifests use scene version 61. Legacy single-file scenes and older
-terrain bundles remain readable. Mesh documents currently use the existing text
-mesh encoding, with a 256 MiB per-document safety bound. Bundle loading still
+terrain bundles remain readable. Mesh documents use lossless zlib compression
+when it reduces size, with a 256 MiB decoded document safety bound. Existing
+uncompressed mesh documents remain readable. Bundle loading still
 assembles meshes in memory and does not yet stream mesh payloads incrementally.
 The single-file save path retains its 32 MiB limit. Measure memory and load time
 with representative assets before treating bundles as a complete streaming

@@ -16,6 +16,57 @@ pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_BUNDLE_TERRAIN_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_BUNDLE_TERRAIN_SAMPLES: usize = 4 * 1024 * 1024;
 const MAX_BUNDLE_MESH_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
+const MESH_ZLIB_MAGIC: &[u8; 8] = b"GANAMSH1";
+
+fn mesh_payload(document: &str) -> Vec<u8> {
+    if document.len() < 4096 {
+        return document.as_bytes().to_vec();
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(document.as_bytes(), 1);
+    if compressed.len().saturating_add(16) >= document.len() {
+        return document.as_bytes().to_vec();
+    }
+    let mut payload = Vec::with_capacity(16 + compressed.len());
+    payload.extend_from_slice(MESH_ZLIB_MAGIC);
+    payload.extend_from_slice(&(document.len() as u64).to_le_bytes());
+    payload.extend_from_slice(&compressed);
+    payload
+}
+
+fn read_mesh_document(path: &Path) -> Result<String, String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.file_type().is_file() || metadata.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 {
+        return Err("Invalid external mesh file".into());
+    }
+    let mut payload = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
+        .read_to_end(&mut payload)
+        .map_err(|e| e.to_string())?;
+    if payload.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES {
+        return Err("External mesh file exceeds its size limit".into());
+    }
+    let document = if payload.starts_with(MESH_ZLIB_MAGIC) {
+        let length = payload.get(8..16).ok_or("Truncated mesh payload header")?;
+        let length = u64::from_le_bytes(length.try_into().unwrap());
+        if length == 0 || length > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 {
+            return Err("Invalid decoded mesh document size".into());
+        }
+        let decoded = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+            &payload[16..],
+            length as usize,
+        )
+        .map_err(|_| "Invalid compressed mesh document")?;
+        if decoded.len() != length as usize {
+            return Err("Decoded mesh document size mismatch".into());
+        }
+        decoded
+    } else {
+        payload
+    };
+    String::from_utf8(document).map_err(|e| e.to_string())
+}
 
 fn mesh_document_name(id: u64, fingerprint: u64) -> String {
     format!("mesh-{id}-{fingerprint}.gana-mesh")
@@ -52,19 +103,8 @@ fn read_external_mesh(
     fingerprint: u64,
 ) -> Result<crate::MeshAsset, String> {
     let path = directory.join(mesh_document_name(id, fingerprint));
-    let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-    if !metadata.file_type().is_file() || metadata.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 {
-        return Err("Invalid external mesh file".into());
-    }
-    let mut document = String::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
-        .read_to_string(&mut document)
-        .map_err(|e| e.to_string())?;
-    if document.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES
-        || terrain_document_fingerprint(&document) != fingerprint
-    {
+    let document = read_mesh_document(&path)?;
+    if terrain_document_fingerprint(&document) != fingerprint {
         return Err("External mesh document fingerprint mismatch".into());
     }
     let mut lines = document.lines();
@@ -92,9 +132,8 @@ fn write_external_mesh(
         .open(&path)
     {
         Ok(mut file) => {
-            let result = file
-                .write_all(document.as_bytes())
-                .and_then(|()| file.sync_all());
+            let payload = mesh_payload(&document);
+            let result = file.write_all(&payload).and_then(|()| file.sync_all());
             drop(file);
             if let Err(error) = result {
                 let _ = std::fs::remove_file(path);
@@ -102,13 +141,7 @@ fn write_external_mesh(
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            read_external_mesh(directory, asset.id, fingerprint)?;
-            let mut existing = String::new();
-            std::fs::File::open(path)
-                .map_err(|e| e.to_string())?
-                .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
-                .read_to_string(&mut existing)
-                .map_err(|e| e.to_string())?;
+            let existing = read_mesh_document(&path)?;
             if existing != document {
                 return Err("Mesh document name conflict".into());
             }
@@ -651,7 +684,7 @@ pub fn save_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
         references,
         meshes,
         ..
-    } = prepare_bundle(scene)?;
+    } = prepare_bundle(scene, false)?;
     std::fs::create_dir(directory).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
     let result = (|| {
@@ -698,7 +731,7 @@ pub fn bundle_encoded_size(scene: &Scene) -> Result<BundleEncodedSize, String> {
         manifest,
         sizes: (terrain_bytes, mesh_bytes),
         ..
-    } = prepare_bundle(scene)?;
+    } = prepare_bundle(scene, true)?;
     Ok(BundleEncodedSize {
         manifest_bytes: manifest.len(),
         terrain_bytes,
@@ -713,7 +746,7 @@ struct PreparedBundle {
     sizes: (usize, usize),
 }
 
-fn prepare_bundle(scene: &Scene) -> Result<PreparedBundle, String> {
+fn prepare_bundle(scene: &Scene, measure_mesh_bytes: bool) -> Result<PreparedBundle, String> {
     let mut references = std::collections::HashMap::new();
     let mut totals = (0, 0);
     for terrain in &scene.terrains {
@@ -733,9 +766,11 @@ fn prepare_bundle(scene: &Scene) -> Result<PreparedBundle, String> {
             continue;
         }
         let document = mesh_document(asset)?;
-        mesh_bytes = mesh_bytes
-            .checked_add(document.len())
-            .ok_or("Mesh bundle size overflow")?;
+        if measure_mesh_bytes {
+            mesh_bytes = mesh_bytes
+                .checked_add(mesh_payload(&document).len())
+                .ok_or("Mesh bundle size overflow")?;
+        }
         if meshes
             .insert(asset.id, terrain_document_fingerprint(&document))
             .is_some()
@@ -766,7 +801,7 @@ pub fn update_bundle(directory: &Path, scene: &Scene) -> Result<(), String> {
         references,
         meshes,
         ..
-    } = prepare_bundle(scene)?;
+    } = prepare_bundle(scene, false)?;
     for asset in &scene.assets {
         if let Some(&fingerprint) = meshes.get(&asset.id) {
             write_external_mesh(directory, asset, fingerprint)?;
@@ -2351,6 +2386,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mesh_payload_reads_legacy_and_rejects_invalid_compression() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("gana-mesh-payload-{}-{nonce}", std::process::id()));
+        let document = "mesh data\n".repeat(4096);
+        let payload = mesh_payload(&document);
+        assert!(payload.starts_with(MESH_ZLIB_MAGIC));
+        assert!(payload.len() < document.len());
+        std::fs::write(&path, &payload).unwrap();
+        assert_eq!(read_mesh_document(&path).unwrap(), document);
+        std::fs::write(&path, document.as_bytes()).unwrap();
+        assert_eq!(read_mesh_document(&path).unwrap(), document);
+        let mut invalid = payload.clone();
+        invalid[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        std::fs::write(&path, invalid).unwrap();
+        assert!(read_mesh_document(&path).is_err());
+        std::fs::write(&path, &payload[..payload.len() / 2]).unwrap();
+        assert!(read_mesh_document(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     #[ignore = "large asset bundle stress test"]
     fn mesh_bundle_exceeds_legacy_scene_limit() {
         let mut scene = Scene::default();
@@ -2374,7 +2434,7 @@ mod tests {
                 .add_asset(crate::MeshAsset::new(format!("Texture {color}"), mesh).unwrap())
                 .unwrap();
         }
-        assert!(encode(&scene).is_err());
+        assert!(encode(&scene).unwrap_err().contains("32 MB"));
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -2384,7 +2444,7 @@ mod tests {
             std::process::id()
         ));
         save_bundle(&directory, &scene).unwrap();
-        assert!(bundle_serialized_size(&directory).unwrap() > MAX_SCENE_BYTES as u64);
+        assert!(bundle_serialized_size(&directory).unwrap() < MAX_SCENE_BYTES as u64);
         assert!(
             std::fs::metadata(directory.join("scene.gana-scene"))
                 .unwrap()
