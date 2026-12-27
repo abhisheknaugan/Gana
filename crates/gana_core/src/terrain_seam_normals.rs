@@ -1,7 +1,7 @@
 //! Shared height-gradient normals for aligned terrain tiles.
-use super::layout_with_pairs;
 #[cfg(test)]
 use super::{boundaries, layout, report, Tile};
+use super::{layout_from_assets, layout_with_pairs};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -63,7 +63,7 @@ pub type TerrainSeamNormalSets = BTreeMap<u64, TerrainEdgeNormalSet>;
 
 struct BakeTile {
     id: u64,
-    field: crate::HeightField,
+    field: crate::TerrainHeightSnapshot,
     grid: [i64; 2],
 }
 
@@ -88,11 +88,24 @@ pub struct TerrainSeamBake {
 impl TerrainSeamBake {
     pub fn new(scene: &crate::Scene, objects: &[u64]) -> Result<Self, String> {
         let (layout, pairs) = layout_with_pairs(scene, objects)?;
+        Ok(Self::from_layout(layout, pairs))
+    }
+
+    /// Build from already resolved scene objects and their terrain assets.
+    /// Mesh bindings, transforms and alignment are still validated.
+    pub fn from_assets(
+        selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
+    ) -> Result<Self, String> {
+        let (layout, pairs) = layout_from_assets(selected)?;
+        Ok(Self::from_layout(layout, pairs))
+    }
+
+    fn from_layout(layout: Vec<super::Tile<'_>>, pairs: Vec<[usize; 2]>) -> Self {
         let tiles: Vec<_> = layout
             .iter()
             .map(|tile| BakeTile {
                 id: tile.id,
-                field: tile.field.clone(),
+                field: tile.field.height_snapshot(),
                 grid: tile.grid,
             })
             .collect();
@@ -127,7 +140,7 @@ impl TerrainSeamBake {
         for list in &mut neighbors {
             list.sort_unstable();
         }
-        Ok(Self {
+        Self {
             tiles,
             neighbors,
             segments,
@@ -135,7 +148,7 @@ impl TerrainSeamBake {
             offset: 0,
             remaining,
             normals: TerrainSeamNormals::new(),
-        })
+        }
     }
 
     /// Candidate samples include shared corners encountered by multiple pairs.
@@ -321,6 +334,82 @@ impl crate::Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_asset_bakes_match_scene_bakes_and_validate_bindings() {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend(0..25);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let mut bake = TerrainSeamBake::from_assets(&selected).unwrap();
+        bake.step(usize::MAX).unwrap();
+        assert_eq!(
+            bake.finish().unwrap(),
+            scene.terrain_seam_normals(&ids).unwrap()
+        );
+        assert!(TerrainSeamBake::from_assets(&[selected[0], selected[0]]).is_err());
+        assert!(TerrainSeamBake::from_assets(&[(selected[0].0, selected[1].1)]).is_err());
+        assert!(TerrainSeamBake::from_assets(&[]).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic resolved terrain layout benchmark"]
+    fn benchmark_resolved_seam_layout() {
+        use std::{hint::black_box, time::Instant};
+        let mut bytes = b"P5\n33 33\n255\n".to_vec();
+        bytes.extend((0..33 * 33).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        let template = scene.objects[0].clone();
+        scene.objects.splice(
+            0..0,
+            (0..50_000).map(|i| {
+                let mut object = template.clone();
+                object.id = 1_000_000 + i;
+                object
+            }),
+        );
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        for resolved in [false, true] {
+            let start = Instant::now();
+            for _ in 0..100 {
+                if resolved {
+                    black_box(TerrainSeamBake::from_assets(&selected).unwrap());
+                } else {
+                    black_box(TerrainSeamBake::new(&scene, &ids).unwrap());
+                }
+            }
+            eprintln!(
+                "50,000 unrelated objects, 100 setups, resolved={resolved}: {:?}",
+                start.elapsed()
+            );
+        }
+    }
 
     #[test]
     fn shared_bake_matches_validated_owned_normals() {

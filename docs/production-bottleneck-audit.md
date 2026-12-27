@@ -74,6 +74,18 @@ For 256 resident chunks and ten changes, the synthetic test rebuilt 2,560 chunks
 in 8.99 ms with full invalidation and 10 chunks in 0.332 ms with targeted
 invalidation. Run
 `cargo test --release -p gana_core --lib benchmark_targeted_border_invalidation -- --ignored --nocapture`.
+
+Runtime seam setup now uses resolved object and terrain references. On the
+Ryzen 9 7900X, 100 synthetic setups with 50,000 unrelated scene objects took
+47.45 ms with scene lookup and 0.076 ms with pre-resolved references. The
+measurement excludes the initial reference lookup. Run
+`cargo test --release -p gana_core --lib benchmark_resolved_seam_layout -- --ignored --nocapture`.
+Paint and layer changes preserve height-only seam snapshots, including pending
+work. Equal normal sets are adopted without rebuilding chunks. A synthetic
+2,000-publication comparison of 1,024 samples took 14.36 ms with repeated
+equality checks and 11.40 ms with the shared cache path. Run
+`cargo test --release -p gana_core --lib benchmark_equal_border_comparisons -- --ignored --nocapture`.
+Changed-set comparison and layout validation remain synchronous.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the

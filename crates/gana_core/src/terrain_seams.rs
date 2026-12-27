@@ -87,17 +87,40 @@ fn layout_with_pairs<'a>(
     }
     let mut fields = HashMap::with_capacity(scene.terrains.len());
     for terrain in &scene.terrains {
-        fields.entry(terrain.mesh).or_insert(&terrain.field);
+        fields.entry(terrain.mesh).or_insert(terrain);
+    }
+    let selected = ids
+        .iter()
+        .map(|id| {
+            let object = objects.get(id).copied().ok_or("Unknown terrain object")?;
+            let terrain = object
+                .mesh
+                .and_then(|mesh| fields.get(&mesh).copied())
+                .ok_or("Object is not terrain")?;
+            Ok((object, terrain))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    layout_from_assets(&selected)
+}
+
+fn layout_from_assets<'a>(
+    selected: &[(&'a crate::SceneObject, &'a crate::TerrainAsset)],
+) -> Result<(Vec<Tile<'a>>, Vec<[usize; 2]>), String> {
+    if selected.is_empty() || selected.len() > super::MAX_TERRAINS {
+        return Err("Select between 1 and 256 terrain objects".into());
     }
     let mut unique = BTreeSet::new();
-    let mut tiles = Vec::with_capacity(ids.len());
+    let mut tiles = Vec::with_capacity(selected.len());
     let mut spacing = None;
     let mut minimum = [f64::INFINITY; 2];
-    for &id in ids {
+    for &(object, terrain) in selected {
+        let id = object.id;
         if !unique.insert(id) {
             return Err("Duplicate terrain object".into());
         }
-        let object = objects.get(&id).ok_or("Unknown terrain object")?;
+        if object.mesh != Some(terrain.mesh) {
+            return Err("Object is not terrain".into());
+        }
         let transform = &object.transform;
         if object.parent.is_some()
             || transform.rotation != [0.0; 3]
@@ -109,10 +132,7 @@ fn layout_with_pairs<'a>(
                 "Terrain seams require unparented, unrotated, unit-scale objects at Y=0".into(),
             );
         }
-        let field = object
-            .mesh
-            .and_then(|id| fields.get(&id).copied())
-            .ok_or("Object is not terrain")?;
+        let field = &terrain.field;
         let (width, depth, step) = field.dimensions();
         if spacing.is_some_and(|s| s != step) {
             return Err("Terrain spacing differs".into());

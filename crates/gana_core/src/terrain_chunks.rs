@@ -533,6 +533,34 @@ struct TerrainLodError {
     height_range: [f32; 2],
 }
 
+/// Merge sorted border maps to find additions, removals and changed samples.
+fn changed_border_samples<'a>(
+    old: &'a TerrainEdgeNormals,
+    new: &'a TerrainEdgeNormals,
+) -> impl Iterator<Item = [usize; 2]> + 'a {
+    use std::cmp::Ordering;
+    let mut old = old.iter().peekable();
+    let mut new = new.iter().peekable();
+    std::iter::from_fn(move || loop {
+        match (old.peek(), new.peek()) {
+            (Some((a, _)), Some((b, _))) => match a.cmp(b) {
+                Ordering::Less => return old.next().map(|(point, _)| *point),
+                Ordering::Greater => return new.next().map(|(point, _)| *point),
+                Ordering::Equal => {
+                    let (point, before) = old.next().unwrap();
+                    let (_, after) = new.next().unwrap();
+                    if before != after {
+                        return Some(*point);
+                    }
+                }
+            },
+            (Some(_), None) => return old.next().map(|(point, _)| *point),
+            (None, Some(_)) => return new.next().map(|(point, _)| *point),
+            (None, None) => return None,
+        }
+    })
+}
+
 impl TerrainChunkCache {
     pub fn new(field: &HeightField, cells: usize) -> Result<Self, String> {
         Ok(Self {
@@ -562,23 +590,16 @@ impl TerrainChunkCache {
         if normals.dimensions() != [self.grid.width, self.grid.depth] {
             return Err("Terrain border dimensions do not match".into());
         }
-        if self.edge_normals.shares_storage(&normals) || self.edge_normals == normals {
+        if self.edge_normals.shares_storage(&normals) {
             return Ok(false);
         }
         // A changed sample can belong to the chunks on either side of a grid
         // boundary. Interior chunks cannot use border overrides.
-        let changed = self
-            .edge_normals
-            .iter()
-            .filter_map(|(point, normal)| (normals.get(point) != Some(normal)).then_some(*point))
-            .chain(
-                normals
-                    .keys()
-                    .filter(|point| !self.edge_normals.contains_key(*point))
-                    .copied(),
-            );
+        let changed = changed_border_samples(&self.edge_normals, &normals);
         let cells = self.grid.cells;
+        let mut any_changed = false;
         for [x, z] in changed {
+            any_changed = true;
             for cx in [x / cells, x.saturating_sub(1) / cells] {
                 for cz in [z / cells, z.saturating_sub(1) / cells] {
                     let coord = [cx, cz];
@@ -589,6 +610,9 @@ impl TerrainChunkCache {
             }
         }
         self.edge_normals = normals;
+        if !any_changed {
+            return Ok(false);
+        }
         self.last_built.clear();
         Ok(true)
     }
@@ -1195,6 +1219,10 @@ mod tests {
         assert!(cache.set_shared_edge_normals(shared.clone()).unwrap());
         assert!(cache.chunks.edge_normals.shares_storage(&shared));
         assert!(!cache.set_shared_edge_normals(shared).unwrap());
+        let equal = TerrainEdgeNormalSet::new(9, 9, normals.clone()).unwrap();
+        assert!(!cache.set_shared_edge_normals(equal.clone()).unwrap());
+        assert!(cache.chunks.edge_normals.shares_storage(&equal));
+        assert!(cache.chunks.pending_dirty.is_empty());
         let wrong_size = TerrainEdgeNormalSet::new(5, 5, normals.clone()).unwrap();
         assert!(cache.set_shared_edge_normals(wrong_size).is_err());
         normals.insert([4, 4], [0., 1., 0.]);
@@ -1424,6 +1452,66 @@ mod tests {
             cache.chunks.chunks.get(&[0, 0]).unwrap().normals[0],
             [1., 0., 0.]
         );
+    }
+
+    #[test]
+    fn border_sample_diff_handles_insertions_removals_and_equal_values() {
+        let old = [
+            ([0, 0], [0., 1., 0.]),
+            ([0, 1], [0., 1., 0.]),
+            ([0, 2], [0., 1., 0.]),
+        ]
+        .into_iter()
+        .collect();
+        let new = [
+            ([0, 1], [1., 0., 0.]),
+            ([0, 2], [0., 1., 0.]),
+            ([0, 3], [0., 1., 0.]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            changed_border_samples(&old, &new).collect::<Vec<_>>(),
+            vec![[0, 0], [0, 1], [0, 3]]
+        );
+        assert_eq!(changed_border_samples(&old, &old).count(), 0);
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain border comparison benchmark"]
+    fn benchmark_equal_border_comparisons() {
+        use std::{hint::black_box, time::Instant};
+        let field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        for i in 0..257 {
+            for point in [[i, 0], [i, 256], [0, i], [256, i]] {
+                normals.insert(point, [0., 1., 0.]);
+            }
+        }
+        let a = TerrainEdgeNormalSet::new(257, 257, normals.clone()).unwrap();
+        let b = TerrainEdgeNormalSet::new(257, 257, normals).unwrap();
+        for shared in [false, true] {
+            let mut cache = TerrainChunkCache::new(&field, 16).unwrap();
+            cache.set_shared_edge_normals(a.clone()).unwrap();
+            let start = Instant::now();
+            for _ in 0..1000 {
+                if shared {
+                    black_box(cache.set_shared_edge_normals(b.clone()).unwrap());
+                    black_box(cache.set_shared_edge_normals(a.clone()).unwrap());
+                } else {
+                    for _ in 0..3 {
+                        black_box(black_box(&a) == black_box(&b));
+                    }
+                    for _ in 0..3 {
+                        black_box(black_box(&b) == black_box(&a));
+                    }
+                }
+            }
+            eprintln!(
+                "1,024 border samples, 2,000 equal publications, shared={shared}: {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

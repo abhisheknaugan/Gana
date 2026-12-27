@@ -5205,6 +5205,26 @@
             "evidence": "crates/gana_core/src/terrain_chunks.rs#border_normal_changes_invalidate_only_incident_chunks"
           },
           {
+            "name": "Validate seam bakes using already resolved terrain assets",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#resolved_asset_bakes_match_scene_bakes_and_validate_bindings"
+          },
+          {
+            "name": "Preserve completed and pending seam work during paint edits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#paint_edits_preserve_completed_and_pending_seam_work"
+          },
+          {
+            "name": "Reuse equal border normals without rebuilding resident chunks",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#identical_rebaked_normals_do_not_rebuild_resident_chunks"
+          },
+          {
+            "name": "Keep height snapshots independent of terrain paint storage",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain.rs#height_snapshots_ignore_paint_without_retaining_it"
+          },
+          {
             "name": "Refresh terrain seams when field storage changes under the same mesh ID",
             "status": "done",
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"

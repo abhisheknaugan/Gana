@@ -3472,6 +3472,15 @@ Layout validation and seam construction share a single touching-pair search.
 Border normal changes mark only resident chunks containing changed samples.
 Chunks sharing a sample are both marked, and existing pending edits are retained.
 
+Runtime seam setup passes already resolved objects and terrain assets to the
+validated `TerrainSeamBake::from_assets` path. This avoids rescanning the scene
+for each group. Seam snapshots retain only height samples and grid metadata.
+Paint and material edits preserve completed and in-flight seam work when mesh
+bindings and transforms remain unchanged. Runtime
+publication queues changed storage once, and the render cache merges sorted
+border samples to determine which chunks need rebuilding. Equal values adopt
+the new shared storage without rebuilding geometry.
+
 Unpainted terrain samples its default layer weights directly during surface
 baking. The weight texture is generated in budgeted rows without allocating a
 separate heightfield-sized array of default weights.

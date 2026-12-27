@@ -56,6 +56,29 @@ pub struct HeightField {
     layer_tiles: u8,
 }
 
+/// Immutable height samples and grid metadata without paint or material layers.
+#[derive(Clone, Debug)]
+pub struct TerrainHeightSnapshot {
+    width: usize,
+    depth: usize,
+    spacing: f32,
+    heights: Arc<[f32]>,
+}
+
+impl TerrainHeightSnapshot {
+    pub fn dimensions(&self) -> (usize, usize, f32) {
+        (self.width, self.depth, self.spacing)
+    }
+
+    pub fn heights(&self) -> &[f32] {
+        &self.heights
+    }
+
+    pub fn matches_field(&self, field: &HeightField) -> bool {
+        self.dimensions() == field.dimensions() && Arc::ptr_eq(&self.heights, &field.heights)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainAsset {
     /// Content ID of the mesh generated from this heightfield.
@@ -64,6 +87,16 @@ pub struct TerrainAsset {
 }
 
 impl HeightField {
+    /// Capture height data without retaining paint or material layers.
+    pub fn height_snapshot(&self) -> TerrainHeightSnapshot {
+        TerrainHeightSnapshot {
+            width: self.width,
+            depth: self.depth,
+            spacing: self.spacing,
+            heights: self.heights.clone(),
+        }
+    }
+
     /// Fast identity check for immutable shared backing storage. A false result
     /// may still describe equal values, but indicates a cache should refresh.
     pub fn shares_storage(&self, other: &Self) -> bool {
@@ -1013,6 +1046,30 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn height_snapshots_ignore_paint_without_retaining_it() {
+        let mut field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        field.paint([0., 0.], 2., 1., 1).unwrap();
+        let count = Arc::strong_count(field.paint.as_ref().unwrap());
+        let snapshot = field.height_snapshot();
+        assert_eq!(Arc::strong_count(field.paint.as_ref().unwrap()), count);
+        assert!(snapshot.matches_field(&field));
+        field.paint([0., 0.], 2., 1., 2).unwrap();
+        assert!(snapshot.matches_field(&field));
+        field
+            .sculpt(
+                [0., 0.],
+                Brush {
+                    mode: BrushMode::Raise,
+                    radius: 2.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        assert!(!snapshot.matches_field(&field));
+        assert!(snapshot.heights().iter().all(|&h| h == 0.));
+    }
 
     #[test]
     fn standalone_terrain_documents_round_trip_and_validate_identity() {
