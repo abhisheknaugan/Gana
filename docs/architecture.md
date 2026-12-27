@@ -3016,3 +3016,18 @@ The editor exporter copies the sibling player executable. Build both binaries
 when developing or distributing the editor. Native Linux and macOS presentation
 and complete rendering parity remain release work. See the
 [standalone player guide](standalone-player.md).
+
+## Streamed presentation state
+
+World cells own audio and particle emitters. The Windows player reconciles
+their resident snapshots when the installed scene changes. Unchanged audio
+voices and live particles retain their state. Eviction stops voices and drops
+particles. Re-entry uses the authored start settings. The audio worker owns its
+mixer under a lock and reserves bounded capacity for streamed emitters.
+
+Vegetation profiles, mesh bindings and bound species meshes are global world
+resources. Shared meshes are checked against cell copies during combination.
+The play session retains vegetation upload history across cell changes and
+invalidates generated sites when terrain storage or transforms change.
+Regeneration uses the existing per-update budget. Dynamic bodies, cinematics
+and scene cameras still require streamed lifecycle integration.

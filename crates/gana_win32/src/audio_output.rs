@@ -270,6 +270,28 @@ pub struct SceneOutput {
 }
 
 impl SceneOutput {
+    pub fn start_streamed(scene: &gana_core::Scene) -> Result<Self, String> {
+        let audio = Arc::new(Mutex::new(SceneAudio::new_streamed(scene, 48_000)?));
+        let paused = Arc::new(AtomicBool::new(false));
+        let output = AudioPreview::start(Source::Scene {
+            audio: Arc::clone(&audio),
+            paused: Arc::clone(&paused),
+        })?;
+        Ok(Self {
+            output,
+            audio,
+            paused,
+        })
+    }
+
+    /// Update resident emitters under the same lock used by the audio worker.
+    pub fn sync_resident(&self, scene: &gana_core::Scene) -> Result<(), String> {
+        self.audio
+            .lock()
+            .map_err(|_| "Scene audio lock failed")?
+            .sync_resident(scene)
+    }
+
     pub fn start(scene: &gana_core::Scene) -> Result<Self, String> {
         let audio = Arc::new(Mutex::new(SceneAudio::new(scene, 48_000)?));
         let paused = Arc::new(AtomicBool::new(false));

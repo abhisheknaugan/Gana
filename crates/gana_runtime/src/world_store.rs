@@ -481,7 +481,6 @@ impl WorldBundle {
         }
         let global = scene_io::decode(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
         if !global.objects.is_empty()
-            || !global.assets.is_empty()
             || !global.box_colliders.is_empty()
             || !global.box_distance_limits.is_empty()
             || !global.prefab_links.is_empty()
@@ -490,6 +489,15 @@ impl WorldBundle {
             || !global.asset_sources.is_empty()
         {
             return Err("World global scene contains cell data".into());
+        }
+        global.validate_vegetation_bindings()?;
+        if global.assets.iter().any(|asset| {
+            !global
+                .vegetation_mesh_bindings
+                .iter()
+                .any(|b| b.mesh == asset.id)
+        }) {
+            return Err("World global scene contains unbound mesh assets".into());
         }
         Ok(Self {
             store,

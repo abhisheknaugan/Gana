@@ -95,8 +95,15 @@ graphs. The player checks indexed ownership as cells load. World export plans
 include the index size. Graph-driven rendering currently bypasses HLOD proxies
 so hidden objects cannot reappear through a proxy.
 
-Dynamic bodies, cinematics, scene cameras, vegetation, audio and particles are
-rejected in this mode until their cell lifecycle is integrated.
+Audio emitters and reverb zones follow resident cells. Unchanged voices keep
+their playback cursor across cell changes. Eviction stops the voice, and
+SceneStart emitters start again when they re-enter. Particle emitters retain
+live particles while resident and restart on re-entry. Vegetation profiles and
+species meshes are stored globally, with sites regenerated against resident
+terrain in budgeted updates. Re-export worlds created before vegetation was
+included in the global scene.
+
+Dynamic bodies, cinematics and scene cameras remain unsupported in this mode.
 Export Player still produces a scene package. Full streamed gameplay and
 large-world release validation remain open under V1-11 and V1-23.
 

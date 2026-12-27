@@ -257,6 +257,105 @@ fn streamed_scene_replacement_is_transactional() {
     assert_eq!(session.character().position, position);
 }
 
+#[test]
+fn streamed_audio_assets_follow_world_cell_residency() {
+    let mut scene = Scene::default();
+    for (id, x) in [(1, 1.), (2, 601.)] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: format!("Speaker {id}"),
+            transform: Transform {
+                position: [x, 2., 1.],
+                ..Default::default()
+            },
+        });
+        scene.audio_emitters.push(gana_core::AudioEmitter {
+            object: id,
+            clip: 3,
+            ..Default::default()
+        });
+    }
+    scene.audio_clips.push(gana_core::SceneAudioClip {
+        id: 3,
+        clip: gana_core::AudioClip::new(8_000, 1, vec![0.5; 64]).unwrap(),
+    });
+    let scratch = Scratch::scene(&scene, 100.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert_eq!(session.scene().audio_emitters[0].object, 1);
+    let generation = game.scene_generation();
+    game.advance_ticks(&mut session, 2).unwrap();
+    assert_eq!(game.scene_generation(), generation);
+    session
+        .replace_streamed_static_scene(&Scene::default())
+        .unwrap();
+    assert!(session.scene().audio_emitters.is_empty());
+    session.replace_streamed_static_scene(&scene).unwrap();
+    assert_eq!(session.scene().audio_emitters.len(), 2);
+}
+
+#[test]
+fn streamed_vegetation_keeps_global_species_meshes_without_resident_cells() {
+    let mut scene = Scene::default();
+    let mesh = Mesh::new(
+        vec![[-1., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let id = scene
+        .add_asset(MeshAsset::new("Tree".into(), mesh).unwrap())
+        .unwrap();
+    scene.vegetation_profile = Some(
+        gana_core::VegetationProfile::new(
+            gana_core::VegetationSettings {
+                spacing: 2.,
+                density: 1.,
+                max_slope_degrees: 45.,
+                seed: 7,
+            },
+            vec![gana_core::VegetationSpecies {
+                id: 1,
+                weight: 1.,
+                scale: [1., 1.],
+            }],
+            gana_core::VegetationLod::new(3., 6., 9., 0.4, 3).unwrap(),
+        )
+        .unwrap(),
+    );
+    scene
+        .vegetation_mesh_bindings
+        .push(gana_core::VegetationMeshBinding {
+            species: 1,
+            mesh: id,
+        });
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: None,
+        material: None,
+        name: "Anchor".into(),
+        transform: Transform::default(),
+    });
+    let scratch = Scratch::scene(&scene, 100.);
+    let bundle = WorldBundle::open(&scratch.0).unwrap();
+    assert_eq!(
+        bundle.global.vegetation_mesh_bindings,
+        scene.vegetation_mesh_bindings
+    );
+    assert!(bundle.global.asset(id).is_some());
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(session.scene().asset(id).is_some());
+    let empty = gana_core::WorldSceneCells::combine(&bundle.global, []).unwrap();
+    session.replace_streamed_static_scene(&empty).unwrap();
+    assert!(session.scene().asset(id).is_some());
+    assert!(session
+        .prepare_vegetation_batches(&[[0., 0.]], |_, _| 1.)
+        .is_ok());
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
@@ -281,6 +380,18 @@ fn streamed_gameplay_gpu_smoke() {
             ..Default::default()
         },
     });
+    scene
+        .particle_emitters
+        .push(gana_core::SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: true,
+            settings: gana_core::ParticleSettings {
+                rate: 120.,
+                sprite: gana_core::ParticleSprite::Soft,
+                ..Default::default()
+            },
+        });
     use gana_runtime::{UiContent, UiDocument, UiLength, UiNode};
     let mut root = UiNode::panel(1, None);
     root.color = [0.; 4];

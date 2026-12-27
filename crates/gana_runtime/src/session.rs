@@ -1169,14 +1169,8 @@ impl PlaySession {
             || !scene.box_distance_limits.is_empty()
             || scene.cinematic_timeline.is_some()
             || scene.scene_camera.is_some()
-            || scene.vegetation_profile.is_some()
-            || !scene.vegetation_mesh_bindings.is_empty()
-            || !scene.audio_clips.is_empty()
-            || !scene.audio_emitters.is_empty()
-            || !scene.audio_zones.is_empty()
-            || !scene.particle_emitters.is_empty()
         {
-            return Err("Streamed gameplay does not yet support dynamic bodies, cinematics, scene cameras, vegetation, audio or particles".into());
+            return Err("Streamed gameplay does not yet support dynamic bodies, cinematics or scene cameras".into());
         }
         if let Some(text) = &scene.visual_graph {
             let graph = Graph::decode(text)?;
@@ -1203,6 +1197,8 @@ impl PlaySession {
         if self.scene.visual_graph != scene.visual_graph
             || self.scene.visual_ui != scene.visual_ui
             || self.scene.localization_catalog != scene.localization_catalog
+            || self.scene.vegetation_profile != scene.vegetation_profile
+            || self.scene.vegetation_mesh_bindings != scene.vegetation_mesh_bindings
         {
             return Err(
                 "Global graph, UI and localization must remain unchanged during streaming".into(),
@@ -1245,6 +1241,13 @@ impl PlaySession {
             &mut overlaps,
             &mut events,
         )?;
+        // Keep generated vegetation and upload history when only non-terrain
+        // cells change. A changed surface requires budgeted regeneration.
+        if self.vegetation.is_some() && !Self::same_streamed_terrain(&self.scene, scene)? {
+            if let Some(vegetation) = &mut self.vegetation {
+                vegetation.invalidate_bounds([-f64::MAX; 2], [f64::MAX; 2])?;
+            }
+        }
         self.scene = candidate.scene;
         if let Some(intensity) = self.graph_state().and_then(GraphState::sun_intensity) {
             self.scene.lighting.intensity = intensity;
@@ -1255,10 +1258,30 @@ impl PlaySession {
         self.mesh_collision = candidate.mesh_collision;
         self.mesh_objects = candidate.mesh_objects;
         self.water_index = candidate.water_index;
-        self.vegetation = candidate.vegetation;
         self.trigger_overlaps = overlaps;
         self.trigger_events = events;
         Ok(())
+    }
+
+    fn same_streamed_terrain(a: &Scene, b: &Scene) -> Result<bool, String> {
+        if a.terrains.len() != b.terrains.len()
+            || a.terrains
+                .iter()
+                .zip(&b.terrains)
+                .any(|(x, y)| x.mesh != y.mesh || !x.field.shares_storage(&y.field))
+        {
+            return Ok(false);
+        }
+        let surfaces = |scene: &Scene| -> Result<Vec<_>, String> {
+            Ok(scene
+                .objects
+                .iter()
+                .zip(scene.world_transforms()?)
+                .filter(|(o, _)| o.mesh.is_some_and(|id| scene.terrain(id).is_some()))
+                .map(|(o, transform)| (o.id, o.mesh, transform))
+                .collect())
+        };
+        Ok(surfaces(a)? == surfaces(b)?)
     }
 
     /// Wave time advances with successful simulation ticks and survives pauses.
@@ -3102,6 +3125,40 @@ impl PlaySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_terrain_comparison_ignores_unrelated_cells() {
+        use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset};
+        let mut scene = Scene::default();
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Default::default(),
+        });
+        let mut next = scene.clone();
+        next.objects.push(SceneObject {
+            id: 2,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Unrelated".into(),
+            transform: Default::default(),
+        });
+        assert!(PlaySession::same_streamed_terrain(&scene, &next).unwrap());
+        next.objects[0].transform.position[0] = 2.;
+        assert!(!PlaySession::same_streamed_terrain(&scene, &next).unwrap());
+        next.objects[0].transform.position[0] = 0.;
+        next.terrains[0].field = HeightField::flat(5, 5, 1., 1.).unwrap();
+        assert!(!PlaySession::same_streamed_terrain(&scene, &next).unwrap());
+    }
 
     #[test]
     fn authored_fixed_anchor_follows_hierarchy_and_rebases_with_session() {

@@ -4725,6 +4725,26 @@
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#streamed_global_graph_ui_and_locale_survive_cell_replacement"
           },
+          {
+            "name": "Retain audio playback across resident scene changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_audio.rs#streamed_residency_keeps_voice_cursor_and_stops_evicted_emitters"
+          },
+          {
+            "name": "Retain live particles across resident scene changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_particles.rs#streamed_effects_keep_live_particles_until_eviction"
+          },
+          {
+            "name": "Retain vegetation species meshes in exported worlds",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_vegetation_keeps_global_species_meshes_without_resident_cells"
+          },
+          {
+            "name": "Invalidate streamed vegetation only when terrain changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/session.rs#streamed_terrain_comparison_ignores_unrelated_cells"
+          },
             {
               "name": "Stream shared cells around multiple observers",
               "status": "done",

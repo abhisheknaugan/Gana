@@ -198,6 +198,11 @@ pub struct AudioMixer {
 }
 
 impl AudioMixer {
+    /// Maximum simultaneous voices allocated by this mixer.
+    pub fn voice_capacity(&self) -> usize {
+        self.slots.len()
+    }
+
     pub(crate) fn validate_origin_shift(&self, delta: V) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid audio origin shift".into());

@@ -18,7 +18,6 @@ impl WorldSceneCells {
         cells: impl IntoIterator<Item = &'a Scene>,
     ) -> Result<Scene, String> {
         if !global.objects.is_empty()
-            || !global.assets.is_empty()
             || !global.box_colliders.is_empty()
             || !global.box_distance_limits.is_empty()
             || !global.prefab_links.is_empty()
@@ -28,8 +27,17 @@ impl WorldSceneCells {
         {
             return Err("World global scene contains cell data".into());
         }
+        global.validate_vegetation_bindings()?;
+        if global.assets.iter().any(|asset| {
+            !global
+                .vegetation_mesh_bindings
+                .iter()
+                .any(|b| b.mesh == asset.id)
+        }) {
+            return Err("World global scene contains unbound mesh assets".into());
+        }
         let mut result = global.clone();
-        let mut assets = BTreeMap::new();
+        let mut assets: BTreeMap<_, _> = global.assets.iter().map(|a| (a.id, a.clone())).collect();
         let mut sources = BTreeMap::new();
         let mut chains = BTreeMap::new();
         let mut terrains = BTreeMap::new();
@@ -117,6 +125,7 @@ impl WorldSceneCells {
         result.validate_mesh_ray_colliders()?;
         result.validate_audio()?;
         result.validate_particles()?;
+        result.validate_vegetation_bindings()?;
         result.validate_prefab_links()?;
         Ok(result)
     }
@@ -138,6 +147,7 @@ impl WorldSceneCells {
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
         scene.validate_particles()?;
+        scene.validate_vegetation_bindings()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
         let index = WorldPartition::from_scene(scene, cell_size)?;
@@ -169,6 +179,7 @@ impl WorldSceneCells {
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
         scene.validate_particles()?;
+        scene.validate_vegetation_bindings()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
         let index = WorldPartition::from_scene(scene, cell_size)?;
@@ -316,6 +327,19 @@ impl WorldSceneCells {
             cell.validate_prefab_links()?;
         }
         let global = Scene {
+            assets: scene
+                .assets
+                .iter()
+                .filter(|a| {
+                    scene
+                        .vegetation_mesh_bindings
+                        .iter()
+                        .any(|b| b.mesh == a.id)
+                })
+                .cloned()
+                .collect(),
+            vegetation_profile: scene.vegetation_profile.clone(),
+            vegetation_mesh_bindings: scene.vegetation_mesh_bindings.clone(),
             lighting: scene.lighting,
             continuous_box_collisions: scene.continuous_box_collisions,
             post_processing: scene.post_processing,

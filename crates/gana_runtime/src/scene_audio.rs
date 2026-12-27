@@ -19,6 +19,100 @@ pub struct SceneAudio {
 }
 
 impl SceneAudio {
+    /// Reconcile a streamed resident scene without restarting unchanged voices.
+    /// Newly resident SceneStart emitters start on entry. Eviction stops their voices.
+    pub fn sync_resident(&mut self, scene: &Scene) -> Result<(), String> {
+        scene.validate_audio()?;
+        let transforms = scene.world_transforms()?;
+        let positions: HashMap<_, _> = scene
+            .objects
+            .iter()
+            .zip(transforms)
+            .map(|(object, transform)| (object.id, transform.translation))
+            .collect();
+        let clips: HashMap<_, _> = scene
+            .audio_clips
+            .iter()
+            .map(|clip| (clip.id, clip.clip.clone()))
+            .collect();
+        let unchanged_clips: std::collections::HashSet<_> = clips
+            .iter()
+            .filter(|(id, clip)| self.clips.get(id) == Some(*clip))
+            .map(|(id, _)| *id)
+            .collect();
+        let zones = scene
+            .audio_zones
+            .iter()
+            .map(|z| AudioZone {
+                center: positions[&z.object],
+                inner_radius: z.inner_radius,
+                outer_radius: z.outer_radius,
+                wet: z.wet,
+                feedback: z.feedback,
+            })
+            .collect();
+        if scene.audio_emitters.len() > self.mixer.voice_capacity() {
+            return Err("Resident audio emitters exceed mixer capacity".into());
+        }
+        // Validate zones before changing voices or ownership.
+        self.mixer.set_zones(zones)?;
+        let configs: HashMap<_, _> = scene.audio_emitters.iter().map(|e| (e.object, e)).collect();
+        let mut retained = HashMap::new();
+        for emitter in self.emitters.drain(..) {
+            let unchanged = configs.get(&emitter.config.object).is_some_and(|config| {
+                **config == emitter.config && unchanged_clips.contains(&config.clip)
+            });
+            if unchanged {
+                retained.insert(emitter.config.object, emitter);
+            } else if let Some(voice) = emitter.voice {
+                self.mixer.stop(voice);
+            }
+        }
+        self.clips = clips;
+        self.zones = scene.audio_zones.clone();
+        let mut start = Vec::new();
+        for config in &scene.audio_emitters {
+            let position = positions[&config.object];
+            let emitter = if let Some(mut emitter) = retained.remove(&config.object) {
+                emitter.position = position;
+                emitter.velocity = [0.; 3];
+                if let Some(voice) = emitter.voice {
+                    if self.mixer.update(voice, Self::settings(&emitter)).is_err() {
+                        emitter.voice = None;
+                    }
+                }
+                emitter
+            } else {
+                if config.start == AudioStart::SceneStart {
+                    start.push(self.emitters.len());
+                }
+                Emitter {
+                    config: config.clone(),
+                    position,
+                    velocity: [0.; 3],
+                    voice: None,
+                }
+            };
+            self.emitters.push(emitter);
+        }
+        for index in start {
+            self.start(index)?;
+        }
+        Ok(())
+    }
+
+    /// A resident mixer reserves capacity for emitters that enter later.
+    pub fn new_streamed(scene: &Scene, rate: u32) -> Result<Self, String> {
+        let mut audio = Self {
+            mixer: AudioMixer::new(rate, gana_core::MAX_AUDIO_EMITTERS)?,
+            clips: HashMap::new(),
+            emitters: Vec::new(),
+            zones: Vec::new(),
+        };
+        audio.sync_resident(scene)?;
+        Ok(audio)
+    }
+
     pub(crate) fn validate_origin_shift(&self, delta: [f32; 3]) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid audio origin shift".into());
@@ -308,6 +402,59 @@ mod tests {
         assert!(audio.interact(1).unwrap());
         audio.render(&mut out).unwrap();
         assert!(out[0] > 0.);
+    }
+
+    #[test]
+    fn streamed_residency_keeps_voice_cursor_and_stops_evicted_emitters() {
+        let mut scene = scene();
+        scene.audio_emitters[0].start = AudioStart::SceneStart;
+        scene.audio_emitters[0].looping = true;
+        scene.audio_clips[0].clip =
+            AudioClip::new(8_000, 1, (0..64).map(|i| i as f32 / 64.).collect()).unwrap();
+        let mut reference = SceneAudio::new(&scene, 8_000).unwrap();
+        let mut streamed = SceneAudio::new_streamed(&scene, 8_000).unwrap();
+        let (mut a, mut b) = ([0.; 8], [0.; 8]);
+        reference.render(&mut a).unwrap();
+        streamed.render(&mut b).unwrap();
+        assert_eq!(a, b);
+        streamed.sync_resident(&scene).unwrap();
+        reference.render(&mut a).unwrap();
+        streamed.render(&mut b).unwrap();
+        assert_eq!(a, b);
+        let mut invalid = scene.clone();
+        invalid.audio_clips.clear();
+        assert!(streamed.sync_resident(&invalid).is_err());
+        reference.render(&mut a).unwrap();
+        streamed.render(&mut b).unwrap();
+        assert_eq!(a, b);
+        streamed.sync_resident(&Scene::default()).unwrap();
+        streamed.render(&mut b).unwrap();
+        assert_eq!(b, [0.; 8]);
+        streamed.sync_resident(&scene).unwrap();
+        streamed.render(&mut b).unwrap();
+        let mut fresh = SceneAudio::new(&scene, 8_000).unwrap();
+        fresh.render(&mut a).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn streamed_interactions_and_zones_follow_residency() {
+        let mut scene = scene();
+        scene.audio_zones.push(gana_core::SceneAudioZone {
+            object: 1,
+            inner_radius: 1.,
+            outer_radius: 10.,
+            wet: 0.5,
+            feedback: 0.2,
+        });
+        let mut audio = SceneAudio::new_streamed(&Scene::default(), 8_000).unwrap();
+        assert!(!audio.interact(1).unwrap());
+        audio.sync_resident(&scene).unwrap();
+        assert!(audio.interact(1).unwrap());
+        assert_eq!(audio.zones.len(), 1);
+        audio.sync_resident(&Scene::default()).unwrap();
+        assert!(!audio.interact(1).unwrap());
+        assert!(audio.zones.is_empty());
     }
 
     #[test]

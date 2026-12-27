@@ -138,6 +138,7 @@ pub struct StreamedGame {
     preview: WorldPreview,
     pending_install: bool,
     graph_objects: gana_runtime::WorldGraphObjects,
+    scene_generation: u64,
 }
 
 impl StreamedGame {
@@ -164,6 +165,7 @@ impl StreamedGame {
             preview,
             pending_install: true,
             graph_objects,
+            scene_generation: 0,
         };
         let spawn = game
             .preview
@@ -249,8 +251,14 @@ impl StreamedGame {
         if self.pending_install {
             session.replace_streamed_static_scene(self.preview.scene())?;
             self.pending_install = false;
+            self.scene_generation = self.scene_generation.wrapping_add(1);
         }
         Ok(true)
+    }
+
+    /// Changes whenever a new resident scene is installed.
+    pub fn scene_generation(&self) -> u64 {
+        self.scene_generation
     }
 
     fn wait_for_session(&mut self, session: &mut gana_runtime::PlaySession) -> Result<(), String> {

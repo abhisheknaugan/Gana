@@ -167,13 +167,19 @@ fn run_inner(
             .scene
             .player_start
             .map_or((0., 0.), |s| (s.yaw, s.pitch));
-        let audio = if package.scene.audio_emitters.is_empty() {
-            None
-        } else {
-            Some(gana_win32::audio_output::SceneOutput::start(
-                session.scene(),
-            )?)
-        };
+        let mut audio =
+            if package.scene.audio_emitters.is_empty() && package.scene.audio_zones.is_empty() {
+                None
+            } else if game.is_some() {
+                Some(gana_win32::audio_output::SceneOutput::start_streamed(
+                    session.scene(),
+                )?)
+            } else {
+                Some(gana_win32::audio_output::SceneOutput::start(
+                    session.scene(),
+                )?)
+            };
+        let mut presentation_generation = game.as_ref().map(|g| g.scene_generation());
         let mut listener_motion = ListenerMotion::default();
         let mut last = Instant::now();
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
@@ -243,6 +249,29 @@ fn run_inner(
                 Some(game) => game.sync(&mut session)?,
                 None => true,
             };
+            if let Some(game) = &game {
+                let generation = Some(game.scene_generation());
+                if ready && generation != presentation_generation {
+                    if let Some(output) = &audio {
+                        output.sync_resident(session.scene())?;
+                    } else if !session.scene().audio_emitters.is_empty()
+                        || !session.scene().audio_zones.is_empty()
+                    {
+                        audio = Some(gana_win32::audio_output::SceneOutput::start_streamed(
+                            session.scene(),
+                        )?);
+                    }
+                    if let Some((effects, _)) = &mut particles {
+                        effects.sync_resident(session.scene())?;
+                    } else if !session.scene().particle_emitters.is_empty() {
+                        particles = Some((
+                            gana_runtime::SceneParticles::new(session.scene())?,
+                            particles::ParticleSprites::new()?,
+                        ));
+                    }
+                    presentation_generation = generation;
+                }
+            }
             if ready {
                 session.advance(simulation_dt)?;
             }

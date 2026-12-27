@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 struct Effect {
     object: u64,
+    config: gana_core::SceneParticleEmitter,
     position: [f32; 3],
     velocity: [f32; 3],
     emitter: ParticleEmitter,
@@ -24,6 +25,55 @@ pub struct SceneParticles {
 }
 
 impl SceneParticles {
+    /// Preserve live particles for unchanged resident emitters. Evicted effects are
+    /// discarded, and newly resident effects begin with their authored start state.
+    pub fn sync_resident(&mut self, scene: &Scene) -> Result<(), String> {
+        scene.validate_particles()?;
+        let positions: HashMap<_, _> = scene
+            .objects
+            .iter()
+            .zip(scene.world_transforms()?)
+            .map(|(object, transform)| (object.id, transform.translation))
+            .collect();
+        let existing: HashMap<_, _> = self.effects.iter().map(|e| (e.object, &e.config)).collect();
+        let mut additions = HashMap::new();
+        for config in &scene.particle_emitters {
+            let position = positions[&config.object];
+            if !valid_position(position) {
+                return Err("Invalid particle emitter world position".into());
+            }
+            if existing
+                .get(&config.object)
+                .is_some_and(|old| **old == *config)
+            {
+                continue;
+            }
+            let mut emitter = ParticleEmitter::new(config.settings.clone(), config.seed)?;
+            if !config.autostart {
+                emitter.stop();
+            }
+            additions.insert(
+                config.object,
+                Effect {
+                    object: config.object,
+                    config: config.clone(),
+                    position,
+                    velocity: [0.; 3],
+                    emitter,
+                },
+            );
+        }
+        let mut old: HashMap<_, _> = self.effects.drain(..).map(|e| (e.object, e)).collect();
+        for config in &scene.particle_emitters {
+            let effect = additions
+                .remove(&config.object)
+                .or_else(|| old.remove(&config.object))
+                .ok_or("Missing resident particle emitter")?;
+            self.effects.push(effect);
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_origin_shift(&self, delta: [f32; 3]) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid particle origin shift".into());
@@ -85,6 +135,7 @@ impl SceneParticles {
             }
             effects.push(Effect {
                 object: config.object,
+                config: config.clone(),
                 position,
                 velocity: [0.; 3],
                 emitter,
@@ -240,6 +291,39 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn streamed_effects_keep_live_particles_until_eviction() {
+        let mut scene = scene();
+        scene.particle_emitters[0].autostart = true;
+        let mut reference = SceneParticles::new(&scene).unwrap();
+        let mut streamed = SceneParticles::new(&scene).unwrap();
+        reference.advance(&scene, 0.05).unwrap();
+        streamed.advance(&scene, 0.05).unwrap();
+        streamed.sync_resident(&scene).unwrap();
+        reference.advance(&scene, 0.05).unwrap();
+        streamed.advance(&scene, 0.05).unwrap();
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        reference.instances(&mut a);
+        streamed.instances(&mut b);
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+        let mut invalid = scene.clone();
+        invalid.objects.clear();
+        assert!(streamed.sync_resident(&invalid).is_err());
+        streamed.instances(&mut b);
+        assert_eq!(a, b);
+        streamed.sync_resident(&Scene::default()).unwrap();
+        streamed.instances(&mut b);
+        assert!(b.is_empty());
+        streamed.sync_resident(&scene).unwrap();
+        let mut fresh = SceneParticles::new(&scene).unwrap();
+        fresh.advance(&scene, 0.05).unwrap();
+        streamed.advance(&scene, 0.05).unwrap();
+        fresh.instances(&mut a);
+        streamed.instances(&mut b);
+        assert_eq!(a, b);
     }
 
     #[test]
