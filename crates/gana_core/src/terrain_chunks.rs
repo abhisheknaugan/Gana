@@ -9,6 +9,8 @@ use std::sync::Arc;
 #[path = "terrain_surface_bake.rs"]
 mod surface_bake;
 pub use surface_bake::TerrainSurfaceBake;
+#[path = "terrain_border_diff.rs"]
+mod border_diff;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
@@ -166,6 +168,16 @@ impl TerrainRenderCache {
         normals: TerrainEdgeNormalSet,
     ) -> Result<bool, String> {
         self.chunks.set_shared_edge_normals(normals)
+    }
+
+    /// Advance border comparison without replacing active normals until complete.
+    pub fn set_shared_edge_normals_budgeted(
+        &mut self,
+        normals: TerrainEdgeNormalSet,
+        budget: usize,
+    ) -> Result<(bool, usize), String> {
+        self.chunks
+            .set_shared_edge_normals_budgeted(normals, budget)
     }
 
     /// Set surface_changed after painting or changing layer textures.
@@ -507,6 +519,7 @@ pub struct TerrainChunkCache {
     chunks: HashMap<[usize; 2], TerrainChunk>,
     errors: HashMap<[usize; 2], TerrainLodError>,
     edge_normals: TerrainEdgeNormalSet,
+    border_diff: Option<border_diff::BorderDiff>,
     pending_dirty: HashSet<[usize; 2]>,
     last_built: HashSet<[usize; 2]>,
 }
@@ -571,6 +584,7 @@ impl TerrainChunkCache {
                 let (width, depth, _) = field.dimensions();
                 TerrainEdgeNormalSet::new(width, depth, TerrainEdgeNormals::new())?
             },
+            border_diff: None,
             pending_dirty: HashSet::new(),
             last_built: HashSet::new(),
         })
@@ -587,6 +601,7 @@ impl TerrainChunkCache {
         &mut self,
         normals: TerrainEdgeNormalSet,
     ) -> Result<bool, String> {
+        self.border_diff = None;
         if normals.dimensions() != [self.grid.width, self.grid.depth] {
             return Err("Terrain border dimensions do not match".into());
         }
@@ -1475,6 +1490,146 @@ mod tests {
             vec![[0, 0], [0, 1], [0, 3]]
         );
         assert_eq!(changed_border_samples(&old, &old).count(), 0);
+    }
+
+    #[test]
+    fn budgeted_border_comparison_is_atomic_and_matches_synchronous_invalidation() {
+        let field = HeightField::flat(17, 17, 1., 0.).unwrap();
+        let mut incremental = TerrainChunkCache::new(&field, 4).unwrap();
+        let mut synchronous = TerrainChunkCache::new(&field, 4).unwrap();
+        for cache in [&mut incremental, &mut synchronous] {
+            cache.update(&field, [0.; 3], 100., None).unwrap();
+        }
+        let old = TerrainEdgeNormalSet::new(
+            17,
+            17,
+            [([0, 0], [0., 1., 0.]), ([0, 4], [0., 1., 0.])].into(),
+        )
+        .unwrap();
+        let new = TerrainEdgeNormalSet::new(
+            17,
+            17,
+            [([0, 4], [1., 0., 0.]), ([16, 9], [0., 0., 1.])].into(),
+        )
+        .unwrap();
+        for cache in [&mut incremental, &mut synchronous] {
+            cache.set_shared_edge_normals(old.clone()).unwrap();
+            cache.update(&field, [0.; 3], 100., None).unwrap();
+        }
+        synchronous.set_shared_edge_normals(new.clone()).unwrap();
+        assert_eq!(
+            incremental
+                .set_shared_edge_normals_budgeted(new.clone(), 0)
+                .unwrap(),
+            (false, 0)
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                incremental
+                    .set_shared_edge_normals_budgeted(new.clone(), 1)
+                    .unwrap(),
+                (false, 1)
+            );
+            assert!(incremental.edge_normals.shares_storage(&old));
+            assert!(incremental.pending_dirty.is_empty());
+        }
+        assert_eq!(
+            incremental
+                .set_shared_edge_normals_budgeted(new.clone(), 1)
+                .unwrap(),
+            (true, 1)
+        );
+        assert!(incremental.edge_normals.shares_storage(&new));
+        assert_eq!(incremental.pending_dirty, synchronous.pending_dirty);
+        assert_eq!(
+            incremental.update(&field, [0.; 3], 100., None).unwrap(),
+            synchronous.update(&field, [0.; 3], 100., None).unwrap()
+        );
+    }
+
+    #[test]
+    fn budgeted_border_comparison_restarts_or_cancels_on_replacement() {
+        let field = HeightField::flat(9, 9, 1., 0.).unwrap();
+        let mut cache = TerrainChunkCache::new(&field, 4).unwrap();
+        let first = TerrainEdgeNormalSet::new(
+            9,
+            9,
+            [([0, 0], [0., 1., 0.]), ([0, 1], [0., 1., 0.])].into(),
+        )
+        .unwrap();
+        let replacement = TerrainEdgeNormalSet::new(9, 9, [([8, 8], [1., 0., 0.])].into()).unwrap();
+        assert_eq!(
+            cache.set_shared_edge_normals_budgeted(first, 1).unwrap(),
+            (false, 1)
+        );
+        assert_eq!(
+            cache
+                .set_shared_edge_normals_budgeted(replacement.clone(), 1)
+                .unwrap(),
+            (true, 1)
+        );
+        assert!(cache.edge_normals.shares_storage(&replacement));
+        let empty = TerrainEdgeNormalSet::new(9, 9, Default::default()).unwrap();
+        assert_eq!(
+            cache.set_shared_edge_normals_budgeted(empty, 0).unwrap(),
+            (false, 0)
+        );
+        assert_eq!(
+            cache
+                .set_shared_edge_normals_budgeted(replacement, 0)
+                .unwrap(),
+            (true, 0)
+        );
+        assert!(cache.border_diff.is_none());
+    }
+
+    #[test]
+    #[ignore = "synthetic budgeted border comparison benchmark"]
+    fn benchmark_budgeted_border_comparison() {
+        use std::time::{Duration, Instant};
+        let field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let mut normals = TerrainEdgeNormals::new();
+        for i in 0..257 {
+            for point in [[i, 0], [i, 256], [0, i], [256, i]] {
+                normals.insert(point, [0., 1., 0.]);
+            }
+        }
+        let old = TerrainEdgeNormalSet::new(257, 257, normals.clone()).unwrap();
+        normals.insert([256, 256], [1., 0., 0.]);
+        let new = TerrainEdgeNormalSet::new(257, 257, normals).unwrap();
+        for budgeted in [false, true] {
+            let mut cache = TerrainChunkCache::new(&field, 16).unwrap();
+            let mut total = Duration::ZERO;
+            let mut peak = Duration::ZERO;
+            let mut steps = Vec::new();
+            for _ in 0..1000 {
+                cache.set_shared_edge_normals(old.clone()).unwrap();
+                if budgeted {
+                    loop {
+                        let start = Instant::now();
+                        let (complete, _) = cache
+                            .set_shared_edge_normals_budgeted(new.clone(), 64)
+                            .unwrap();
+                        let elapsed = start.elapsed();
+                        total += elapsed;
+                        peak = peak.max(elapsed);
+                        steps.push(elapsed);
+                        if complete {
+                            break;
+                        }
+                    }
+                } else {
+                    let start = Instant::now();
+                    cache.set_shared_edge_normals(new.clone()).unwrap();
+                    let elapsed = start.elapsed();
+                    total += elapsed;
+                    peak = peak.max(elapsed);
+                    steps.push(elapsed);
+                }
+            }
+            steps.sort_unstable();
+            eprintln!("1,024 coordinates, 1,000 publications, budgeted={budgeted}: total={total:?}, p95 step={:?}, peak={peak:?}", steps[steps.len() * 95 / 100]);
+        }
     }
 
     #[test]

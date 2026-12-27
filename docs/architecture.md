@@ -3466,7 +3466,7 @@ Seam groups remain explicitly configured through the runtime API. `finish_shared
 normal maps into immutable, dimension-tagged sets. Runtime and render caches
 share their samples through reference counting. External normal maps are
 validated when constructing a set, and cache installation checks dimensions.
-Publishing still assembles object maps and compares changed sets synchronously.
+Publishing still assembles object maps synchronously.
 Layout validation and seam construction share a single touching-pair search.
 Border normal changes mark only resident chunks containing changed samples.
 Chunks sharing a sample are both marked, and existing pending edits are retained.
@@ -3484,8 +3484,13 @@ the new shared storage without rebuilding geometry.
 the normal bake. The frame-budgeted runtime allows 4,096 pair checks per prepare
 across all groups, independently of its 1,024 normal-sample budget. Bindings,
 transforms and alignment are validated at setup creation. Pair discovery is
-published only after validation succeeds. Setup finalization and changed-border
-comparison remain synchronous.
+published only after validation succeeds. Setup finalization remains synchronous.
+
+The render cache compares the union of old and new border coordinates in
+resumable steps. It retains active normals and stages affected chunk coordinates
+until comparison completes. Replacing the target discards unfinished work.
+The frame-budgeted runtime shares 1,024 comparisons per prepare across caches.
+Equal values adopt the new storage without invalidating geometry.
 
 Unpainted terrain samples its default layer weights directly during surface
 baking. The weight texture is generated in budgeted rows without allocating a

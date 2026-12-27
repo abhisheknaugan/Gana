@@ -1,9 +1,9 @@
 //! Prepare transformed, streamed terrain for the shared runtime renderer.
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
-    Affine, HeightField, Material, Scene, TerrainHeightSnapshot, TerrainLodView,
-    TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamSetup, TerrainSurface,
-    TerrainSurfaceBake, TerrainSurfaceKey,
+    Affine, HeightField, Material, Scene, TerrainEdgeNormalSet, TerrainHeightSnapshot,
+    TerrainLodView, TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamSetup,
+    TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -81,6 +81,8 @@ pub struct SceneTerrain {
     surface_deferred_objects: usize,
     seam_sample_budget: Option<usize>,
     seam_pair_budget: Option<usize>,
+    border_comparison_budget: Option<usize>,
+    border_comparisons_processed: usize,
     seam_samples_processed: usize,
     seam_pairs_processed: usize,
     seam_pending_objects: BTreeSet<u64>,
@@ -174,6 +176,8 @@ impl SceneTerrain {
             surface_deferred_objects: 0,
             seam_sample_budget: None,
             seam_pair_budget: None,
+            border_comparison_budget: None,
+            border_comparisons_processed: 0,
             seam_samples_processed: 0,
             seam_pairs_processed: 0,
             seam_pending_objects: BTreeSet::new(),
@@ -260,6 +264,7 @@ impl SceneTerrain {
         terrain.set_surface_row_budget(Some(surface_rows))?;
         terrain.set_seam_sample_budget(Some(1024))?;
         terrain.set_seam_pair_budget(Some(4096))?;
+        terrain.set_border_comparison_budget(Some(1024))?;
         Ok(terrain)
     }
 
@@ -287,6 +292,19 @@ impl SceneTerrain {
 
     pub fn seam_pairs_processed(&self) -> usize {
         self.seam_pairs_processed
+    }
+
+    /// Bound distinct border coordinates compared across all terrain caches.
+    pub fn set_border_comparison_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain border comparison budget must be positive".into());
+        }
+        self.border_comparison_budget = budget;
+        Ok(())
+    }
+
+    pub fn border_comparisons_processed(&self) -> usize {
+        self.border_comparisons_processed
     }
 
     pub fn pending_seam_objects(&self) -> usize {
@@ -802,6 +820,8 @@ impl SceneTerrain {
                 .retain(|key, _| live_surfaces.contains(key));
         }
         let mut surface_rows = self.surface_row_budget.unwrap_or(usize::MAX);
+        let mut border_budget = self.border_comparison_budget.unwrap_or(usize::MAX);
+        self.border_comparisons_processed = 0;
         self.surface_rows_processed = 0;
         self.surface_deferred_objects = 0;
         let mut output = Scene::default();
@@ -878,12 +898,20 @@ impl SceneTerrain {
             if ready {
                 let cache = &mut instance.cache;
                 if self.seam_updates.contains(&id) || needs_new {
-                    if let Some(normals) = self.seam_normals.get(&id) {
-                        cache.set_shared_edge_normals(normals.clone())?;
+                    let normals = if let Some(normals) = self.seam_normals.get(&id) {
+                        normals.clone()
                     } else {
-                        cache.set_edge_normals(Default::default())?;
+                        let (width, depth, _) = field.dimensions();
+                        TerrainEdgeNormalSet::new(width, depth, Default::default())?
+                    };
+                    let (complete, used) =
+                        cache.set_shared_edge_normals_budgeted(normals, border_budget)?;
+                    border_budget -= used;
+                    if complete {
+                        self.seam_updates.remove(&id);
+                    } else {
+                        self.seam_updates.insert(id);
                     }
-                    self.seam_updates.remove(&id);
                 }
                 let before = cache.assets().count();
                 let local_view = TerrainLodView {
@@ -935,6 +963,8 @@ impl SceneTerrain {
         if let Some(budget) = self.surface_row_budget {
             self.surface_rows_processed = budget - surface_rows;
         }
+        self.border_comparisons_processed =
+            self.border_comparison_budget.unwrap_or(usize::MAX) - border_budget;
         frame.scene = output;
         frame.batches = groups.into_values().collect();
         Ok(frame)
@@ -1632,6 +1662,40 @@ mod tests {
         for id in ids {
             assert_eq!(terrain.instances[&id].cache.assets().count(), 1);
         }
+    }
+
+    #[test]
+    fn border_comparison_budget_is_shared_and_eventually_clears_updates() {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend(0..25);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        assert!(terrain.set_border_comparison_budget(Some(0)).is_err());
+        terrain.set_border_comparison_budget(Some(1)).unwrap();
+        terrain.set_seam_groups(vec![ids]).unwrap();
+        let mut compared = 0;
+        for _ in 0..100 {
+            terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            let used = terrain.border_comparisons_processed();
+            assert!(used <= 1);
+            compared += used;
+            if terrain.seam_updates.is_empty() && terrain.instances.len() == 4 {
+                break;
+            }
+        }
+        assert!(compared > 1);
+        assert!(terrain.seam_updates.is_empty());
+        terrain.set_seam_groups(Vec::new()).unwrap();
+        for _ in 0..100 {
+            terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            assert!(terrain.border_comparisons_processed() <= 1);
+            if terrain.seam_updates.is_empty() {
+                break;
+            }
+        }
+        assert!(terrain.seam_updates.is_empty());
     }
 
     #[test]

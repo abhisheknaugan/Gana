@@ -91,7 +91,7 @@ fixture, synchronous setup took 135.8 microseconds. Incremental setup took
 and 54.3 microseconds to finalize. Total time was 158.5 microseconds. The
 frame-budgeted runtime uses a separate 4,096-pair budget across groups. Run
 `cargo test --release -p gana_core --lib benchmark_budgeted_seam_setup -- --ignored --nocapture`.
-Alignment setup, finalization and changed-set comparison remain synchronous.
+Alignment setup and seam finalization remain synchronous.
 Unpainted surface bakes no longer allocate a full default-weight array during
 setup or assembly. Weight texture generation now uses the same row budget.
 Texture finalization transfers the pixel buffer without copying it. On the
@@ -188,3 +188,10 @@ for the corresponding acceptance checks. Requirements can appear in more than on
 - V1-17 through V1-21: B23, B24, B38. Audio, effects, game UI, cinematics and saves.
 - V1-22 through V1-26: B25 through B28, B31, B36, B38. Networking, runtime, tools, teams and input.
 - V1-27 through V1-29: B33 through B39. Diagnostics, shipping and accessibility.
+
+Changed-border comparison now advances under a shared coordinate budget.
+On a synthetic 1,024-coordinate fixture with 1,000 publications, synchronous
+comparison took 6.02 ms total with a 5.8 microsecond p95 call. Budgeted 64-coordinate
+steps took 5.47 ms total with a 0.6 microsecond p95 step. Peak times include
+OS scheduling noise. The fixture has no resident chunks and excludes GPU work.
+Run `cargo test --release -p gana_core --lib benchmark_budgeted_border_comparison -- --ignored --nocapture`.
