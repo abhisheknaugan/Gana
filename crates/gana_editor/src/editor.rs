@@ -1451,6 +1451,7 @@ pub enum Field {
     DetailsSearch,
     BrowserSearch,
     Collider(usize),
+    CollisionFilter(usize),
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
@@ -3360,6 +3361,10 @@ impl Editor {
             Ok(Some(boxes)) => {
                 self.checkpoint();
                 self.scene.box_colliders = boxes;
+                if action == 2 {
+                    let id = self.scene.objects[self.selected.unwrap()].id;
+                    self.scene.clear_box_collision_filter(id);
+                }
                 self.status = "Box collider updated".into();
             }
             Ok(None) => self.status = "Object already has a box collider".into(),
@@ -4511,6 +4516,20 @@ impl Editor {
                     return;
                 }
                 self.checkpoint();
+                if let Some(filter) = self
+                    .scene
+                    .box_collision_filters
+                    .iter()
+                    .find(|f| Some(f.object) == source)
+                    .copied()
+                {
+                    self.scene
+                        .box_collision_filters
+                        .extend(copies.iter().map(|o| gana_core::BoxCollisionFilter {
+                            object: o.id,
+                            ..filter
+                        }));
+                }
                 if let Some(collider) = collider {
                     self.scene.box_colliders.extend(copies.iter().map(|o| {
                         gana_core::BoxCollider {
@@ -5389,6 +5408,16 @@ impl Editor {
                     .map(|&object| gana_core::BoxCollider { object, ..*c })
             })
             .collect();
+        let filters: Vec<_> = self
+            .scene
+            .box_collision_filters
+            .iter()
+            .filter_map(|f| {
+                remap
+                    .get(&f.object)
+                    .map(|&object| gana_core::BoxCollisionFilter { object, ..*f })
+            })
+            .collect();
         let particles: Vec<_> = self
             .scene
             .particle_emitters
@@ -5475,6 +5504,7 @@ impl Editor {
         self.selected = Some(self.scene.objects.len());
         self.scene.objects.extend(copies);
         self.scene.box_colliders.extend(colliders);
+        self.scene.box_collision_filters.extend(filters);
         self.scene.mesh_ray_colliders.extend(mesh_colliders);
         self.scene.audio_emitters.extend(audio);
         self.scene.particle_emitters.extend(particles);
@@ -5496,6 +5526,9 @@ impl Editor {
             self.scene
                 .box_colliders
                 .retain(|c| !ids.contains(&c.object));
+            self.scene
+                .box_collision_filters
+                .retain(|f| !ids.contains(&f.object));
             self.scene.mesh_ray_colliders.retain(|id| !ids.contains(id));
             self.scene
                 .audio_emitters
@@ -5647,6 +5680,16 @@ impl Editor {
                 text: self.details.query.clone(),
                 replace: true,
             });
+            return;
+        }
+        if let Field::CollisionFilter(index) = field {
+            if let Some(value) = crate::details::collision_filter_value(self, index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("0x{value:08X}"),
+                    replace: true,
+                });
+            }
             return;
         }
         if let Field::Collider(index) = field {
@@ -6114,6 +6157,7 @@ impl Editor {
                 | Field::BrowserSearch
                 | Field::DetailsSearch
                 | Field::Collider(_)
+                | Field::CollisionFilter(_)
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::PostProcessing(_)
@@ -6461,18 +6505,21 @@ impl Editor {
                     } else {
                         128
                     }
-                && (matches!(
-                    edit.field,
-                    Field::Name
-                        | Field::AssetSearch
-                        | Field::BrowserSearch
-                        | Field::DetailsSearch
-                        | Field::UiText
-                        | Field::UiLocalizationKey
-                        | Field::Localization(_)
-                        | Field::CinematicMarkerName
-                        | Field::SelectedCinematicMarkerName
-                ) || "0123456789.-+eE".contains(ch))
+                && (matches!(edit.field, Field::CollisionFilter(_)) && ch.is_ascii_hexdigit()
+                    || matches!(edit.field, Field::CollisionFilter(_)) && matches!(ch, 'x' | 'X')
+                    || matches!(
+                        edit.field,
+                        Field::Name
+                            | Field::AssetSearch
+                            | Field::BrowserSearch
+                            | Field::DetailsSearch
+                            | Field::UiText
+                            | Field::UiLocalizationKey
+                            | Field::Localization(_)
+                            | Field::CinematicMarkerName
+                            | Field::SelectedCinematicMarkerName
+                    )
+                    || "0123456789.-+eE".contains(ch))
             {
                 if edit.replace {
                     edit.text.clear();
@@ -6495,6 +6542,10 @@ impl Editor {
         if edit.field == Field::DetailsSearch {
             self.details.query = edit.text;
             self.details.scroll = 0;
+            return;
+        }
+        if let Field::CollisionFilter(index) = edit.field {
+            crate::details::set_collision_filter(self, index, &edit.text);
             return;
         }
         if let Field::Collider(index) = edit.field {

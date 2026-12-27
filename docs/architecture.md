@@ -3212,3 +3212,10 @@ retain their existing behavior. Explicit spatial queries retain their own
 query masks. Prefabs preserve filters through capture, placement, application
 and linked synchronization. Filter changes share the box collider override
 property. Unfiltered collider hashes retain their previous values.
+
+The object inspector exposes hexadecimal membership and collision masks for
+solid boxes. Reset removes the authored record and restores all groups.
+Edits use scene validation and undo checkpoints. Duplication and terrain
+scatter copy masks to new object IDs. Deleting objects or removing their
+box collider removes the corresponding filter. Trigger boxes retain their
+stored masks for later use when switched back to solid.

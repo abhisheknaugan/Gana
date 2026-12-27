@@ -3828,6 +3828,7 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             }
             Action::AddBox => e.edit_box_collider(0),
             Action::RemoveBox => e.edit_box_collider(2),
+            Action::ResetCollisionFilter => crate::details::reset_collision_filter(e),
             Action::Trigger => e.edit_box_collider(1),
             Action::Dynamic => e.edit_box_body(0),
             Action::MeshRay => e.toggle_mesh_ray_collider(),

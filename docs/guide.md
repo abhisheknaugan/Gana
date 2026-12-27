@@ -27,6 +27,17 @@ On Windows, the editor command opens the native editor window. On other platform
 
 Press Ctrl+I to import a static glTF, GLB or OBJ model. For the textured OBJ example, keep courtyard.mtl and paving.png beside courtyard.obj. See the asset import guide for supported material fields and limits.
 
+## Collision masks
+
+Select an object with a solid box collider. In the Collision section, click
+Membership mask or Collision mask and enter up to eight hexadecimal digits.
+The default is 0xFFFFFFFF. A pair collides only when each box's mask accepts
+at least one membership bit from the other box. For example, membership 0x1
+and mask 0x2 can collide with membership 0x2 and mask 0x1. Reset collision
+masks restores the default. Changes support undo and save with the scene.
+Triggers, character movement, terrain and mesh queries do not use these
+box-pair masks.
+
 ## Editor controls
 
 | Action | Control |

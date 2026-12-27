@@ -71,6 +71,7 @@ pub enum Action {
     ImportModel,
     AddBox,
     RemoveBox,
+    ResetCollisionFilter,
     Trigger,
     Dynamic,
     MeshRay,
@@ -355,6 +356,32 @@ pub fn rows(e: &Editor) -> Vec<Row> {
                 Field::Collider(i),
             ));
         }
+        if !c.trigger {
+            let filter = e
+                .scene
+                .box_collision_filters
+                .iter()
+                .find(|f| f.object == o.id);
+            for (index, (label, value)) in [
+                ("Membership mask", filter.map_or(u32::MAX, |f| f.membership)),
+                ("Collision mask", filter.map_or(u32::MAX, |f| f.mask)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                collision.push(Row::Property(
+                    label,
+                    format!("0x{value:08X}"),
+                    Field::CollisionFilter(index),
+                ));
+            }
+            if filter.is_some() {
+                collision.push(Row::Action(
+                    "Reset collision masks",
+                    Action::ResetCollisionFilter,
+                ));
+            }
+        }
         collision.push(Row::Action(
             if c.trigger {
                 "Disable trigger"
@@ -534,6 +561,93 @@ pub fn rows(e: &Editor) -> Vec<Row> {
     result
 }
 
+pub fn collision_filter_value(e: &Editor, index: usize) -> Option<u32> {
+    let id = e.selected.and_then(|i| e.scene.objects.get(i))?.id;
+    e.scene
+        .box_colliders
+        .iter()
+        .find(|c| c.object == id && !c.trigger)?;
+    let filter = e
+        .scene
+        .box_collision_filters
+        .iter()
+        .find(|f| f.object == id);
+    match index {
+        0 => Some(filter.map_or(u32::MAX, |f| f.membership)),
+        1 => Some(filter.map_or(u32::MAX, |f| f.mask)),
+        _ => None,
+    }
+}
+
+pub fn set_collision_filter(e: &mut Editor, index: usize, text: &str) {
+    let Some(previous) = collision_filter_value(e, index) else {
+        return;
+    };
+    let text = text.trim();
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    let Ok(value) = u32::from_str_radix(digits, 16) else {
+        e.status = "Enter a hexadecimal mask from 0 to FFFFFFFF".into();
+        return;
+    };
+    if digits.len() > 8 {
+        e.status = "Enter a hexadecimal mask from 0 to FFFFFFFF".into();
+        return;
+    }
+    if previous == value {
+        return;
+    }
+    let id = e.scene.objects[e.selected.unwrap()].id;
+    let mut filter = e
+        .scene
+        .box_collision_filters
+        .iter()
+        .find(|f| f.object == id)
+        .copied()
+        .unwrap_or(gana_core::BoxCollisionFilter {
+            object: id,
+            membership: u32::MAX,
+            mask: u32::MAX,
+        });
+    if index == 0 {
+        filter.membership = value;
+    } else {
+        filter.mask = value;
+    }
+    let mut next = e.scene.clone();
+    let result = if filter.membership == u32::MAX && filter.mask == u32::MAX {
+        next.clear_box_collision_filter(id);
+        Ok(())
+    } else {
+        next.set_box_collision_filter(filter)
+    };
+    match result {
+        Ok(()) => {
+            e.checkpoint();
+            e.scene = next;
+            e.status = "Collision masks updated".into();
+        }
+        Err(error) => e.status = error,
+    }
+}
+
+pub fn reset_collision_filter(e: &mut Editor) {
+    let Some(id) = e
+        .selected
+        .and_then(|i| e.scene.objects.get(i))
+        .map(|o| o.id)
+    else {
+        return;
+    };
+    if e.scene.box_collision_filters.iter().any(|f| f.object == id) {
+        e.checkpoint();
+        e.scene.clear_box_collision_filter(id);
+        e.status = "Collision masks reset".into();
+    }
+}
+
 pub fn collider_value(e: &Editor, index: usize) -> Option<f32> {
     let id = e.selected.and_then(|i| e.scene.objects.get(i))?.id;
     let c = e.scene.box_colliders.iter().find(|c| c.object == id)?;
@@ -693,6 +807,65 @@ mod tests {
         assert_eq!(e.scene.box_colliders, original);
         e.redo();
         assert_eq!(collider_value(&e, 0), Some(2.5));
+    }
+
+    #[test]
+    fn collision_masks_are_editable_validated_and_undoable() {
+        let mut e = Editor::default();
+        e.edit_box_collider(0);
+        assert!(rows(&e).iter().any(|r| matches!(
+            r,
+            Row::Property("Membership mask", _, Field::CollisionFilter(0))
+        )));
+        e.begin_edit(Field::CollisionFilter(0));
+        for ch in "0x0000000a".chars() {
+            e.edit_char(ch);
+        }
+        e.commit_edit();
+        assert_eq!(collision_filter_value(&e, 0), Some(10));
+        assert_eq!(collision_filter_value(&e, 1), Some(u32::MAX));
+        set_collision_filter(&mut e, 1, "00000004");
+        let before = e.scene.box_collision_filters.clone();
+        set_collision_filter(&mut e, 1, "100000000");
+        set_collision_filter(&mut e, 1, "invalid");
+        assert_eq!(e.scene.box_collision_filters, before);
+        reset_collision_filter(&mut e);
+        assert!(e.scene.box_collision_filters.is_empty());
+        e.undo();
+        assert_eq!(e.scene.box_collision_filters, before);
+        e.redo();
+        assert!(e.scene.box_collision_filters.is_empty());
+        e.edit_box_collider(1);
+        assert!(collision_filter_value(&e, 0).is_none());
+        assert!(!rows(&e)
+            .iter()
+            .any(|r| matches!(r, Row::Property(_, _, Field::CollisionFilter(_)))));
+    }
+
+    #[test]
+    fn collision_masks_follow_duplicate_delete_and_collider_removal() {
+        let mut e = Editor::default();
+        e.edit_box_collider(0);
+        set_collision_filter(&mut e, 0, "00000002");
+        let original = e.scene.box_collision_filters[0];
+        e.duplicate();
+        assert_eq!(e.scene.box_collision_filters.len(), 2);
+        let duplicate = e.scene.objects[e.selected.unwrap()].id;
+        assert!(e
+            .scene
+            .box_collision_filters
+            .iter()
+            .any(|f| f.object == duplicate && f.membership == 2));
+        e.delete();
+        assert_eq!(e.scene.box_collision_filters, vec![original]);
+        e.undo();
+        assert_eq!(e.scene.box_collision_filters.len(), 2);
+        e.selected = e.scene.objects.iter().position(|o| o.id == duplicate);
+        e.edit_box_collider(2);
+        assert_eq!(e.scene.box_collision_filters, vec![original]);
+        assert!(e.scene.validate_box_collision_filters().is_ok());
+        e.undo();
+        assert_eq!(e.scene.box_collision_filters.len(), 2);
     }
 
     #[test]
