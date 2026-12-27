@@ -139,6 +139,7 @@ crates/gana_player/src/lib.rs	Runtime / Standalone player
 crates/gana_player/src/main.rs	Runtime / Standalone player
 crates/gana_player/src/overlay.rs	Runtime / Standalone player
 crates/gana_player/src/particles.rs	Runtime / Standalone player
+crates/gana_player/src/shadows.rs	Runtime / Standalone player
 crates/gana_player/src/streamed_hlod.rs	Runtime / Standalone player
 crates/gana_player/src/window.rs	Runtime / Standalone player
 crates/gana_player/src/world.rs	Runtime / Standalone player
@@ -196,6 +197,7 @@ crates/gana_runtime/src/foot_plant.rs	Animation / Character
 crates/gana_runtime/src/fragments.rs	Networking / Multiplayer
 crates/gana_runtime/src/gl_camera_clusters.rs	Rendering / Lighting
 crates/gana_runtime/src/gl_clustered_lights.rs	Rendering / Lighting
+crates/gana_runtime/src/gl_directional_shadow.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_hdr_target.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_instance_device.rs	Rendering / Geometry
 crates/gana_runtime/src/gl_instanced_draw.rs	Rendering / Geometry

@@ -1,5 +1,9 @@
 //! Read-only streamed world flythrough for Windows.
-use crate::{gl, window::Window};
+use crate::{
+    gl,
+    shadows::{PlayerShadows, ShadowSource},
+    window::Window,
+};
 use gana_player::world::WorldPreview;
 use gana_runtime::{
     CameraPose, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, MaterialLightSelector,
@@ -27,7 +31,10 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
     let window = Window::new()?;
     let result = unsafe {
         let (buffers, draws, textures) = gl::draw_apis()?;
-        let program = GlMaterialProgram::new(gl::material_api()?)?;
+        let material_api = gl::material_api()?;
+        let program = GlMaterialProgram::new(material_api)?;
+        let mut shadows =
+            PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
@@ -113,6 +120,13 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 [0.1, 2000.],
             )?;
             let frame = camera.scene_material_frame(world.scene(), &mut lights)?;
+            let shadow = shadows.render(
+                ShadowSource::Scene(world.scene()),
+                camera,
+                &frame,
+                &mut textures,
+            )?;
+            program.set_directional_shadow(shadow);
             glViewport(0, 0, width, height);
             let sky = world.scene().lighting.environment.sky;
             glClearColor(

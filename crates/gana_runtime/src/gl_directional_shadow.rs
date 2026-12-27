@@ -1,0 +1,260 @@
+//! Context-owned directional shadow map and stable camera-local light projection.
+use crate::GlTextureApi;
+use std::{ffi::c_void, marker::PhantomData, rc::Rc};
+
+const FRAMEBUFFER: u32 = 0x8d40;
+const TEXTURE_2D: u32 = 0x0de1;
+pub const SHADOW_TEXTURE_UNIT: u32 = 9;
+
+#[derive(Clone, Copy)]
+pub struct GlShadowApi {
+    pub gen_framebuffers: unsafe extern "system" fn(i32, *mut u32),
+    pub delete_framebuffers: unsafe extern "system" fn(i32, *const u32),
+    pub bind_framebuffer: unsafe extern "system" fn(u32, u32),
+    pub framebuffer_texture_2d: unsafe extern "system" fn(u32, u32, u32, u32, i32),
+    pub check_framebuffer_status: unsafe extern "system" fn(u32) -> u32,
+    pub draw_buffer: unsafe extern "system" fn(u32),
+    pub read_buffer: unsafe extern "system" fn(u32),
+    pub get_integer: unsafe extern "system" fn(u32, *mut i32),
+    pub get_boolean: unsafe extern "system" fn(u32, *mut u8),
+    pub is_enabled: unsafe extern "system" fn(u32) -> u8,
+    pub enable: unsafe extern "system" fn(u32),
+    pub disable: unsafe extern "system" fn(u32),
+    pub depth_mask: unsafe extern "system" fn(u8),
+    pub viewport: unsafe extern "system" fn(i32, i32, i32, i32),
+    pub clear: unsafe extern "system" fn(u32),
+}
+
+/// Column-major OpenGL clip transform, with a world-space light direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DirectionalShadow {
+    pub clip: [f32; 16],
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: [f32; 3]) -> Option<[f32; 3]> {
+    let length = dot(a, a).sqrt();
+    (length.is_finite() && length > 1e-6).then(|| a.map(|v| v / length))
+}
+
+impl DirectionalShadow {
+    /// Snap the light-space center to texels to reduce shimmer during camera motion.
+    pub fn camera_local(
+        center: [f32; 3],
+        direction: [f32; 3],
+        radius: f32,
+        depth: f32,
+        resolution: u32,
+    ) -> Result<Self, String> {
+        if !center.iter().all(|v| v.is_finite())
+            || !radius.is_finite()
+            || !depth.is_finite()
+            || radius <= 0.
+            || depth <= 0.
+            || resolution == 0
+        {
+            return Err("Invalid directional shadow bounds".into());
+        }
+        let direction = unit(direction).ok_or("Invalid shadow light direction")?;
+        let helper = if direction[1].abs() > 0.95 {
+            [1., 0., 0.]
+        } else {
+            [0., 1., 0.]
+        };
+        let right = unit(cross(helper, direction)).ok_or("Invalid shadow basis")?;
+        let up = cross(direction, right);
+        let axes = [right, up, direction.map(|v| -v)];
+        let scales = [radius, radius, depth];
+        let texel = 2. * radius / resolution as f32;
+        let rows: [[f32; 4]; 3] = std::array::from_fn(|i| {
+            let mut offset = dot(axes[i], center);
+            if i < 2 {
+                offset = (offset / texel).round() * texel;
+            }
+            let a = axes[i].map(|v| v / scales[i]);
+            [a[0], a[1], a[2], -offset / scales[i]]
+        });
+        let clip = std::array::from_fn(|i| {
+            let (row, col) = (i % 4, i / 4);
+            if row == 3 {
+                if col == 3 {
+                    1.
+                } else {
+                    0.
+                }
+            } else {
+                rows[row][col]
+            }
+        });
+        if !clip.iter().all(|v| v.is_finite()) {
+            return Err("Shadow projection overflow".into());
+        }
+        Ok(Self { clip })
+    }
+}
+
+pub struct GlDirectionalShadow {
+    api: GlShadowApi,
+    textures: GlTextureApi,
+    framebuffer: u32,
+    texture: u32,
+    resolution: u32,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl GlDirectionalShadow {
+    /// # Safety
+    /// The APIs must belong to the context current on this thread through destruction.
+    pub unsafe fn new(
+        api: GlShadowApi,
+        textures: GlTextureApi,
+        resolution: u32,
+    ) -> Result<Self, String> {
+        if !matches!(resolution, 512 | 1024 | 2048) {
+            return Err("Unsupported shadow resolution".into());
+        }
+        let mut old_fb = 0;
+        let mut framebuffer = 0;
+        let mut texture = 0;
+        let status;
+        unsafe {
+            (api.get_integer)(0x8ca6, &mut old_fb);
+            (api.gen_framebuffers)(1, &mut framebuffer);
+            (textures.gen_textures)(1, &mut texture);
+            if framebuffer == 0 || texture == 0 {
+                if framebuffer != 0 {
+                    (api.delete_framebuffers)(1, &framebuffer);
+                }
+                if texture != 0 {
+                    (textures.delete_textures)(1, &texture);
+                }
+                return Err("Could not allocate directional shadow".into());
+            }
+            (textures.bind_texture)(TEXTURE_2D, texture);
+            (textures.tex_image_2d)(
+                TEXTURE_2D,
+                0,
+                0x81a6,
+                resolution as i32,
+                resolution as i32,
+                0,
+                0x1902,
+                0x1405,
+                std::ptr::null::<c_void>(),
+            );
+            for (name, value) in [
+                (0x2801, 0x2600),
+                (0x2800, 0x2600),
+                (0x2802, 0x812f),
+                (0x2803, 0x812f),
+            ] {
+                (textures.tex_parameter_i)(TEXTURE_2D, name, value);
+            }
+            (api.bind_framebuffer)(FRAMEBUFFER, framebuffer);
+            (api.framebuffer_texture_2d)(FRAMEBUFFER, 0x8d00, TEXTURE_2D, texture, 0);
+            (api.draw_buffer)(0);
+            (api.read_buffer)(0);
+            status = (api.check_framebuffer_status)(FRAMEBUFFER);
+            (api.bind_framebuffer)(FRAMEBUFFER, old_fb as u32);
+            (textures.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (textures.get_error)() };
+        if status != 0x8cd5 || error != 0 {
+            unsafe {
+                (api.delete_framebuffers)(1, &framebuffer);
+                (textures.delete_textures)(1, &texture);
+            }
+            return Err(format!(
+                "Shadow framebuffer incomplete 0x{status:04x}, OpenGL error 0x{error:04x}"
+            ));
+        }
+        Ok(Self {
+            api,
+            textures,
+            framebuffer,
+            texture,
+            resolution,
+            _thread: PhantomData,
+        })
+    }
+
+    pub fn resolution(&self) -> u32 {
+        self.resolution
+    }
+
+    /// Restore framebuffer and viewport even when the depth submission fails.
+    pub fn render<T>(&self, draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let mut framebuffer = 0;
+        let mut viewport = [0; 4];
+        let mut depth_mask = 0;
+        let depth_enabled;
+        unsafe {
+            (self.api.get_integer)(0x8ca6, &mut framebuffer);
+            (self.api.get_integer)(0x0ba2, viewport.as_mut_ptr());
+            (self.api.get_boolean)(0x0b72, &mut depth_mask);
+            depth_enabled = (self.api.is_enabled)(0x0b71) != 0;
+            (self.api.enable)(0x0b71);
+            (self.api.depth_mask)(1);
+            (self.textures.active_texture)(0x84c0 + SHADOW_TEXTURE_UNIT);
+            (self.textures.bind_texture)(TEXTURE_2D, 0);
+            (self.textures.active_texture)(0x84c0);
+            (self.api.bind_framebuffer)(FRAMEBUFFER, self.framebuffer);
+            (self.api.viewport)(0, 0, self.resolution as i32, self.resolution as i32);
+            (self.api.clear)(0x0100);
+        }
+        let result = draw();
+        unsafe {
+            (self.api.bind_framebuffer)(FRAMEBUFFER, framebuffer as u32);
+            (self.api.viewport)(viewport[0], viewport[1], viewport[2], viewport[3]);
+            (self.api.depth_mask)(depth_mask);
+            if !depth_enabled {
+                (self.api.disable)(0x0b71);
+            }
+        }
+        result
+    }
+
+    pub fn bind_sampling(&self) {
+        unsafe {
+            (self.textures.active_texture)(0x84c0 + SHADOW_TEXTURE_UNIT);
+            (self.textures.bind_texture)(TEXTURE_2D, self.texture);
+            (self.textures.active_texture)(0x84c0);
+        }
+    }
+}
+
+impl Drop for GlDirectionalShadow {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.delete_framebuffers)(1, &self.framebuffer);
+            (self.textures.delete_textures)(1, &self.texture);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_is_stable_within_a_texel_and_faces_the_light() {
+        let a = DirectionalShadow::camera_local([0.; 3], [0., 1., 0.], 64., 128., 1024).unwrap();
+        let b =
+            DirectionalShadow::camera_local([0.01, 0., 0.], [0., 1., 0.], 64., 128., 1024).unwrap();
+        assert_eq!(a, b);
+        assert!(a.clip[6] < 0.); // light-facing points have smaller clip depth
+        assert!(DirectionalShadow::camera_local([0.; 3], [0.; 3], 1., 1., 1).is_err());
+        assert!(DirectionalShadow::camera_local([f32::NAN; 3], [0., 1., 0.], 1., 1., 1).is_err());
+    }
+}

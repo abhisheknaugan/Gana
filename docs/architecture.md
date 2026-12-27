@@ -3247,5 +3247,22 @@ shadow fit includes their light-space bounds and the cache key tracks their
 transforms. Textured opaque vegetation uses a 0.5 alpha cutoff in both scene and
 shadow passes, per material run. Transparent material factors retain their
 existing handling. If the preview shader is unavailable the compatibility
-path may render solid silhouettes. Standalone player shadow integration
-remains separate work.
+path may render solid silhouettes.
+
+## Standalone directional shadows
+
+The player renders scene geometry, streamed terrain and resident vegetation
+into a camera-local directional depth map before the material pass. The
+projection is snapped to light-space texels. The material shader applies
+slope bias, a 3 by 3 PCF filter and an edge fade to directional light only.
+Shadow quality selects 512, 1024 or 2048 pixels. The scene shadow switch
+disables the pass. Blended materials do not cast opaque shadows, and
+opaque textured surfaces use a 0.5 alpha cutoff.
+
+The shadow target restores framebuffer, viewport and depth state after
+submission. The player maintains separate scene and terrain caches for the
+shadow pass. This is a single local map with an 80-unit radius and a
+200-unit depth extent on either side of its center. Distant shadows,
+cascades and cached static shadow updates remain future work. The WGL
+draw smoke compares receiver pixels with and without a shadow and checks
+that transparent casters leave the receiver lit.

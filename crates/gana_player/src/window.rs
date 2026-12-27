@@ -1,5 +1,9 @@
 //! Windows presentation for the standalone runtime.
-use crate::{gl, overlay, particles, GamePackage};
+use crate::{
+    gl, overlay, particles,
+    shadows::{PlayerShadows, ShadowSource},
+    GamePackage,
+};
 use gana_player::streamed_hlod::{PreparedHlod, StreamedHlodWorker};
 use gana_runtime::{
     CameraMode, CameraRig, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, Listener,
@@ -192,7 +196,10 @@ fn run_inner(
             return Err("Could not install player UI font".into());
         }
         let (buffers, draws, textures) = gl::draw_apis()?;
-        let program = GlMaterialProgram::new(gl::material_api()?)?;
+        let material_api = gl::material_api()?;
+        let program = GlMaterialProgram::new(material_api)?;
+        let mut shadows =
+            PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
         let mut vegetation = if package.scene.vegetation_profile.is_some() {
@@ -571,6 +578,13 @@ fn run_inner(
                 )?;
             }
             let frame = camera.scene_material_frame(session.scene(), &mut lights)?;
+            let shadow = shadows.render(
+                ShadowSource::Session(&mut session),
+                camera,
+                &frame,
+                &mut textures,
+            )?;
+            program.set_directional_shadow(shadow);
             glViewport(0, 0, width, height);
             let sky = session.scene().lighting.environment.sky;
             glClearColor(

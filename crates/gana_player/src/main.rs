@@ -5,6 +5,8 @@ mod overlay;
 #[cfg(windows)]
 mod particles;
 #[cfg(windows)]
+mod shadows;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 mod world_window;

@@ -29,6 +29,7 @@ mod foot_plant;
 mod fragments;
 mod gl_camera_clusters;
 mod gl_clustered_lights;
+mod gl_directional_shadow;
 mod gl_hdr_target;
 mod gl_instance_device;
 mod gl_instanced_draw;
@@ -204,6 +205,9 @@ pub use foot_plant::{
 pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_camera_clusters::{GlCameraClusterAction, GlCameraClusterConfig, GlCameraClusterStats};
 pub use gl_clustered_lights::{GlClusterApi, GlClusteredLights};
+pub use gl_directional_shadow::{
+    DirectionalShadow, GlDirectionalShadow, GlShadowApi, SHADOW_TEXTURE_UNIT,
+};
 pub use gl_hdr_target::{GlHdrTarget, GlHdrTargetApi};
 pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};

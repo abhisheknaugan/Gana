@@ -42,6 +42,9 @@ uniform int has_normal;
 uniform int has_metallic_roughness;
 uniform int has_emissive;
 uniform int has_occlusion;
+uniform int shadow_enabled;
+uniform sampler2D shadow_map;
+uniform mat4 shadow_clip;
 const float PI = 3.14159265359;
 vec3 safe_normal(vec3 v, vec3 fallback) {
     float len = length(v);
@@ -116,15 +119,33 @@ bool clustered_lights(inout vec3 direct, vec3 n, vec3 v, vec3 base, float r, flo
     }
     return true;
 }
+float directional_visibility(vec3 n, vec3 l) {
+    if (shadow_enabled == 0) return 1.0;
+    vec4 p = shadow_clip * vec4(world_position, 1.0);
+    vec3 q = p.xyz / p.w * 0.5 + 0.5;
+    if (any(lessThan(q, vec3(0))) || any(greaterThan(q, vec3(1)))) return 1.0;
+    float bias = max(0.00035, 0.0015 * (1.0 - max(dot(n, l), 0.0)));
+    vec2 texel = 1.0 / vec2(textureSize(shadow_map, 0));
+    float visible = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float depth = texture(shadow_map, q.xy + vec2(x, y) * texel).r;
+            visible += q.z - bias <= depth ? 1.0 : 0.0;
+        }
+    }
+    float edge = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
+    return mix(1.0, visible / 9.0, smoothstep(0.0, 0.06, edge));
+}
 void main() {
     vec4 base = base_color * (has_base != 0 ? texture(base_map, uv) : vec4(1));
+    if (base_color.a >= 1.0 && has_base != 0 && base.a < 0.5) discard;
     vec2 mr = has_metallic_roughness != 0 ? texture(metallic_roughness_map, uv).gb : vec2(1);
     float r = clamp(roughness * mr.x, 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
     vec3 n = surface_normal();
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
-    vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color);
+    vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color) * directional_visibility(n, l);
     if (!clustered_lights(direct, n, v, base.rgb, r, m)) {
         for (int i = 0; i < point_count; ++i) {
             direct += local_light(point_position[i], point_color[i], n, v, base.rgb, r, m, vec4(0), vec4(0), false);

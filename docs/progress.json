@@ -3864,6 +3864,11 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Render standalone directional shadows with alpha-tested casters",
+              "status": "done",
+              "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#cutout_sample"
+            },
+            {
               "name": "Render alpha-cutout vegetation in editor scene and shadow passes",
               "status": "done",
               "evidence": "crates/gana_editor/src/windows.rs#depth_cutout_pixels"

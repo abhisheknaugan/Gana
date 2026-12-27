@@ -96,6 +96,11 @@ mod windows {
         );
         fn glTexParameteri(target: u32, parameter: u32, value: i32);
         fn glViewport(x: i32, y: i32, w: i32, h: i32);
+        fn glGetIntegerv(name: u32, value: *mut i32);
+        fn glGetBooleanv(name: u32, value: *mut u8);
+        fn glIsEnabled(cap: u32) -> u8;
+        fn glDrawBuffer(buffer: u32);
+        fn glReadBuffer(buffer: u32);
         fn glClearColor(r: f32, g: f32, b: f32, a: f32);
         fn glClear(mask: u32);
         fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, data: *mut c_void);
@@ -954,6 +959,190 @@ mod windows {
         }
         ordered.release()?;
         drop(ordered);
+        // A translated caster covers the receiver in light space. Compare the
+        // same receiver with and without the sampled depth map.
+        let shadow_api = gana_runtime::GlShadowApi {
+            gen_framebuffers: proc!(
+                "glGenFramebuffers",
+                unsafe extern "system" fn(i32, *mut u32)
+            ),
+            delete_framebuffers: proc!(
+                "glDeleteFramebuffers",
+                unsafe extern "system" fn(i32, *const u32)
+            ),
+            bind_framebuffer: proc!("glBindFramebuffer", unsafe extern "system" fn(u32, u32)),
+            framebuffer_texture_2d: proc!(
+                "glFramebufferTexture2D",
+                unsafe extern "system" fn(u32, u32, u32, u32, i32)
+            ),
+            check_framebuffer_status: proc!(
+                "glCheckFramebufferStatus",
+                unsafe extern "system" fn(u32) -> u32
+            ),
+            draw_buffer: glDrawBuffer,
+            read_buffer: glReadBuffer,
+            get_integer: glGetIntegerv,
+            get_boolean: glGetBooleanv,
+            is_enabled: glIsEnabled,
+            enable: glEnable,
+            disable: glDisable,
+            depth_mask: glDepthMask,
+            viewport: glViewport,
+            clear: glClear,
+        };
+        let shadow_target =
+            unsafe { gana_runtime::GlDirectionalShadow::new(shadow_api, texture_api, 512)? };
+        let depth = unsafe { GlMaterialProgram::new_depth(material_api)? };
+        let shadow = gana_runtime::DirectionalShadow {
+            clip: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.,
+            ],
+        };
+        let caster = [RenderBatch {
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::from_transform(&Transform {
+                    position: [0., 0., 0.5],
+                    ..Default::default()
+                }),
+            }],
+            mesh: 2,
+            material: None,
+            mirrored: false,
+        }];
+        let mut tracker = InstanceUploadTracker::default();
+        let updates = tracker.update(&caster);
+        submit_instance_updates(&mut instances, &pack_instance_updates(&caster, &updates)?)?;
+        shadow_target.render(|| {
+            depth.bind_frame(&MaterialFrame {
+                view_projection: shadow.clip,
+                ..frame
+            })?;
+            draw.draw_batches(&meshes, &instances, &caster, |_, range, material| {
+                let surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                depth.bind_surface(surface, textures.bind_surface(&textured, surface)?)
+            })?;
+            depth.unbind();
+            textures.unbind_surface()
+        })?;
+        let updates = tracker.update(&textured_batches);
+        submit_instance_updates(
+            &mut instances,
+            &pack_instance_updates(&textured_batches, &updates)?,
+        )?;
+        shadow_target.bind_sampling();
+        let mut samples = [[0u8; 4]; 2];
+        for (i, binding) in [None, Some(shadow)].into_iter().enumerate() {
+            material_program.set_directional_shadow(binding);
+            material_program.bind_frame(&frame)?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &textured_batches,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    material_program
+                        .bind_surface(surface, textures.bind_surface(&textured, surface)?)
+                },
+            )?;
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, samples[i].as_mut_ptr().cast());
+            }
+        }
+        if samples[0][1] < samples[1][1].saturating_add(30) {
+            return Err(format!("Directional shadow readback failed: {samples:?}"));
+        }
+        let cutout = Mesh::new(
+            vec![[-0.6, -0.6, 0.], [0.6, -0.6, 0.], [0., 0.6, 0.]],
+            vec![[0, 1, 2]],
+        )?
+        .with_materials(vec![Material::default()], vec![0])?
+        .with_textures(
+            vec![[0.; 2]; 3],
+            vec![Texture::new(1, 1, vec![0, 255, 0, 0])?],
+            vec![Some(0)],
+        )?;
+        meshes.upload(3, &MeshDrawData::from_mesh(&cutout)?)?;
+        let transparent_caster = [RenderBatch {
+            mesh: 3,
+            material: None,
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::from_transform(&Transform {
+                    position: [0., 0., 0.5],
+                    ..Default::default()
+                }),
+            }],
+        }];
+        let updates = tracker.update(&transparent_caster);
+        submit_instance_updates(
+            &mut instances,
+            &pack_instance_updates(&transparent_caster, &updates)?,
+        )?;
+        shadow_target.render(|| {
+            depth.bind_frame(&MaterialFrame {
+                view_projection: shadow.clip,
+                ..frame
+            })?;
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &transparent_caster,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&cutout, range.material, material);
+                    depth.bind_surface(surface, textures.bind_surface(&cutout, surface)?)
+                },
+            )?;
+            depth.unbind();
+            textures.unbind_surface()
+        })?;
+        let updates = tracker.update(&textured_batches);
+        submit_instance_updates(
+            &mut instances,
+            &pack_instance_updates(&textured_batches, &updates)?,
+        )?;
+        shadow_target.bind_sampling();
+        material_program.bind_frame(&frame)?;
+        unsafe {
+            glClear(0x4000);
+        }
+        draw.draw_batches(
+            &meshes,
+            &instances,
+            &textured_batches,
+            |_, range, material| {
+                let surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                material_program.bind_surface(surface, textures.bind_surface(&textured, surface)?)
+            },
+        )?;
+        let mut cutout_sample = [0u8; 4];
+        unsafe {
+            glReadPixels(
+                64,
+                64,
+                1,
+                1,
+                0x1908,
+                0x1401,
+                cutout_sample.as_mut_ptr().cast(),
+            );
+        }
+        if cutout_sample[1].abs_diff(samples[0][1]) > 3 {
+            return Err(format!(
+                "Transparent caster still shadows receiver: {cutout_sample:?}"
+            ));
+        }
+        material_program.set_directional_shadow(None);
+        drop(depth);
+        drop(shadow_target);
         vegetation.release()?;
         drop(vegetation);
         material_program.unbind();

@@ -2,6 +2,7 @@ use gana_runtime::{GlDrawApi, GlInstanceApi, GlMaterialApi, GlTextureApi};
 use gana_win32 as native;
 use native::wglGetProcAddress;
 use std::ffi::c_void;
+
 unsafe fn load<T: Copy>(name: &'static [u8]) -> Result<T, String> {
     let pointer = unsafe { wglGetProcAddress(name.as_ptr()) };
     if pointer.is_null() || (pointer as usize) <= 3 || pointer as usize == usize::MAX {
@@ -20,6 +21,37 @@ macro_rules! gl {
     ($name:literal, $ty:ty) => {
         unsafe { load::<$ty>(concat!($name, "\0").as_bytes())? }
     };
+}
+pub unsafe fn shadow_api() -> Result<gana_runtime::GlShadowApi, String> {
+    Ok(gana_runtime::GlShadowApi {
+        gen_framebuffers: gl!(
+            "glGenFramebuffers",
+            unsafe extern "system" fn(i32, *mut u32)
+        ),
+        delete_framebuffers: gl!(
+            "glDeleteFramebuffers",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        bind_framebuffer: gl!("glBindFramebuffer", unsafe extern "system" fn(u32, u32)),
+        framebuffer_texture_2d: gl!(
+            "glFramebufferTexture2D",
+            unsafe extern "system" fn(u32, u32, u32, u32, i32)
+        ),
+        check_framebuffer_status: gl!(
+            "glCheckFramebufferStatus",
+            unsafe extern "system" fn(u32) -> u32
+        ),
+        draw_buffer: native::glDrawBuffer,
+        read_buffer: native::glReadBuffer,
+        get_integer: native::glGetIntegerv,
+        get_boolean: native::glGetBooleanv,
+        is_enabled: native::glIsEnabled,
+        enable: native::glEnable,
+        disable: native::glDisable,
+        depth_mask: native::glDepthMask,
+        viewport: native::glViewport,
+        clear: native::glClear,
+    })
 }
 pub unsafe fn material_api() -> Result<GlMaterialApi, String> {
     type CreateShader = unsafe extern "system" fn(u32) -> u32;

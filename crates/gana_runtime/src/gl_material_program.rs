@@ -116,12 +116,16 @@ pub struct GlMaterialProgram {
     program: u32,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
+    shadow: std::cell::Cell<Option<crate::DirectionalShadow>>,
     clustered: Option<crate::GlClusteredLights>,
     camera_clusters: Option<crate::gl_camera_clusters::CameraClusters>,
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 40] = [
+const UNIFORMS: [&str; 43] = [
+    "shadow_enabled",
+    "shadow_map",
+    "shadow_clip",
     "cluster_enabled",
     "cluster_origin",
     "cluster_cell_size",
@@ -169,17 +173,34 @@ impl GlMaterialProgram {
     /// The functions must belong to the context kept current on this thread
     /// for construction, use and destruction.
     pub unsafe fn new(api: GlMaterialApi) -> Result<Self, String> {
+        unsafe { Self::build(api, false) }
+    }
+
+    /// Build the alpha-tested depth program used for directional shadow submission.
+    /// The same context requirements as `new` apply.
+    ///
+    /// # Safety
+    /// The API context must remain current on this thread through destruction.
+    pub unsafe fn new_depth(api: GlMaterialApi) -> Result<Self, String> {
+        unsafe { Self::build(api, true) }
+    }
+
+    unsafe fn build(api: GlMaterialApi, depth: bool) -> Result<Self, String> {
         let error = unsafe { (api.get_error)() };
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let program =
-            compile_gl_program(api, INSTANCED_MATERIAL_VERTEX, INSTANCED_MATERIAL_FRAGMENT)?;
+        let fragment = if depth {
+            include_str!("../shaders/directional_depth.frag")
+        } else {
+            INSTANCED_MATERIAL_FRAGMENT
+        };
+        let program = compile_gl_program(api, INSTANCED_MATERIAL_VERTEX, fragment)?;
         let mut uniforms = BTreeMap::new();
         for name in UNIFORMS {
             let c = CString::new(name).expect("static uniform name");
             let location = unsafe { (api.uniform_location)(program, c.as_ptr().cast()) };
-            if location < 0 {
+            if location < 0 && !depth {
                 unsafe {
                     (api.delete_program)(program);
                 }
@@ -192,12 +213,17 @@ impl GlMaterialProgram {
             program,
             uniforms,
             frame_ready: std::cell::Cell::new(false),
+            shadow: std::cell::Cell::new(None),
             clustered: None,
             camera_clusters: None,
             _thread: PhantomData,
         };
         unsafe {
             (api.use_program)(program);
+            (api.uniform_1i)(
+                result.location("shadow_map"),
+                crate::SHADOW_TEXTURE_UNIT as i32,
+            );
             for (unit, name) in [
                 "base_map",
                 "normal_map",
@@ -224,6 +250,13 @@ impl GlMaterialProgram {
         }
         result.check()?;
         Ok(result)
+    }
+
+    /// Set the shadow transform after binding the matching depth texture for sampling.
+    /// Rebind the material frame before drawing.
+    pub fn set_directional_shadow(&self, shadow: Option<crate::DirectionalShadow>) {
+        self.shadow.set(shadow);
+        self.frame_ready.set(false);
     }
 
     fn location(&self, name: &str) -> i32 {
@@ -301,6 +334,16 @@ impl GlMaterialProgram {
         self.check()?;
         unsafe {
             (self.api.use_program)(self.program);
+            let shadow = self.shadow.get();
+            (self.api.uniform_1i)(self.location("shadow_enabled"), i32::from(shadow.is_some()));
+            if let Some(shadow) = shadow {
+                (self.api.uniform_matrix_4fv)(
+                    self.location("shadow_clip"),
+                    1,
+                    0,
+                    shadow.clip.as_ptr(),
+                );
+            }
             (self.api.uniform_matrix_4fv)(
                 self.location("view_projection"),
                 1,

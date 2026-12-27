@@ -32,7 +32,7 @@ Reviewed on 2026-12-26. Sources describe public interfaces and workflows. Forum 
 | Lighting | Scene sun, environment, point lights and spot lights | Lighting workspace |
 | Audio | Emitter editing and preview | Audio workspace or Details |
 | Effects | Render settings, particles and water | Effects workspace |
-| Vegetation | Bind scene meshes as species. Edit placement, detail distances, weights and scales, and paint, erase or reset density from the terrain inspector | Standalone player vegetation shadows |
+| Vegetation | Bind scene meshes as species. Edit placement, detail distances, weights and scales, and paint, erase or reset density from the terrain inspector | Distant shadow coverage and caching |
 | Terrain | Sculpt, paint and terrain tools | Terrain workspace |
 | Scripting | Scene graph, node library, connections and play actions | Scripting workspace |
 | Project settings | Defaults for the project | Edit menu |
