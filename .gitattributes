@@ -3,6 +3,7 @@
 *.toml text eol=lf
 *.yml text eol=lf
 *.md text eol=lf
+*.tsv text eol=lf
 
 # Generated progress output
 /site/index.html linguist-generated -linguist-detectable

@@ -2,6 +2,10 @@
 
 ## Review basis
 
+The [production bottleneck audit](production-bottleneck-audit.md) adds a
+cross-system review of capacity limits, resource ownership and qualification
+work. It supplements the individual acceptance checks below.
+
 This source and test review compares the [V1 contract](v1-scope.md) with the checkout at `06a4faad`. It covers all 29 requirement areas. An open gate has a concrete limitation described below. Unassessed gates still need end-to-end evidence. This review does not establish release readiness or exhaustively test every input, platform and hardware configuration.
 
 The workspace all-target tests passed on Windows. The Windows player package smoke test passed on NVIDIA OpenGL 4.6 using its small graph and rigid-box fixture. That fixture does not exercise the reference world, all editor workflows or other operating systems. Ignored tests and native platform checks outside this review remain unverified.
@@ -25,6 +29,10 @@ Exercise arbitrary splits, floating, DPI changes and restart restoration with ke
 Define nested identity and override semantics, then test reimport, undo and reload.
 
 ## V1-04
+
+General mesh and texture payloads can still be embedded in the bounded scene
+document. External cooked products and stable references need acceptance tests
+for large assets, reuse, migration and missing dependencies. See audit B01 to B05.
 
 **Open G01.** The browser enumerates project models and embedded mesh assets. Its item types do not include standalone audio or textures. See [browser items](../crates/gana_editor/src/browser.rs) and [catalog filtering](../crates/gana_assets/src/project.rs).
 
@@ -67,6 +75,10 @@ Expose tile layout, spacing and cost in the editor and test a seam-crossing edit
 Connect species, seeded placement, exclusions and density editing to saved scenes. Verify viewport and player submission under traversal budgets.
 
 ## V1-11
+
+Cell counts and decoded cell estimates do not cover global data, transient
+copies or all GPU allocations. Coordinated residency and pressure recovery
+remain unverified. See audit B06 to B18.
 
 **Open G03.** The [standalone player](../crates/gana_player/src/world.rs)
 supports read-only preview, headless route checks and static streamed gameplay.
@@ -242,6 +254,10 @@ Test two branches with independent and conflicting edits, including asset moves 
 Verify multiple scripts, plural fallback and remapping through the packaged settings UI.
 
 ## V1-27
+
+The audit identifies separate device budgets and gaps in aggregate accounting.
+Record peak CPU, GPU and transient estimates during a representative traversal,
+including recovery after pressure. See audit B13 to B18 and B33 to B35.
 
 **Needs verification.** Structured diagnostics, crash hooks and viewport timings exist. The reference-world performance and recovery gate needs recorded target runs. See [diagnostics](../crates/gana_runtime/src/diagnostics.rs), [crash reporting](../crates/gana_runtime/src/crash_report.rs) and [viewport profiling](../crates/gana_editor/src/viewport_profile.rs).
 

@@ -19,6 +19,7 @@ PAGES = {
     "roadmap": "Roadmap",
     "v1-scope": "Version one scope",
     "v1-readiness-review": "V1 readiness review",
+    "production-bottleneck-audit": "Production bottlenecks",
     "progress-workflows": "Progress tracking",
     "open-source-survey": "Open-source survey",
 }

@@ -3274,3 +3274,18 @@ Failed submissions discard the cache key. This cache covers a steady
 view with unchanged casters. Moving casters or a moving camera still
 require a full update. Separating static and dynamic maps remains open.
 The exported-player smoke checks a repeated submission for a cache hit.
+
+## Content scale and resource ownership
+
+The [production bottleneck audit](production-bottleneck-audit.md) identifies
+current storage and residency constraints. The intended architecture uses stable
+asset identities, independently cooked products and partitioned world records.
+The editor should expose source dependencies and import diagnostics. The runtime
+should load the required products without loading the editor or the whole project.
+
+Resource policies should account for CPU, GPU and transient memory, prioritize
+visible work, and recover when resources leave the working set. Projects should
+be able to select hardware profiles and override budgets. Input validation and
+device limits remain necessary. Report the owner and reason for a rejected
+operation, and provide a partitioned or lower cost path where supported.
+External asset storage and coordinated eviction remain planned work.

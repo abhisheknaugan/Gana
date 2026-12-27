@@ -29,3 +29,10 @@ jobs:
           /tmp/editor-commands --check
       - run: python -m unittest discover -s tools -p "test_*.py"
       - run: python tools/test_plugin_host.py
+      - name: Check engine limit inventory
+        if: runner.os == 'Linux'
+        run: |
+          rustc --edition 2021 tools/engine_limit_inventory.rs -o /tmp/engine-limits
+          /tmp/engine-limits check
+          rustc --edition 2021 --test tools/engine_limit_inventory.rs -o /tmp/engine-limits-test
+          /tmp/engine-limits-test

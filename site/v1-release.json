@@ -95,6 +95,12 @@
           "id": "V1-04-G03",
           "name": "Cook dependencies and report missing source assets",
           "status": "unassessed"
+        },
+        {
+          "id": "V1-04-G04",
+          "name": "Load shared cooked assets independently of scene size and preserve legacy references",
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-04"
         }
       ],
       "targets": [
@@ -300,6 +306,12 @@
         {
           "id": "V1-11-G04",
           "name": "Enforce traversal and memory budgets on the 10 km by 10 km reference world",
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-11"
+        },
+        {
+          "id": "V1-11-G05",
+          "name": "Recover from resource pressure during dense traversal without losing authored content",
           "status": "open",
           "review": "docs/v1-readiness-review.md#v1-11"
         }
@@ -752,6 +764,12 @@
           "id": "V1-27-G04",
           "name": "Detect performance regressions and retain reproducible CPU, GPU and memory reports",
           "status": "unassessed"
+        },
+        {
+          "id": "V1-27-G05",
+          "name": "Report aggregate resident and transient memory with resource ownership and budget pressure",
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-27"
         }
       ],
       "targets": [
@@ -822,5 +840,5 @@
       ]
     }
   ],
-  "scope_sha256": "f7bcbb21355721ca47f3423e5a7950f022cb6f161d29cdf30a56fac4a44e0a55"
+  "scope_sha256": "b613e13d5c22b48229c195bed58b2fe66be2dd5a1ccd16b08afe97bb949d1a5a"
 }

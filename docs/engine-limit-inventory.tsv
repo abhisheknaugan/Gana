@@ -1,0 +1,133 @@
+source	symbol	expression
+crates/gana_assets/src/bmp.rs	MAX_FILE	8 * 1024 * 1024
+crates/gana_assets/src/cache.rs	MAX_SNAPSHOT_BYTES	256 * 1024 * 1024
+crates/gana_assets/src/cache_product.rs	MAX_PRODUCT	64 * 1024 * 1024
+crates/gana_assets/src/lib.rs	MAX_FILE	64 * 1024 * 1024
+crates/gana_assets/src/lib.rs	MAX_JSON	16 * 1024 * 1024
+crates/gana_assets/src/lib.rs	MAX_TOTAL_BUFFERS	128 * 1024 * 1024
+crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000
+crates/gana_assets/src/lib.rs	MAX_VERTICES	200_000
+crates/gana_assets/src/project.rs	MAX_ENTRIES	50_000
+crates/gana_assets/src/project.rs	MAX_MODELS	20_000
+crates/gana_assets/src/registry.rs	MAX_ASSETS	50_000
+crates/gana_assets/src/registry.rs	MAX_BYTES	16 * 1024 * 1024
+crates/gana_assets/src/registry.rs	MAX_DEPENDENCIES	4_096
+crates/gana_assets/src/registry.rs	MAX_EDGES	250_000
+crates/gana_assets/src/tga.rs	MAX_FILE	8 * 1024 * 1024
+crates/gana_core/src/animation_document.rs	MAX_BOUND_BYTES	MAX_BYTES + 4 * 1024 * 1024
+crates/gana_core/src/animation_document.rs	MAX_BOUND_DOCUMENT_BYTES	MAX_BOUND_BYTES
+crates/gana_core/src/animation_document.rs	MAX_BYTES	32 * 1024 * 1024
+crates/gana_core/src/animation_document.rs	MAX_DOCUMENT_BYTES	MAX_BYTES
+crates/gana_core/src/animation_document.rs	MAX_EVENTS	65_536
+crates/gana_core/src/animation_document.rs	MAX_KEYS	250_000
+crates/gana_core/src/animation_events.rs	MAX_BYTES	4 * 1024 * 1024
+crates/gana_core/src/animation_events.rs	MAX_BYTES	MAX_BYTES
+crates/gana_core/src/animation_events.rs	MAX_EVENTS	65_536
+crates/gana_core/src/audio.rs	MAX_AUDIO_EMITTERS	1024
+crates/gana_core/src/audio.rs	MAX_SCENE_AUDIO_SAMPLES	2_000_000
+crates/gana_core/src/facial_expression.rs	MAX_BYTES	1024 * 1024
+crates/gana_core/src/joint_offsets.rs	MAX_BYTES	2 * 1024 * 1024
+crates/gana_core/src/joint_offsets.rs	MAX_BYTES	MAX_BYTES
+crates/gana_core/src/joint_offsets.rs	MAX_JOINTS	4096
+crates/gana_core/src/lighting.rs	MAX_POINT_LIGHTS	4096
+crates/gana_core/src/lighting.rs	MAX_SPOT_LIGHTS	4096
+crates/gana_core/src/mesh.rs	MAX_TRIANGLES	300_000
+crates/gana_core/src/mesh.rs	MAX_VERTICES	200_000
+crates/gana_core/src/morph_animation.rs	MAX_DOCUMENT_BYTES	16 * 1024 * 1024
+crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLES	1_000_000
+crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLE_EMITTERS	256
+crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_BYTES	512 * 1024 * 1024
+crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_SAMPLES	4 * 1024 * 1024
+crates/gana_core/src/scene_io.rs	MAX_OBJECTS	100_000
+crates/gana_core/src/scene_io.rs	MAX_SCENE_BYTES	32 * 1024 * 1024
+crates/gana_core/src/scene_io.rs	MAX_SCENE_CINEMATIC_BYTES	1024 * 1024
+crates/gana_core/src/scene_io.rs	MAX_SCENE_LOCALIZATION_BYTES	4 * 1024 * 1024
+crates/gana_core/src/scene_io.rs	MAX_VISUAL_GRAPH_BYTES	64 * 1024
+crates/gana_core/src/scene_io.rs	MAX_VISUAL_UI_BYTES	4 * 1024 * 1024
+crates/gana_core/src/terrain.rs	MAX_DOCUMENT_BYTES	8 * 1024 * 1024
+crates/gana_core/src/terrain.rs	MAX_TERRAINS	256
+crates/gana_core/src/terrain.rs	MAX_TERRAIN_LAYER_SIDE	256
+crates/gana_core/src/terrain.rs	MAX_TERRAIN_SIDE	257
+crates/gana_core/src/terrain_layers.rs	MAX_SIDE	super::MAX_TERRAIN_LAYER_SIDE
+crates/gana_core/src/terrain_pgm.rs	MAX_BYTES	MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097
+crates/gana_core/src/terrain_pgm.rs	MAX_MAP_SIDE	(MAX_TERRAIN_SIDE - 1) * 16 + 1
+crates/gana_core/src/texture.rs	MAX_TEXTURE_BYTES	8 * 1024 * 1024
+crates/gana_core/src/texture.rs	MAX_TEXTURE_SIDE	1024
+crates/gana_core/src/vegetation.rs	MAX_CANDIDATES	1_000_000
+crates/gana_core/src/vegetation_density.rs	MAX_SAMPLES	4_194_304
+crates/gana_core/src/vegetation_profile.rs	MAX_BYTES	64 * 1024
+crates/gana_core/src/world_partition.rs	MAX_CELLS_PER_ITEM	4096
+crates/gana_core/src/world_partition.rs	MAX_INDEX_ITEMS	100_000
+crates/gana_core/src/world_partition.rs	MAX_INDEX_REFERENCES	1_000_000
+crates/gana_core/src/world_partition.rs	MAX_WORLD_INDEX_BYTES	16 * 1024 * 1024
+crates/gana_editor/src/dock.rs	MAX_PANEL	480
+crates/gana_editor/src/instancing.rs	CACHE_BUDGET	32 * 1024 * 1024
+crates/gana_editor/src/instancing.rs	MAX_INSTANCES	65_535
+crates/gana_editor/src/occlusion.rs	MAX_MESH_TRIANGLES	2048
+crates/gana_editor/src/occlusion.rs	MAX_OCCLUDERS	8
+crates/gana_editor/src/render.rs	GPU_TEXTURE_BUDGET	256 * 1024 * 1024
+crates/gana_editor/src/scene_reimport.rs	MAX_BATCH	32
+crates/gana_editor/src/scene_reimport.rs	MAX_SOURCES	1024
+crates/gana_editor/src/shader_cache.rs	MAX_BYTES	8 * 1024 * 1024
+crates/gana_player/src/layer_script.rs	MAX_BYTES	1024 * 1024
+crates/gana_player/src/layer_script.rs	MAX_EDITS	4096
+crates/gana_player/src/layer_script.rs	MAX_EVENTS	4096
+crates/gana_runtime/src/behavior_io.rs	MAX_BYTES	1024 * 1024
+crates/gana_runtime/src/behavior_lod_checkpoint.rs	MAX_BYTES	64 * 1024 * 1024
+crates/gana_runtime/src/behavior_lod_checkpoint.rs	MAX_MACHINES	4096
+crates/gana_runtime/src/behavior_machine_checkpoint.rs	MAX_BYTES	12 * 1024 * 1024
+crates/gana_runtime/src/behavior_machine_io.rs	MAX_BYTES	8 * 1024 * 1024
+crates/gana_runtime/src/behavior_state_io.rs	MAX_BYTES	2 * 1024 * 1024
+crates/gana_runtime/src/dynamics.rs	MAX_STREAMED_BODIES	4096
+crates/gana_runtime/src/fragments.rs	MAX_BUFFERED	48 * 1024 * 1024
+crates/gana_runtime/src/fragments.rs	MAX_MESSAGE	24 * 1024 * 1024
+crates/gana_runtime/src/gl_clustered_lights.rs	MAX_TEXTURE_BUFFER_SIZE	0x8c2b
+crates/gana_runtime/src/graph.rs	MAX_GRAPH_NODES	256
+crates/gana_runtime/src/graph_debug.rs	EXECUTION_BUDGET	1024
+crates/gana_runtime/src/graph_io.rs	MAX_BYTES	64 * 1024
+crates/gana_runtime/src/headless.rs	MAX_HEADLESS_TICKS	10_000_000
+crates/gana_runtime/src/hierarchical_lod.rs	MAX_DOCUMENT_BYTES	2 * 1024 * 1024
+crates/gana_runtime/src/local_light_selection.rs	MAX_SELECTED_LIGHTS	4
+crates/gana_runtime/src/localization.rs	MAX_CATALOG_BYTES	4 * 1024 * 1024
+crates/gana_runtime/src/localization.rs	MAX_CATALOG_ENTRIES	16_384
+crates/gana_runtime/src/localization.rs	MAX_CATALOG_RULES	256
+crates/gana_runtime/src/multiplayer_world.rs	MAX_PLAYERS	1024
+crates/gana_runtime/src/navigation_io.rs	MAX_BYTES	64 * 1024 * 1024
+crates/gana_runtime/src/network_input.rs	MAX_SEQUENCE_GAP	1024
+crates/gana_runtime/src/remote_players.rs	MAX_REMOTE_SAMPLES	40
+crates/gana_runtime/src/replication.rs	MAX_COMPONENTS	64
+crates/gana_runtime/src/replication.rs	MAX_COMPONENT_BYTES	4096
+crates/gana_runtime/src/replication.rs	MAX_ENTITIES	4096
+crates/gana_runtime/src/replication.rs	MAX_WORLD_BYTES	16 * 1024 * 1024
+crates/gana_runtime/src/retarget_map.rs	MAX_BYTES	2 * 1024 * 1024
+crates/gana_runtime/src/save_game.rs	MAX_BYTES	16 * 1024 * 1024
+crates/gana_runtime/src/save_game.rs	MAX_DIRECTORY_ENTRIES	65536
+crates/gana_runtime/src/save_game.rs	MAX_SLOTS	4096
+crates/gana_runtime/src/scene_behavior_bundle.rs	MAX_BYTES	50 * 1024 * 1024
+crates/gana_runtime/src/scene_behavior_checkpoint.rs	MAX_BYTES	80 * 1024 * 1024
+crates/gana_runtime/src/scene_behavior_document.rs	MAX_BINDINGS	4096
+crates/gana_runtime/src/scene_behavior_document.rs	MAX_BYTES	32 * 1024 * 1024
+crates/gana_runtime/src/scene_behavior_graph_document.rs	MAX_BYTES	16 * 1024 * 1024
+crates/gana_runtime/src/scene_behavior_graph_document.rs	MAX_ENTITIES	4096
+crates/gana_runtime/src/server_peers.rs	MAX_RECEIVES	256
+crates/gana_runtime/src/server_peers.rs	MAX_SENDS_PER_PEER	64
+crates/gana_runtime/src/session.rs	MAX_PENDING_TRIGGERS	65_536
+crates/gana_runtime/src/session.rs	MAX_UI_EVENTS	1024
+crates/gana_runtime/src/timeline.rs	MAX_EVENT_NAME_BYTES	4096
+crates/gana_runtime/src/timeline.rs	MAX_TIMELINE_BYTES	32 * 1024 * 1024
+crates/gana_runtime/src/transport.rs	MAX_ATTEMPTS	30
+crates/gana_runtime/src/transport.rs	MAX_PAYLOAD	1150
+crates/gana_runtime/src/ui_io.rs	MAX_BYTES	4 * 1024 * 1024
+crates/gana_runtime/src/ui_io.rs	MAX_NODES	16_384
+crates/gana_runtime/src/ui_io.rs	MAX_TEXT_BYTES	4096
+crates/gana_runtime/src/world_change_history.rs	MAX_HISTORY_ITEMS	100_000
+crates/gana_runtime/src/world_change_layers.rs	MAX_LAYERS	256
+crates/gana_runtime/src/world_change_layers.rs	MAX_LAYER_BYTES	64 * 1024 * 1024
+crates/gana_runtime/src/world_change_patch.rs	MAX_PATCH_BYTES	2 * MAX_BYTES + 128
+crates/gana_runtime/src/world_changes.rs	MAX_BYTES	16 * 1024 * 1024
+crates/gana_runtime/src/world_changes.rs	MAX_CHANGES	100_000
+crates/gana_runtime/src/world_hlod.rs	MAX_INDEX_BYTES	16 * 1024 * 1024
+crates/gana_runtime/src/world_hlod.rs	MAX_MEMBERS	256
+crates/gana_runtime/src/world_hlod_cross.rs	CACHE_LIMIT	64 * 1024 * 1024
+crates/gana_runtime/src/world_hlod_cross.rs	INDEX_LIMIT	16 * 1024 * 1024
+crates/gana_win32/src/ui_text.rs	MAX_ENTRIES	512

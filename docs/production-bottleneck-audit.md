@@ -1,0 +1,98 @@
+# Production bottleneck audit
+
+## Purpose and evidence
+
+Gana should let developers author large worlds and choose their quality and hardware targets. The engine should manage the working set, explain pressure and provide ways to recover. A finite machine still needs bounded allocations, validated input and explicit failure handling. Those protections should apply to individual operations and resident data, with partitioning or external storage for larger projects.
+
+This review follows the source at the checkpoint preceding this change. It combines source inspection with the existing [V1 readiness review](v1-readiness-review.md). It is a risk inventory and implementation plan. It does not establish production performance or prove that every possible bottleneck has been found.
+
+The [named limit inventory](engine-limit-inventory.tsv) lists syntactically named, single-line Rust constants under crate source directories. It includes private and test declarations, aliases and some graphics API constants. Inline checks, configuration defaults, multiline declarations, dependencies and device limits require manual review. The Rust tool in `tools/engine_limit_inventory.rs` checks the inventory in CI. Run it with the `write` argument after reviewing changes to named limits.
+
+## 1. Content and scene storage
+
+- **B01 · Release blocker · Whole scene size.** [Scene IO](../crates/gana_core/src/scene_io.rs) caps scene text at 32 MiB and objects at 100,000. Embedded mesh and texture data can consume the byte allowance long before the object count. Terrain bundles move some data outside the scene, but do not solve general asset storage. Use stable references to independently cooked products and partitioned scene records. Preserve legacy loading and report the exact offending record.
+- **B02 · Release blocker · Source import size.** [Model import](../crates/gana_assets/src/lib.rs) limits source files, JSON, buffers and mesh complexity. Valid large models can exceed these bounds. Retain checked decoding and reject malformed input, then support partitioned products, streaming and explicit importer profiles for legitimate large content. Test a valid asset over each current boundary and hostile inputs separately.
+- **B03 · Release blocker · Catalog scale.** The [project catalog](../crates/gana_assets/src/project.rs) and [registry](../crates/gana_assets/src/registry.rs) cap entries, models, bytes, dependencies and edges. A single full catalog can become a project limit. Introduce indexed incremental queries and partitioned metadata while retaining per operation bounds. Verify a large synthetic catalog and incremental reimport.
+- **B04 · High · Per asset mesh and texture limits.** [Meshes](../crates/gana_core/src/mesh.rs) allow 200,000 vertices and 300,000 triangles. [Textures](../crates/gana_core/src/texture.rs) limit the side to 1024 and payload to 8 MiB. Evaluate tiled textures, mip streaming and mesh sections with stable asset identity. Measure peak decode memory and visible quality on large valid assets.
+- **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
+
+## 2. World and terrain
+
+- **B06 · Release blocker · Terrain granularity.** [Terrain](../crates/gana_core/src/terrain.rs) bounds field sides to 257 and scene terrain counts to 256. [Heightmap decoding](../crates/gana_core/src/terrain_pgm.rs) supports a larger tiled input, while scene bundles still limit total samples and bytes. Treat these as chunk boundaries, and stream a directory of tiles. Test seams, collision and edits across partitions beyond the current aggregate limits.
+- **B07 · High · Partition index size.** [World partition](../crates/gana_core/src/world_partition.rs) caps items, references, index bytes and cells per item. Large spanning objects can amplify references. Use hierarchical or paged indexes and a separate strategy for large bounds. Measure query work and index size as world extent grows.
+- **B08 · High · Streaming controls.** [World streaming](../crates/gana_runtime/src/world_stream.rs) has configurable distances, resident cell and in-flight counts, with validation bounds. Cell count alone does not describe byte cost. Combine byte, latency and priority controls with hysteresis. Test dense and sparse cells, rapid reversals and multiple observers.
+- **B09 · High · Global data and copies.** [World cells](../crates/gana_core/src/world_cells.rs) combine resident cells with global scene data. Streaming cells alone does not bound the global working set. Account for global data and transient copies separately, and measure their growth with content.
+- **B10 · High · Generation bursts.** [Terrain preparation](../crates/gana_runtime/src/scene_terrain.rs) budgets newly loaded chunks, while existing chunks may rebuild outside that count. A large edit can therefore cause a frame spike. Schedule rebuilds using measured work and cancellation. Profile seam edits during traversal.
+- **B11 · High · Vegetation scale.** [Vegetation placement](../crates/gana_core/src/vegetation.rs) bounds candidates and [density maps](../crates/gana_core/src/vegetation_density.rs) bound samples. [Runtime preparation](../crates/gana_runtime/src/scene_vegetation.rs) limits new chunks. Profile dense forests and regeneration, then partition density data and prioritize visible work. Preserve deterministic placement.
+- **B12 · High · Distant scenery.** [HLOD](../crates/gana_runtime/src/world_hlod.rs) and [cross-cell HLOD](../crates/gana_runtime/src/world_hlod_cross.rs) have bounded groups and caches. Existing route evidence covers limited proxy coverage. Test dense multi-level worlds, edit invalidation, cold loads and fallback quality before claiming scalable distance rendering.
+
+## 3. Rendering and memory
+
+- **B13 · Release blocker · Resource eviction.** [Texture device](../crates/gana_runtime/src/gl_texture_device.rs) rejects uploads over its budget and exposes explicit retention. Player render paths construct fixed budgets. Check lifetime management across scene, shadow, terrain, vegetation, UI and effects. Evict unused resources safely, retain resources in flight and expose pressure diagnostics.
+- **B14 · Release blocker · Independent budgets.** [Mesh device](../crates/gana_runtime/src/gl_mesh_device.rs) and [instance device](../crates/gana_runtime/src/gl_instance_device.rs) also have separate budgets. Player shadow and main passes own separate resources. Track aggregate estimates and actual available device memory where supported. Test pressure across all passes and recovery after leaving a dense area.
+- **B15 · High · Frame preparation copies.** [Terrain preparation](../crates/gana_runtime/src/scene_terrain.rs) clones the scene when building a frame. Shared payloads reduce some copying, but object collections and metadata still require work. Measure allocation and CPU cost on large scenes; use borrowed views or frame-local overlays if the measurements justify it.
+- **B16 · High · Lighting fallback.** [Uniform light selection](../crates/gana_runtime/src/local_light_selection.rs) selects at most four lights per type. [Clustered lighting](../crates/gana_runtime/src/gl_clustered_lights.rs) is a separate path. Report the active path and selection loss, test dense light scenes on supported hardware and make quality policy visible.
+- **B17 · High · Shadow coverage.** The standalone player uses a local directional shadow map and reuses it for unchanged views. Moving views or casters invalidate it. Measure moving traversal, distant coverage and duplicate uploads. Evaluate cascades and static caching against measured cost.
+- **B18 · High · GPU measurement.** Payload byte counters omit driver allocation overhead and do not establish total GPU memory. Capture CPU, GPU, upload and residency timings in the same run. Compare quality presets on named hardware and record frame time distributions.
+
+## 4. Gameplay and simulation
+
+- **B19 · High · Graph complexity.** [Graph](../crates/gana_runtime/src/graph.rs) and [graph IO](../crates/gana_runtime/src/graph_io.rs) cap nodes and document bytes. [Entity graph documents](../crates/gana_runtime/src/scene_behavior_graph_document.rs) have their own bounds. Support reusable graphs and explicit execution budgets with actionable diagnostics. Exercise large valid graphs and runaway execution separately.
+- **B20 · High · Physics coverage.** [Collider data](../crates/gana_core/src/collider.rs) and [rigid boxes](../crates/gana_runtime/src/scene_rigid_boxes.rs) cover only part of the V1 shape and constraint workflow. Test filtering, queries and constraints consistently across editor, streamed play and export.
+- **B21 · High · Animation authoring.** [Animation machine](../crates/gana_runtime/src/animation_machine.rs) exists as a runtime facility. The [character preview](../crates/gana_editor/src/character_preview.rs) does not establish full state machine authoring. Connect locomotion, retargeting, root motion and IK in a packaged character test.
+- **B22 · High · Navigation and gameplay integration.** [Navigation behavior host](../crates/gana_runtime/src/navigation_behavior_host.rs) and [play sessions](../crates/gana_runtime/src/session.rs) provide foundations. Verify agents crossing streamed tiles, obstacle updates and reusable interactions with remapped input. Expose diagnostics to authors.
+- **B23 · High · Audio and effects residency.** [Audio](../crates/gana_runtime/src/audio.rs) and [particles](../crates/gana_runtime/src/scene_particles.rs) have voice and instance controls. Long playback, device recovery and reusable effects need packaged tests. Budget decoded audio and transient effects independently of source file size.
+- **B24 · High · Save and timeline coverage.** [Save storage](../crates/gana_runtime/src/save_game.rs) and [cinematics](../crates/gana_runtime/src/timeline.rs) support bounded documents. The timeline lacks the full animation and audio track workflow in V1. Test migrations, interrupted saves, track playback and restoration of player control.
+
+## 5. Networking and deployment
+
+- **B25 · Release blocker · Dedicated server.** [Server](../crates/gana_runtime/src/multiplayer_server.rs) and [client](../crates/gana_runtime/src/multiplayer_client.rs) libraries do not establish a separately shipped dedicated server. Deliver a headless executable and test authoritative sessions with eight clients under loss, latency and reconnect.
+- **B26 · High · Protocol limits.** [Replication](../crates/gana_runtime/src/replication.rs), [fragments](../crates/gana_runtime/src/fragments.rs) and [transport](../crates/gana_runtime/src/transport.rs) bound messages, entities and buffering. Keep hostile traffic bounded while using interest management and incremental replication for large legitimate worlds. Measure bandwidth, backlog and recovery.
+- **B27 · Release blocker · Platform parity.** [Player startup](../crates/gana_editor/src/main.rs) and [standalone player](../crates/gana_player/src/world.rs) do not establish native Linux and macOS rendering acceptance. Test packaged launches and reference captures on every declared target.
+- **B28 · High · Shipping evidence.** [Export smoke](../crates/gana_editor/src/player_export.rs) uses a small fixture. Test cooking, missing dependencies, licenses and clean machine startup with a representative project and independent runtime.
+
+## 6. Authoring and developer workflow
+
+- **B29 · High · Feature access.** [Editor coverage](editor-coverage-register.md) and the [placement plan](editor-placement-plan.md) map controls. Runtime features can remain inaccessible through normal authoring. Verify asset previews, material graphs, weather, animation and entity graphs through saved and exported workflows.
+- **B30 · High · Editor flexibility.** [Dock state](../crates/gana_editor/src/dock.rs) supports specific arrangements. General split and tab layouts, floating and restoration remain acceptance work. Test keyboard access, DPI changes, undo and saved layouts.
+- **B31 · High · Team iteration.** [Scene reimport](../crates/gana_editor/src/scene_reimport.rs) has batch and source bounds. [World change history](../crates/gana_runtime/src/world_change_history.rs) has an item cap. Test large batches, independent branch edits, conflicts and reproducible builds. Surface partial failures and preserve work.
+- **B32 · High · Interchange coverage.** [Import catalog](../crates/gana_assets/src/project.rs) and [WAV decoder](../crates/gana_assets/src/wav.rs) establish specific formats. Compressed long audio and HDR environments remain V1 gaps. Maintain supported variant and rejection tests, and evaluate additional formats against real workflows.
+- **B33 · High · Diagnostics.** [Diagnostics](../crates/gana_runtime/src/diagnostics.rs) and [viewport profiling](../crates/gana_editor/src/viewport_profile.rs) need joined evidence for memory pressure, streaming and frame spikes. Provide actionable reports with budget, owner, source and recovery options.
+
+## 7. Release qualification
+
+- **B34 · Release blocker · Representative workload.** The [reference world](reference-world.md) has useful headless traversal evidence. Its synthetic estimates do not cover process and GPU memory or full interactive frame time. Add dense assets, animation, lighting, audio and multiplayer workloads with cold and warm runs.
+- **B35 · Release blocker · Unmeasured limits.** Test at, below and above each meaningful boundary. Classify each as input safety, format capacity, hardware capability, quality setting or implementation limitation. Retain safety checks and replace arbitrary capacity ceilings with scalable storage and bounded working sets.
+- **B36 · High · Extension cost.** [Plugin API](../crates/gana_plugin_api) and [workspace](../Cargo.toml) provide extension foundations. Verify optional systems are absent from builds that do not use them, and test an extension against the documented public API.
+- **B37 · High · Release evidence.** The [gate catalog](v1-release.json) distinguishes open and unassessed work. Record hardware, target, commands, input sizes, peaks and outcomes. A passing unit test alone does not close a workflow gate.
+- **B38 · High · Game UI and input.** The [UI runtime](../crates/gana_runtime/src/ui.rs), [UI storage](../crates/gana_runtime/src/ui_io.rs) and [input mapping](../crates/gana_runtime/src/input.rs) have separate limits and workflows. Test large localized layouts, controller focus and remapping after packaging. Verify text composition and scaling on each supported target.
+- **B39 · High · Workspace recovery.** The [editor chrome](../crates/gana_editor/src/editor_chrome.rs) stores project settings separately from local preferences. Project creation, switching, portable paths and interrupted-save recovery still need clean-install acceptance tests.
+- **B40 · High · Material authoring.** The [material shader](../crates/gana_runtime/src/material_shader.rs) and property editor do not establish a visual material compiler. Test shared materials, instances, color spaces and validation in the editor and exported runtime.
+- **B41 · High · Environment authoring.** [Weather sampling](../crates/gana_runtime/src/environment.rs) exists. The editor needs a complete timeline authoring and playback workflow. Verify matching sky, water, fog and vegetation responses after export.
+- **B42 · High · Reusable gameplay.** [Behavior documents](../crates/gana_runtime/src/scene_behavior_graph_document.rs) and the [editor binding](../crates/gana_editor/src/editor.rs) have different authoring coverage. Test two independently bound entities, live inspection and reusable logic in a packaged interaction.
+
+## Delivery sequence
+
+- **First.** Establish workload fixtures and unified accounting for CPU, GPU, IO and transient allocations. Start with B14, B18, B33 and B34.
+- **Second.** Add external cooked asset references and compatibility tests for B01 through B05. Preserve existing scenes and stable IDs.
+- **Third.** Page world and terrain data, then qualify streaming and eviction for B06 through B13. Include cancellation and failure recovery.
+- **Fourth.** Measure rendering on moving traversal and dense scenes for B15 through B17. Change algorithms only against a baseline.
+- **Fifth.** Close gameplay authoring and runtime parity for B19 through B24, B29 through B32 and B38 through B42.
+- **Sixth.** Deliver server, platform and packaging workflows for B25 through B28 and verify team and extension paths.
+- **Seventh.** Run the boundary corpus and target matrix for B35 through B37. Record evidence in the release catalog and readiness review.
+
+The existing readiness review covers all 29 V1 areas and records specific acceptance work. This sequence supplements those gates. It does not mark any gate verified.
+
+## V1 coverage
+
+The following entries route requirements to audit findings. See the [readiness review](v1-readiness-review.md)
+for the corresponding acceptance checks. Requirements can appear in more than one workstream.
+
+- V1-01 and V1-02: B30, B39. Project recovery and editor layout.
+- V1-03 through V1-05: B01 through B05, B31, B32. Scene authoring, content and interchange.
+- V1-06 through V1-08: B16 through B18, B40, B41. Materials, rendering and environment.
+- V1-09 through V1-11: B06 through B15. Terrain, vegetation and world streaming.
+- V1-12 through V1-16: B19 through B22, B42. Physics, animation, gameplay, graphs and navigation.
+- V1-17 through V1-21: B23, B24, B38. Audio, effects, game UI, cinematics and saves.
+- V1-22 through V1-26: B25 through B28, B31, B36, B38. Networking, runtime, tools, teams and input.
+- V1-27 through V1-29: B33 through B39. Diagnostics, shipping and accessibility.
