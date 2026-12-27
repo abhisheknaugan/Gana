@@ -24,7 +24,7 @@ fn sample(texture: &Texture, u: f32, v: f32, tiles: u8) -> [f32; 3] {
 
 pub(super) fn bake_rows(
     maps: &Maps,
-    weights: &[[u8; 4]],
+    weights: Option<&[[u8; 4]]>,
     (width, depth): (usize, usize),
     tiles: u8,
     normals: bool,
@@ -41,7 +41,8 @@ pub(super) fn bake_rows(
             let mut result = [0.; 3];
             for (layer, map) in maps.iter().enumerate() {
                 let weight = |dx: usize, dz: usize| {
-                    f32::from(weights[(iz + dz) * width + ix + dx][layer]) / 255.
+                    f32::from(super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer])
+                        / 255.
                 };
                 let blend = (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
                     + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz;

@@ -76,7 +76,7 @@ fn srgb(linear: f32) -> u8 {
 /// Append selected rows of a preview with repeating source images.
 pub(super) fn bake_rows(
     layers: &Layers,
-    weights: &[[u8; 4]],
+    weights: Option<&[[u8; 4]]>,
     width: usize,
     depth: usize,
     tiles: u8,
@@ -107,7 +107,8 @@ pub(super) fn bake_rows(
             let mut color = [0.; 3];
             for layer in 0..4 {
                 let weight = |dx: usize, dz: usize| {
-                    f32::from(weights[(iz + dz) * width + ix + dx][layer]) / 255.
+                    f32::from(super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer])
+                        / 255.
                 };
                 let blend = (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
                     + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz;

@@ -14,7 +14,6 @@ enum Stage {
 /// The input is an immutable snapshot with shared heightfield storage.
 pub struct TerrainSurfaceBake {
     field: HeightField,
-    defaults: Vec<[u8; 4]>,
     stages: VecDeque<Stage>,
     row: usize,
     pixels: Vec<u8>,
@@ -41,14 +40,8 @@ impl TerrainSurfaceBake {
         } else if field.paint.is_some() {
             stages.push_back(Stage::PaintColor);
         }
-        let defaults = if field.has_layer_maps() && field.paint.is_none() {
-            vec![[255, 0, 0, 0]; field.width * field.depth]
-        } else {
-            Vec::new()
-        };
         Self {
             field: field.clone(),
-            defaults,
             stages,
             row: 0,
             pixels: Vec::new(),
@@ -87,7 +80,7 @@ impl TerrainSurfaceBake {
             }
             let end = self.row + remaining.min(out_height - self.row);
             let rows = self.row..end;
-            let weights = self.field.paint_weights().unwrap_or(&self.defaults);
+            let weights = self.field.paint_weights();
             match stage {
                 Stage::LayerColor => layers::bake_rows(
                     &self.field.layers,
@@ -116,6 +109,7 @@ impl TerrainSurfaceBake {
                     );
                 }
                 Stage::PaintColor => {
+                    let weights = weights.ok_or("Missing terrain paint weights")?;
                     for z in rows {
                         for pixel in &weights[z * width..(z + 1) * width] {
                             let channels: [f32; 3] = std::array::from_fn(|channel| {

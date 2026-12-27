@@ -3467,3 +3467,7 @@ share their samples through reference counting. External normal maps are
 validated when constructing a set, and cache installation checks dimensions.
 Publishing still assembles object maps and compares changed sets synchronously.
 Resident chunk invalidation also remains synchronous.
+
+Unpainted terrain samples its default layer weights directly during surface
+baking. Surface assembly creates the required weight texture without allocating
+a separate heightfield-sized array of default weights.

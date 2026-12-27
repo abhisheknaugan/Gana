@@ -31,6 +31,11 @@ pub use seams::{
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
 const MAX_TERRAINS: usize = 256;
+const DEFAULT_TERRAIN_WEIGHTS: [u8; 4] = [255, 0, 0, 0];
+
+fn terrain_weight(weights: Option<&[[u8; 4]]>, index: usize) -> [u8; 4] {
+    weights.map_or(DEFAULT_TERRAIN_WEIGHTS, |weights| weights[index])
+}
 pub const TERRAIN_LAYER_COLORS: [[f32; 3]; 4] = [
     [0.65, 0.65, 0.65], // base
     [0.16, 0.32, 0.09], // grass

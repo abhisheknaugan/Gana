@@ -64,6 +64,8 @@ On the Ryzen 9 7900X, 20 synthetic publications of 256 tiles took 8.63 ms
 with sample copying and validation, and 0.112 ms with shared-set cloning.
 This isolates publication data preparation and excludes cache invalidation,
 rendering and GPU uploads.
+Unpainted surface bakes no longer allocate a full default-weight array during
+setup or assembly. Weight texture generation and hashing remain synchronous.
 
 On the Ryzen 9 7900X, a synthetic painted 257 by 257 field with color,
 normal and roughness layers took 11.64 ms in one bake step. Eight rows per

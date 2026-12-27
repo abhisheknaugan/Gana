@@ -411,22 +411,22 @@ impl TerrainSurface {
             metallic_roughness_textures: Vec::new(),
         };
         if field.has_layer_maps() {
-            let defaults;
-            let weights = match field.paint_weights() {
-                Some(weights) => weights,
-                None => {
-                    defaults = vec![[255, 0, 0, 0]; width * depth];
-                    &defaults
+            let weights = field.paint_weights();
+            let weight_pixels = if let Some(weights) = weights {
+                weights.iter().flatten().copied().collect()
+            } else {
+                let mut pixels = Vec::with_capacity(width * depth * 4);
+                for _ in 0..width * depth {
+                    pixels.extend_from_slice(&super::DEFAULT_TERRAIN_WEIGHTS);
                 }
+                pixels
             };
             result
                 .textures
                 .push(color.ok_or("Missing terrain color bake")?);
-            result.textures.push(Texture::new(
-                width as u32,
-                depth as u32,
-                weights.iter().flatten().copied().collect(),
-            )?);
+            result
+                .textures
+                .push(Texture::new(width as u32, depth as u32, weight_pixels)?);
             let flags = field
                 .layers
                 .iter()
@@ -1735,6 +1735,38 @@ mod tests {
                 .built;
         }
         assert_eq!(remaining, 3);
+    }
+
+    #[test]
+    fn implicit_terrain_weights_match_explicit_surface_bakes() {
+        let mut implicit = HeightField::flat(33, 17, 1., 0.).unwrap();
+        implicit
+            .set_layer_texture(0, Some(Texture::new(1, 1, vec![30, 90, 40, 255]).unwrap()))
+            .unwrap();
+        implicit
+            .set_normal_layer(
+                0,
+                Some(Texture::new(1, 1, vec![128, 128, 255, 255]).unwrap()),
+            )
+            .unwrap();
+        implicit
+            .set_roughness_layer(0, Some(Texture::new(1, 1, vec![70, 0, 0, 255]).unwrap()))
+            .unwrap();
+        let mut explicit = implicit.clone();
+        explicit
+            .set_paint_weights(vec![super::super::DEFAULT_TERRAIN_WEIGHTS; 33 * 17])
+            .unwrap();
+        let bake = |field: &HeightField| {
+            let mut bake = TerrainSurfaceBake::new(field);
+            while !bake.step(7).unwrap() {}
+            bake.finish().unwrap()
+        };
+        let a = bake(&implicit);
+        let b = bake(&explicit);
+        assert_eq!(a.textures, b.textures);
+        assert_eq!(a.materials, b.materials);
+        assert_eq!(a.normal_textures, b.normal_textures);
+        assert_eq!(a.metallic_roughness_textures, b.metallic_roughness_textures);
     }
 
     #[test]
