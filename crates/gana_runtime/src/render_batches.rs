@@ -10,7 +10,7 @@ pub struct RenderInstance {
 }
 
 /// A renderer can submit these instances with one mesh and material override.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RenderBatch {
     pub mesh: u64,
     pub material: Option<Material>,

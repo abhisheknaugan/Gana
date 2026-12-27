@@ -123,6 +123,7 @@ crates/gana_runtime/src/transport.rs	MAX_PAYLOAD	1150
 crates/gana_runtime/src/ui_io.rs	MAX_BYTES	4 * 1024 * 1024
 crates/gana_runtime/src/ui_io.rs	MAX_NODES	16_384
 crates/gana_runtime/src/ui_io.rs	MAX_TEXT_BYTES	4096
+crates/gana_runtime/src/vegetation_render.rs	MAX_CULLED_CACHE_BYTES	64 * 1024 * 1024
 crates/gana_runtime/src/world_change_history.rs	MAX_HISTORY_ITEMS	100_000
 crates/gana_runtime/src/world_change_layers.rs	MAX_LAYERS	256
 crates/gana_runtime/src/world_change_layers.rs	MAX_LAYER_BYTES	64 * 1024 * 1024

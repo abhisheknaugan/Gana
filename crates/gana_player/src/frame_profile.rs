@@ -1,7 +1,9 @@
 //! Opt-in frame capture with asynchronous GPU results.
 use crate::gl;
 use crate::pass_timer::PassTimer;
-use gana_runtime::{GlFrameTimer, GlTransferCapture, GlTransferStats, WorldStreamMetrics};
+use gana_runtime::{
+    GlFrameTimer, GlTransferCapture, GlTransferStats, GlVegetationFrame, WorldStreamMetrics,
+};
 use std::{
     collections::BTreeMap,
     ffi::CStr,
@@ -20,6 +22,8 @@ pub(crate) struct FrameProfile {
     vegetation_ns: u64,
     vegetation_timer: Option<PassTimer>,
     vegetation_gpu: BTreeMap<u64, u64>,
+    vegetation_work: Vec<VegetationWork>,
+    current_vegetation: VegetationWork,
     transfers: Vec<GlTransferStats>,
     capture: Option<GlTransferCapture>,
     gpu: BTreeMap<u64, u64>,
@@ -27,6 +31,15 @@ pub(crate) struct FrameProfile {
     cycle: Option<Instant>,
     residency_ns: u64,
     querying: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct VegetationWork {
+    pending: usize,
+    loaded: usize,
+    tested: usize,
+    visible: usize,
+    instance_bytes: usize,
 }
 
 impl FrameProfile {
@@ -71,6 +84,8 @@ impl FrameProfile {
             vegetation_ns: 0,
             vegetation_timer,
             vegetation_gpu: BTreeMap::new(),
+            vegetation_work: Vec::with_capacity(target),
+            current_vegetation: VegetationWork::default(),
             transfers: Vec::with_capacity(target),
             capture: None,
             gpu: BTreeMap::new(),
@@ -129,6 +144,17 @@ impl FrameProfile {
         result
     }
 
+    pub(crate) fn record_vegetation(&mut self, frame: &GlVegetationFrame) {
+        let culling = frame.culling.unwrap_or_default();
+        self.current_vegetation = VegetationWork {
+            pending: frame.streaming.pending,
+            loaded: frame.streaming.loaded.len(),
+            tested: culling.tested,
+            visible: culling.visible,
+            instance_bytes: frame.memory.instance_bytes,
+        };
+    }
+
     pub(crate) fn presented(&mut self) -> Result<(), String> {
         let start = self.cycle.take().ok_or("Frame cycle was not started")?;
         if self.cpu.len() != self.wall.len() + 1 {
@@ -156,6 +182,8 @@ impl FrameProfile {
         self.shadow.push(std::mem::take(&mut self.shadow_ns));
         self.vegetation_cpu
             .push(std::mem::take(&mut self.vegetation_ns));
+        self.vegetation_work
+            .push(std::mem::take(&mut self.current_vegetation));
         self.transfers
             .push(self.capture.take().ok_or("No transfer capture")?.finish());
         if self.querying {
@@ -194,7 +222,7 @@ impl FrameProfile {
         if self.wall.len() != self.cpu.len() || self.residency.len() != self.cpu.len() {
             return Err("Frame profile contains an unpresented frame".into());
         }
-        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns");
+        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes");
         for (frame, cpu) in self.cpu.iter().enumerate() {
             let gpu = self
                 .gpu
@@ -205,6 +233,7 @@ impl FrameProfile {
                 .get(&(frame as u64))
                 .map_or(String::new(), u64::to_string);
             let transfer = self.transfers[frame];
+            let vegetation = self.vegetation_work[frame];
             let uploads = transfer
                 .bytes
                 .into_iter()
@@ -214,11 +243,16 @@ impl FrameProfile {
                 .collect::<Vec<_>>()
                 .join(",");
             println!(
-                "{frame},{cpu},{gpu},{},{},{uploads},{},{},{vegetation_gpu}",
+                "{frame},{cpu},{gpu},{},{},{uploads},{},{},{vegetation_gpu},{},{},{},{},{}",
                 self.wall[frame],
                 self.residency[frame],
                 self.shadow[frame],
-                self.vegetation_cpu[frame]
+                self.vegetation_cpu[frame],
+                vegetation.pending,
+                vegetation.loaded,
+                vegetation.tested,
+                vegetation.visible,
+                vegetation.instance_bytes
             );
         }
         let summary = |values: &mut Vec<u64>| {

@@ -2000,6 +2000,87 @@ fn world_cli_checks_routes_and_rejects_invalid_arguments() {
 #[cfg(windows)]
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
+fn dense_vegetation_frame_profile_gpu() {
+    let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let profile = scene.vegetation_profile.as_ref().unwrap();
+    let mut settings = profile.settings();
+    settings.spacing = 2.;
+    settings.density = 1.;
+    scene.vegetation_profile = Some(
+        gana_core::VegetationProfile::new(settings, profile.species().to_vec(), profile.lod())
+            .unwrap(),
+    );
+    let scratch = Scratch::scene(&scene, 1000.);
+    let path = scratch.0.join("dense-profile.gana");
+    gana_core::scene_io::save(&path, &scene).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--scene")
+        .arg(path)
+        .args(["--profile-frames", "180"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (_, csv) = stdout
+        .split_once("vegetation_instance_bytes\n")
+        .expect("profile header");
+    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(rows.len(), 180);
+    let mut peak_visible = 0;
+    let mut peak_tested = 0;
+    let mut peak_bytes = 0;
+    let mut loaded = 0;
+    let mut settled = 0;
+    let mut gpu_samples = 0;
+    let mut settled_cpu = Vec::new();
+    let mut settled_gpu = Vec::new();
+    let mut first_settled = None;
+    for (index, row) in rows.into_iter().enumerate() {
+        let columns: Vec<_> = row.split(',').collect();
+        assert_eq!(columns.len(), 25);
+        let pending = columns[20].parse::<usize>().unwrap();
+        loaded += columns[21].parse::<usize>().unwrap();
+        let tested = columns[22].parse::<usize>().unwrap();
+        let visible = columns[23].parse::<usize>().unwrap();
+        let bytes = columns[24].parse::<usize>().unwrap();
+        assert!(visible <= tested);
+        peak_visible = peak_visible.max(visible);
+        peak_tested = peak_tested.max(tested);
+        peak_bytes = peak_bytes.max(bytes);
+        if pending == 0 && visible > 0 {
+            first_settled.get_or_insert(index);
+            settled += 1;
+            settled_cpu.push(columns[18].parse::<u64>().unwrap());
+            if !columns[19].is_empty() {
+                settled_gpu.push(columns[19].parse::<u64>().unwrap());
+            }
+        }
+        gpu_samples += usize::from(!columns[19].is_empty());
+    }
+    assert!(peak_visible > 1000, "Peak visible {peak_visible}: {stderr}");
+    assert!(settled > 0, "Vegetation did not converge: {stderr}");
+    assert!(gpu_samples > 0, "No GPU samples: {stderr}");
+    assert!(peak_bytes > 0 && loaded > 0);
+    let p95 = |values: &mut Vec<u64>| {
+        values.sort_unstable();
+        values
+            .get((values.len() * 95).div_ceil(100).saturating_sub(1))
+            .copied()
+    };
+    println!(
+        "Peak visible {peak_visible}, tested {peak_tested}, instance bytes {peak_bytes}, loaded {loaded}, first settled {first_settled:?}, settled frames {settled}, GPU samples {gpu_samples}, settled CPU/GPU p95 ns {:?}/{:?}\n{stderr}",
+        p95(&mut settled_cpu), p95(&mut settled_gpu)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
 fn vegetation_frame_profile_gpu() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 2,
@@ -2019,14 +2100,14 @@ fn vegetation_frame_profile_gpu() {
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("vegetation_cpu_ns,vegetation_gpu_ns\n")
+        .split_once("vegetation_instance_bytes\n")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
     let mut gpu_samples = 0;
     for row in rows {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 20);
+        assert_eq!(columns.len(), 25);
         assert!(columns[18].parse::<u64>().unwrap() > 0);
         if !columns[19].is_empty() {
             columns[19].parse::<u64>().unwrap();
@@ -2056,7 +2137,7 @@ fn world_frame_profile_gpu() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns")
+        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
@@ -2064,7 +2145,7 @@ fn world_frame_profile_gpu() {
     let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 20);
+        assert_eq!(columns.len(), 25);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {
@@ -2080,6 +2161,9 @@ fn world_frame_profile_gpu() {
         }
         if !columns[19].is_empty() {
             columns[19].parse::<u64>().unwrap();
+        }
+        for column in &columns[20..] {
+            assert_eq!(column.parse::<u64>().unwrap(), 0);
         }
         mesh_bytes += columns[5].parse::<u64>().unwrap();
     }

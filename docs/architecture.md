@@ -3525,3 +3525,5 @@ Vegetation scatter reuses five rolling rows of deterministic site samples for sp
 Vegetation batch validation uses a hash set for site uniqueness. Batches retain deterministic object ordering. Frustum preparation first tests a conservative origin-centered mesh sphere, then tests transformed bounds for remaining instances. Fully sized groups transfer their instance storage directly into the output.
 
 Player frame profiling uses a separate nonblocking timestamp ring around the vegetation pass alongside the frame elapsed query. It records CPU submission time and delayed GPU command intervals by frame ID. Missing samples remain blank. The interval may include CPU-induced GPU idle time.
+
+Culled vegetation batches can be reused when stream revision, observers, origin, frustum, instance limit and mesh bindings match. The cache activates after a repeated view and retains at most 64 MiB of instance payload. Larger views still render normally. Stream changes replace the revision identity.

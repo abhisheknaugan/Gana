@@ -805,10 +805,13 @@ fn run_inner(
                         &frame,
                     )
                 };
-                match &mut profile {
+                let vegetation_frame = match &mut profile {
                     Some(profile) => profile.measure_vegetation(render)?,
                     None => render()?,
                 };
+                if let (Some(profile), Some(frame)) = (&mut profile, &vegetation_frame) {
+                    profile.record_vegetation(frame);
+                }
             }
             if let Some((effects, sprites)) = &mut particles {
                 sprites.render(effects, session.scene(), camera, &mut textures)?;

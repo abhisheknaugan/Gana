@@ -86,6 +86,7 @@ pub struct VegetationStream {
     chunks: BTreeMap<[i32; 2], Vec<VegetationInstance>>,
     generated_chunks: u64,
     selection: Option<VegetationSelection>,
+    revision: std::sync::Arc<()>,
 }
 
 impl VegetationStream {
@@ -120,6 +121,7 @@ impl VegetationStream {
             chunks: BTreeMap::new(),
             generated_chunks: 0,
             selection: None,
+            revision: std::sync::Arc::new(()),
         })
     }
 
@@ -163,6 +165,7 @@ impl VegetationStream {
         self.species = profile.species().to_vec();
         self.lod = profile.lod();
         self.selection = None;
+        self.revision = std::sync::Arc::new(());
         if placement_changed {
             let removed = self.chunks.keys().copied().collect();
             self.chunks.clear();
@@ -235,16 +238,19 @@ impl VegetationStream {
             let instances = scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
             staged.insert(*chunk, instances);
         }
-        let unloaded = self
+        let unloaded: Vec<_> = self
             .chunks
             .keys()
             .filter(|key| !desired.contains(*key))
             .copied()
             .collect();
-        let loaded = staged.keys().copied().collect();
+        let loaded: Vec<_> = staged.keys().copied().collect();
         self.chunks.retain(|key, _| desired.contains(key));
         self.generated_chunks = self.generated_chunks.saturating_add(staged.len() as u64);
         self.chunks.extend(staged);
+        if !loaded.is_empty() || !unloaded.is_empty() {
+            self.revision = std::sync::Arc::new(());
+        }
         let pending = desired
             .iter()
             .filter(|chunk| !self.chunks.contains_key(*chunk))
@@ -344,6 +350,10 @@ impl VegetationStream {
         &self.chunks
     }
 
+    pub(crate) fn revision(&self) -> &std::sync::Arc<()> {
+        &self.revision
+    }
+
     pub fn metrics(&self) -> VegetationStreamMetrics {
         VegetationStreamMetrics {
             resident_chunks: self.chunks.len(),
@@ -364,6 +374,7 @@ impl VegetationStream {
     pub fn invalidate(&mut self, chunk: [i32; 2]) -> bool {
         let removed = self.chunks.remove(&chunk).is_some();
         if removed {
+            self.revision = std::sync::Arc::new(());
             if let Some(selection) = &mut self.selection {
                 selection.complete = false;
             }

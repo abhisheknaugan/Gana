@@ -1312,3 +1312,5 @@ Vegetation scatter now reuses neighboring site samples. Dense rendering remains 
 Dense vegetation batches now reject clearly off-screen instances before constructing transforms. GPU and full-scene profiling remain under B11 review.
 
 Player profiling now exposes vegetation CPU and GPU intervals. Dense-world and hardware qualification remain open under B11.
+
+Dense stationary vegetation now reuses unchanged culled batches within a CPU cache budget. Moving-view and larger-world qualification remain open.
