@@ -1,11 +1,11 @@
 //! Bake static per-cell HLOD proxies for a world bundle.
-use gana_runtime::{WorldBundle, WorldHlodBundle};
+use gana_runtime::{WorldBundle, WorldHlodBundle, WorldHlodCrossBundle};
 use std::path::PathBuf;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     const USAGE: &str =
-        "Usage: gana_world_hlod WORLD NEW_OUTPUT DISTANCE [--grid 1..1024] [--hierarchical]";
+        "Usage: gana_world_hlod WORLD NEW_OUTPUT DISTANCE [--grid 1..1024] [--hierarchical] [--cross-cell]";
     let world = PathBuf::from(args.next().ok_or(USAGE)?);
     let output = PathBuf::from(args.next().ok_or(USAGE)?);
     let distance: f32 = args
@@ -17,6 +17,7 @@ fn run() -> Result<(), String> {
         .map_err(|_| USAGE)?;
     let mut grid = None;
     let mut hierarchical = false;
+    let mut cross_cell = false;
     while let Some(flag) = args.next() {
         if flag == "--grid" && grid.is_none() {
             grid = Some(
@@ -29,6 +30,8 @@ fn run() -> Result<(), String> {
             );
         } else if flag == "--hierarchical" && !hierarchical {
             hierarchical = true;
+        } else if flag == "--cross-cell" && !cross_cell {
+            cross_cell = true;
         } else {
             return Err(USAGE.into());
         }
@@ -43,6 +46,10 @@ fn run() -> Result<(), String> {
         WorldHlodBundle::bake_with_grid(&bundle, &output, distance, grid)?
     };
     println!("{report:#?}");
+    if cross_cell {
+        let report = WorldHlodCrossBundle::bake(&bundle, &output, distance, grid)?;
+        println!("{report:#?}");
+    }
     Ok(())
 }
 

@@ -171,6 +171,7 @@ Bake a new proxy directory from an exported world, then pass it to streamed play
 ```powershell
 cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --grid 32
 cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --hierarchical --grid 32
+cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --hierarchical --cross-cell --grid 32
 cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY
 cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY --distant-hlod
 ```
@@ -203,8 +204,16 @@ These proxies have no collision, terrain, water, effects or gameplay state.
 The planner refreshes on 128-unit camera-region changes and considers bounds
 between 420 and 1500 units from the region center. It attempts at most 32 baked
 cells and limits unique distant mesh estimates to 64 MiB. Source decoding and
-the proxy cache use additional memory. Hierarchies spanning multiple cells
-remain open.
+the proxy cache use additional memory.
+
+The optional `--cross-cell` bake adds roots for groups of up to four adjacent
+cells on a fixed 2-by-2 grid. With `--distant-hlod`, the player selects a
+region root only when every baked member has a validated cell proxy and the
+camera is beyond the root threshold plus its bounding radius. The threshold is
+the larger of four times the bake distance and twice the cell size. Partial
+regions, changed members and damaged roots fall back to individual cell proxies.
+Groups exceeding mesh size limits are skipped during baking. Resident cells
+continue to use the normal per-cell hierarchy.
 
 The synthetic latency probe can be run with
 `cargo test --release -p gana_player --test world distant_hlod_latency_benchmark -- --ignored --nocapture`.
@@ -213,6 +222,13 @@ On the Windows development machine, the warm upper median was 1.52 ms and 3.06 m
 respectively. The first samples were 1.54 ms and 6.09 ms. These timings include
 1 ms polling and measure preparation latency, including snapshot creation.
 The fixture uses simple triangles and does not measure rendered frame time.
+
+Run `cargo test --release -p gana_player --test world cross_cell_hlod_latency_benchmark -- --ignored --nocapture`
+to compare 32 cell
+proxies with 16 region roots. On the Windows development machine, warm upper
+median preparation was 3.04 ms and 3.05 ms respectively, including 1 ms
+polling. First samples were 5.69 ms and 7.42 ms. This measures synthetic
+preparation latency and object counts. GPU draw time remains unqualified.
 
 ## Speed probe
 

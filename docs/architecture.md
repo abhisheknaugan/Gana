@@ -3144,6 +3144,15 @@ previous scenery until the replacement is ready. The planner limits attempts
 and estimated unique mesh bytes. Source decoding, cache and GPU memory are
 additional costs. Graph-controlled scenes continue to bypass HLOD.
 
+The optional cross-cell bake combines validated cell roots into fixed 2-by-2
+region roots stored in a separate sidecar. Each record binds the constituent
+cell mesh IDs and anchors. The distant worker selects a region only when all
+members are available and match the current origin. It uses the region beyond
+the configured distance plus its bounding radius. Missing, changed or corrupt
+regions retain individual cell proxies. The extra cross-root cache has a
+64 MiB serialized budget and selected roots have a separate estimated mesh
+budget. Resident gameplay and collision remain unchanged.
+
 The headless speed verifier uses the streamed character collision path at
 configurable travel speeds. It can select resident HLOD proxies and enforce an
 estimated cell memory ceiling before each simulation tick. Its temporary speed

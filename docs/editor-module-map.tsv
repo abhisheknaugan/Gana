@@ -306,6 +306,7 @@ crates/gana_runtime/src/world_change_layers.rs	World / Streaming
 crates/gana_runtime/src/world_change_patch.rs	World / Streaming
 crates/gana_runtime/src/world_changes.rs	World / Streaming
 crates/gana_runtime/src/world_hlod.rs	World / Streaming
+crates/gana_runtime/src/world_hlod_cross.rs	World / Streaming
 crates/gana_runtime/src/world_layer_history.rs	World / Streaming
 crates/gana_runtime/src/world_layer_validation.rs	World / Streaming
 crates/gana_runtime/src/world_loader.rs	World / Streaming

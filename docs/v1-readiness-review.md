@@ -110,8 +110,13 @@ validation, so temporary memory and IO need broader qualification.
 The synthetic release latency probe reports 1.52 ms resident-only and 3.06 ms
 with 32 distant proxies at the warm upper median, including 1 ms polling.
 
+Optional cross-cell roots combine up to four validated distant cells. Tests
+cover partial regions, damaged roots, negative coordinates and rebased origins.
+The synthetic release probe reduced 32 cell objects to 16 region objects with
+warm upper median preparation of 3.04 ms and 3.05 ms respectively.
+
 Run representative vehicle movement with HLOD and full memory measurements. Add
-cross-cell HLOD and qualify distant scenery under production workloads. Extend persistent
+larger HLOD hierarchies and qualify distant scenery under production workloads. Extend persistent
 edits beyond authored transforms and qualify interactive checkpoints on broader worlds.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish

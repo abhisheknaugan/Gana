@@ -1,9 +1,9 @@
 //! Background preparation of render-only streamed HLOD proxies.
 use crate::world::StreamedGame;
 use gana_core::{CellCoord, Scene, SceneObject, WorldOrigin};
-use gana_runtime::{HlodTree, PlaySession, WorldCellStore, WorldHlodBundle};
+use gana_runtime::{HlodTree, PlaySession, WorldCellStore, WorldHlodBundle, WorldHlodCrossBundle};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -23,12 +23,14 @@ pub struct HlodKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DistantKey {
     pub region: CellCoord,
+    pub height: i32,
     pub changes_generation: u64,
 }
 
 pub(crate) struct DistantPlan {
     pub store: WorldCellStore,
     pub cells: Vec<CellCoord>,
+    pub camera: [f32; 3],
 }
 
 pub(crate) const DISTANT_MAX_CELLS: usize = 32;
@@ -55,6 +57,7 @@ pub struct PreparedHlod {
 fn prepare(
     snapshot: Snapshot,
     bundle: &mut WorldHlodBundle,
+    cross: &mut Option<WorldHlodCrossBundle>,
     current: impl Fn() -> bool,
 ) -> Result<Option<PreparedHlod>, String> {
     let Snapshot {
@@ -88,6 +91,9 @@ fn prepare(
         let mut bytes = 0u64;
         let mut next_id = u64::MAX;
         let mut attempts = 0;
+        let mut roots = Vec::new();
+        let mut root_meshes = BTreeSet::new();
+        let mut root_bytes = 0u64;
         for cell in plan.cells {
             if !current() {
                 return Ok(None);
@@ -114,12 +120,39 @@ fn prepare(
             if !current() {
                 return Ok(None);
             }
+            if !root_meshes.contains(&asset.id) {
+                let mut estimate = Scene::default();
+                estimate.add_asset(asset.clone())?;
+                let size = estimate.estimated_heap_bytes();
+                if size > DISTANT_MAX_BYTES.saturating_sub(root_bytes) {
+                    continue;
+                }
+                root_bytes += size;
+                root_meshes.insert(asset.id);
+            }
+            roots.push((cell, asset, group.transform));
+        }
+        let verified: BTreeMap<_, _> = roots
+            .iter()
+            .map(|(cell, asset, transform)| (*cell, (asset.id, transform.clone())))
+            .collect();
+        let mut cross_roots = Vec::new();
+        if let Some(cross) = cross {
+            let selection = cross.select(&verified, origin, plan.camera)?;
+            cross_roots = selection.proxies;
+            distant_errors.extend(selection.errors);
+        }
+        let mut covered = BTreeSet::new();
+        let mut add = |asset: gana_core::MeshAsset,
+                       transform: gana_core::Transform,
+                       name: String|
+         -> Result<bool, String> {
             if !counted_meshes.contains(&asset.id) {
                 let mut estimate = Scene::default();
                 estimate.add_asset(asset.clone())?;
                 let size = estimate.estimated_heap_bytes();
                 if size > DISTANT_MAX_BYTES.saturating_sub(bytes) {
-                    continue;
+                    return Ok(false);
                 }
                 bytes += size;
                 counted_meshes.insert(asset.id);
@@ -137,10 +170,30 @@ fn prepare(
                 parent: None,
                 mesh: Some(mesh),
                 material: None,
-                name: format!("Distant cell {} {}", cell.x, cell.z),
-                transform: group.transform,
+                name,
+                transform,
             });
             next_id -= 1;
+            Ok(true)
+        };
+        for root in cross_roots {
+            let key = root.cells[0];
+            if add(
+                root.asset,
+                root.transform,
+                format!("Distant region {} {}", key.x, key.z),
+            )? {
+                covered.extend(root.cells);
+            }
+        }
+        for (cell, asset, transform) in roots {
+            if !covered.contains(&cell) {
+                add(
+                    asset,
+                    transform,
+                    format!("Distant cell {} {}", cell.x, cell.z),
+                )?;
+            }
         }
     }
     if !current() {
@@ -178,6 +231,10 @@ pub struct StreamedHlodWorker {
 impl StreamedHlodWorker {
     pub fn open(root: &Path) -> Result<Self, String> {
         let mut bundle = WorldHlodBundle::open(root)?;
+        let mut cross = WorldHlodCrossBundle::open_optional(root).unwrap_or_else(|error| {
+            eprintln!("Cross-cell HLOD unavailable, using cell proxies: {error}");
+            None
+        });
         let shared = Arc::new(Shared::default());
         let worker = Arc::clone(&shared);
         std::thread::Builder::new()
@@ -200,7 +257,7 @@ impl StreamedHlodWorker {
                 };
                 drop(queue);
                 let current = || worker.revision.load(Ordering::Acquire) == revision;
-                let result = prepare(snapshot, &mut bundle, current);
+                let result = prepare(snapshot, &mut bundle, &mut cross, current);
                 let Ok(mut queue) = worker.queue.lock() else {
                     return;
                 };

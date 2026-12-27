@@ -135,6 +135,7 @@ mod world_change_audit;
 mod world_change_layers;
 mod world_changes;
 mod world_hlod;
+mod world_hlod_cross;
 mod world_layer_history;
 mod world_layer_validation;
 mod world_loader;
@@ -374,6 +375,9 @@ pub use world_change_audit::WorldChangeAudit;
 pub use world_change_layers::{WorldChangeLayer, WorldChangeLayers, WorldLayerEdit};
 pub use world_changes::{WorldChangeHistory, WorldChangeIssue, WorldChangePatch, WorldChanges};
 pub use world_hlod::{WorldHlodBundle, WorldHlodReport};
+pub use world_hlod_cross::{
+    CrossHlodProxy, CrossHlodSelection, WorldHlodCrossBundle, WorldHlodCrossReport,
+};
 pub use world_layer_history::WorldLayerHistory;
 pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};

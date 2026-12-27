@@ -5745,6 +5745,26 @@
             "evidence": "crates/gana_player/tests/world.rs#distant_hlod_gpu_smoke"
           },
           {
+            "name": "Select complete validated cross-cell HLOD regions",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#cross_cell_hlod_replaces_only_complete_validated_regions"
+          },
+          {
+            "name": "Fall back from damaged or near cross-cell roots",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#cross_cell_hlod_falls_back_when_region_is_damaged_or_near"
+          },
+          {
+            "name": "Rebase cross-cell roots at negative world coordinates",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#cross_cell_hlod_handles_negative_cells_and_rebased_origins"
+          },
+          {
+            "name": "Render cross-cell roots in the Windows player",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#cross_cell_hlod_gpu_smoke"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

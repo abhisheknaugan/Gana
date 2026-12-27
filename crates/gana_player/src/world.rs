@@ -227,6 +227,7 @@ impl StreamedGame {
                 x: coord(world[0])?,
                 z: coord(world[2])?,
             },
+            height: coord(world[1])?,
             changes_generation: self.preview.world.changes_generation(),
         });
         Ok(key)
@@ -278,6 +279,7 @@ impl StreamedGame {
         snapshot.distant = Some(DistantPlan {
             store: world.cell_store(),
             cells,
+            camera,
         });
         Ok(snapshot)
     }

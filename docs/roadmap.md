@@ -37,7 +37,9 @@ Optional streamed cell HLOD supports static proxies with source validation and
 conservative mesh reduction. Windows play prepares proxies in the background
 while rendering source geometry. Optional two-level baking adds spatial child
 proxies within a cell. Opt-in distant scenery draws validated unloaded-cell
-roots without adding gameplay residency. Cross-cell hierarchies remain open.
+roots without adding gameplay residency. Optional cross-cell roots combine
+validated distant cells into fixed 2-by-2 regions. Larger hierarchies and
+production-scale qualification remain open.
 The speed probe exercises collision, origin shifts and resident HLOD selection
 at vehicle-scale speeds with an optional cell memory ceiling. A sampled Windows
 process working-set report is available for the reference fixture. Vehicle

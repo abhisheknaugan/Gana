@@ -124,6 +124,11 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
 }
 
 impl WorldHlodBundle {
+    /// Cells represented by this bake, without loading proxy files.
+    pub fn cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
+        self.entries.keys().copied()
+    }
+
     /// Whether this bake has a proxy for the specified cell, without reading files.
     pub fn contains_cell(&self, cell: CellCoord) -> bool {
         self.entries.contains_key(&cell)

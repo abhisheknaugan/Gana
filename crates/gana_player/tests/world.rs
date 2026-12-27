@@ -65,6 +65,161 @@ fn hlod_distant_scene() -> Scene {
     scene
 }
 
+fn hlod_cross_scene() -> Scene {
+    let mut scene = hlod_distant_scene();
+    for object in &mut scene.objects[2..] {
+        object.transform.position[2] = if object.id <= 4 { 820. } else { 920. };
+    }
+    scene
+}
+
+#[test]
+fn cross_cell_hlod_replaces_only_complete_validated_regions() {
+    let scene = hlod_cross_scene();
+    let scratch = Scratch::scene(&scene, 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    let report = gana_runtime::WorldHlodCrossBundle::bake(&world, &output, 30., None).unwrap();
+    assert_eq!((report.groups, report.cells), (1, 2));
+    let (mut game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    let wait = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(prepared) = worker.poll().unwrap() {
+                break prepared;
+            }
+            assert!(Instant::now() < deadline, "cross-cell HLOD timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let prepared = wait();
+    assert_eq!(prepared.distant_objects.len(), 1);
+    assert!(prepared.distant_objects[0]
+        .name
+        .starts_with("Distant region"));
+    assert!(prepared.distant_errors.is_empty());
+    assert!(session.scene().objects.iter().all(|o| o.id <= 2));
+    let mut moved = scene.objects[2].transform.clone();
+    moved.position[0] += 1.;
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.edit_world_transforms(
+        &mut history,
+        &[(gana_core::CellCoord { x: 0, z: 8 }, 3, moved)],
+    )
+    .unwrap();
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let prepared = wait();
+    assert_eq!(prepared.distant_objects.len(), 1);
+    assert!(prepared.distant_objects[0].name.starts_with("Distant cell"));
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    assert!(wait().distant_objects[0].name.starts_with("Distant region"));
+}
+
+#[test]
+fn cross_cell_hlod_falls_back_when_region_is_damaged_or_near() {
+    let scratch = Scratch::scene(&hlod_cross_scene(), 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    gana_runtime::WorldHlodCrossBundle::bake(&world, &output, 30., None).unwrap();
+    let mut base = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let origin = gana_core::WorldOrigin::new(1., 1.).unwrap();
+    let mut verified = std::collections::BTreeMap::new();
+    for cell in [
+        gana_core::CellCoord { x: 0, z: 8 },
+        gana_core::CellCoord { x: 0, z: 9 },
+    ] {
+        let source = world.store.load(cell).unwrap();
+        let (asset, group) = base.load_cell(cell, &source, origin).unwrap().unwrap();
+        verified.insert(cell, (asset.id, group.transform));
+    }
+    let mut cross = gana_runtime::WorldHlodCrossBundle::open_optional(&output)
+        .unwrap()
+        .unwrap();
+    assert!(cross
+        .select(&verified, origin, [0., 2., 870.])
+        .unwrap()
+        .proxies
+        .is_empty());
+    assert_eq!(
+        cross
+            .select(&verified, origin, [0., 2., 0.])
+            .unwrap()
+            .proxies
+            .len(),
+        1
+    );
+    std::fs::write(output.join("cross/group_0_4.gana"), "invalid\n").unwrap();
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+    worker
+        .request_distant(&game, &session, [0., 2., 0.])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "cross-cell HLOD timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.distant_objects.len(), 2);
+    assert_eq!(prepared.distant_errors.len(), 1);
+}
+
+#[test]
+fn cross_cell_hlod_handles_negative_cells_and_rebased_origins() {
+    let mut scene = hlod_cross_scene();
+    for object in &mut scene.objects[2..] {
+        object.transform.position[2] = if object.id <= 4 { -980. } else { -880. };
+    }
+    let scratch = Scratch::scene(&scene, 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    let report = gana_runtime::WorldHlodCrossBundle::bake(&world, &output, 30., None).unwrap();
+    assert_eq!((report.groups, report.cells), (1, 2));
+    let mut base = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+    origin.rebase_exact([0., 0., -1024.]).unwrap();
+    let mut verified = std::collections::BTreeMap::new();
+    for z in [-10, -9] {
+        let cell = gana_core::CellCoord { x: 0, z };
+        let source = world.store.load(cell).unwrap();
+        let (asset, group) = base.load_cell(cell, &source, origin).unwrap().unwrap();
+        verified.insert(cell, (asset.id, group.transform));
+    }
+    let mut cross = gana_runtime::WorldHlodCrossBundle::open_optional(&output)
+        .unwrap()
+        .unwrap();
+    let selected = cross
+        .select(&verified, origin, [0., 2., 1024.])
+        .unwrap()
+        .proxies;
+    assert_eq!(selected.len(), 1);
+    let global = origin.to_world(selected[0].transform.position).unwrap();
+    assert_eq!(global[2], -900.);
+    verified.values_mut().next().unwrap().1.position[0] += 1.;
+    assert!(cross
+        .select(&verified, origin, [0., 2., 1024.])
+        .unwrap()
+        .proxies
+        .is_empty());
+    std::fs::write(output.join("cross/index.gana-hlod"), "invalid\n").unwrap();
+    assert!(gana_runtime::WorldHlodCrossBundle::open_optional(&output).is_err());
+    assert!(gana_player::streamed_hlod::StreamedHlodWorker::open(&output).is_ok());
+}
+
 #[test]
 fn streamed_hlod_selects_proxies_and_falls_back_after_edits() {
     let scene = hlod_world_scene();
@@ -462,6 +617,56 @@ fn distant_hlod_latency_benchmark() {
 }
 
 #[test]
+#[ignore = "synthetic latency benchmark, run explicitly in release mode"]
+fn cross_cell_hlod_latency_benchmark() {
+    let mut scene = hlod_world_scene();
+    let template = scene.objects[0].clone();
+    let mut id = 3;
+    for z in (520..1160).step_by(20) {
+        for x in [0., 3.] {
+            let mut object = template.clone();
+            object.id = id;
+            object.transform.position = [x, 2., z as f32];
+            scene.objects.push(object);
+            id += 1;
+        }
+    }
+    let scratch = Scratch::scene(&scene, 20.);
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let (game, _, session) = StreamedGame::start(&scratch.0).unwrap();
+    for cross in [false, true] {
+        let output = scratch.0.join(if cross { "cross" } else { "cells" });
+        gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+        if cross {
+            gana_runtime::WorldHlodCrossBundle::bake(&world, &output, 30., None).unwrap();
+        }
+        let worker = gana_player::streamed_hlod::StreamedHlodWorker::open(&output).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            worker
+                .request_distant(&game, &session, [0., 2., 0.])
+                .unwrap();
+            let prepared = loop {
+                if let Some(prepared) = worker.poll().unwrap() {
+                    break prepared;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert_eq!(prepared.distant_objects.len(), if cross { 16 } else { 32 });
+            samples.push(start.elapsed());
+        }
+        let first = samples[0];
+        samples[1..].sort();
+        println!(
+            "cross={cross} first={first:?} warm_upper_median={:?} warm_max={:?} (1ms polling)",
+            samples[3], samples[6]
+        );
+    }
+}
+
+#[test]
 fn streamed_hlod_grid_reduces_geometry_and_rejects_corruption() {
     let mut scene = hlod_world_scene();
     let mut vertices = Vec::new();
@@ -611,6 +816,33 @@ fn distant_hlod_gpu_smoke() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(String::from_utf8_lossy(&result.stdout).contains("Distant HLOD scenery smoke passed"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an interactive Windows OpenGL session"]
+fn cross_cell_hlod_gpu_smoke() {
+    let scratch = Scratch::scene(&hlod_cross_scene(), 100.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 30.).unwrap();
+    gana_runtime::WorldHlodCrossBundle::bake(&world, &output, 30., None).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .arg("--world-hlod")
+        .arg(&output)
+        .args(["--world-play", "--distant-hlod", "--smoke-test"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("Cross-cell HLOD scenery smoke passed")
+    );
 }
 
 #[test]

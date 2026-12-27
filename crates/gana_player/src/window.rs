@@ -178,6 +178,7 @@ fn run_inner(
     let mut requested_hlod = None;
     let mut smoke_hlod_selected = false;
     let mut smoke_distant_visible = false;
+    let mut smoke_cross_visible = false;
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -643,17 +644,20 @@ fn run_inner(
                 if smoke && !distant_objects.is_empty() {
                     let frustum =
                         gana_runtime::ViewFrustum::from_view_projection(view.view_projection)?;
-                    smoke_distant_visible |= distant_objects.iter().any(|object| {
-                        object
-                            .mesh
-                            .and_then(|id| scene.asset(id))
-                            .is_some_and(|asset| {
-                                frustum.intersects_bounds(
-                                    asset.mesh.bounds(),
-                                    gana_core::Affine::from_transform(&object.transform),
-                                )
-                            })
-                    });
+                    for object in distant_objects {
+                        let visible =
+                            object
+                                .mesh
+                                .and_then(|id| scene.asset(id))
+                                .is_some_and(|asset| {
+                                    frustum.intersects_bounds(
+                                        asset.mesh.bounds(),
+                                        gana_core::Affine::from_transform(&object.transform),
+                                    )
+                                });
+                        smoke_distant_visible |= visible;
+                        smoke_cross_visible |= visible && object.name.starts_with("Distant region");
+                    }
                 }
             } else if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
@@ -772,6 +776,9 @@ fn run_inner(
                     println!("Streamed HLOD background preparation smoke passed");
                     if smoke_distant_visible {
                         println!("Distant HLOD scenery smoke passed");
+                    }
+                    if smoke_cross_visible {
+                        println!("Cross-cell HLOD scenery smoke passed");
                     }
                     if smoke_hlod_selected {
                         println!("Streamed HLOD proxy selection smoke passed");
