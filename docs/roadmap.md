@@ -1289,3 +1289,6 @@ Changed-border comparisons now share a per-prepare coordinate budget.
 Seam segment finalization now shares a touching-pair budget across groups.
 Placement and grid alignment now share a per-prepare tile budget.
 Input capture, sorting and initial buffer allocation remain synchronous.
+
+Seam finalization allocates neighbor lists on demand for touching tiles.
+Input capture, alignment buffer allocation and sorting remain synchronous.

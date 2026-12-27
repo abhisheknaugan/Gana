@@ -210,3 +210,9 @@ On a synthetic 256-tile fixture over 100 alignments, synchronous setup took
 16-tile steps took 1.296 ms total with a 1.2 microsecond p95 operation.
 Input capture and sorting remain synchronous. Pair validation and baking are
 excluded. Run `cargo test --release -p gana_core --lib benchmark_budgeted_seam_alignment -- --ignored --nocapture`.
+
+Seam finalization now allocates neighbor lists on demand. In a synthetic
+256-tile fixture over 100 finalizations, p95 initialization fell from 4.5 to
+0.2 microseconds. Allocation moves into budgeted pair processing. Total
+finalization remained about 3.3 ms in both runs. This excludes alignment and
+GPU work. Run `cargo test --release -p gana_core --lib benchmark_budgeted_seam_finalization -- --ignored --nocapture`.

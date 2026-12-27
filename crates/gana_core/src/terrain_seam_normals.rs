@@ -229,7 +229,8 @@ impl TerrainSeamSetup {
 
 impl SeamFinalizer {
     fn new(tiles: Vec<BakeTile>, pairs: Vec<[usize; 2]>) -> Self {
-        let neighbors = (0..tiles.len()).map(|i| vec![i]).collect();
+        // Allocate a neighbor list only when a touching pair needs it.
+        let neighbors = vec![Vec::new(); tiles.len()];
         let segments = Vec::with_capacity(pairs.len());
         Self {
             tiles,
@@ -260,6 +261,12 @@ impl SeamFinalizer {
             let count = width * (end[1] - start[1] + 1) as usize;
             // Pairs arrive in lexicographic order. Keep each neighbor list
             // sorted by inserting the earlier tile just before the self entry.
+            if self.neighbors[a].is_empty() {
+                self.neighbors[a] = vec![a];
+            }
+            if self.neighbors[b].is_empty() {
+                self.neighbors[b] = vec![b];
+            }
             self.neighbors[a].push(b);
             let self_index = self.neighbors[b].len() - 1;
             self.neighbors[b].insert(self_index, a);
@@ -511,6 +518,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn seam_finalizer_allocates_neighbors_only_for_touching_tiles() {
+        let field = crate::HeightField::flat(3, 3, 1., 0.).unwrap();
+        let tiles = [[0, 0], [2, 0], [10, 0]]
+            .into_iter()
+            .enumerate()
+            .map(|(id, grid)| BakeTile {
+                id: id as u64,
+                field: field.height_snapshot(),
+                grid,
+            })
+            .collect();
+        let mut finalizer = SeamFinalizer::new(tiles, vec![[0, 1]]);
+        assert!(finalizer.neighbors.iter().all(Vec::is_empty));
+        finalizer.step(1);
+        assert_eq!(finalizer.neighbors, vec![vec![0, 1], vec![0, 1], vec![]]);
+        let mut bake = finalizer.finish().unwrap();
+        assert!(bake.step(usize::MAX).unwrap());
+        assert_eq!(bake.finish().unwrap().len(), 2);
+    }
+
+    #[test]
     fn budgeted_seam_setup_matches_complete_validation() {
         let mut bytes = b"P5\n7 7\n255\n".to_vec();
         bytes.extend(0..49);
@@ -744,10 +772,18 @@ mod tests {
             let mut total = Duration::ZERO;
             let mut peak = Duration::ZERO;
             let mut operations = Vec::new();
+            let mut initialization = Vec::new();
             for _ in 0..100 {
                 let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
                 setup.step(usize::MAX).unwrap();
                 if budgeted {
+                    let start = Instant::now();
+                    setup.finalize_step(0).unwrap();
+                    let elapsed = start.elapsed();
+                    total += elapsed;
+                    peak = peak.max(elapsed);
+                    operations.push(elapsed);
+                    initialization.push(elapsed);
                     loop {
                         let start = Instant::now();
                         let complete = setup.finalize_step(32).unwrap();
@@ -769,9 +805,11 @@ mod tests {
                 black_box(bake);
             }
             operations.sort_unstable();
+            initialization.sort_unstable();
             eprintln!(
-                "256 tiles, 100 finalizations, budgeted={budgeted}: total={total:?}, p95 operation={:?}, peak={peak:?}",
-                operations[operations.len() * 95 / 100]
+                "256 tiles, 100 finalizations, budgeted={budgeted}: total={total:?}, p95 operation={:?}, p95 init={:?}, peak={peak:?}",
+                operations[operations.len() * 95 / 100],
+                initialization.get(initialization.len() * 95 / 100)
             );
         }
     }

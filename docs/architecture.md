@@ -3486,7 +3486,8 @@ across all groups, independently of its 1,024 normal-sample budget. Bindings,
 transforms and alignment can be validated incrementally. Pair discovery is
 published only after validation succeeds. Segment construction also advances in
 resumable steps, with a shared budget of 256 touching pairs per prepare.
-Neighbor lists retain sorted order as pairs are processed. Placement validation
+Neighbor lists are allocated only for touching tiles and retain sorted order
+as pairs are processed. Placement validation
 and grid assignment share 64 tile operations per prepare. Capturing immutable
 inputs and allocating the initial per-tile buffers remain synchronous. Sorting
 the validated selection also runs synchronously after its first pass.
