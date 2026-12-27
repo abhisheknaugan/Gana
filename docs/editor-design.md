@@ -1,5 +1,10 @@
 # Editor design
 
+File > Import glTF sections imports large static models as separate scene
+objects in one undoable operation. The confirmation identifies that these
+baked sections have no source reimport links. Save large results as a scene
+bundle and reopen them with File > Open scene bundle.
+
 The editor's version-one acceptance requirements are defined in the [version-one scope](v1-scope.md). The controls documented below describe the current implementation.
 
 The existing viewport uses the runtime perspective projection and view matrix.

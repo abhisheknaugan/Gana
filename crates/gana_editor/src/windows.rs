@@ -1200,6 +1200,36 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     };
     import_mesh_at(hwnd, e, path);
 }
+fn import_gltf_sections(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_file(hwnd, false, true) else {
+        return;
+    };
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb"))
+    {
+        alert(hwnd, "Section import requires a glTF or GLB file.");
+        return;
+    }
+    let proceed = unsafe {
+        MessageBoxW(
+            hwnd,
+            wide("Import baked mesh sections? Source reimport links are not created.").as_ptr(),
+            wide("Import glTF sections").as_ptr(),
+            0x04 | 0x30,
+        ) == 6
+    };
+    if !proceed {
+        return;
+    }
+    match gana_assets::import_gltf_sections(&path) {
+        Ok(sections) => e.import_mesh_sections(sections),
+        Err(error) => {
+            e.status = "Section import failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
 fn import_static_model(
     path: &std::path::Path,
 ) -> Result<(gana_core::MeshAsset, Option<String>), String> {
@@ -3647,6 +3677,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SetParentLocal => e.begin_parent_local(),
         Command::ClearParentLocal => e.clear_parent_local(),
         Command::ImportMesh => import_mesh(hwnd, e),
+        Command::ImportGltfSections => import_gltf_sections(hwnd, e),
         Command::GenerateLod => e.generate_lod(),
         Command::IncreaseLodDistance => e.edit_lod_chain(Some(1.5)),
         Command::DecreaseLodDistance => e.edit_lod_chain(Some(1. / 1.5)),

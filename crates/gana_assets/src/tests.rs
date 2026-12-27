@@ -3,7 +3,7 @@ use super::*;
 fn write_test_glb(path: &Path, offset: u32) {
     use std::io::{Seek, SeekFrom, Write};
     let size = offset + 36;
-    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":SIZE}],"bufferViews":[{"buffer":0,"byteOffset":OFFSET,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}"#
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"translation":[2,3,4]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":SIZE}],"bufferViews":[{"buffer":0,"byteOffset":OFFSET,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}"#
         .replace("SIZE", &size.to_string()).replace("OFFSET", &offset.to_string());
     let mut json = json.into_bytes();
     while !json.len().is_multiple_of(4) {
@@ -52,6 +52,63 @@ fn glb_chunk_reader_validates_headers_and_skips_binary_for_inspection() {
     std::fs::write(&path, invalid).unwrap();
     assert!(read_glb_document(&path, false).is_err());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn sectioned_gltf_matches_static_import_with_node_transforms() {
+    let path =
+        std::env::temp_dir().join(format!("gana-section-transform-{}.glb", std::process::id()));
+    write_test_glb(&path, 4);
+    let single = import_gltf(&path).unwrap();
+    let sections = import_gltf_sections(&path).unwrap();
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].mesh.vertices()[0], [2., 3., 4.]);
+    assert_eq!(sections[0].id, single.id);
+    assert_eq!(sections[0].mesh, single.mesh);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "large geometry section import stress test"]
+fn sectioned_gltf_imports_a_primitive_over_the_mesh_vertex_limit() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("gana-section-large-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let count = MAX_VERTICES + 1;
+    assert!(count.is_multiple_of(3));
+    let mut bin = std::fs::File::create(dir.join("geometry.bin")).unwrap();
+    for i in 0..count {
+        let origin = (i / 3) as f32;
+        let point = match i % 3 {
+            0 => [origin, 0., 0.],
+            1 => [origin + 0.5, 0., 0.],
+            _ => [origin, 0.5, 0.],
+        };
+        for value in point {
+            bin.write_all(&value.to_le_bytes()).unwrap();
+        }
+    }
+    drop(bin);
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"translation":[2,3,4]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"uri":"geometry.bin","byteLength":SIZE}],"bufferViews":[{"buffer":0,"byteLength":SIZE}],"accessors":[{"bufferView":0,"componentType":5126,"count":COUNT,"type":"VEC3"}]}"#
+        .replace("SIZE", &(count * 12).to_string()).replace("COUNT", &count.to_string());
+    let path = dir.join("large.gltf");
+    std::fs::write(&path, json).unwrap();
+    assert!(import_gltf(&path).is_err());
+    let sections = import_gltf_sections(&path).unwrap();
+    assert_eq!(sections.len(), 2);
+    assert_eq!(
+        sections
+            .iter()
+            .map(|s| s.mesh.triangles().len())
+            .sum::<usize>(),
+        count / 3
+    );
+    assert!(sections
+        .iter()
+        .all(|s| s.mesh.vertices().len() <= MAX_VERTICES));
+    assert_eq!(sections[0].mesh.vertices()[0], [2., 3., 4.]);
+    assert_eq!(sections[1].mesh.vertices().len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

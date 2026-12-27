@@ -333,6 +333,7 @@ pub enum Command {
     SetParentLocal,
     ClearParentLocal,
     ImportMesh,
+    ImportGltfSections,
     GenerateLod,
     IncreaseLodDistance,
     DecreaseLodDistance,
@@ -390,7 +391,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 421] = [
+pub static COMMANDS: [(Command, &str, &str); 422] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1269,6 +1270,7 @@ pub static COMMANDS: [(Command, &str, &str); 421] = [
     (Command::SetParentLocal, "Set parent keep local", ""),
     (Command::ClearParentLocal, "Clear parent keep local", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
+    (Command::ImportGltfSections, "Import glTF sections", ""),
     (Command::GenerateLod, "Generate mesh LOD", ""),
     (Command::IncreaseLodDistance, "Increase LOD distance", ""),
     (Command::DecreaseLodDistance, "Decrease LOD distance", ""),
@@ -5028,6 +5030,50 @@ impl Editor {
     pub fn import_asset(&mut self, asset: MeshAsset) {
         self.import_with_source(asset, None);
     }
+    pub fn import_mesh_sections(&mut self, assets: Vec<MeshAsset>) {
+        if assets.is_empty() || assets.len() > 100_000usize.saturating_sub(self.scene.objects.len())
+        {
+            self.status = "Mesh sections exceed the scene object limit".into();
+            return;
+        }
+        let mut next = self.scene.clone();
+        let Some(first_id) = next.next_id() else {
+            self.status = "No object IDs available".into();
+            return;
+        };
+        let first_object = next.objects.len();
+        let count = assets.len();
+        for (index, asset) in assets.into_iter().enumerate() {
+            let Some(id) = first_id.checked_add(index as u64) else {
+                self.status = "No object IDs available".into();
+                return;
+            };
+            let name = asset.name.clone();
+            let mesh = match next.add_asset(asset) {
+                Ok(mesh) => mesh,
+                Err(error) => {
+                    self.status = error;
+                    return;
+                }
+            };
+            next.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name,
+                transform: Transform::default(),
+            });
+        }
+        self.checkpoint();
+        self.scene = next;
+        self.selected = Some(first_object);
+        self.asset_view = false;
+        self.project_view = false;
+        self.reveal_selection();
+        self.focus();
+        self.status = format!("Imported {count} mesh sections without source links");
+    }
     pub fn import_with_source(&mut self, asset: MeshAsset, path: Option<String>) {
         let mut next = self.scene.clone();
         match next.add_asset(asset) {
@@ -7967,6 +8013,31 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_section_import_is_atomic_and_undoable() {
+        let make = |height| {
+            let mesh = gana_core::Mesh::new(
+                vec![[0., 0., 0.], [1., 0., 0.], [0., height, 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            MeshAsset::new("Section".into(), mesh).unwrap()
+        };
+        let mut editor = Editor::default();
+        let before = editor.scene.clone();
+        let mut invalid = make(2.);
+        invalid.id ^= 1;
+        editor.import_mesh_sections(vec![make(1.), invalid]);
+        assert_eq!(editor.scene, before);
+        editor.import_mesh_sections(vec![make(1.), make(2.)]);
+        assert_eq!(editor.scene.objects.len(), before.objects.len() + 2);
+        let imported = editor.scene.clone();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, imported);
+    }
 
     #[test]
     fn scene_ui_binding_and_value_edits_support_undo() {

@@ -3312,3 +3312,9 @@ External buffers and GLB binary chunks share the 128 MiB total buffer budget.
 Large GLB cache and reimport paths check a streamed source fingerprint.
 Buffer views remain memory resident during conversion. See the
 [large source guide](asset-import.md#large-gltf-and-glb-sources).
+
+The optional static glTF section importer partitions primitives by triangle
+order and remaps vertices into engine-sized meshes. It preserves surface data
+and bakes node transforms. The editor places sections atomically as baked
+objects and the command-line tool writes a scene bundle. Source-linked section
+reimport remains open. See [sectioned models](asset-import.md#sectioned-static-models).

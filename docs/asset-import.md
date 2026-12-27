@@ -107,6 +107,27 @@ cargo test -p gana_assets --lib larger_than_legacy -- --ignored
 The synthetic fixtures place a triangle beyond the old 64 MiB boundary.
 They verify direct import, cache reuse and reimport fingerprints.
 
+## Sectioned static models
+
+Use File > Import glTF sections for a static model that exceeds the single mesh
+vertex or triangle budget. Each primitive is partitioned into independently
+placeable meshes. Triangle order, materials, UVs and imported normals are
+preserved. Node transforms are baked into the geometry. The editor adds all
+sections as one undoable operation.
+
+Sectioned imports currently create baked assets without source reimport links.
+Save with File > Save scene as bundle for larger scenes. To generate a bundle
+outside the editor, run
+
+```text
+cargo run -p gana_assets --bin gana_model_sections -- INPUT.glb NEW_BUNDLE_DIRECTORY
+```
+
+Open the resulting directory with File > Open scene bundle. The destination
+must be new. This path supports static glTF and GLB geometry. Skinned and morph
+models use the character workflow. Individual accessors and source buffers still
+have validation limits, and the importer retains the resulting sections in memory.
+
 ## Wavefront OBJ
 
 OBJ statements are read incrementally, including for inspection and large

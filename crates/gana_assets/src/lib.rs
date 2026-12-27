@@ -98,6 +98,7 @@ pub fn import_terrain_texture_fitted_to(
 mod project;
 mod registry;
 mod rig;
+mod sections;
 mod tga;
 mod validation;
 mod wav;
@@ -128,6 +129,7 @@ pub use project::{
 };
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
+pub use sections::import_gltf_sections;
 pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };
@@ -986,6 +988,31 @@ fn append_mesh(
     base_path: SourceFiles<'_>,
     allow_morphs: bool,
 ) -> Result<(), String> {
+    append_mesh_selected(
+        doc,
+        buffers,
+        index,
+        world,
+        geometry,
+        base_path,
+        allow_morphs,
+        None,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_mesh_selected(
+    doc: &JsonValue,
+    buffers: &[Vec<u8>],
+    index: usize,
+    world: Affine,
+    geometry: &mut Geometry,
+    base_path: SourceFiles<'_>,
+    allow_morphs: bool,
+    selected: Option<usize>,
+    wide: bool,
+) -> Result<(), String> {
     let [a, b, c] = world.basis.map(|v| v.map(f64::from));
     let reflected = a[0] * (b[1] * c[2] - b[2] * c[1])
         + a[1] * (b[2] * c[0] - b[0] * c[2])
@@ -995,7 +1022,13 @@ fn append_mesh(
     if mesh.is_null() {
         return Err("Missing mesh".into());
     }
-    for primitive in array(&mesh["primitives"], "mesh primitives")? {
+    let primitives = array(&mesh["primitives"], "mesh primitives")?;
+    let primitives = if let Some(index) = selected {
+        std::slice::from_ref(primitives.get(index).ok_or("Missing mesh primitive")?)
+    } else {
+        primitives.as_slice()
+    };
+    for primitive in primitives {
         let mode = opt_num(&primitive["mode"], "primitive mode", 4)?;
         if !matches!(mode, 4..=6)
             || (!allow_morphs && !primitive["targets"].is_null())
@@ -1113,7 +1146,12 @@ fn append_mesh(
         } else {
             None
         };
-        if geometry.vertices.len() + positions.count > MAX_VERTICES {
+        let vertex_limit = if wide {
+            MAX_TRIANGLES * 3
+        } else {
+            MAX_VERTICES
+        };
+        if positions.count > vertex_limit.saturating_sub(geometry.vertices.len()) {
             return Err("Mesh exceeds the vertex limit".into());
         }
         let base = geometry.vertices.len() as u32;
@@ -1190,8 +1228,13 @@ fn append_mesh(
             5 | 6 if indices.len() >= 3 => indices.len() - 2,
             _ => return Err("Invalid triangle primitive length".into()),
         };
+        let triangle_limit = if wide {
+            MAX_TRIANGLES * 3
+        } else {
+            MAX_TRIANGLES
+        };
         if indices.iter().any(|&i| i as usize >= positions.count)
-            || triangle_count > MAX_TRIANGLES.saturating_sub(geometry.triangles.len())
+            || triangle_count > triangle_limit.saturating_sub(geometry.triangles.len())
         {
             return Err("Invalid or oversized triangle indices".into());
         }
@@ -1237,12 +1280,10 @@ fn append_mesh(
     }
     Ok(())
 }
-fn convert(
+fn visit_static_meshes(
     doc: &JsonValue,
-    buffers: &[Vec<u8>],
-    name: String,
-    base: SourceFiles<'_>,
-) -> Result<MeshAsset, String> {
+    mut visit: impl FnMut(usize, Affine) -> Result<(), String>,
+) -> Result<(), String> {
     if doc["asset"]["version"].as_str() != Some("2.0") {
         return Err("Only glTF 2.0 is supported".into());
     }
@@ -1250,18 +1291,9 @@ fn convert(
         return Err("Required glTF extensions are not supported yet".into());
     }
     let nodes = optional_array(&doc["nodes"], "nodes")?;
-    let mut geometry = Geometry::default();
     if nodes.is_empty() {
         for i in 0..array(&doc["meshes"], "meshes")?.len() {
-            append_mesh(
-                doc,
-                buffers,
-                i,
-                Affine::default(),
-                &mut geometry,
-                base,
-                false,
-            )?;
+            visit(i, Affine::default())?;
         }
     } else {
         let scenes = optional_array(&doc["scenes"], "scenes")?;
@@ -1299,15 +1331,7 @@ fn convert(
             }
             let world = parent.compose(node_transform(node)?);
             if !node["mesh"].is_null() {
-                append_mesh(
-                    doc,
-                    buffers,
-                    number(&node["mesh"], "mesh index")?,
-                    world,
-                    &mut geometry,
-                    base,
-                    false,
-                )?;
+                visit(number(&node["mesh"], "mesh index")?, world)?;
             }
             for child in optional_array(&node["children"], "children")?
                 .into_iter()
@@ -1320,6 +1344,19 @@ fn convert(
             return Err("No root nodes in glTF scene".into());
         }
     }
+    Ok(())
+}
+
+fn convert(
+    doc: &JsonValue,
+    buffers: &[Vec<u8>],
+    name: String,
+    base: SourceFiles<'_>,
+) -> Result<MeshAsset, String> {
+    let mut geometry = Geometry::default();
+    visit_static_meshes(doc, |index, world| {
+        append_mesh(doc, buffers, index, world, &mut geometry, base, false)
+    })?;
     finish_geometry(geometry, name)
 }
 

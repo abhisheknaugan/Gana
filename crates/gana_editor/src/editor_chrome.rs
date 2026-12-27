@@ -344,6 +344,7 @@ pub const MENUS: &[(&str, &[Item])] = &[
             command("Open scene bundle", Command::OpenBundle),
             command("Save scene as bundle", Command::SaveBundleAs),
             command("Import mesh", Command::ImportMesh),
+            command("Import glTF sections", Command::ImportGltfSections),
             command("Open asset folder", Command::OpenAssetFolder),
         ],
     ),
