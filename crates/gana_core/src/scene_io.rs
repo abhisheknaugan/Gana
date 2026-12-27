@@ -34,16 +34,33 @@ fn mesh_payload(document: &str) -> Vec<u8> {
 }
 
 fn read_mesh_document(path: &Path) -> Result<String, String> {
+    read_mesh_document_cancellable(path, &|| false)
+}
+
+fn read_mesh_document_cancellable(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
     let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !metadata.file_type().is_file() || metadata.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 {
         return Err("Invalid external mesh file".into());
     }
     let mut payload = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(MAX_BUNDLE_MESH_DOCUMENT_BYTES as u64 + 1)
-        .read_to_end(&mut payload)
-        .map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err("Bundle mesh loading cancelled".into());
+        }
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        if count > MAX_BUNDLE_MESH_DOCUMENT_BYTES - payload.len() {
+            return Err("External mesh file exceeds its size limit".into());
+        }
+        payload.extend_from_slice(&chunk[..count]);
+    }
     if payload.len() > MAX_BUNDLE_MESH_DOCUMENT_BYTES {
         return Err("External mesh file exceeds its size limit".into());
     }
@@ -102,8 +119,20 @@ fn read_external_mesh(
     id: u64,
     fingerprint: u64,
 ) -> Result<crate::MeshAsset, String> {
+    read_external_mesh_cancellable(directory, id, fingerprint, &|| false)
+}
+
+fn read_external_mesh_cancellable(
+    directory: &Path,
+    id: u64,
+    fingerprint: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<crate::MeshAsset, String> {
     let path = directory.join(mesh_document_name(id, fingerprint));
-    let document = read_mesh_document(&path)?;
+    let document = read_mesh_document_cancellable(&path, cancelled)?;
+    if cancelled() {
+        return Err("Bundle mesh loading cancelled".into());
+    }
     if terrain_document_fingerprint(&document) != fingerprint {
         return Err("External mesh document fingerprint mismatch".into());
     }
@@ -479,13 +508,15 @@ impl BundleTerrainReader {
     }
 }
 
-/// Bounded, synchronous terrain staging for a single immutable manifest snapshot.
+/// Bounded, synchronous document staging for a single immutable manifest snapshot.
 /// Call `step` from an IO worker when blocking reads must stay off the frame thread.
 pub struct BundleSceneLoad {
     manifest: String,
     reader: BundleTerrainReader,
     pending: std::collections::VecDeque<BundleTerrainEntry>,
     loaded: std::collections::HashMap<u64, (crate::TerrainAsset, usize)>,
+    pending_meshes: std::collections::VecDeque<(u64, u64, u64)>,
+    loaded_meshes: std::collections::HashMap<u64, (crate::MeshAsset, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -502,7 +533,7 @@ impl BundleSceneLoad {
         Self::open_cancellable(directory, &|| false)
     }
 
-    /// Check cancellation while reading the manifest as well as terrain documents.
+    /// Check cancellation while reading the manifest. Document reads happen in `step`.
     pub fn open_cancellable(
         directory: &Path,
         cancelled: &dyn Fn() -> bool,
@@ -513,11 +544,25 @@ impl BundleSceneLoad {
         }
         let reader = BundleTerrainReader::from_manifest(directory, &manifest)?;
         let pending = reader.entries().collect();
+        let mesh_sizes = bundle_mesh_reference_sizes(&reader.directory, &manifest)?;
+        let pending_meshes = manifest
+            .lines()
+            .filter(|line| line.starts_with("mesh-external "))
+            .map(|line| {
+                let (id, fingerprint) = external_mesh_reference(line)?;
+                let size = *mesh_sizes
+                    .get(&mesh_document_name(id, fingerprint))
+                    .ok_or("Missing external mesh")?;
+                Ok((id, fingerprint, size))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Self {
             manifest,
             reader,
             pending,
             loaded: std::collections::HashMap::new(),
+            pending_meshes,
+            loaded_meshes: std::collections::HashMap::new(),
         })
     }
 
@@ -584,6 +629,7 @@ impl BundleSceneLoad {
             return Err("Invalid bundle load budget".into());
         }
         let mut staged = Vec::new();
+        let mut staged_meshes = Vec::new();
         let mut bytes = 0u64;
         for entry in self.pending.iter().take(max_documents) {
             if cancelled() {
@@ -602,38 +648,76 @@ impl BundleSceneLoad {
             bytes += actual;
             staged.push((entry.mesh, terrain, actual as usize));
         }
-        if cancelled() {
-            return Err("Bundle terrain loading cancelled".into());
+        // Terrain has priority. Meshes use the remaining document and byte budget.
+        if staged.len() == self.pending.len() {
+            for &(id, fingerprint, size) in self
+                .pending_meshes
+                .iter()
+                .take(max_documents - staged.len())
+            {
+                if cancelled() {
+                    return Err("Bundle mesh loading cancelled".into());
+                }
+                if size > max_bytes - bytes {
+                    break;
+                }
+                let path = self
+                    .reader
+                    .directory
+                    .join(mesh_document_name(id, fingerprint));
+                if std::fs::symlink_metadata(&path)
+                    .map_err(|e| e.to_string())?
+                    .len()
+                    != size
+                {
+                    return Err("Mesh document changed size during staging".into());
+                }
+                let mesh = read_external_mesh_cancellable(
+                    &self.reader.directory,
+                    id,
+                    fingerprint,
+                    cancelled,
+                )?;
+                bytes += size;
+                staged_meshes.push((id, mesh, size));
+            }
         }
-        let count = staged.len();
+        if cancelled() {
+            return Err("Bundle document loading cancelled".into());
+        }
+        let count = staged.len() + staged_meshes.len();
         for (id, terrain, actual) in staged {
             self.pending.pop_front();
             self.loaded.insert(id, (terrain, actual));
         }
+        for (id, mesh, size) in staged_meshes {
+            self.pending_meshes.pop_front();
+            self.loaded_meshes.insert(id, (mesh, size));
+        }
+        let next_size = self
+            .pending
+            .front()
+            .map(|entry| entry.serialized_bytes)
+            .or_else(|| self.pending_meshes.front().map(|entry| entry.2));
         Ok(BundleLoadStep {
             documents_read: count,
             bytes_read: bytes,
-            remaining: self.pending.len(),
-            next_required_bytes: self
-                .pending
-                .front()
-                .filter(|_| count < max_documents)
-                .map(|entry| entry.serialized_bytes),
+            remaining: self.pending.len() + self.pending_meshes.len(),
+            next_required_bytes: next_size.filter(|_| count < max_documents),
         })
     }
 
-    /// Assemble and validate the scene once all terrain documents are staged.
+    /// Assemble and validate the scene once all terrain and mesh documents are staged.
     pub fn finish(self) -> Result<Scene, String> {
         self.finish_with_size().map(|(scene, _)| scene)
     }
 
     /// Include the captured manifest and actual verified document bytes.
     pub fn finish_with_size(mut self) -> Result<(Scene, u64), String> {
-        if !self.pending.is_empty() {
-            return Err("Bundle terrain loading is incomplete".into());
+        if !self.pending.is_empty() || !self.pending_meshes.is_empty() {
+            return Err("Bundle document loading is incomplete".into());
         }
-        let mesh_sizes = bundle_mesh_reference_sizes(&self.reader.directory, &self.manifest)?;
-        let mesh_bytes = mesh_sizes.values().try_fold(0u64, |n, size| {
+        let mesh_bytes = self.loaded_meshes.values().try_fold(0u64, |n, (_, size)| {
             n.checked_add(*size).ok_or("Mesh bundle size overflow")
         })?;
         let size = self
@@ -650,6 +734,7 @@ impl BundleSceneLoad {
             &self.manifest,
             Some(&self.reader.directory),
             Some(&mut self.loaded),
+            Some(&mut self.loaded_meshes),
         )
         .map(|(scene, _)| (scene, size))
     }
@@ -1446,13 +1531,14 @@ pub fn decode(text: &str) -> Result<Scene, String> {
 }
 
 fn decode_with_bundle(text: &str, bundle: Option<&Path>) -> Result<(Scene, usize), String> {
-    decode_with_terrains(text, bundle, None)
+    decode_with_terrains(text, bundle, None, None)
 }
 
 fn decode_with_terrains(
     text: &str,
     bundle: Option<&Path>,
     mut staged: Option<&mut std::collections::HashMap<u64, (crate::TerrainAsset, usize)>>,
+    mut staged_meshes: Option<&mut std::collections::HashMap<u64, (crate::MeshAsset, u64)>>,
 ) -> Result<(Scene, usize), String> {
     if text.len() > MAX_SCENE_BYTES {
         return Err("Scene exceeds the 32 MB limit".into());
@@ -2110,10 +2196,13 @@ fn decode_with_terrains(
         }
         if version >= 61 && line.starts_with("mesh-external ") {
             let (id, fingerprint) = external_mesh_reference(line)?;
-            let root = bundle.ok_or("External mesh requires loading the scene bundle")?;
-            scene
-                .assets
-                .push(read_external_mesh(root, id, fingerprint)?);
+            let asset = if let Some(staged) = staged_meshes.as_mut() {
+                staged.remove(&id).ok_or("Missing staged mesh document")?.0
+            } else {
+                let root = bundle.ok_or("External mesh requires loading the scene bundle")?;
+                read_external_mesh(root, id, fingerprint)?
+            };
+            scene.assets.push(asset);
             continue;
         }
         if version >= 3 && line.starts_with("mesh ") {
@@ -2346,6 +2435,12 @@ fn decode_with_terrains(
     if version >= 8 && !has_lighting {
         return Err("Missing scene lighting".into());
     }
+    if staged_meshes
+        .as_ref()
+        .is_some_and(|meshes| !meshes.is_empty())
+    {
+        return Err("Unused staged mesh documents".into());
+    }
     scene.world_transforms()?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
@@ -2484,7 +2579,14 @@ mod tests {
             bundle_serialized_size(&directory).unwrap(),
             (expected.manifest_bytes + expected.mesh_bytes) as u64
         );
-        let snapshot = BundleSceneLoad::open(&directory).unwrap();
+        let mut snapshot = BundleSceneLoad::open(&directory).unwrap();
+        let blocked = snapshot.step(1, 1).unwrap();
+        assert_eq!(blocked.documents_read, 0);
+        assert_eq!(blocked.remaining, 1);
+        assert!(blocked.next_required_bytes.unwrap() > 1);
+        let step = snapshot.step(1, u64::MAX).unwrap();
+        assert_eq!(step.documents_read, 1);
+        assert_eq!(step.remaining, 0);
         let original = scene.clone();
         scene.assets[0].name = "Renamed".into();
         update_bundle(&directory, &scene).unwrap();
@@ -2507,6 +2609,42 @@ mod tests {
         )
         .unwrap();
         assert!(load_bundle(&directory).unwrap_err().contains("fingerprint"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn mesh_bundle_steps_cancel_without_installing_partial_documents() {
+        let mut scene = Scene::default();
+        for height in [1., 2.] {
+            let mesh = crate::Mesh::new(
+                vec![[0., 0., 0.], [1., 0., 0.], [0., height, 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            scene
+                .add_asset(crate::MeshAsset::new("Triangle".into(), mesh).unwrap())
+                .unwrap();
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gana-mesh-cancel-{}-{nonce}", std::process::id()));
+        save_bundle(&directory, &scene).unwrap();
+        assert!(BundleSceneLoad::open(&directory).unwrap().finish().is_err());
+        let mut load = BundleSceneLoad::open(&directory).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let result = load.step_cancellable(2, u64::MAX, &|| {
+            checks.set(checks.get() + 1);
+            // The first small document has been read and decoded at this point.
+            checks.get() == 5
+        });
+        assert!(result.is_err());
+        let step = load.step(2, u64::MAX).unwrap();
+        assert_eq!(step.documents_read, 2);
+        assert_eq!(step.remaining, 0);
+        assert_eq!(load.finish().unwrap(), scene);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

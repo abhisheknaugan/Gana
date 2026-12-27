@@ -3295,6 +3295,7 @@ The manifest references each document by mesh ID and content fingerprint.
 Updates write documents before replacing the manifest, preserving prior
 revisions for existing readers. The editor exposes bundle creation and opening
 from the File menu. Mesh documents use lossless compression when beneficial,
-with fingerprints based on the decoded text for compatibility. Meshes are loaded
-eagerly. Native binary cooking, shared storage across world cells and
+with fingerprints based on the decoded text for compatibility. Budgeted bundle
+loads stage mesh and terrain documents before scene assembly. The assembled
+scene still retains all its meshes. Native binary cooking, shared storage across world cells and
 incremental mesh residency remain open work. See [scene size inspection](scene-size-inspection.md).

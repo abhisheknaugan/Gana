@@ -85,7 +85,7 @@ fn run() -> Result<(), String> {
                 }
                 if step.documents_read == 0 {
                     return Err(format!(
-                        "Next terrain document requires {} bytes",
+                        "Next bundle document requires {} bytes",
                         step.next_required_bytes.unwrap_or(0)
                     ));
                 }

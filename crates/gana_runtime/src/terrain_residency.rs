@@ -408,6 +408,8 @@ mod tests {
         assert!(residency.stage_residents(&mut changed).is_err());
         let step = changed.step(2, u64::MAX).unwrap();
         assert_eq!(step.documents_read, 2);
+        assert_eq!(step.remaining, 1);
+        assert_eq!(changed.step(1, u64::MAX).unwrap().remaining, 0);
         assert_eq!(changed.finish().unwrap(), edited);
     }
 
