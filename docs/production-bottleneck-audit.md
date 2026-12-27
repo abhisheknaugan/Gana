@@ -244,3 +244,5 @@ directly. On a synthetic 256-tile fixture over 1,000 refreshes, total time
 was 3.89 ms before and 3.30 ms after, with p95 falling from 3.9 to 3.2
 microseconds. Selection checks remain linear in selected tiles. Run
 `cargo test --release -p gana_runtime --lib benchmark_unchanged_seam_refresh -- --ignored --nocapture`.
+
+B11 density comparison now shares samples and restricts scans to tracked revision regions. In one release run on a 2048 by 2048 mask, 20 local comparisons took 4.7 microseconds total versus 33.3 milliseconds for unrelated snapshots requiring full scans. This synthetic brush fixture excludes copying samples, generation and rendering. Divergent or expired histories still scan the full grid. Run "cargo test --release -p gana_core --lib density_local_comparison_benchmark -- --ignored --nocapture".

@@ -1302,3 +1302,5 @@ Unchanged group entries are retained during final installation.
 
 Unchanged seam refreshes now avoid temporary selection allocations. Selection
 checks and final changed-entry installation still scan synchronously.
+
+Density edits now compare tracked regions between related snapshots. Dense vegetation generation and visibility prioritization remain under B11 review.

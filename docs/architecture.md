@@ -3515,3 +3515,5 @@ Unchanged terrain seam selections compare cached object indices, transforms,
 mesh bindings and height storage directly. Temporary selection vectors are
 created only when the cached comparison fails. Reverted edits discard pending
 seam work. Scene reordering still triggers index resolution.
+
+Vegetation density snapshots share samples until edited. Up to 32 mutations retain revision identities and sample bounds. Ancestor comparisons scan the union of changed regions and expand actual differences for interpolation. Undo and redo record revisions. Unrelated snapshots, divergent branches and expired history use a full scan. Revision metadata is excluded from equality and serialization.

@@ -1,5 +1,5 @@
 //! World-space density masks for deterministic vegetation placement.
-use std::{fmt::Write, io::Read, path::Path};
+use std::{collections::VecDeque, fmt::Write, io::Read, path::Path, sync::Arc};
 
 const MAX_SAMPLES: usize = 4_194_304;
 
@@ -48,8 +48,18 @@ impl VegetationDensityEdit {
         {
             return Err("Vegetation density edit conflicts with current samples".into());
         }
-        for c in &self.changes {
-            map.samples[c.index] = if forward { c.after } else { c.before };
+        if !self.changes.is_empty() {
+            let samples = Arc::make_mut(&mut map.samples);
+            let mut bounds = [[usize::MAX; 2], [0; 2]];
+            for c in &self.changes {
+                samples[c.index] = if forward { c.after } else { c.before };
+                let point = [c.index % map.width, c.index / map.width];
+                for axis in 0..2 {
+                    bounds[0][axis] = bounds[0][axis].min(point[axis]);
+                    bounds[1][axis] = bounds[1][axis].max(point[axis]);
+                }
+            }
+            map.record_change(bounds);
         }
         Ok(())
     }
@@ -143,16 +153,47 @@ impl VegetationDensityHistory {
 }
 
 /// A bounded, bilinearly sampled XZ density grid. Outside the grid density is zero.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct VegetationDensityMap {
     origin: [f64; 2],
     spacing: f64,
     width: usize,
     depth: usize,
-    samples: Vec<u8>,
+    samples: Arc<Vec<u8>>,
+    revision: Arc<()>,
+    // Bounded ancestry permits local comparisons after several strokes.
+    history: VecDeque<(Arc<()>, [[usize; 2]; 2])>,
+}
+
+impl PartialEq for VegetationDensityMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.grid() == other.grid() && self.samples == other.samples
+    }
 }
 
 impl VegetationDensityMap {
+    fn record_change(&mut self, bounds: [[usize; 2]; 2]) {
+        self.history.push_back((self.revision.clone(), bounds));
+        if self.history.len() > 32 {
+            self.history.pop_front();
+        }
+        self.revision = Arc::new(());
+    }
+
+    fn changes_since(&self, older: &Self) -> Option<[[usize; 2]; 2]> {
+        let start = self
+            .history
+            .iter()
+            .position(|(id, _)| Arc::ptr_eq(id, &older.revision))?;
+        let mut bounds = self.history[start].1;
+        for (_, next) in self.history.iter().skip(start + 1) {
+            for axis in 0..2 {
+                bounds[0][axis] = bounds[0][axis].min(next[0][axis]);
+                bounds[1][axis] = bounds[1][axis].max(next[1][axis]);
+            }
+        }
+        Some(bounds)
+    }
     pub fn grid(&self) -> ([f64; 2], f64, [usize; 2]) {
         (self.origin, self.spacing, [self.width, self.depth])
     }
@@ -207,16 +248,25 @@ impl VegetationDensityMap {
         if self.grid() != other.grid() {
             return Err("Vegetation density grid geometry changed".into());
         }
+        if Arc::ptr_eq(&self.revision, &other.revision) {
+            return Ok(None);
+        }
+        let region = self
+            .changes_since(other)
+            .or_else(|| other.changes_since(self))
+            .unwrap_or([[0, 0], [self.width - 1, self.depth - 1]]);
         let mut bounds: Option<[[usize; 2]; 2]> = None;
-        for (i, (a, b)) in self.samples.iter().zip(&other.samples).enumerate() {
-            if a == b {
-                continue;
-            }
-            let p = [i % self.width, i / self.width];
-            let b = bounds.get_or_insert([p, p]);
-            for axis in 0..2 {
-                b[0][axis] = b[0][axis].min(p[axis]);
-                b[1][axis] = b[1][axis].max(p[axis]);
+        for z in region[0][1]..=region[1][1] {
+            for x in region[0][0]..=region[1][0] {
+                let i = z * self.width + x;
+                if self.samples[i] == other.samples[i] {
+                    continue;
+                }
+                let b = bounds.get_or_insert([[x, z], [x, z]]);
+                b[0][0] = b[0][0].min(x);
+                b[0][1] = b[0][1].min(z);
+                b[1][0] = b[1][0].max(x);
+                b[1][1] = b[1][1].max(z);
             }
         }
         Ok(bounds.map(|b| {
@@ -270,7 +320,9 @@ impl VegetationDensityMap {
             spacing,
             width,
             depth,
-            samples,
+            samples: Arc::new(samples),
+            revision: Arc::new(()),
+            history: VecDeque::new(),
         })
     }
 
@@ -353,7 +405,7 @@ impl VegetationDensityMap {
                 if old == new {
                     continue;
                 }
-                self.samples[index] = new;
+                Arc::make_mut(&mut self.samples)[index] = new;
                 changes.push(DensityChange {
                     index,
                     before: old,
@@ -365,6 +417,9 @@ impl VegetationDensityMap {
                 b[1][0] = b[1][0].max(x);
                 b[1][1] = b[1][1].max(z);
             }
+        }
+        if let Some(bounds) = bounds {
+            self.record_change(bounds);
         }
         Ok(bounds.map(|b| {
             let bounds = [
@@ -405,7 +460,7 @@ impl VegetationDensityMap {
     /// Export an 8-bit binary PGM. World coordinates are supplied separately on import.
     pub fn encode_pgm(&self) -> Vec<u8> {
         let mut bytes = format!("P5\n{} {}\n255\n", self.width, self.depth).into_bytes();
-        bytes.extend_from_slice(&self.samples);
+        bytes.extend_from_slice(self.samples.as_slice());
         bytes
     }
 
@@ -545,6 +600,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_comparisons_match_full_scan_across_history_and_branches() {
+        let original =
+            VegetationDensityMap::new([0.; 2], 1., 128, 128, vec![255; 128 * 128]).unwrap();
+        let mut edited = original.clone();
+        let stroke = edited.paint_edit([20., 30.], 5., 0., 1.).unwrap().unwrap();
+        let branch = edited.clone();
+        edited.paint([90., 85.], 3., 0., 1.).unwrap();
+        let full = |map: &VegetationDensityMap| {
+            VegetationDensityMap::new(
+                map.origin,
+                map.spacing,
+                map.width,
+                map.depth,
+                map.samples.as_ref().clone(),
+            )
+            .unwrap()
+        };
+        for (a, b) in [
+            (&original, &edited),
+            (&edited, &original),
+            (&branch, &edited),
+        ] {
+            assert_eq!(a.changed_bounds(b), full(a).changed_bounds(&full(b)));
+        }
+        stroke.undo(&mut edited).unwrap();
+        assert_eq!(
+            original.changed_bounds(&edited),
+            full(&original).changed_bounds(&full(&edited))
+        );
+        stroke.redo(&mut edited).unwrap();
+        let mut sibling = original.clone();
+        sibling.paint([70., 70.], 4., 0., 1.).unwrap();
+        assert_eq!(
+            sibling.changed_bounds(&edited),
+            full(&sibling).changed_bounds(&full(&edited))
+        );
+        for i in 0..40 {
+            edited.paint([i as f64 + 1., 110.], 2., 0., 1.).unwrap();
+        }
+        assert_eq!(
+            original.changed_bounds(&edited),
+            full(&original).changed_bounds(&full(&edited))
+        );
+        assert_eq!(edited.changed_bounds(&edited.clone()).unwrap(), None);
+    }
+
+    #[test]
+    #[ignore = "release-mode vegetation comparison benchmark"]
+    fn density_local_comparison_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let original =
+            VegetationDensityMap::new([0.; 2], 1., 2048, 2048, vec![255; 2048 * 2048]).unwrap();
+        let mut edited = original.clone();
+        edited.paint([1024., 1024.], 8., 0., 1.).unwrap();
+        let unrelated =
+            VegetationDensityMap::new([0.; 2], 1., 2048, 2048, edited.samples.as_ref().clone())
+                .unwrap();
+        for (name, map) in [("local", &edited), ("full", &unrelated)] {
+            let start = Instant::now();
+            for _ in 0..20 {
+                black_box(original.changed_bounds(black_box(map)).unwrap());
+            }
+            eprintln!("{name}: {:?}", start.elapsed());
+        }
+        assert_eq!(
+            original.changed_bounds(&edited),
+            original.changed_bounds(&unrelated)
+        );
+    }
+
+    #[test]
     fn expansion_preserves_samples_and_invalidates_interpolation_bounds() {
         let map = VegetationDensityMap::new([0., 0.], 1., 2, 2, vec![0, 255, 255, 255]).unwrap();
         let expanded = map.expanded_to_include([-2., -1.], [3., 2.]).unwrap();
@@ -587,7 +713,7 @@ mod tests {
         let mut wide = b"P5\n# mask\n2 2\n65535\n".to_vec();
         wide.extend_from_slice(&[0, 0, 128, 0, 255, 255, 0, 10]);
         let decoded = VegetationDensityMap::decode_pgm(&wide, [0., 0.], 1.).unwrap();
-        assert_eq!(decoded.samples, vec![0, 128, 255, 0]);
+        assert_eq!(decoded.samples.as_slice(), &[0, 128, 255, 0]);
         wide.pop();
         assert!(VegetationDensityMap::decode_pgm(&wide, [0., 0.], 1.).is_err());
         assert!(VegetationDensityMap::decode_pgm(b"P5\n999999999 2\n255\n", [0., 0.], 1.).is_err());
