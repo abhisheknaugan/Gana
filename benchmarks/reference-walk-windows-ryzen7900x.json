@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "date": "2026-12-27",
+  "fixture": "reference-world-v1",
+  "seed": 42,
+  "tiles_per_side": 10,
+  "build": "release",
+  "machine": "AMD Ryzen 9 7900X 12-Core Processor            ",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "command": "gana_walk_verify WORLD grid 10",
+  "measurement": "Headless fixed-tick character controller, collision, streaming and origin rebasing. Wall time excludes initial world open.",
+  "limitations": [
+    "No rendering, audio output or vehicle simulation",
+    "Estimated cell bytes exclude global resources, process and GPU memory",
+    "Route visits tile centers and returns along the same path"
+  ],
+  "runs": [
+    {
+      "ticks": 2375784,
+      "waypoints_reached": 198,
+      "grounded_ticks": 2375739,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 198000.222,
+      "wall_seconds": 8.377
+    },
+    {
+      "ticks": 2375784,
+      "waypoints_reached": 198,
+      "grounded_ticks": 2375739,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 198000.222,
+      "wall_seconds": 8.263
+    },
+    {
+      "ticks": 2375784,
+      "waypoints_reached": 198,
+      "grounded_ticks": 2375739,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 198000.222,
+      "wall_seconds": 8.189
+    }
+  ]
+}

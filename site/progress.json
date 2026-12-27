@@ -5665,6 +5665,11 @@
             "evidence": "crates/gana_player/tests/world.rs#reference_world_runs_as_streamed_gameplay"
           },
           {
+            "name": "Walk reference tiles with collision and origin rebasing",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#reference_grid_walk_visits_both_axes_and_returns"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

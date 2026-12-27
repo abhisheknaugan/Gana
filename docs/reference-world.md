@@ -14,6 +14,8 @@ cargo run --release -p gana_runtime --bin gana_reference_world -- C:\worlds\refe
 cargo run --release -p gana_runtime --bin gana_world_traverse -- C:\worlds\reference-v1 C:\worlds\reference-v1\route-walk.json
 cargo run --release -p gana_runtime --bin gana_world_traverse -- C:\worlds\reference-v1 C:\worlds\reference-v1\route-vehicle.json
 cargo run --release -p gana_player -- --world C:\worlds\reference-v1 --world-play
+cargo run --release -p gana_player --bin gana_walk_verify -- C:\worlds\reference-v1 2100
+cargo run --release -p gana_player --bin gana_walk_verify -- C:\worlds\reference-v1 grid 10
 ```
 
 Use `--tiles 2 --seed 42` for a smaller fixture. The default seed is 42 and the
@@ -22,6 +24,17 @@ terrain bundles. Routes visit every tile in a serpentine path and return to
 the start. The walk profile samples at 125 m intervals and the vehicle profile
 at 1,000 m intervals. These are spatial streaming profiles. They do not drive
 a character or vehicle at the corresponding physical speeds.
+
+The separate walk verifier drives the normal character controller at fixed
+60 Hz. Distance mode walks along positive world X and back from the authored
+spawn. Grid mode visits tile centers in a serpentine route and returns along
+the same path. Pass the generated fixture's tile count per side. Choose a
+distance that stays inside the world. The verifier waits for streaming, coordinates
+origin shifts and fails on stalls, falling below the safety floor or exceeding
+its tick budget. The report includes ground contact ticks, origin shifts,
+scene installations, waypoints and peak estimated resident cell bytes as JSON. Wall time includes
+streaming waits. This check runs without rendering or audio output and does
+not simulate a vehicle.
 
 The verifier checks required cells and terrain IDs, snapshots, load failures,
 budget exclusions and peak serialized and estimated resident cell memory.
@@ -39,10 +52,18 @@ stops and peaked at 128,216 bytes. Load p95 was approximately 2.6 ms.
 Wall time includes process startup and JSON output. These are provisional
 measurements of the local fixture.
 
+Three release-build grid walks on the same Windows Ryzen 9 7900X are recorded
+in the [walk report](../benchmarks/reference-walk-windows-ryzen7900x.json).
+Each run reached 198 waypoints over approximately 198 km, with 2,375,784
+fixed ticks, 61 origin shifts and a peak of 223,920 estimated resident cell
+bytes. The verifier took 8.19 to 8.38 seconds after world opening. This is
+headless simulation time and excludes initial loading, rendering and audio.
+
 ## Remaining acceptance work
 
 The fixture has no HLOD proxies, animated character or full gameplay loop.
-It does not measure rendered frame times, actual vehicle travel, process
+The walk verifier covers the specified path. It does not measure rendered
+frame times, actual vehicle travel, process
 memory, GPU memory or persisted world edits. Complete the authored showcase,
 run physical traversal and recovery tests, and measure the declared hardware
 and platform targets before closing the V1-11 release gates.

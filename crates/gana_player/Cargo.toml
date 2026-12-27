@@ -1,5 +1,6 @@
 [package]
 name = "gana_player"
+default-run = "gana_player"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -3095,3 +3095,7 @@ interactive runtime resources through the normal world exporter. The traversal
 tool checks every tile along generated outbound and return routes, including
 peak cell memory budgets. The [reference world guide](reference-world.md)
 records measurements and remaining acceptance work.
+The player walk verifier drives the normal character controller through a
+serpentine route, waits for streamed cells and coordinates origin shifts.
+Its JSON report measures simulated travel and estimated resident cell memory.
+It runs without a renderer or audio device.

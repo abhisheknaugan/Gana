@@ -76,12 +76,13 @@ particle residency and global vegetation resources are integrated. Dynamic
 boxes cross cells with pinned sources and retain state across play checkpoints.
 The standalone window coordinates origin rebasing. A deterministic 10 km
 terrain, water and vegetation fixture passes headless spatial route checks on
-Windows. See the [reference world guide](reference-world.md) and
+Windows. A separate headless verifier drives the actual character across the
+tile grid and back with collision and origin shifts. See the [reference world guide](reference-world.md) and
 [player guide](standalone-player.md).
 
-Run the 10 km reference world with HLOD, physical walking and vehicle movement,
-origin changes and persisted edits under measured memory budgets. The current
-spatial profiles cover all tiles and enforce cell budgets. They do not establish
+Run vehicle movement with HLOD, persisted edits and full memory measurements.
+The headless walk covers the tile grid with origin shifts. Spatial profiles
+enforce cell budgets. These checks do not establish
 full gameplay or platform acceptance.
 
 ## V1-12

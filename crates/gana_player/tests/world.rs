@@ -10,6 +10,104 @@ use std::{
 
 static SCRATCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[test]
+fn reference_walk_uses_character_collision_and_returns() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 1,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(game.verify_walk(&mut session, f64::NAN).is_err());
+    let start = session.character().position;
+    let report = game.verify_walk(&mut session, 2.).unwrap();
+    let end = session.character().position;
+    assert!((end[0] - start[0]).abs() <= 0.12);
+    assert!(report.distance_travelled >= 3.8);
+    assert!(report.grounded_ticks > 0 && report.ticks > 0);
+    assert!(report.peak_resident_cells > 0 && report.peak_estimated_cell_bytes > 0);
+    assert_eq!(report.waypoints_reached, 2);
+    assert!(game.verify_reference_grid(&mut session, 11).is_err());
+    let grid = game.verify_reference_grid(&mut session, 1).unwrap();
+    assert_eq!(grid.waypoints_reached, 2);
+}
+
+#[test]
+fn reference_walk_crosses_terrain_seam_and_rebases() {
+    let base = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    for (x, tile, center, expect_rebase) in [(999.5_f32, 0, 500., false), (2047.5, 2, 2500., true)]
+    {
+        let mut scene = base.clone();
+        let height = scene.terrains[tile].field.sample(x - center, 0.).unwrap();
+        scene.player_start.as_mut().unwrap().position = [x, height + 0.1, 500.];
+        let scratch = Scratch::scene(&scene, 1000.);
+        let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+        let report = game.verify_walk(&mut session, 2.).unwrap();
+        assert_eq!(report.origin_shifts > 0, expect_rebase);
+        assert!(report.grounded_ticks > 0);
+        let end = game
+            .origin()
+            .to_world(session.character().position)
+            .unwrap();
+        assert!((end[0] - f64::from(x)).abs() <= 0.05);
+    }
+}
+
+#[test]
+fn reference_grid_walk_visits_both_axes_and_returns() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let report = game.verify_reference_grid(&mut session, 2).unwrap();
+    assert_eq!(report.waypoints_reached, 6);
+    assert!(report.distance_travelled > 5900.);
+    assert!(report.scene_installs > 0);
+    let end = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    assert!((end[0] - 500.).hypot(end[2] - 500.) <= 0.05);
+}
+
+#[test]
+fn walk_verifier_cli_rejects_invalid_routes_and_emits_json() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 1,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let cli = env!("CARGO_BIN_EXE_gana_walk_verify");
+    let invalid = Command::new(cli)
+        .arg(&scratch.0)
+        .args(["grid", "11"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    let valid = Command::new(cli)
+        .arg(&scratch.0)
+        .args(["grid", "1"])
+        .output()
+        .unwrap();
+    assert!(
+        valid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    let output = String::from_utf8(valid.stdout).unwrap();
+    assert!(output.starts_with("{\"ticks\":"));
+    assert!(output.contains("\"waypoints_reached\":2"));
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn world() -> Self {

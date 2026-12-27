@@ -155,7 +155,148 @@ pub struct StreamedGame {
     body_owners: Vec<(u64, gana_core::CellCoord, usize)>,
 }
 
+/// Results from a physical out-and-back character walk in a streamed world.
+#[derive(Debug, Default)]
+pub struct WalkVerification {
+    pub ticks: u64,
+    pub waypoints_reached: usize,
+    pub grounded_ticks: u64,
+    pub origin_shifts: u64,
+    pub scene_installs: u64,
+    pub peak_resident_cells: usize,
+    pub peak_estimated_cell_bytes: u64,
+    pub distance_travelled: f64,
+}
+
 impl StreamedGame {
+    /// Walk along world X and return using the normal character controller.
+    /// The caller chooses a distance contained within the authored world.
+    pub fn verify_walk(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        distance: f64,
+    ) -> Result<WalkVerification, String> {
+        if !distance.is_finite() || !(1.0..=10_000.0).contains(&distance) {
+            return Err("Walk distance must be between 1 and 10000 units".into());
+        }
+        let start = self.origin.to_world(session.character().position)?;
+        let result = self.verify_walk_inner(
+            session,
+            &[[start[0] + distance, start[2]], [start[0], start[2]]],
+        );
+        session.input().clear();
+        result
+    }
+
+    /// Visit every tile center of the generated reference fixture and return.
+    pub fn verify_reference_grid(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        tiles_per_side: u32,
+    ) -> Result<WalkVerification, String> {
+        if !(1..=10).contains(&tiles_per_side) {
+            return Err("Reference grid must have 1 to 10 tiles per side".into());
+        }
+        let start = self.origin.to_world(session.character().position)?;
+        if (start[0] - 500.).hypot(start[2] - 500.) > 0.05 {
+            return Err("Reference grid requires the reference spawn at X 500, Z 500".into());
+        }
+        let mut route = Vec::new();
+        for z in 0..tiles_per_side {
+            for column in 0..tiles_per_side {
+                let x = if z % 2 == 0 {
+                    column
+                } else {
+                    tiles_per_side - 1 - column
+                };
+                if x != 0 || z != 0 {
+                    route.push([500. + f64::from(x) * 1000., 500. + f64::from(z) * 1000.]);
+                }
+            }
+        }
+        if route.is_empty() {
+            route.push([start[0] + 10., start[2]]);
+        }
+        let back: Vec<_> = route.iter().rev().skip(1).copied().collect();
+        route.extend(back);
+        route.push([start[0], start[2]]);
+        let result = self.verify_walk_inner(session, &route);
+        session.input().clear();
+        result
+    }
+
+    fn verify_walk_inner(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        route: &[[f64; 2]],
+    ) -> Result<WalkVerification, String> {
+        let start = self.origin.to_world(session.character().position)?;
+        let mut result = WalkVerification::default();
+        let initial_generation = self.scene_generation;
+        let mut previous = start;
+        let mut stalled = 0u32;
+        let mut from = [start[0], start[2]];
+        let mut distance = 0.;
+        for &target in route {
+            distance += (target[0] - from[0]).hypot(target[1] - from[1]);
+            from = target;
+        }
+        // Allow twice the nominal walking time plus a bounded settling interval.
+        let limit = (distance * 24.).ceil() as u64 + 1200;
+        session.input().clear();
+        session.set_view_yaw(0.)?;
+        while result.ticks < limit {
+            let position = self.origin.to_world(session.character().position)?;
+            let Some(target) = route.get(result.waypoints_reached) else {
+                result.scene_installs = self.scene_generation - initial_generation;
+                if result.grounded_ticks == 0 {
+                    return Err("Walk never made ground contact".into());
+                }
+                return Ok(result);
+            };
+            let dx = target[0] - position[0];
+            let dz = target[1] - position[2];
+            let remaining = dx.hypot(dz);
+            if remaining <= 0.05 {
+                result.waypoints_reached += 1;
+                continue;
+            }
+            // At zero view yaw, negative input axes move along positive world axes.
+            session.input().set_stick(
+                0,
+                [(-dx / remaining) as f32, (-dz / remaining) as f32],
+                0.,
+            )?;
+            if self
+                .rebase_at_character(session, None, None, None)?
+                .is_some()
+            {
+                result.origin_shifts += 1;
+            }
+            self.wait_for_session(session)?;
+            let diagnostics = self.preview.diagnostics();
+            result.peak_resident_cells = result.peak_resident_cells.max(diagnostics.resident_cells);
+            result.peak_estimated_cell_bytes = result
+                .peak_estimated_cell_bytes
+                .max(diagnostics.estimated_bytes);
+            session.advance(1. / 60.)?;
+            session.drain_graph_signals();
+            session.drain_trigger_events();
+            session.drain_cinematic_events();
+            session.drain_audio_interactions();
+            result.ticks += 1;
+            result.grounded_ticks += u64::from(session.character().grounded);
+            let next = self.origin.to_world(session.character().position)?;
+            let moved = (next[0] - previous[0]).hypot(next[2] - previous[2]);
+            result.distance_travelled += moved;
+            stalled = if moved < 0.0001 { stalled + 1 } else { 0 };
+            if stalled >= 120 || next[1] < -1000. {
+                return Err("Walk stalled or fell below the safety floor".into());
+            }
+            previous = next;
+        }
+        Err("Walk exceeded its fixed tick budget".into())
+    }
     /// Coordinate the local simulation frame with the global streaming catalog.
     /// The caller must hold the audio worker lock while supplying audio state.
     pub fn rebase_at_character(
