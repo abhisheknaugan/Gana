@@ -144,8 +144,10 @@ Authored box filters now round-trip through scene and world-cell formats and
 control rigid preview contacts and translational play box pairs. Prefab capture
 and synchronization preserve filters as collider overrides. Terrain, mesh,
 character and trigger behavior remains outside these pair masks.
-Verify supported shapes, constraint authoring, filters and character movement
-in the normal play and export paths.
+The inspector creates and edits center-distance limits between solid boxes.
+Removing an endpoint prunes its limits, and edits that invalidate a limit are
+rejected. Prefab capture and cross-cell export still reject limits.
+Verify supported shapes, filters and character movement in normal play and export.
 
 ## V1-13
 

@@ -27,6 +27,19 @@ On Windows, the editor command opens the native editor window. On other platform
 
 Press Ctrl+I to import a static glTF, GLB or OBJ model. For the textured OBJ example, keep courtyard.mtl and paving.png beside courtyard.obj. See the asset import guide for supported material fields and limits.
 
+## Box distance limits
+
+Select a solid box and choose Add distance limit in Collision or search for
+Add box distance limit with Ctrl+P. Click the other box in the Scene list.
+At least one box must be dynamic. The initial maximum is the current distance
+between centers and the minimum is 0.001. Select either box to edit the
+minimum and maximum or remove the limit. Press Esc to cancel target selection.
+Changes support undo and save with the scene.
+
+Removing a box or its object removes connected limits. Disabling dynamics
+or enabling a trigger is rejected when it would invalidate a limit.
+Prefab capture and cross-cell world export do not yet support these limits.
+
 ## Collision masks
 
 Select an object with a solid box collider. In the Collision section, click

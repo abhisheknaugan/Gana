@@ -3864,6 +3864,11 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Author and validate box distance limits in the inspector",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/editor.rs#distance_limits_are_authored_validated_and_pruned_with_undo"
+            },
+            {
               "name": "Edit and preserve box collision masks in the inspector",
               "status": "done",
               "evidence": "crates/gana_editor/src/details.rs#collision_masks_are_editable_validated_and_undoable"

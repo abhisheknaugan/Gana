@@ -1157,9 +1157,10 @@ limits. Reports identify each failing stop and metric. Limits are opt-in.
 The read-only asset audit can validate skinned glTF and GLB nodes with
 --characters. It reports per-node import failures and rig and morph counts.
 
-Runtime-only dynamic box distance limits support bounded center separation.
+Dynamic box distance limits support bounded center separation.
 Tests cover free motion, both boundaries, inward velocity and body removal.
-Authored constraints and angular joints remain open.
+Authored limits now persist in scenes and can be created, edited and removed
+from the inspector. Angular joints remain open.
 
 Mixed glTF and GLB scenes are checked per static node when the static importer
 rejects a skinned scene. Reports include mesh bounds and individual errors.

@@ -965,6 +965,7 @@ fn poll_prefabs(
         || e.drag.is_some()
         || e.edit.is_some()
         || e.parenting.is_some()
+        || e.distance_source.is_some()
         || checked.elapsed().as_secs() < 2
     {
         return;
@@ -3399,6 +3400,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::StepPlay => e.step_play(),
         Command::ToggleMeshRayCollider => e.toggle_mesh_ray_collider(),
         Command::AddBoxCollider => e.edit_box_collider(0),
+        Command::AddDistanceLimit => e.begin_distance_limit(),
         Command::ToggleColliderTrigger => e.edit_box_collider(1),
         Command::RemoveBoxCollider => e.edit_box_collider(2),
         Command::GrowBoxCollider => e.edit_box_collider(3),
@@ -3827,6 +3829,8 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                 }
             }
             Action::AddBox => e.edit_box_collider(0),
+            Action::AddDistanceLimit => e.begin_distance_limit(),
+            Action::RemoveDistanceLimit(index) => e.remove_distance_limit(index),
             Action::RemoveBox => e.edit_box_collider(2),
             Action::ResetCollisionFilter => crate::details::reset_collision_filter(e),
             Action::Trigger => e.edit_box_collider(1),
@@ -3922,6 +3926,27 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         e.palette = None;
         if let Some(command) = command {
             execute(hwnd, e, command);
+        }
+        return;
+    }
+    if e.distance_source.is_some() {
+        let top = 88 + crate::editor::PANEL_SHIFT;
+        let rows = e.dock.scene_rows(geometry, h);
+        if e.dock.scene_visible
+            && geometry
+                .panel_x
+                .is_some_and(|left| (left..left + geometry.panel_width).contains(&x))
+            && (top..top + rows as i32 * 24).contains(&y)
+        {
+            let row = e.list_scroll + ((y - top) / 24) as usize;
+            if let Some((index, _)) = e
+                .scene
+                .hierarchy_order()
+                .ok()
+                .and_then(|order| order.get(row).copied())
+            {
+                e.finish_distance_limit(e.scene.objects[index].id);
+            }
         }
         return;
     }
@@ -7467,7 +7492,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 KillTimer(hwnd, 2);
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
-                if !e.player_mode && e.palette.is_none() && e.parenting.is_none() {
+                if !e.player_mode && e.palette.is_none() && e.parenting.is_none() && e.distance_source.is_none() {
                     let geometry = e.dock.geometry_in(w, h);
                     if e.dock.scene_split_at(geometry, x, y) {
                         win.scene_resize = Some(e.dock.scene_height);
@@ -7571,7 +7596,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 let geometry = e.dock.geometry_in(w, h);
                 if e.ui.active
                     && e.palette.is_none()
-                    && e.parenting.is_none()
+                    && e.parenting.is_none() && e.distance_source.is_none()
                     && geometry.floating.is_none_or(|r| !r.contains(x, y))
                     && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
                         .contains(&x)
@@ -7591,7 +7616,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 if let Some(r) = geometry.floating.filter(|r| r.contains(x, y)) {
                     if e.palette.is_none()
-                        && e.parenting.is_none()
+                        && e.parenting.is_none() && e.distance_source.is_none()
                         && y < r.y + 34
                         && (r.x + 12..r.x + 110).contains(&x)
                     {
@@ -7602,14 +7627,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         click(hwnd, e, x, y, w, h);
                     }
                 } else if let Some(side) = dock::divider_side_at(x, y, geometry, h)
-                    .filter(|_| e.palette.is_none() && e.parenting.is_none())
+                    .filter(|_| e.palette.is_none() && e.parenting.is_none() && e.distance_source.is_none())
                 {
                     e.commit_edit();
                     win.dock_resize = Some((e.dock.width, side));
                     e.status = "Resize panel dock".into();
                     SetCapture(hwnd);
                 } else if e.palette.is_none()
-                    && e.parenting.is_none()
+                    && e.parenting.is_none() && e.distance_source.is_none()
                     && e.dock.scene_visible
                     && dock::grip_at(x, y, e.dock.geometry_in(w, h))
                 {
@@ -7619,7 +7644,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     SetCapture(hwnd);
                 } else if e.graph.active
                     && e.palette.is_none()
-                    && e.parenting.is_none()
+                    && e.parenting.is_none() && e.distance_source.is_none()
                     && (geometry.viewport_x..geometry.viewport_x + geometry.viewport_width)
                         .contains(&x)
                     && (TOP..h - BOTTOM - e.dock.bottom_pixels(h)).contains(&y)
@@ -7632,7 +7657,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     }
                 } else if e.terrain_path.is_some()
                     && e.palette.is_none()
-                    && e.parenting.is_none()
+                    && e.parenting.is_none() && e.distance_source.is_none()
                     && x >= geometry.viewport_x
                     && x < geometry.viewport_x + geometry.viewport_width
                     && y >= TOP
@@ -7645,7 +7670,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     );
                 } else if e.terrain_brush.is_some()
                     && e.palette.is_none()
-                    && e.parenting.is_none()
+                    && e.parenting.is_none() && e.distance_source.is_none()
                     && x >= geometry.viewport_x
                     && x < geometry.viewport_x + geometry.viewport_width
                     && y >= TOP
@@ -8267,7 +8292,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 }
                 let ctrl = key_down(0x11);
                 let shift = key_down(0x10);
-                if e.parenting.is_some() {
+                if e.distance_source.is_some() {
+                    if wp == 27 {
+                        e.distance_source = None;
+                        e.status = "Distance limit selection cancelled".into();
+                    } else {
+                        return false;
+                    }
+                } else if e.parenting.is_some() {
                     if wp == 27 || wp == 80 {
                         e.parenting = None;
                         e.status = "Parenting cancelled".into();

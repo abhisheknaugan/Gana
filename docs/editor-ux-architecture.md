@@ -73,7 +73,7 @@ During a drag, render the actual panel at the pointer offset. Show a separate, s
 | Area | Available now | Further work |
 | --- | --- | --- |
 | Object and transform | Name and individual transform axes, undo, viewport gizmos | Multi-selection, reset per property and mixed values |
-| Collision | Box creation/removal, trigger, dynamics, dimensions, mass, restitution, friction, buoyancy, box membership and collision masks, mesh ray collider where valid | Collision visualization, named layers and richer shapes when supported by the runtime |
+| Collision | Box creation/removal, trigger, dynamics, dimensions, mass, restitution, friction, buoyancy, box distance limits, membership and collision masks, mesh ray collider where valid | Collision visualization, named layers and richer shapes when supported by the runtime |
 | Material | Instance factors, emission, color picker and material workspace | Persistent shared material asset editor and explicit override management |
 | Audio | Attach WAV, gain, pitch, distances, loop and spatial flags, preview workspace, zones | Mixer routing view and richer asset preview |
 | Particles | Attach emitter, editable settings, preview and specialized workspace | Group settings by emission, motion, appearance and expose presets |

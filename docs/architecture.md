@@ -3201,6 +3201,14 @@ waits for streaming and rebuilds presentation caches. Particle and audio clocks
 restart after the restore. Camera and migrating-body residency are checked on
 the following sync. Checkpoint IO is synchronous.
 
+The editor authors box distance limits by selecting a source and clicking a
+second solid box in the Scene list. At least one endpoint must be dynamic.
+The inspector exposes both bounds and removal on either endpoint. Candidate
+edits validate before an undo checkpoint is committed. Removing a collider
+or object prunes connected limits. Hierarchy duplication copies limits whose
+two endpoints are both inside the duplicated subtree. Prefab capture and
+cross-cell export remain unsupported for these constraints.
+
 Authored box collision filters store an object ID, membership bits and mask bits.
 Unspecified boxes accept all groups. Solid rigid preview pairs require both
 masks to accept the other membership. Filter records survive scene and bundle

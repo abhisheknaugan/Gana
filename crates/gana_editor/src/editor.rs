@@ -155,6 +155,7 @@ pub enum Command {
     StopPlay,
     StepPlay,
     AddBoxCollider,
+    AddDistanceLimit,
     ToggleMeshRayCollider,
     ToggleColliderTrigger,
     RemoveBoxCollider,
@@ -384,7 +385,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 415] = [
+pub static COMMANDS: [(Command, &str, &str); 416] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -974,6 +975,7 @@ pub static COMMANDS: [(Command, &str, &str); 415] = [
     (Command::StopPlay, "Stop play", "Esc"),
     (Command::StepPlay, "Step play", "."),
     (Command::AddBoxCollider, "Add box collider", ""),
+    (Command::AddDistanceLimit, "Add box distance limit", ""),
     (
         Command::ToggleMeshRayCollider,
         "Toggle mesh ray collider",
@@ -1452,6 +1454,7 @@ pub enum Field {
     BrowserSearch,
     Collider(usize),
     CollisionFilter(usize),
+    DistanceLimit(usize, bool),
     Value(usize, usize),
     Material(usize),
     Lighting(usize),
@@ -1602,6 +1605,7 @@ pub struct Editor {
     pub snap: bool,
     pub palette: Option<Palette>,
     pub parenting: Option<u64>,
+    pub distance_source: Option<u64>,
     parent_keep_local: bool,
     pub asset_view: bool,
     pub asset_scroll: usize,
@@ -1746,6 +1750,7 @@ impl Default for Editor {
             snap: false,
             palette: None,
             parenting: None,
+            distance_source: None,
             parent_keep_local: false,
             asset_view: false,
             asset_scroll: 0,
@@ -3359,10 +3364,23 @@ impl Editor {
         })();
         match result {
             Ok(Some(boxes)) => {
+                let mut next = self.scene.clone();
+                next.box_colliders = boxes.clone();
+                if action == 2 {
+                    let id = self.scene.objects[self.selected.unwrap()].id;
+                    next.box_distance_limits.retain(|l| l.a != id && l.b != id);
+                }
+                if let Err(error) = next.validate_box_distance_limits() {
+                    self.status = error;
+                    return;
+                }
                 self.checkpoint();
                 self.scene.box_colliders = boxes;
                 if action == 2 {
                     let id = self.scene.objects[self.selected.unwrap()].id;
+                    self.scene
+                        .box_distance_limits
+                        .retain(|l| l.a != id && l.b != id);
                     self.scene.clear_box_collision_filter(id);
                 }
                 self.status = "Box collider updated".into();
@@ -3442,6 +3460,9 @@ impl Editor {
                 _ => return Err("Invalid body action".into()),
             }
             collider.validate()?;
+            let mut next = self.scene.clone();
+            next.box_colliders = boxes.clone();
+            next.validate_box_distance_limits()?;
             Ok(boxes)
         })();
         match result {
@@ -3484,6 +3505,7 @@ impl Editor {
         self.edit = None;
         self.drag = None;
         self.parenting = None;
+        self.distance_source = None;
         self.asset_scroll = self
             .asset_scroll
             .min(self.scene.assets.len().saturating_sub(7));
@@ -5418,6 +5440,22 @@ impl Editor {
                     .map(|&object| gana_core::BoxCollisionFilter { object, ..*f })
             })
             .collect();
+        let limits: Vec<_> = self
+            .scene
+            .box_distance_limits
+            .iter()
+            .filter_map(|l| {
+                Some(gana_core::BoxDistanceLimit {
+                    a: *remap.get(&l.a)?,
+                    b: *remap.get(&l.b)?,
+                    ..*l
+                })
+            })
+            .collect();
+        if self.scene.box_distance_limits.len() + limits.len() > 1024 {
+            self.status = "Box distance limit reached".into();
+            return;
+        }
         let particles: Vec<_> = self
             .scene
             .particle_emitters
@@ -5505,6 +5543,7 @@ impl Editor {
         self.scene.objects.extend(copies);
         self.scene.box_colliders.extend(colliders);
         self.scene.box_collision_filters.extend(filters);
+        self.scene.box_distance_limits.extend(limits);
         self.scene.mesh_ray_colliders.extend(mesh_colliders);
         self.scene.audio_emitters.extend(audio);
         self.scene.particle_emitters.extend(particles);
@@ -5529,6 +5568,9 @@ impl Editor {
             self.scene
                 .box_collision_filters
                 .retain(|f| !ids.contains(&f.object));
+            self.scene
+                .box_distance_limits
+                .retain(|l| !ids.contains(&l.a) && !ids.contains(&l.b));
             self.scene.mesh_ray_colliders.retain(|id| !ids.contains(id));
             self.scene
                 .audio_emitters
@@ -5542,6 +5584,7 @@ impl Editor {
             self.selected = None;
             self.edit = None;
             self.parenting = None;
+            self.distance_source = None;
             self.list_scroll = 0;
             self.status = "Hierarchy deleted".into();
         }
@@ -5559,6 +5602,115 @@ impl Editor {
             }
         }
     }
+    pub fn begin_distance_limit(&mut self) {
+        let Some(id) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .map(|o| o.id)
+        else {
+            self.status = "Select a solid box first".into();
+            return;
+        };
+        if !self
+            .scene
+            .box_colliders
+            .iter()
+            .any(|c| c.object == id && !c.trigger)
+        {
+            self.status = "Select a solid box first".into();
+            return;
+        }
+        if self.scene.box_distance_limits.len() >= 1024 {
+            self.status = "Box distance limit reached".into();
+            return;
+        }
+        self.distance_source = Some(id);
+        self.dock.visible = true;
+        self.dock.scene_visible = true;
+        self.asset_view = false;
+        self.reveal_selection();
+        self.status = "Click a second solid box in Scene, or press Esc to cancel".into();
+    }
+
+    pub fn finish_distance_limit(&mut self, target: u64) {
+        let Some(source) = self.distance_source.take() else {
+            return;
+        };
+        let result = (|| -> Result<Scene, String> {
+            let a = self
+                .scene
+                .objects
+                .iter()
+                .position(|o| o.id == source)
+                .ok_or("Missing source")?;
+            let b = self
+                .scene
+                .objects
+                .iter()
+                .position(|o| o.id == target)
+                .ok_or("Missing target")?;
+            let source_box = self
+                .scene
+                .box_colliders
+                .iter()
+                .find(|c| c.object == source && !c.trigger)
+                .ok_or("Source must be a solid box")?;
+            let target_box = self
+                .scene
+                .box_colliders
+                .iter()
+                .find(|c| c.object == target && !c.trigger)
+                .ok_or("Target must be a solid box")?;
+            if source == target {
+                return Err("Choose a different box".into());
+            }
+            if source_box.body.is_none() && target_box.body.is_none() {
+                return Err("At least one box must be dynamic".into());
+            }
+            if self
+                .scene
+                .box_distance_limits
+                .iter()
+                .any(|l| (l.a == source && l.b == target) || (l.a == target && l.b == source))
+            {
+                return Err("These boxes already have a distance limit".into());
+            }
+            let world = self.scene.world_transforms()?;
+            let distance = (0..3)
+                .map(|i| (world[a].translation[i] - world[b].translation[i]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            if !distance.is_finite() || distance > 1e6 {
+                return Err("Box centers are too far apart".into());
+            }
+            let mut next = self.scene.clone();
+            next.box_distance_limits.push(gana_core::BoxDistanceLimit {
+                a: source,
+                b: target,
+                min_distance: 0.001,
+                max_distance: distance.max(0.001),
+            });
+            next.validate_box_distance_limits()?;
+            Ok(next)
+        })();
+        match result {
+            Ok(next) => {
+                self.checkpoint();
+                self.scene = next;
+                self.status = "Box distance limit added".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn remove_distance_limit(&mut self, index: usize) {
+        if index < self.scene.box_distance_limits.len() {
+            self.checkpoint();
+            self.scene.box_distance_limits.remove(index);
+            self.status = "Box distance limit removed".into();
+        }
+    }
+
     pub fn begin_parent(&mut self) {
         self.parent_keep_local = false;
         self.dock.visible = true;
@@ -5635,6 +5787,7 @@ impl Editor {
         self.edit = None;
         self.drag = None;
         self.parenting = None;
+        self.distance_source = None;
         self.undo.clear();
         self.redo.clear();
         self.dirty = false;
@@ -5680,6 +5833,21 @@ impl Editor {
                 text: self.details.query.clone(),
                 replace: true,
             });
+            return;
+        }
+        if let Field::DistanceLimit(index, maximum) = field {
+            if let Some(limit) = self.scene.box_distance_limits.get(index) {
+                let value = if maximum {
+                    limit.max_distance
+                } else {
+                    limit.min_distance
+                };
+                self.edit = Some(Edit {
+                    field,
+                    text: value.to_string(),
+                    replace: true,
+                });
+            }
             return;
         }
         if let Field::CollisionFilter(index) = field {
@@ -6158,6 +6326,7 @@ impl Editor {
                 | Field::DetailsSearch
                 | Field::Collider(_)
                 | Field::CollisionFilter(_)
+                | Field::DistanceLimit(..)
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::PostProcessing(_)
@@ -6542,6 +6711,31 @@ impl Editor {
         if edit.field == Field::DetailsSearch {
             self.details.query = edit.text;
             self.details.scroll = 0;
+            return;
+        }
+        if let Field::DistanceLimit(index, maximum) = edit.field {
+            let Ok(value) = edit.text.parse::<f32>() else {
+                self.status = "Invalid distance".into();
+                return;
+            };
+            let mut next = self.scene.clone();
+            let Some(limit) = next.box_distance_limits.get_mut(index) else {
+                return;
+            };
+            if maximum {
+                limit.max_distance = value;
+            } else {
+                limit.min_distance = value;
+            }
+            match next.validate_box_distance_limits() {
+                Ok(()) if next != self.scene => {
+                    self.checkpoint();
+                    self.scene = next;
+                    self.status = "Box distance limit updated".into();
+                }
+                Ok(()) => {}
+                Err(error) => self.status = error,
+            }
             return;
         }
         if let Field::CollisionFilter(index) = edit.field {
@@ -8736,6 +8930,85 @@ mod tests {
         assert!(!editor.physics_debug);
         assert_eq!(editor.scene, scene);
         assert_eq!(editor.undo.len(), undo_count);
+    }
+
+    #[test]
+    fn distance_limits_are_authored_validated_and_pruned_with_undo() {
+        use gana_core::{BoxBody, BoxCollider, SceneObject, Transform};
+        let mut e = Editor {
+            scene: Scene::default(),
+            ..Default::default()
+        };
+        for (id, x) in [(1, 0.), (2, 3.), (3, 6.)] {
+            e.scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+            e.scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: (id == 1).then(BoxBody::default),
+            });
+        }
+        e.selected = Some(0);
+        e.begin_distance_limit();
+        assert_eq!(e.distance_source, Some(1));
+        e.finish_distance_limit(2);
+        assert_eq!(e.scene.box_distance_limits[0].max_distance, 3.);
+        let encoded = gana_core::scene_io::encode(&e.scene).unwrap();
+        let decoded = gana_core::scene_io::decode(&encoded).unwrap();
+        let play = gana_runtime::PlaySession::new_with_colliders(
+            &decoded,
+            [10., 3., 0.],
+            &decoded.box_colliders,
+        )
+        .unwrap();
+        assert_eq!(play.distance_limit_diagnostics().len(), 1);
+        e.begin_distance_limit();
+        e.finish_distance_limit(2);
+        assert_eq!(e.scene.box_distance_limits.len(), 1);
+        e.begin_edit(Field::DistanceLimit(0, false));
+        e.edit = Some(Edit {
+            field: Field::DistanceLimit(0, false),
+            text: "1.5".into(),
+            replace: false,
+        });
+        e.commit_edit();
+        assert_eq!(e.scene.box_distance_limits[0].min_distance, 1.5);
+        e.begin_edit(Field::DistanceLimit(0, true));
+        e.edit = Some(Edit {
+            field: Field::DistanceLimit(0, true),
+            text: "1".into(),
+            replace: false,
+        });
+        e.commit_edit();
+        assert_eq!(e.scene.box_distance_limits[0].max_distance, 3.);
+        e.edit_box_body(0);
+        assert!(e.scene.box_colliders[0].body.is_some());
+        e.edit_box_collider(1);
+        assert!(!e.scene.box_colliders[0].trigger);
+        e.remove_distance_limit(0);
+        assert!(e.scene.box_distance_limits.is_empty());
+        e.undo();
+        assert_eq!(e.scene.box_distance_limits.len(), 1);
+        e.edit_box_collider(2);
+        assert!(e.scene.box_distance_limits.is_empty());
+        e.undo();
+        assert_eq!(e.scene.box_distance_limits.len(), 1);
+        e.selected = Some(1);
+        e.delete();
+        assert!(e.scene.box_distance_limits.is_empty());
+        e.undo();
+        assert!(e.scene.validate_box_distance_limits().is_ok());
+        assert_eq!(e.scene.box_distance_limits.len(), 1);
     }
 
     #[test]

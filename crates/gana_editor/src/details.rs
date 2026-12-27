@@ -72,6 +72,8 @@ pub enum Action {
     AddBox,
     RemoveBox,
     ResetCollisionFilter,
+    AddDistanceLimit,
+    RemoveDistanceLimit(usize),
     Trigger,
     Dynamic,
     MeshRay,
@@ -434,6 +436,39 @@ pub fn rows(e: &Editor) -> Vec<Row> {
                 ));
             }
         }
+        if !c.trigger {
+            for (index, limit) in e
+                .scene
+                .box_distance_limits
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.a == o.id || l.b == o.id)
+            {
+                let other = if limit.a == o.id { limit.b } else { limit.a };
+                let name = e
+                    .scene
+                    .objects
+                    .iter()
+                    .find(|o| o.id == other)
+                    .map_or_else(|| other.to_string(), |o| o.name.clone());
+                collision.push(Row::ReadOnly("Distance limit to", name));
+                collision.push(Row::Property(
+                    "Minimum distance",
+                    limit.min_distance.to_string(),
+                    Field::DistanceLimit(index, false),
+                ));
+                collision.push(Row::Property(
+                    "Maximum distance",
+                    limit.max_distance.to_string(),
+                    Field::DistanceLimit(index, true),
+                ));
+                collision.push(Row::Action(
+                    "Remove distance limit",
+                    Action::RemoveDistanceLimit(index),
+                ));
+            }
+            collision.push(Row::Action("Add distance limit", Action::AddDistanceLimit));
+        }
         collision.push(Row::Action("Remove box collider", Action::RemoveBox));
     } else if e.scene.mesh_ray_colliders.contains(&o.id) {
         collision.push(Row::Action("Remove mesh ray collider", Action::MeshRay));
@@ -721,6 +756,7 @@ pub fn numeric(field: Field) -> bool {
             Field::Value(..)
                 | Field::Material(_)
                 | Field::Collider(_)
+                | Field::DistanceLimit(..)
                 | Field::Audio(_)
                 | Field::AudioZone(_)
         )

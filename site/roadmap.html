@@ -452,7 +452,7 @@
 <p>Box constraint correction passes are configurable from one to 32, with four as the default. A chain regression test and an opt-in synthetic benchmark cover accuracy and cost.</p>
 <p>World traversal routes can enforce peak serialized and estimated resident-byte limits. Reports identify each failing stop and metric. Limits are opt-in.</p>
 <p>The read-only asset audit can validate skinned glTF and GLB nodes with --characters. It reports per-node import failures and rig and morph counts.</p>
-<p>Runtime-only dynamic box distance limits support bounded center separation. Tests cover free motion, both boundaries, inward velocity and body removal. Authored constraints and angular joints remain open.</p>
+<p>Dynamic box distance limits support bounded center separation. Tests cover free motion, both boundaries, inward velocity and body removal. Authored limits now persist in scenes and can be created, edited and removed from the inspector. Angular joints remain open.</p>
 <p>Mixed glTF and GLB scenes are checked per static node when the static importer rejects a skinned scene. Reports include mesh bounds and individual errors. Character bounds use mesh space and static bounds include scene transforms.</p>
 <p>World traversal routes can enforce max_stop_elapsed_ms. The measurement includes movement, settling and optional snapshot validation. Limits depend on hardware and current machine load.</p>
 <p>Use max_cell_load_ms to catch individual streaming stalls at each stop. The report identifies the cell and retains the peak even after it leaves the rolling percentile window. Stops with no completed loads do not violate it. Use max_cell_reloads to bound repeated cell installations across a route.</p>
