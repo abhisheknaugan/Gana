@@ -1,6 +1,6 @@
 //! Inspect and repair height samples shared by aligned terrain objects.
 use super::HeightField;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[path = "terrain_seam_normals.rs"]
 mod normals;
@@ -49,6 +49,22 @@ fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, Str
     if ids.is_empty() || ids.len() > super::MAX_TERRAINS {
         return Err("Select between 1 and 256 terrain objects".into());
     }
+    // Resolve the selection in one scene scan even when the scene contains many
+    // unrelated objects. Keep the first match, as with Scene::terrain.
+    let wanted: HashSet<_> = ids.iter().copied().collect();
+    let mut objects = HashMap::with_capacity(wanted.len());
+    for object in &scene.objects {
+        if wanted.contains(&object.id) {
+            objects.entry(object.id).or_insert(object);
+            if objects.len() == wanted.len() {
+                break;
+            }
+        }
+    }
+    let mut fields = HashMap::with_capacity(scene.terrains.len());
+    for terrain in &scene.terrains {
+        fields.entry(terrain.mesh).or_insert(&terrain.field);
+    }
     let mut unique = BTreeSet::new();
     let mut tiles = Vec::with_capacity(ids.len());
     let mut spacing = None;
@@ -57,11 +73,7 @@ fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, Str
         if !unique.insert(id) {
             return Err("Duplicate terrain object".into());
         }
-        let object = scene
-            .objects
-            .iter()
-            .find(|o| o.id == id)
-            .ok_or("Unknown terrain object")?;
+        let object = objects.get(&id).ok_or("Unknown terrain object")?;
         let transform = &object.transform;
         if object.parent.is_some()
             || transform.rotation != [0.0; 3]
@@ -75,7 +87,7 @@ fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, Str
         }
         let field = object
             .mesh
-            .and_then(|id| scene.terrain(id))
+            .and_then(|id| fields.get(&id).copied())
             .ok_or("Object is not terrain")?;
         let (width, depth, step) = field.dimensions();
         if spacing.is_some_and(|s| s != step) {

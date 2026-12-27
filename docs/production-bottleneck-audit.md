@@ -31,6 +31,13 @@ Terrain surface preparation now avoids generating a full heightfield mesh.
 On the same processor, one 257 by 257 painted fixture took 4.25 ms for the
 full mesh and 2.26 ms for surface data alone. The
 `terrain_surface_preparation_benchmark` test measures this comparison.
+
+Seam refreshes now reuse unchanged connected groups and detect replacement
+heightfield storage even when the mesh ID stays the same. A synthetic release
+test on the Ryzen 9 7900X measured 3.52 ms for ten full refreshes of 12 groups
+and 0.60 ms when refreshing one group each time. This excludes rendering and
+GPU uploads. Run `cargo test --release -p gana_runtime --lib benchmark_incremental_seam_groups -- --ignored --nocapture`.
+Surface baking and individual large seam groups remain outside the build budget.
 - **B11 · High · Vegetation scale.** [Vegetation placement](../crates/gana_core/src/vegetation.rs) bounds candidates and [density maps](../crates/gana_core/src/vegetation_density.rs) bound samples. [Runtime preparation](../crates/gana_runtime/src/scene_vegetation.rs) limits new chunks. Profile dense forests and regeneration, then partition density data and prioritize visible work. Preserve deterministic placement.
 - **B12 · High · Distant scenery.** [HLOD](../crates/gana_runtime/src/world_hlod.rs) and [cross-cell HLOD](../crates/gana_runtime/src/world_hlod_cross.rs) have bounded groups and caches. Existing route evidence covers limited proxy coverage. Test dense multi-level worlds, edit invalidation, cold loads and fallback quality before claiming scalable distance rendering.
 

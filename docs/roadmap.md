@@ -1267,3 +1267,7 @@ moving-world shadow qualification remain open under B17.
 V1-09 and V1-27 share terrain build budgets across new chunks, edits,
 border normals and LOD changes. The [bottleneck audit](production-bottleneck-audit.md)
 records the synthetic rebuild benchmark and remaining surface and seam costs.
+
+Terrain seam refreshes reuse unchanged connected groups and detect replaced
+heightfield storage. Surface baking and large individual seam groups still need
+bounded scheduling and workload qualification.

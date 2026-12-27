@@ -68,8 +68,12 @@ pub struct SceneTerrain {
     instances: BTreeMap<u64, TerrainInstance>,
     seam_groups: Vec<Vec<u64>>,
     seam_indices: Vec<usize>,
+    seam_field_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
+    seam_fields: Vec<HeightField>,
+    seam_group_cache: Vec<Option<(SeamSignature, TerrainSeamNormals)>>,
     seam_normals: TerrainSeamNormals,
+    seam_updates: BTreeSet<u64>,
 }
 
 fn norm_bound(transform: Affine) -> f32 {
@@ -146,8 +150,12 @@ impl SceneTerrain {
             instances: BTreeMap::new(),
             seam_groups: Vec::new(),
             seam_indices: Vec::new(),
+            seam_field_indices: Vec::new(),
             seam_signature: None,
+            seam_fields: Vec::new(),
+            seam_group_cache: Vec::new(),
             seam_normals: TerrainSeamNormals::new(),
+            seam_updates: BTreeSet::new(),
         })
     }
 
@@ -177,7 +185,9 @@ impl SceneTerrain {
             }
         }
         self.seam_groups = groups;
+        self.seam_group_cache = vec![None; self.seam_groups.len()];
         self.seam_indices.clear();
+        self.seam_field_indices.clear();
         self.seam_signature = None;
         Ok(())
     }
@@ -240,15 +250,84 @@ impl SceneTerrain {
             let bits = std::array::from_fn(|i| components[i / 3][i % 3].to_bits());
             signature.push((id, object.mesh, object.parent, bits));
         }
-        if self.seam_signature.as_ref() == Some(&signature) {
+        if self.seam_field_indices.len() != signature.len()
+            || self
+                .seam_field_indices
+                .iter()
+                .zip(&signature)
+                .any(|(&index, (_, mesh, _, _))| {
+                    scene
+                        .terrains
+                        .get(index)
+                        .is_none_or(|terrain| Some(terrain.mesh) != *mesh)
+                })
+        {
+            let mut terrain_fields = HashMap::with_capacity(scene.terrains.len());
+            for (index, terrain) in scene.terrains.iter().enumerate() {
+                terrain_fields.entry(terrain.mesh).or_insert(index);
+            }
+            self.seam_field_indices = signature
+                .iter()
+                .map(|(_, mesh, _, _)| {
+                    mesh.and_then(|id| terrain_fields.get(&id).copied())
+                        .ok_or("Object is not terrain")
+                })
+                .collect::<Result<_, _>>()?;
+        }
+        let fields: Vec<_> = self
+            .seam_field_indices
+            .iter()
+            .map(|&index| &scene.terrains[index].field)
+            .collect();
+        let same_fields = self.seam_fields.len() == fields.len()
+            && self
+                .seam_fields
+                .iter()
+                .zip(&fields)
+                .all(|(a, b)| a.shares_storage(b));
+        if self.seam_signature.as_ref() == Some(&signature) && same_fields {
             return Ok(false);
         }
+        // Compute replacements first so a failed group leaves the last valid
+        // cache and published normals intact.
+        let mut replacements = Vec::new();
+        let mut offset = 0;
+        for (index, group) in self.seam_groups.iter().enumerate() {
+            let group_signature = &signature[offset..offset + group.len()];
+            let group_fields = &fields[offset..offset + group.len()];
+            let same_group_fields = self.seam_fields.len() == fields.len()
+                && self.seam_fields[offset..offset + group.len()]
+                    .iter()
+                    .zip(group_fields)
+                    .all(|(a, b)| a.shares_storage(b));
+            offset += group.len();
+            if !same_group_fields
+                || self.seam_group_cache[index]
+                    .as_ref()
+                    .is_none_or(|(cached, _)| cached != group_signature)
+            {
+                replacements.push((
+                    index,
+                    group_signature.to_vec(),
+                    scene.terrain_seam_normals(group)?,
+                ));
+            }
+        }
+        for (index, signature, normals) in replacements {
+            self.seam_group_cache[index] = Some((signature, normals));
+        }
         let mut normals = TerrainSeamNormals::new();
-        for group in &self.seam_groups {
-            normals.extend(scene.terrain_seam_normals(group)?);
+        for (_, group_normals) in self.seam_group_cache.iter().flatten() {
+            normals.extend(group_normals.iter().map(|(&id, edges)| (id, edges.clone())));
+        }
+        for &id in self.seam_normals.keys().chain(normals.keys()) {
+            if self.seam_normals.get(&id) != normals.get(&id) {
+                self.seam_updates.insert(id);
+            }
         }
         self.seam_normals = normals;
         self.seam_signature = Some(signature);
+        self.seam_fields = fields.into_iter().cloned().collect();
         Ok(true)
     }
 
@@ -279,6 +358,11 @@ impl SceneTerrain {
             None => bounds,
         });
         instance.surface_changed |= surface_changed;
+        for (group, cached) in self.seam_groups.iter().zip(&mut self.seam_group_cache) {
+            if group.contains(&object) {
+                *cached = None;
+            }
+        }
         self.seam_signature = None;
         Ok(true)
     }
@@ -441,7 +525,7 @@ impl SceneTerrain {
         {
             return Err("Invalid terrain view".into());
         }
-        let seams_changed = self.refresh_seam_normals(scene)?;
+        self.refresh_seam_normals(scene)?;
         let transforms = scene.world_transforms()?;
         let mut objects = Vec::new();
         for (object, world) in scene.objects.iter().zip(transforms) {
@@ -481,6 +565,7 @@ impl SceneTerrain {
         }
         objects.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let live: BTreeSet<_> = objects.iter().map(|o| o.1).collect();
+        self.seam_updates.retain(|id| live.contains(id));
         let mut removed = 0;
         self.instances.retain(|id, instance| {
             if live.contains(id) {
@@ -524,8 +609,9 @@ impl SceneTerrain {
             }
             let instance = self.instances.get_mut(&id).unwrap();
             let cache = &mut instance.cache;
-            if seams_changed || needs_new {
+            if self.seam_updates.contains(&id) || needs_new {
                 cache.set_edge_normals(self.seam_normals.get(&id).cloned().unwrap_or_default())?;
+                self.seam_updates.remove(&id);
             }
             let before = cache.assets().count();
             let local_view = TerrainLodView {
@@ -885,6 +971,120 @@ mod tests {
         scene.objects.push(removed);
         assert!(!terrain.refresh_seam_normals(&scene).unwrap());
         assert_eq!(terrain.seam_normals, expected);
+    }
+
+    #[test]
+    fn seam_refresh_reuses_unaffected_groups_and_is_atomic_on_error() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend([0; 15]);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let first = scene.append_tiled_heightmap("First", &map, 3).unwrap();
+        let second = scene.append_tiled_heightmap("Second", &map, 3).unwrap();
+        for object in &mut scene.objects {
+            if second.contains(&object.id) {
+                object.transform.position[0] += 100.;
+            }
+        }
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain
+            .set_seam_groups(vec![first.clone(), second.clone()])
+            .unwrap();
+        terrain.prepare(&scene, [0.; 3], 200., view(), 16).unwrap();
+        let expected = terrain.seam_normals.clone();
+        let unchanged = &terrain.seam_group_cache[1].as_ref().unwrap().1[&second[0]] as *const _;
+        assert!(terrain
+            .invalidate(first[0], [[0, 0], [0, 0]], false)
+            .unwrap());
+        assert!(terrain.seam_group_cache[0].is_none());
+        assert!(terrain.seam_group_cache[1].is_some());
+        let object = scene.objects.iter_mut().find(|o| o.id == first[0]).unwrap();
+        object.transform.position[0] += 0.25;
+        assert!(terrain.refresh_seam_normals(&scene).is_err());
+        assert_eq!(terrain.seam_normals, expected);
+        assert!(terrain.seam_group_cache[0].is_none());
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == first[0])
+            .unwrap()
+            .transform
+            .position[0] -= 0.25;
+        assert!(terrain.refresh_seam_normals(&scene).unwrap());
+        assert_eq!(terrain.seam_normals, expected);
+        assert_eq!(
+            unchanged,
+            &terrain.seam_group_cache[1].as_ref().unwrap().1[&second[0]] as *const _
+        );
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+    }
+
+    #[test]
+    fn seam_refresh_detects_replaced_field_with_same_mesh_id() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        let before = terrain.seam_normals.clone();
+        scene.terrains.reverse();
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == ids[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        let asset = scene.terrains.iter_mut().find(|t| t.mesh == mesh).unwrap();
+        let (width, depth, spacing) = asset.field.dimensions();
+        let mut heights = asset.field.heights().to_vec();
+        heights[width + 1] += 2.;
+        asset.field = HeightField::new(width, depth, spacing, heights).unwrap();
+        assert!(terrain.refresh_seam_normals(&scene).unwrap());
+        assert_ne!(terrain.seam_normals, before);
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain seam refresh benchmark"]
+    fn benchmark_incremental_seam_groups() {
+        use std::time::Instant;
+        let mut bytes = b"P5\n33 33\n255\n".to_vec();
+        bytes.extend((0..1089).map(|i| (i % 251) as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let mut groups = Vec::new();
+        for index in 0..12 {
+            let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+            for object in &mut scene.objects {
+                if ids.contains(&object.id) {
+                    object.transform.position[0] += index as f32 * 100.;
+                }
+            }
+            groups.push(ids);
+        }
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        terrain.set_seam_groups(groups).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        for full in [true, false] {
+            let start = Instant::now();
+            for _ in 0..10 {
+                terrain.seam_signature = None;
+                if full {
+                    terrain.seam_group_cache.fill(None);
+                } else {
+                    terrain.seam_group_cache[0] = None;
+                }
+                assert!(terrain.refresh_seam_normals(&scene).unwrap());
+            }
+            eprintln!(
+                "12 groups, 10 refreshes, full={full}: {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

@@ -3428,3 +3428,11 @@ The Windows player and shadow renderer use a budget of 16 builds per prepare.
 Surface baking and seam-normal calculation remain outside this budget.
 Terrain surface data is generated independently of the full heightfield mesh
 and shared by the full-mesh and chunk paths.
+
+Seam normals are cached per connected group. A changed transform, mesh binding,
+heightfield backing storage or explicit invalidation refreshes the affected
+group. Replacements are published only after all changed groups succeed.
+Only objects with changed border normals receive cache updates. Selection
+resolution scans scene objects once per layout rather than once per object.
+Runtime checks reuse cached terrain-asset indices and verify their mesh IDs.
+Surface baking and a single large seam group can still exceed the build budget.

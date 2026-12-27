@@ -5165,6 +5165,16 @@
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#shared_build_budget_converges_after_surface_edits"
           },
           {
+            "name": "Reuse unaffected terrain seam groups and preserve valid results on errors",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_reuses_unaffected_groups_and_is_atomic_on_error"
+          },
+          {
+            "name": "Refresh terrain seams when field storage changes under the same mesh ID",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_detects_replaced_field_with_same_mesh_id"
+          },
+          {
             "name": "Query only nearby terrain tiles",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#nearby_coordinates_cover_all_intersecting_tiles"
