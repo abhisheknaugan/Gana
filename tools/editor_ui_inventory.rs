@@ -5,6 +5,9 @@ fn home(id: &str) -> &'static str {
         "CharacterPreview" => return "Animation / character preview / open source",
         "AddTerrain" => return "World / terrain / create",
         "ImportHeightmap" | "ExportHeightmap" => return "World / terrain / heightmap",
+        "PaintVegetation" | "EraseVegetation" | "ResetVegetationDensity" => {
+            return "World / terrain / vegetation";
+        }
         "GenerateTerrainHills"
         | "NextTerrainSeed"
         | "TerrainAmplitudeUp"
