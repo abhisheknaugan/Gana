@@ -2,8 +2,8 @@
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainEdgeNormalSet, TerrainHeightSnapshot,
-    TerrainLodView, TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamSetup,
-    TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
+    TerrainLodView, TerrainRenderCache, TerrainSeamBake, TerrainSeamNormalSets,
+    TerrainSeamPublisher, TerrainSeamSetup, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -23,6 +23,7 @@ struct SeamWork {
     fields: Vec<TerrainHeightSnapshot>,
     setup: Option<TerrainSeamSetup>,
     bake: Option<TerrainSeamBake>,
+    publisher: Option<TerrainSeamPublisher>,
     normals: Option<TerrainSeamNormalSets>,
 }
 
@@ -87,6 +88,8 @@ pub struct SceneTerrain {
     seam_alignment_tiles_processed: usize,
     seam_finalize_budget: Option<usize>,
     seam_finalize_pairs_processed: usize,
+    seam_publish_budget: Option<usize>,
+    seam_publish_tiles_processed: usize,
     border_comparison_budget: Option<usize>,
     border_comparisons_processed: usize,
     seam_samples_processed: usize,
@@ -188,6 +191,8 @@ impl SceneTerrain {
             seam_alignment_tiles_processed: 0,
             seam_finalize_budget: None,
             seam_finalize_pairs_processed: 0,
+            seam_publish_budget: None,
+            seam_publish_tiles_processed: 0,
             border_comparison_budget: None,
             border_comparisons_processed: 0,
             seam_samples_processed: 0,
@@ -279,6 +284,7 @@ impl SceneTerrain {
         terrain.set_seam_capture_budget(Some(64))?;
         terrain.set_seam_alignment_budget(Some(64))?;
         terrain.set_seam_finalize_budget(Some(256))?;
+        terrain.set_seam_publish_budget(Some(64))?;
         terrain.set_border_comparison_budget(Some(1024))?;
         Ok(terrain)
     }
@@ -346,6 +352,19 @@ impl SceneTerrain {
 
     pub fn seam_finalize_pairs_processed(&self) -> usize {
         self.seam_finalize_pairs_processed
+    }
+
+    /// Bound conversion of completed normal maps to shared sets across groups.
+    pub fn set_seam_publish_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain seam publication budget must be positive".into());
+        }
+        self.seam_publish_budget = budget;
+        Ok(())
+    }
+
+    pub fn seam_publish_tiles_processed(&self) -> usize {
+        self.seam_publish_tiles_processed
     }
 
     /// Bound distinct border coordinates compared across all terrain caches.
@@ -424,6 +443,7 @@ impl SceneTerrain {
         self.seam_capture_tiles_processed = 0;
         self.seam_alignment_tiles_processed = 0;
         self.seam_finalize_pairs_processed = 0;
+        self.seam_publish_tiles_processed = 0;
         // Reuse object indices while IDs remain in place. Reordering or removal
         // triggers a single scene scan, preserving the first matching index.
         let ids: Vec<_> = self.seam_groups.iter().flatten().copied().collect();
@@ -546,6 +566,7 @@ impl SceneTerrain {
         let mut capture_remaining = self.seam_capture_budget.unwrap_or(usize::MAX);
         let mut alignment_remaining = self.seam_alignment_budget.unwrap_or(usize::MAX);
         let mut finalize_remaining = self.seam_finalize_budget.unwrap_or(usize::MAX);
+        let mut publish_remaining = self.seam_publish_budget.unwrap_or(usize::MAX);
         for &(index, start, end) in &needed {
             if self.seam_work[index].is_none() {
                 if capture_remaining == 0 || pairs_remaining == 0 || alignment_remaining == 0 {
@@ -556,6 +577,7 @@ impl SceneTerrain {
                     fields: Vec::with_capacity(end - start),
                     setup: Some(TerrainSeamSetup::begin_capture(end - start)?),
                     bake: None,
+                    publisher: None,
                     normals: None,
                 });
             }
@@ -600,7 +622,15 @@ impl SceneTerrain {
                 let complete = bake.step(used)?;
                 remaining -= used;
                 if complete {
-                    work.normals = Some(work.bake.take().unwrap().finish_shared()?);
+                    work.publisher = Some(work.bake.take().unwrap().into_shared_publisher()?);
+                }
+            }
+            if let Some(publisher) = &mut work.publisher {
+                let used = publish_remaining.min(publisher.remaining_tiles());
+                let complete = publisher.step(used);
+                publish_remaining -= used;
+                if complete {
+                    work.normals = Some(work.publisher.take().unwrap().finish()?);
                 }
             }
         }
@@ -612,6 +642,8 @@ impl SceneTerrain {
             self.seam_alignment_budget.unwrap_or(usize::MAX) - alignment_remaining;
         self.seam_finalize_pairs_processed =
             self.seam_finalize_budget.unwrap_or(usize::MAX) - finalize_remaining;
+        self.seam_publish_tiles_processed =
+            self.seam_publish_budget.unwrap_or(usize::MAX) - publish_remaining;
         if needed.iter().any(|&(index, _, _)| {
             self.seam_work[index]
                 .as_ref()
@@ -619,29 +651,42 @@ impl SceneTerrain {
         }) {
             return Ok(false);
         }
-        for (index, _, _) in needed {
+        for &(index, _, _) in &needed {
             let work = self.seam_work[index].take().unwrap();
             self.seam_group_cache[index] = Some((work.signature, work.normals.unwrap()));
         }
         self.seam_pending_objects.clear();
-        let mut normals = TerrainSeamNormalSets::new();
-        for (_, group_normals) in self.seam_group_cache.iter().flatten() {
-            normals.extend(group_normals.iter().map(|(&id, edges)| (id, edges.clone())));
-        }
-        // Queue changed storage once. The render cache compares samples when
-        // installing it, so publication need not scan the same borders twice.
-        for (&id, old) in &self.seam_normals {
-            if !normals.get(&id).is_some_and(|new| old.shares_storage(new)) {
-                self.seam_updates.insert(id);
+        // Keep unchanged groups in place. Only changed groups need new map
+        // entries, and objects removed from the selection need clearing.
+        let selected: HashSet<_> = ids.into_iter().collect();
+        self.seam_normals.retain(|id, _| {
+            if selected.contains(id) {
+                true
+            } else {
+                self.seam_updates.insert(*id);
+                false
+            }
+        });
+        for (index, _, _) in needed {
+            let group_normals = &self.seam_group_cache[index].as_ref().unwrap().1;
+            for &id in &self.seam_groups[index] {
+                let old = self.seam_normals.get(&id);
+                let new = group_normals.get(&id);
+                let unchanged = match (old, new) {
+                    (Some(old), Some(new)) => old.shares_storage(new),
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !unchanged {
+                    self.seam_updates.insert(id);
+                    if let Some(new) = new {
+                        self.seam_normals.insert(id, new.clone());
+                    } else {
+                        self.seam_normals.remove(&id);
+                    }
+                }
             }
         }
-        self.seam_updates.extend(
-            normals
-                .keys()
-                .filter(|id| !self.seam_normals.contains_key(id))
-                .copied(),
-        );
-        self.seam_normals = normals;
         self.seam_signature = Some(signature);
         self.seam_fields = fields
             .into_iter()
@@ -1528,6 +1573,9 @@ mod tests {
             .position[0] -= 0.25;
         assert!(terrain.refresh_seam_normals(&scene).unwrap());
         assert_eq!(terrain.seam_normals, expected);
+        for &id in &second {
+            assert!(terrain.seam_normals[&id].shares_storage(&expected[&id]));
+        }
         assert_eq!(
             unchanged,
             &terrain.seam_group_cache[1].as_ref().unwrap().1[&second[0]] as *const _
@@ -1558,6 +1606,8 @@ mod tests {
         terrain.set_seam_alignment_budget(Some(2)).unwrap();
         assert!(terrain.set_seam_capture_budget(Some(0)).is_err());
         terrain.set_seam_capture_budget(Some(2)).unwrap();
+        assert!(terrain.set_seam_publish_budget(Some(0)).is_err());
+        terrain.set_seam_publish_budget(Some(2)).unwrap();
         terrain
             .set_seam_groups(vec![first.clone(), second.clone()])
             .unwrap();
@@ -1565,6 +1615,7 @@ mod tests {
         let mut finalized = 0;
         let mut aligned = 0;
         let mut captured = 0;
+        let mut published = 0;
         for _ in 0..100 {
             terrain.refresh_seam_normals(&scene).unwrap();
             assert!(terrain.seam_pairs_processed() <= 3);
@@ -1572,10 +1623,12 @@ mod tests {
             assert!(terrain.seam_finalize_pairs_processed() <= 2);
             assert!(terrain.seam_alignment_tiles_processed() <= 2);
             assert!(terrain.seam_capture_tiles_processed() <= 2);
+            assert!(terrain.seam_publish_tiles_processed() <= 2);
             pairs += terrain.seam_pairs_processed();
             finalized += terrain.seam_finalize_pairs_processed();
             aligned += terrain.seam_alignment_tiles_processed();
             captured += terrain.seam_capture_tiles_processed();
+            published += terrain.seam_publish_tiles_processed();
             if terrain.pending_seam_objects() == 0 {
                 break;
             }
@@ -1585,6 +1638,7 @@ mod tests {
         assert_eq!(finalized, 40);
         assert_eq!(aligned, 36);
         assert_eq!(captured, 18);
+        assert_eq!(published, 18);
         assert_eq!(terrain.pending_seam_objects(), 0);
         assert_eq!(terrain.seam_normals.len(), first.len() + second.len());
     }

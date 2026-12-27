@@ -342,6 +342,43 @@ pub struct TerrainSeamBake {
     normals: TerrainSeamNormals,
 }
 
+/// Converts completed normal maps to shared sets in bounded tile batches.
+pub struct TerrainSeamPublisher {
+    tiles: std::vec::IntoIter<BakeTile>,
+    normals: TerrainSeamNormals,
+    sets: TerrainSeamNormalSets,
+}
+
+impl TerrainSeamPublisher {
+    pub fn remaining_tiles(&self) -> usize {
+        self.tiles.len()
+    }
+
+    pub fn step(&mut self, budget: usize) -> bool {
+        for tile in self.tiles.by_ref().take(budget) {
+            if let Some(normals) = self.normals.remove(&tile.id) {
+                let (width, depth, _) = tile.field.dimensions();
+                self.sets.insert(
+                    tile.id,
+                    TerrainEdgeNormalSet {
+                        dimensions: [width, depth],
+                        normals: Arc::new(normals),
+                    },
+                );
+            }
+        }
+        self.tiles.len() == 0
+    }
+
+    /// Return the sets only after every tile has been processed.
+    pub fn finish(self) -> Result<TerrainSeamNormalSets, String> {
+        if self.tiles.len() != 0 {
+            return Err("Terrain seam publication is incomplete".into());
+        }
+        Ok(self.sets)
+    }
+}
+
 impl TerrainSeamBake {
     pub fn new(scene: &crate::Scene, objects: &[u64]) -> Result<Self, String> {
         let (layout, pairs) = layout_with_pairs(scene, objects)?;
@@ -460,24 +497,22 @@ impl TerrainSeamBake {
     }
 
     /// Publish generated normals without copying or rescanning their samples.
-    pub fn finish_shared(mut self) -> Result<TerrainSeamNormalSets, String> {
+    pub fn into_shared_publisher(self) -> Result<TerrainSeamPublisher, String> {
         if self.remaining != 0 {
             return Err("Terrain seam bake is incomplete".into());
         }
-        let mut sets = TerrainSeamNormalSets::new();
-        for tile in self.tiles {
-            if let Some(normals) = self.normals.remove(&tile.id) {
-                let (width, depth, _) = tile.field.dimensions();
-                sets.insert(
-                    tile.id,
-                    TerrainEdgeNormalSet {
-                        dimensions: [width, depth],
-                        normals: Arc::new(normals),
-                    },
-                );
-            }
-        }
-        Ok(sets)
+        Ok(TerrainSeamPublisher {
+            tiles: self.tiles.into_iter(),
+            normals: self.normals,
+            sets: TerrainSeamNormalSets::new(),
+        })
+    }
+
+    /// Publish generated normals without copying or rescanning their samples.
+    pub fn finish_shared(self) -> Result<TerrainSeamNormalSets, String> {
+        let mut publisher = self.into_shared_publisher()?;
+        publisher.step(usize::MAX);
+        publisher.finish()
     }
 }
 
@@ -801,6 +836,81 @@ mod tests {
         last.sort_unstable();
         eprintln!("256 shuffled tiles, 1,000 alignments: total={total:?}, last validation p95={:?}, peak={:?}",
             last[950], last.last().unwrap());
+    }
+
+    #[test]
+    fn shared_normal_publication_is_budgeted_and_atomic() {
+        let mut bytes = b"P5\n5 5\n255\n".to_vec();
+        bytes.extend(0..25);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        bake.step(usize::MAX).unwrap();
+        let expected = bake.finish_shared().unwrap();
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        bake.step(usize::MAX).unwrap();
+        assert!(bake.into_shared_publisher().unwrap().finish().is_err());
+        let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+        bake.step(usize::MAX).unwrap();
+        let mut publisher = bake.into_shared_publisher().unwrap();
+        assert!(!publisher.step(0));
+        while !publisher.step(1) {}
+        assert_eq!(publisher.finish().unwrap(), expected);
+    }
+
+    #[test]
+    #[ignore = "synthetic shared normal publication benchmark"]
+    fn benchmark_budgeted_shared_normal_publication() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut bytes = b"P5\n257 257\n255\n".to_vec();
+        bytes.extend((0..257 * 257).map(|i| (i % 251) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 17).unwrap();
+        for budgeted in [false, true] {
+            let mut total = Duration::ZERO;
+            let mut operations = Vec::new();
+            for _ in 0..100 {
+                let mut bake = TerrainSeamBake::new(&scene, &ids).unwrap();
+                bake.step(usize::MAX).unwrap();
+                let sets = if budgeted {
+                    let start = Instant::now();
+                    let mut publisher = bake.into_shared_publisher().unwrap();
+                    let elapsed = start.elapsed();
+                    total += elapsed;
+                    operations.push(elapsed);
+                    loop {
+                        let start = Instant::now();
+                        let done = publisher.step(16);
+                        let elapsed = start.elapsed();
+                        total += elapsed;
+                        operations.push(elapsed);
+                        if done {
+                            break;
+                        }
+                    }
+                    publisher.finish().unwrap()
+                } else {
+                    let start = Instant::now();
+                    let sets = bake.finish_shared().unwrap();
+                    let elapsed = start.elapsed();
+                    total += elapsed;
+                    operations.push(elapsed);
+                    sets
+                };
+                black_box(sets);
+            }
+            operations.sort_unstable();
+            eprintln!(
+                "256 tiles, 100 publications, budgeted={budgeted}: total={total:?}, p95={:?}, peak={:?}",
+                operations[operations.len() * 95 / 100],
+                operations.last().unwrap()
+            );
+        }
     }
 
     #[test]

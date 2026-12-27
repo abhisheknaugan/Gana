@@ -231,3 +231,10 @@ fell from 13.41 ms to 10.23 ms in one release run. The last validation
 step fell from 3.0 to 0.1 microseconds p95. Input capture is excluded.
 Initial heap and buffer allocation remain synchronous. Run
 `cargo test --release -p gana_core --lib benchmark_shuffled_alignment_ordering -- --ignored --nocapture`.
+
+Shared-normal conversion now advances under a tile budget. On a synthetic
+256-tile fixture over 100 publications, synchronous conversion took 2.41 ms
+total with a 26.6 microsecond p95 operation. Steps of 16 tiles took 2.48 ms
+total with a 3.0 microsecond p95 operation. Runtime retains unchanged group
+entries during final installation. Global selection scans and changed-entry
+installation remain synchronous. Run `cargo test --release -p gana_core --lib benchmark_budgeted_shared_normal_publication -- --ignored --nocapture`.

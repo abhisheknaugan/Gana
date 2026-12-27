@@ -3466,7 +3466,7 @@ Seam groups remain explicitly configured through the runtime API. `finish_shared
 normal maps into immutable, dimension-tagged sets. Runtime and render caches
 share their samples through reference counting. External normal maps are
 validated when constructing a set, and cache installation checks dimensions.
-Publishing still assembles object maps synchronously.
+Final installation of changed group entries remains synchronous.
 Layout validation and seam construction share a single touching-pair search.
 Border normal changes mark only resident chunks containing changed samples.
 Chunks sharing a sample are both marked, and existing pending edits are retained.
@@ -3504,3 +3504,9 @@ Equal values adopt the new storage without invalidating geometry.
 Unpainted terrain samples its default layer weights directly during surface
 baking. The weight texture is generated in budgeted rows without allocating a
 separate heightfield-sized array of default weights.
+
+TerrainSeamPublisher converts completed tile results into shared normal sets in
+resumable steps. The runtime shares a 64-tile publication budget across groups.
+After every changed group completes, only changed entries are installed and
+removed objects are cleared. Final map installation and selection scans remain
+synchronous.

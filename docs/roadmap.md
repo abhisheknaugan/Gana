@@ -1296,3 +1296,6 @@ remains synchronous.
 
 Alignment now orders tiles incrementally with a heap. Initial buffer allocation
 remains synchronous.
+
+Shared-normal conversion now uses a per-prepare tile budget across groups.
+Unchanged group entries are retained during final installation.

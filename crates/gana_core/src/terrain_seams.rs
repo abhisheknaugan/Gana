@@ -10,7 +10,7 @@ mod paint;
 mod sculpt;
 pub use normals::{
     TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainSeamBake, TerrainSeamNormalSets,
-    TerrainSeamNormals, TerrainSeamSetup,
+    TerrainSeamNormals, TerrainSeamPublisher, TerrainSeamSetup,
 };
 pub use paint::{TerrainPaintResult, TerrainPaintSeamReport};
 pub use sculpt::TerrainSculptResult;

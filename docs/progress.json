@@ -5250,6 +5250,16 @@
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_seam_setup_matches_complete_validation"
           },
           {
+            "name": "Convert terrain normals to shared sets in budgeted steps",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_seam_normals.rs#shared_normal_publication_is_budgeted_and_atomic"
+          },
+          {
+            "name": "Share normal publication budgets and retain unchanged groups",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#seam_refresh_reuses_unaffected_groups_and_is_atomic_on_error"
+          },
+          {
             "name": "Order terrain alignment tiles incrementally without a final sort",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_seam_normals.rs#budgeted_alignment_matches_synchronous_layout_and_rejects_invalid_inputs"
