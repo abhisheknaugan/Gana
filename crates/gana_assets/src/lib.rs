@@ -126,8 +126,8 @@ pub use obj::{
 };
 pub use ogg::{decode_ogg, import_audio, import_ogg};
 pub use project::{
-    scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,
-    ProjectAsset, ProjectCatalog,
+    scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentFolderScan,
+    ContentKind, ProjectAsset, ProjectCatalog,
 };
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};

@@ -41,8 +41,9 @@ The audit scans models, textures and WAV audio recursively, skipping symlinks.
 It decodes each source and reports failures and import notices. The JSON report
 uses relative paths and a version field. Exit status 1 indicates source failures
 or advisory notices in strict mode. Status 2 indicates invalid arguments or a
-scan failure. Other file types are ignored. The scan is bounded to 50,000 entries
-and the audit runs synchronously. This check does not validate scene references
+scan failure. Other file types are ignored. Directory discovery runs in batches
+without a fixed total entry count. The audit runs synchronously and retains its
+catalog in memory. This check does not validate scene references
 or runtime behavior.
 
 Terrain layer images currently have a 256 by 256 pixel limit. The strict

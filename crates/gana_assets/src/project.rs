@@ -1,9 +1,6 @@
 //! Read-only indexes of source content in a selected project folder.
 use std::path::{Path, PathBuf};
 
-const MAX_ENTRIES: usize = 50_000;
-const MAX_MODELS: usize = 20_000;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ContentKind {
     Model,
@@ -98,40 +95,77 @@ pub fn scan_asset_folder(root: &Path) -> Result<ProjectCatalog, String> {
             bytes: a.bytes,
         })
         .collect();
-    if assets.len() > MAX_MODELS {
-        return Err("Asset folder exceeds 20000 models".into());
-    }
     Ok(ProjectCatalog {
         root: catalog.root,
         assets,
     })
 }
 
-/// Index supported models, textures and audio without decoding their contents.
-pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
-    let root = root
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", root.display()))?;
-    if !root.is_dir() {
-        return Err("Asset folder is not a directory".into());
+/// Incremental directory traversal. Each batch bounds filesystem operations,
+/// including opening and closing directories. Symlinks are never followed.
+pub struct ContentFolderScan {
+    root: PathBuf,
+    pending: Vec<PathBuf>,
+    current: Option<std::fs::ReadDir>,
+    entries: usize,
+}
+
+impl ContentFolderScan {
+    pub fn new(root: &Path) -> Result<Self, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", root.display()))?;
+        if !root.is_dir() {
+            return Err("Asset folder is not a directory".into());
+        }
+        Ok(Self {
+            pending: vec![root.clone()],
+            root,
+            current: None,
+            entries: 0,
+        })
     }
-    let mut pending = vec![root.clone()];
-    let mut assets = Vec::new();
-    let mut entries = 0usize;
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn entries_scanned(&self) -> usize {
+        self.entries
+    }
+
+    /// Returns None when traversal is complete. Batch order follows the filesystem.
+    pub fn next_batch(&mut self, operations: usize) -> Result<Option<Vec<ContentAsset>>, String> {
+        if operations == 0 {
+            return Err("Scan batch size must be positive".into());
+        }
+        let mut assets = Vec::new();
+        for _ in 0..operations {
+            let Some(current) = self.current.as_mut() else {
+                let Some(dir) = self.pending.pop() else {
+                    return Ok(if assets.is_empty() {
+                        None
+                    } else {
+                        Some(assets)
+                    });
+                };
+                self.current =
+                    Some(std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?);
+                continue;
+            };
+            let Some(entry) = current.next() else {
+                self.current = None;
+                continue;
+            };
             let entry = entry.map_err(|e| e.to_string())?;
-            entries += 1;
-            if entries > MAX_ENTRIES {
-                return Err("Asset folder exceeds 50000 entries".into());
-            }
+            self.entries = self.entries.saturating_add(1);
             let kind = entry.file_type().map_err(|e| e.to_string())?;
             if kind.is_symlink() {
                 continue;
             }
             let path = entry.path();
             if kind.is_dir() {
-                pending.push(path);
+                self.pending.push(path);
                 continue;
             }
             if !kind.is_file() {
@@ -142,7 +176,7 @@ pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
             };
             let bytes = entry.metadata().map_err(|e| e.to_string())?.len();
             let relative_path = path
-                .strip_prefix(&root)
+                .strip_prefix(&self.root)
                 .map_err(|_| "Asset outside project folder")?
                 .to_owned();
             assets.push(ContentAsset {
@@ -151,14 +185,48 @@ pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
                 kind: content_kind,
             });
         }
+        Ok(Some(assets))
+    }
+}
+
+/// Index supported models, textures and audio without decoding their contents.
+pub fn scan_content_folder(root: &Path) -> Result<ContentCatalog, String> {
+    let mut scan = ContentFolderScan::new(root)?;
+    let mut assets = Vec::new();
+    while let Some(batch) = scan.next_batch(1024)? {
+        assets.extend(batch);
     }
     assets.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(ContentCatalog { root, assets })
+    Ok(ContentCatalog {
+        root: scan.root,
+        assets,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Creates a large temporary source catalog"]
+    fn scans_beyond_previous_catalog_limits() {
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-large-catalog-{nonce}"));
+        std::fs::create_dir(&root).unwrap();
+        for index in 0..50_001 {
+            std::fs::File::create(root.join(format!("model-{index:05}.obj"))).unwrap();
+        }
+        let start = Instant::now();
+        let catalog = scan_asset_folder(&root).unwrap();
+        eprintln!("50,001 source models scanned in {:?}", start.elapsed());
+        assert_eq!(catalog.assets.len(), 50_001);
+        drop(catalog);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn content_catalog_classifies_and_filters_supported_files() {
         let root =
@@ -175,6 +243,16 @@ mod tests {
             std::fs::write(root.join(path), b"test").unwrap();
         }
         let catalog = scan_content_folder(&root).unwrap();
+        let mut scan = ContentFolderScan::new(&root).unwrap();
+        assert!(scan.next_batch(0).is_err());
+        let mut incremental = Vec::new();
+        while let Some(batch) = scan.next_batch(1).unwrap() {
+            incremental.extend(batch);
+        }
+        incremental.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        assert_eq!(incremental, catalog.assets);
+        assert_eq!(scan.entries_scanned(), 7);
+        assert!(scan.next_batch(1).unwrap().is_none());
         assert_eq!(catalog.assets.len(), 5);
         assert_eq!(catalog.matching("ROCK", None).len(), 2);
         assert_eq!(catalog.matching("", Some(ContentKind::Texture)).len(), 2);

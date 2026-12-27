@@ -1390,25 +1390,33 @@ fn show_project_assets(e: &mut Editor) {
     e.status = "Project assets shown".into();
 }
 fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
-    match gana_assets::scan_content_folder(root) {
-        Ok(content) => {
-            let models = content
-                .assets
-                .iter()
-                .filter(|a| a.kind == gana_assets::ContentKind::Model)
-                .map(|a| gana_assets::ProjectAsset {
-                    relative_path: a.relative_path.clone(),
-                    bytes: a.bytes,
-                })
-                .collect::<Vec<_>>();
-            if models.len() > 20_000 {
-                e.status = "Asset folder exceeds 20000 models".into();
-                return;
+    match crate::catalog_scan::CatalogScanJob::start(root) {
+        Ok(job) => {
+            e.catalog_scan = Some(job);
+            e.status = "Scanning project assets".into();
+        }
+        Err(error) => e.status = format!("Asset scan failed - {error}"),
+    }
+}
+
+fn poll_project_scan(hwnd: Option<Handle>, e: &mut Editor) -> bool {
+    let Some(job) = e.catalog_scan.as_ref() else {
+        return false;
+    };
+    match job.poll() {
+        Some(Ok((content, catalog))) => {
+            e.catalog_scan = None;
+            let switching = e
+                .project_catalog
+                .as_ref()
+                .is_some_and(|old| old.root != catalog.root);
+            if switching && (e.project_registry.dirty() || e.project_registry.indexing()) {
+                let allowed = hwnd.is_some_and(|hwnd| can_discard_project_registry(hwnd, e));
+                if !allowed {
+                    e.status = "Asset folder switch cancelled".into();
+                    return false;
+                }
             }
-            let catalog = gana_assets::ProjectCatalog {
-                root: content.root.clone(),
-                assets: models,
-            };
             let count = catalog.assets.len();
             if e.project_catalog
                 .as_ref()
@@ -1422,7 +1430,22 @@ fn scan_project_assets(e: &mut Editor, root: &std::path::Path) {
             show_project_assets(e);
             e.status = format!("Project assets -- {count} models");
         }
-        Err(error) => e.status = format!("Asset scan failed -- {error}"),
+        Some(Err(error)) => {
+            e.catalog_scan = None;
+            e.status = format!("Asset scan failed - {error}");
+        }
+        None => {
+            e.status = format!("Scanning project assets - {} entries", job.entries());
+            return true;
+        }
+    }
+    false
+}
+
+fn schedule_project_scan(hwnd: Handle, e: &mut Editor) {
+    if e.catalog_scan.is_some() && unsafe { SetTimer(hwnd, 15, 100, 0) } == 0 {
+        e.catalog_scan = None;
+        e.status = "Could not start asset scan polling".into();
     }
 }
 
@@ -3729,20 +3752,15 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::OpenAssetFolder => {
             if let Some(root) = choose_asset_folder(hwnd) {
-                let same = root.canonicalize().ok().is_some_and(|root| {
-                    e.project_catalog
-                        .as_ref()
-                        .is_some_and(|catalog| catalog.root == root)
-                });
-                if same || can_discard_project_registry(hwnd, e) {
-                    scan_project_assets(e, &root);
-                }
+                scan_project_assets(e, &root);
+                schedule_project_scan(hwnd, e);
             }
         }
         Command::ShowProjectAssets => show_project_assets(e),
         Command::RefreshProjectAssets => {
             if let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) {
                 scan_project_assets(e, &root);
+                schedule_project_scan(hwnd, e);
             } else {
                 e.status = "Open an asset folder first".into();
             }
@@ -8314,6 +8332,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             TIMER if wp == 5 => {
                 KillTimer(hwnd, 5);
             }
+            TIMER if wp == 15 => {
+                if !poll_project_scan(Some(hwnd), e) {
+                    KillTimer(hwnd, 15);
+                }
+            }
             TIMER if wp == 14 => {
                 if !render::vegetation_pending() {
                     KillTimer(hwnd, 14);
@@ -9180,7 +9203,14 @@ pub fn run() -> Result<(), String> {
     }
     if project_smoke {
         scan_project_assets(&mut editor, std::path::Path::new("examples/assets"));
-        if !editor.project_view {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while poll_project_scan(None, &mut editor) {
+            if std::time::Instant::now() >= deadline {
+                return Err("Project scan timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if editor.project_catalog.is_none() || editor.content_catalog.is_none() {
             return Err(editor.status.clone());
         }
     }

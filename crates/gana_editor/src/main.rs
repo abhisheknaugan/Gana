@@ -9,6 +9,8 @@ mod bloom;
 #[cfg(any(windows, test))]
 mod browser;
 #[cfg(any(windows, test))]
+mod catalog_scan;
+#[cfg(any(windows, test))]
 mod character_preview;
 #[cfg(any(windows, test))]
 mod details;

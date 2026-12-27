@@ -9,8 +9,6 @@ crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000
 crates/gana_assets/src/lib.rs	MAX_VERTICES	200_000
 crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_TRIANGLES	6_000_000
 crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_VERTICES	4_000_000
-crates/gana_assets/src/project.rs	MAX_ENTRIES	50_000
-crates/gana_assets/src/project.rs	MAX_MODELS	20_000
 crates/gana_assets/src/registry.rs	MAX_ASSETS	50_000
 crates/gana_assets/src/registry.rs	MAX_BYTES	16 * 1024 * 1024
 crates/gana_assets/src/registry.rs	MAX_DEPENDENCIES	4_096
