@@ -240,6 +240,13 @@ scene installations and HLOD selection counts. The probe restores the previous
 controller speed after completion or failure. It runs headlessly and does not
 simulate a vehicle or measure GPU allocations. See the [reference world guide](reference-world.md).
 
+`gana_vehicle_verify WORLD TILES SPEED [--max-cell-bytes BYTES]` drives a
+kinematic bicycle controller around the reference grid and back. Speed is
+limited to 2 through 100 units per second. The JSON report includes ground
+contact, blocked ticks, origin shifts, scene installs and estimated resident
+cell bytes. This headless check requires static collision and does not measure
+rendering, tire dynamics or GPU memory.
+
 ## Interactive streamed checkpoints
 
 Enable quick save and load explicitly when opening a streamed world.

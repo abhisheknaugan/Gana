@@ -29,8 +29,10 @@ cinematic playback stream with shared-budget observers. The standalone window
 rebases its local frame as the character travels. A deterministic 10 km fixture
 covers every tile in headless spatial route checks with cell memory limits.
 The headless walk verifier traverses the reference tile grid and exercises
-the character controller and origin shifts. Vehicle movement, HLOD, persisted
-edits beyond transforms and release validation remain open under V1-11 and V1-23.
+the character controller and origin shifts. A separate kinematic vehicle
+verifier drives the reference grid against streamed static collision.
+Interactive vehicle physics, persisted edits beyond transforms and release
+validation remain open under V1-11 and V1-23.
 Headless checkpoints restore streamed transform overlays and collision with
 origin-aware play state.
 Optional streamed cell HLOD supports static proxies with source validation and
@@ -43,7 +45,9 @@ production-scale qualification remain open.
 The speed probe exercises collision, origin shifts and resident HLOD selection
 at vehicle-scale speeds with an optional cell memory ceiling. A sampled Windows
 process working-set report is available for the reference fixture. Vehicle
-dynamics and rendered performance qualification remain open.
+dynamics and rendered performance qualification remain open. The separate
+vehicle verifier exercises steering, braking and collision without tire or
+suspension dynamics.
 The Windows player supports opt-in streamed quick saves with origin and view
 restoration, collision preflight and presentation reset. Broader world edits
 and checkpoint platform qualification remain open.

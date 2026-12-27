@@ -3159,6 +3159,16 @@ estimated cell memory ceiling before each simulation tick. Its temporary speed
 setting is restored on success and failure. This provides a repeatable streaming
 probe without claiming vehicle dynamics or rendered performance qualification.
 
+The separate kinematic vehicle controller uses signed throttle, braking and
+bicycle steering. It sweeps a conservative yaw-dependent box against scene
+collision, samples ground normals and limits step height. The host applies
+origin shifts to the vehicle pose alongside the play session. The headless
+vehicle verifier follows reference-grid waypoints while loading collision cells
+and enforcing an optional estimated residency budget. It rejects dynamic
+bodies because it does not advance the session's physics. The controller has
+no tire, suspension or rigid-body dynamics and is not wired to interactive
+driving or checkpoints.
+
 The standalone Windows player can opt into streamed quick saves with an explicit
 world identity and save directory. The live restore stages session state, checks
 the saved character's immediate collision cells and installs the world overlay

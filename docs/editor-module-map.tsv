@@ -129,6 +129,7 @@ crates/gana_editor/src/world_preview.rs	Editor / World
 crates/gana_example_plugin/src/lib.rs	Extensions / Plugins
 crates/gana_player/src/gl.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_speed_verify.rs	Runtime / Standalone player
+crates/gana_player/src/bin/gana_vehicle_verify.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_walk_verify.rs	Runtime / Standalone player
 crates/gana_player/src/lib.rs	Runtime / Standalone player
 crates/gana_player/src/main.rs	Runtime / Standalone player
@@ -296,6 +297,7 @@ crates/gana_runtime/src/ui_io.rs	UI / Authoring
 crates/gana_runtime/src/vegetation_render.rs	World / Vegetation
 crates/gana_runtime/src/vegetation_stream.rs	World / Vegetation
 crates/gana_runtime/src/view_frustum.rs	Rendering / Viewport
+crates/gana_runtime/src/vehicle.rs	Gameplay / Physics
 crates/gana_runtime/src/virtual_texture.rs	Rendering / Materials
 crates/gana_runtime/src/waypoints.rs	Gameplay / Navigation
 crates/gana_runtime/src/world_audit.rs	World / Streaming

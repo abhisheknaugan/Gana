@@ -5680,6 +5680,11 @@
             "evidence": "crates/gana_player/tests/world.rs#reference_speed_probe_selects_hlod_and_validates_cli"
           },
           {
+            "name": "Drive the reference grid with a kinematic vehicle and rebase its pose",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#reference_vehicle_drives_streamed_grid_and_rebases"
+          },
+          {
             "name": "Restore streamed transform edits and collision from headless checkpoints",
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#streamed_checkpoint_restores_edits_collision_and_origin"

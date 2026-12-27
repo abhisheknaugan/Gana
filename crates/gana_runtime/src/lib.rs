@@ -127,6 +127,7 @@ mod ui;
 mod ui_io;
 mod vegetation_render;
 mod vegetation_stream;
+mod vehicle;
 mod view_frustum;
 mod virtual_texture;
 mod waypoints;
@@ -365,6 +366,7 @@ pub use vegetation_stream::{
     VegetationStream, VegetationStreamMetrics, VegetationTerrainEdit, VegetationUpdate,
     VegetationVisibilityStats,
 };
+pub use vehicle::{VehicleConfig, VehicleController, VehicleInput, VehicleState};
 pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{PageInstall, TexturePage, VirtualTextureCache, VirtualTextureInfo};
 pub use waypoints::{

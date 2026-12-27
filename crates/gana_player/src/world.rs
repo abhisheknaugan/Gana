@@ -171,6 +171,21 @@ pub struct WalkVerification {
     pub peak_hlod_proxies: usize,
 }
 
+/// Results of a kinematic vehicle traversal against streamed scene collision.
+#[derive(Debug, Default)]
+pub struct VehicleVerification {
+    pub ticks: u64,
+    pub waypoints_reached: usize,
+    pub grounded_ticks: u64,
+    pub blocked_ticks: u64,
+    pub origin_shifts: u64,
+    pub scene_installs: u64,
+    pub peak_resident_cells: usize,
+    pub peak_estimated_cell_bytes: u64,
+    pub distance_travelled: f64,
+    pub peak_speed: f32,
+}
+
 /// Host-owned spatial effects that must move with a restored origin.
 #[derive(Default)]
 pub struct CheckpointEffects<'a> {
@@ -538,6 +553,140 @@ impl StreamedGame {
         route.extend(back);
         route.push([start[0], start[2]]);
         Ok(route)
+    }
+
+    /// Drive the reference grid using the kinematic vehicle and streamed collision.
+    /// Dynamic bodies are rejected because this verifier does not advance physics.
+    pub fn verify_reference_vehicle(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        tiles_per_side: u32,
+        speed: f32,
+        max_cell_bytes: Option<u64>,
+    ) -> Result<VehicleVerification, String> {
+        use gana_runtime::{VehicleConfig, VehicleController, VehicleInput};
+        if !speed.is_finite() || !(2. ..=100.).contains(&speed) || max_cell_bytes == Some(0) {
+            return Err("Vehicle speed must be 2 to 100 and the memory budget positive".into());
+        }
+        let route = self.reference_grid_route(session, tiles_per_side)?;
+        let config = VehicleConfig {
+            forward_speed: speed,
+            ..Default::default()
+        };
+        let start = self.origin.to_world(session.character().position)?;
+        self.wait_for_position([start[0], start[2]])?;
+        self.ensure_vehicle_static_scene()?;
+        self.install_pending(session)?;
+        self.wait_for_position([start[0], start[2]])?;
+        let ground = session
+            .raycast_scene(
+                session.character().position,
+                [0., -1., 0.],
+                20.,
+                false,
+                None,
+            )?
+            .ok_or("Vehicle spawn has no ground")?;
+        let mut position = ground.position;
+        position[1] += config.half_extents[1] + config.clearance;
+        let yaw = ((route[0][0] - start[0]) as f32).atan2((route[0][1] - start[2]) as f32);
+        let mut vehicle = VehicleController::new(config, position, yaw, None)?;
+        let initial_generation = self.scene_generation;
+        let mut report = VehicleVerification::default();
+        let mut blocked_streak = 0;
+        let mut previous = self.origin.to_world(position)?;
+        let mut distance = 0.;
+        let mut from = [start[0], start[2]];
+        for target in &route {
+            distance += (target[0] - from[0]).hypot(target[1] - from[1]);
+            from = *target;
+        }
+        let limit = ((distance * 240. / f64::from(speed)).ceil() as u64).saturating_add(7200);
+        if limit > 100_000_000 {
+            return Err("Vehicle route exceeds the fixed tick budget".into());
+        }
+        while report.ticks < limit {
+            let state = vehicle.state();
+            let world = self.origin.to_world(state.position)?;
+            let Some(target) = route.get(report.waypoints_reached) else {
+                if report.grounded_ticks == 0 {
+                    return Err("Vehicle never made ground contact".into());
+                }
+                report.scene_installs = self.scene_generation - initial_generation;
+                return Ok(report);
+            };
+            let dx = target[0] - world[0];
+            let dz = target[1] - world[2];
+            let remaining = dx.hypot(dz);
+            let tolerance = if distance < 50. { 2. } else { 10. };
+            if remaining <= tolerance {
+                report.waypoints_reached += 1;
+                continue;
+            }
+            if let Some(delta) = session.rebase_streamed_origin_headless(&mut self.origin, world)? {
+                vehicle.shift_origin(delta)?;
+                report.origin_shifts += 1;
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let ready = self.poll(&[[world[0], world[2]]], &BTreeSet::new())?;
+                self.ensure_vehicle_static_scene()?;
+                if ready && self.install_pending(session)? {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("Timed out loading vehicle collision cells".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let diagnostics = self.preview.diagnostics();
+            if max_cell_bytes.is_some_and(|limit| diagnostics.estimated_bytes > limit) {
+                return Err("Vehicle traversal exceeded the cell memory budget".into());
+            }
+            report.peak_resident_cells = report.peak_resident_cells.max(diagnostics.resident_cells);
+            report.peak_estimated_cell_bytes = report
+                .peak_estimated_cell_bytes
+                .max(diagnostics.estimated_bytes);
+            let heading = (dx as f32).atan2(dz as f32);
+            let error = (heading - state.yaw + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            let desired = speed.min((remaining as f32 * 5.).sqrt())
+                * (1. - 0.7 * (error.abs() / std::f32::consts::PI).min(1.));
+            let input = VehicleInput {
+                throttle: if state.speed < desired { 1. } else { 0. },
+                brake: if state.speed > desired + 0.2 { 1. } else { 0. },
+                steering: (error * 2.).clamp(-1., 1.),
+            };
+            vehicle.step(session, input, 1. / 60.)?;
+            let next = vehicle.state();
+            let next_world = self.origin.to_world(next.position)?;
+            report.distance_travelled +=
+                (next_world[0] - previous[0]).hypot(next_world[2] - previous[2]);
+            report.peak_speed = report.peak_speed.max(next.speed.abs());
+            report.grounded_ticks += u64::from(next.grounded);
+            report.blocked_ticks += u64::from(next.blocked);
+            report.ticks += 1;
+            blocked_streak = if next.blocked { blocked_streak + 1 } else { 0 };
+            if next_world[1] < -1000. || blocked_streak >= 120 {
+                return Err(format!("Vehicle blocked or fell below safety floor at {next_world:?}, waypoint {}, speed {}", report.waypoints_reached, next.speed));
+            }
+            previous = next_world;
+        }
+        Err("Vehicle traversal exceeded its fixed tick budget".into())
+    }
+
+    fn ensure_vehicle_static_scene(&self) -> Result<(), String> {
+        if self
+            .preview
+            .scene()
+            .box_colliders
+            .iter()
+            .any(|c| c.body.is_some())
+        {
+            return Err("Vehicle verification requires a static collision scene".into());
+        }
+        Ok(())
     }
 
     fn verify_walk_inner(
@@ -955,6 +1104,10 @@ impl StreamedGame {
                 ));
             }
         }
+        self.install_pending(session)
+    }
+
+    fn install_pending(&mut self, session: &mut gana_runtime::PlaySession) -> Result<bool, String> {
         if self.pending_install {
             let indices: std::collections::HashMap<_, _> = self
                 .preview

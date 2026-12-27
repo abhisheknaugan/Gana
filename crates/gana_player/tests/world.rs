@@ -1241,6 +1241,37 @@ fn reference_speed_probe_crosses_cells_and_restores_controller_speed() {
 }
 
 #[test]
+fn reference_vehicle_drives_streamed_grid_and_rebases() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(game
+        .verify_reference_vehicle(&mut session, 3, f32::NAN, None)
+        .is_err());
+    assert!(game
+        .verify_reference_vehicle(&mut session, 3, 35., Some(1))
+        .is_err());
+    let report = game
+        .verify_reference_vehicle(&mut session, 3, 35., Some(8 * 1024 * 1024))
+        .unwrap();
+    assert_eq!(report.waypoints_reached, 16);
+    assert!(report.origin_shifts > 0 && report.scene_installs > 0);
+    assert!(report.grounded_ticks > 0 && report.distance_travelled > 15_000.);
+    assert!(report.peak_speed > 30. && report.peak_speed <= 35.);
+    assert!(report.peak_estimated_cell_bytes <= 8 * 1024 * 1024);
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_vehicle_verify"))
+        .arg(&scratch.0)
+        .args(["3", "NaN"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
 fn reference_speed_probe_selects_hlod_and_validates_cli() {
     let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 2,

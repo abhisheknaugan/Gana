@@ -87,7 +87,14 @@ mesh reduction and source validation. A Windows GPU smoke exercises selection.
 The headless speed probe traverses the reference grid at 30 units per second
 with HLOD selection and sampled process working-set evidence. It uses character
 collision and does not simulate vehicle dynamics. The reference fixture has one
-proxy group. Vehicle dynamics, GPU memory and rendered frame measurements remain open.
+proxy group. A separate kinematic vehicle verifier exercises steering and
+streamed static collision with origin rebasing. Interactive vehicle dynamics,
+vehicle HLOD integration, GPU memory and rendered frame measurements remain open.
+
+The Windows debug vehicle verifier completed the 10-by-10 reference grid
+out and back at a requested 35 units per second. It reached 198 waypoints,
+performed 61 origin shifts and recorded zero blocked ticks. The peak estimate
+was 223,920 resident cell bytes. This estimate excludes process and GPU memory.
 
 Opt-in Windows quick saves restore the origin, view and world overlays. Tests
 cover effect coordination, rejected collision cells and the windowed save/load
