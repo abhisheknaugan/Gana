@@ -1983,6 +1983,11 @@ impl PlaySession {
             .map_or_else(Vec::new, |v| v.release())
     }
 
+    /// The world-space origin used to place vegetation in this session.
+    pub fn vegetation_origin(&self) -> Option<[f64; 3]> {
+        self.vegetation.as_ref().map(|v| v.origin())
+    }
+
     pub fn scene(&self) -> &Scene {
         &self.scene
     }

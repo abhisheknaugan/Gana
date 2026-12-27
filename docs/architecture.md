@@ -3262,7 +3262,15 @@ opaque textured surfaces use a 0.5 alpha cutoff.
 The shadow target restores framebuffer, viewport and depth state after
 submission. The player maintains separate scene and terrain caches for the
 shadow pass. This is a single local map with an 80-unit radius and a
-200-unit depth extent on either side of its center. Distant shadows,
-cascades and cached static shadow updates remain future work. The WGL
+200-unit depth extent on either side of its center. Distant shadows and cascades remain future work. The WGL
 draw smoke compares receiver pixels with and without a shadow and checks
 that transparent casters leave the receiver lit.
+
+The player reuses the complete directional map when its view, caster
+transforms, visibility, materials, shared mesh and terrain storage,
+vegetation settings, density and world origin remain unchanged. Terrain
+chunk changes and pending vegetation generation keep the map dirty.
+Failed submissions discard the cache key. This cache covers a steady
+view with unchanged casters. Moving casters or a moving camera still
+require a full update. Separating static and dynamic maps remains open.
+The exported-player smoke checks a repeated submission for a cache hit.

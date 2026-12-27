@@ -1193,8 +1193,9 @@ generated vegetation. The editor now streams and renders a frustum-culled viewpo
 preview, refreshing when the terrain or profile changes. Density painting is
 saved with the scene and invalidates affected vegetation chunks. Vegetation
 shadow casting now includes cutout vegetation in the editor and standalone player.
-The player uses a camera-local directional shadow map. Cascades, distant
-coverage and static shadow caching remain open.
+The player uses a camera-local directional shadow map and reuses it for
+unchanged views and casters. Cascades, distant coverage and separate
+static and dynamic shadow maps remain open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports

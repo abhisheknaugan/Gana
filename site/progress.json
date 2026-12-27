@@ -3864,6 +3864,11 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Reuse settled standalone shadow maps for unchanged casters and views",
+              "status": "done",
+              "evidence": "crates/gana_player/src/shadows.rs#cache_tracks_casters_visibility_and_shared_terrain"
+            },
+            {
               "name": "Render standalone directional shadows with alpha-tested casters",
               "status": "done",
               "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#cutout_sample"

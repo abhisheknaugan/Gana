@@ -51,6 +51,10 @@ pub struct SceneVegetation {
 }
 
 impl SceneVegetation {
+    pub(crate) fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+
     pub(crate) fn shifted_frame(&self, delta: [f32; 3]) -> Result<[f64; 3], String> {
         let next = std::array::from_fn(|i| self.origin[i] + f64::from(delta[i]));
         if !next.iter().all(|v| v.is_finite()) {
@@ -510,6 +514,7 @@ mod tests {
         session
             .rebase_origin(&mut origin, [5000., 5000., 0.])
             .unwrap();
+        assert_eq!(session.vegetation_origin(), Some(origin.position()));
         assert!(!session
             .prepare_vegetation(&[[-5120., 0.]], |_, _| 1.)
             .unwrap()

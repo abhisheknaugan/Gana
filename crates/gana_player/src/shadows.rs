@@ -1,13 +1,134 @@
 //! Directional shadow submission for the standalone player.
+use gana_core::{Material, Mesh, Scene, Transform};
 use gana_runtime::{
     DirectionalShadow, GlDirectionalShadow, GlDrawApi, GlInstanceApi, GlMaterialApi,
     GlMaterialProgram, GlSceneRenderer, GlShadowApi, GlTextureApi, GlTextureDevice,
     GlVegetationRenderer, GlWorldView, MaterialFrame, PlaySession, RenderCamera, SceneTerrain,
 };
+use std::sync::Arc;
 
 pub enum ShadowSource<'a> {
     Scene(&'a gana_core::Scene),
     Session(&'a mut PlaySession),
+}
+
+impl ShadowSource<'_> {
+    fn scene(&self) -> &Scene {
+        match self {
+            Self::Scene(scene) => scene,
+            Self::Session(session) => session.scene(),
+        }
+    }
+
+    fn visible(&self, id: u64) -> bool {
+        match self {
+            Self::Scene(_) => true,
+            Self::Session(session) => session.object_visible(id),
+        }
+    }
+
+    fn session_frame(&self) -> Option<(usize, Option<[f64; 3]>)> {
+        match self {
+            Self::Scene(_) => None,
+            Self::Session(session) => Some((
+                &**session as *const PlaySession as usize,
+                session.vegetation_origin(),
+            )),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct CasterObject {
+    id: u64,
+    parent: Option<u64>,
+    mesh: Option<u64>,
+    material: Option<Material>,
+    transform: Transform,
+    visible: bool,
+}
+
+/// Keeps shared immutable assets alive so pointer identity detects copy-on-write edits.
+struct CasterSnapshot {
+    objects: Vec<CasterObject>,
+    assets: Vec<(u64, Arc<Mesh>)>,
+    terrains: Vec<gana_core::TerrainAsset>,
+    profile: Option<gana_core::VegetationProfile>,
+    bindings: Vec<gana_core::VegetationMeshBinding>,
+    density: Option<Arc<gana_core::VegetationDensityMap>>,
+}
+
+impl CasterSnapshot {
+    fn capture(scene: &Scene, visible: impl Fn(u64) -> bool) -> Self {
+        Self {
+            objects: scene
+                .objects
+                .iter()
+                .map(|o| CasterObject {
+                    id: o.id,
+                    parent: o.parent,
+                    mesh: o.mesh,
+                    material: o.material,
+                    transform: o.transform.clone(),
+                    visible: visible(o.id),
+                })
+                .collect(),
+            assets: scene
+                .assets
+                .iter()
+                .map(|a| (a.id, a.mesh.clone()))
+                .collect(),
+            terrains: scene.terrains.clone(),
+            profile: scene.vegetation_profile.clone(),
+            bindings: scene.vegetation_mesh_bindings.clone(),
+            density: scene.vegetation_density.clone(),
+        }
+    }
+
+    fn matches(&self, scene: &Scene, visible: impl Fn(u64) -> bool) -> bool {
+        self.objects.len() == scene.objects.len()
+            && self.objects.iter().zip(&scene.objects).all(|(a, b)| {
+                a.id == b.id
+                    && a.parent == b.parent
+                    && a.mesh == b.mesh
+                    && a.material == b.material
+                    && a.transform == b.transform
+                    && a.visible == visible(b.id)
+            })
+            && self.assets.len() == scene.assets.len()
+            && self
+                .assets
+                .iter()
+                .zip(&scene.assets)
+                .all(|((id, mesh), a)| *id == a.id && Arc::ptr_eq(mesh, &a.mesh))
+            && self.terrains.len() == scene.terrains.len()
+            && self
+                .terrains
+                .iter()
+                .zip(&scene.terrains)
+                .all(|(a, b)| a.mesh == b.mesh && a.field.shares_storage(&b.field))
+            && self.profile == scene.vegetation_profile
+            && self.bindings == scene.vegetation_mesh_bindings
+            && match (&self.density, &scene.vegetation_density) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+#[derive(PartialEq)]
+struct ShadowViewKey {
+    shadow: DirectionalShadow,
+    eye: [f32; 3],
+    vertical_fov: f32,
+    viewport_height: u32,
+    session: Option<(usize, Option<[f64; 3]>)>,
+}
+
+struct CachedShadow {
+    view: ShadowViewKey,
+    casters: CasterSnapshot,
 }
 
 pub struct PlayerShadows {
@@ -20,6 +141,8 @@ pub struct PlayerShadows {
     scene: GlSceneRenderer,
     terrain: SceneTerrain,
     vegetation: Option<GlVegetationRenderer>,
+    cached: Option<CachedShadow>,
+    reuse_count: u64,
 }
 
 impl PlayerShadows {
@@ -44,7 +167,13 @@ impl PlayerShadows {
             },
             terrain: SceneTerrain::new(32)?,
             vegetation: None,
+            cached: None,
+            reuse_count: 0,
         })
+    }
+
+    pub(crate) fn cache_status(&self) -> (bool, u64) {
+        (self.cached.is_some(), self.reuse_count)
     }
 
     pub fn render(
@@ -68,6 +197,7 @@ impl PlayerShadows {
             .is_none_or(|t| t.resolution() != resolution)
         {
             // Release the old map only after the replacement is complete.
+            self.cached = None;
             self.target =
                 Some(unsafe { GlDirectionalShadow::new(self.api, self.textures, resolution)? });
         }
@@ -81,11 +211,33 @@ impl PlayerShadows {
         };
         let mut view = camera.terrain_view(110., 2., 16, 65536)?;
         view.view_projection = shadow.clip;
+        let key = ShadowViewKey {
+            shadow,
+            eye: view.camera,
+            vertical_fov: view.lod.vertical_fov,
+            viewport_height: view.lod.viewport_height,
+            session: source.session_frame(),
+        };
         let target = self.target.as_ref().unwrap();
-        target.render(|| {
+        if self.cached.as_ref().is_some_and(|cache| {
+            cache.view == key
+                && cache
+                    .casters
+                    .matches(source.scene(), |id| source.visible(id))
+        }) {
+            self.reuse_count = self.reuse_count.saturating_add(1);
+            target.bind_sampling();
+            return Ok(Some(shadow));
+        }
+        // A failed or partial submission must never leave an old key attached
+        // to the newly cleared texture.
+        self.cached = None;
+        let settled = target.render(|| {
+            let terrain;
+            let mut vegetation_settled = true;
             match &mut source {
                 ShadowSource::Scene(scene) => {
-                    self.scene.render_world(
+                    (_, terrain) = self.scene.render_world(
                         scene,
                         &mut self.terrain,
                         view,
@@ -95,7 +247,7 @@ impl PlayerShadows {
                     )?;
                 }
                 ShadowSource::Session(session) => {
-                    self.scene.render_world_filtered(
+                    (_, terrain) = self.scene.render_world_filtered(
                         session.scene(),
                         &mut self.terrain,
                         GlWorldView {
@@ -117,7 +269,7 @@ impl PlayerShadows {
                                 )?
                             });
                         }
-                        self.vegetation.as_mut().unwrap().render_lit(
+                        let vegetation = self.vegetation.as_mut().unwrap().render_lit(
                             session,
                             &[[f64::from(frame.eye[0]), f64::from(frame.eye[2])]],
                             |_, _| 1.,
@@ -125,12 +277,71 @@ impl PlayerShadows {
                             &self.depth,
                             &depth_frame,
                         )?;
+                        vegetation_settled = vegetation.is_none_or(|v| v.streaming.pending == 0);
                     }
                 }
             }
-            Ok(())
+            Ok(terrain.loaded_chunks == 0
+                && terrain.rebuilt_chunks == 0
+                && terrain.removed_chunks == 0
+                && vegetation_settled)
         })?;
+        if settled {
+            self.cached = Some(CachedShadow {
+                view: key,
+                casters: CasterSnapshot::capture(source.scene(), |id| source.visible(id)),
+            });
+        }
         target.bind_sampling();
         Ok(Some(shadow))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{HeightField, MeshAsset, SceneObject, TerrainAsset};
+
+    fn scene() -> Scene {
+        let mut scene = Scene::default();
+        let field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform::default(),
+        });
+        scene
+    }
+
+    #[test]
+    fn cache_tracks_casters_visibility_and_shared_terrain() {
+        let original = scene();
+        let cache = CasterSnapshot::capture(&original, |_| true);
+        let mut scene = original.clone();
+        assert!(cache.matches(&scene, |_| true));
+        scene.objects[0].name = "Renamed".into();
+        assert!(cache.matches(&scene, |_| true));
+        assert!(!cache.matches(&scene, |_| false));
+        scene.objects[0].transform.position[0] = 1.;
+        assert!(!cache.matches(&scene, |_| true));
+        scene.objects[0].transform.position[0] = 0.;
+        scene.objects[0].material = Some(Material {
+            base_color: [1., 1., 1., 0.5],
+            ..Default::default()
+        });
+        assert!(!cache.matches(&scene, |_| true));
+        scene.objects[0].material = None;
+        scene.terrains[0].field = HeightField::flat(5, 5, 1., 1.).unwrap();
+        assert!(!cache.matches(&scene, |_| true));
+        scene.terrains = original.terrains.clone();
+        Arc::make_mut(&mut scene.assets[0].mesh);
+        assert!(!cache.matches(&scene, |_| true));
     }
 }

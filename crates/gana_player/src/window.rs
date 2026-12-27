@@ -584,6 +584,21 @@ fn run_inner(
                 &frame,
                 &mut textures,
             )?;
+            if smoke && frames == 0 {
+                let (ready, before) = shadows.cache_status();
+                if ready {
+                    shadows.render(
+                        ShadowSource::Session(&mut session),
+                        camera,
+                        &frame,
+                        &mut textures,
+                    )?;
+                    if shadows.cache_status().1 != before + 1 {
+                        return Err("Stable shadow map was not reused".into());
+                    }
+                    println!("Player shadow cache reuse verified");
+                }
+            }
             program.set_directional_shadow(shadow);
             glViewport(0, 0, width, height);
             let sky = session.scene().lighting.environment.sky;

@@ -219,6 +219,9 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
                 stderr.trim()
             ));
         }
+        if !stdout.contains("Player shadow cache reuse verified") {
+            return Err("Exported player did not verify shadow cache reuse".into());
+        }
         Ok(())
     })();
     let cleanup = std::fs::remove_dir_all(&scratch).map_err(|error| error.to_string());
