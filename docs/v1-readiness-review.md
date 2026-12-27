@@ -140,7 +140,11 @@ full gameplay or platform acceptance.
 
 **Needs verification.** Box bodies, distance limits and separate rigid-box simulation paths exist. Their capabilities differ from the full shape and constraint target. See [authored colliders](../crates/gana_core/src/collider.rs), [rigid adapter](../crates/gana_runtime/src/scene_rigid_boxes.rs) and [play session](../crates/gana_runtime/src/session.rs).
 
-Verify supported shapes, constraint authoring, filters and character movement in the normal play and export paths.
+Authored box filters now round-trip through scene and world-cell formats and
+control rigid preview contacts. The translational play solver rejects filtered
+scenes, and prefab capture and synchronization reject filtered members.
+Verify supported shapes, constraint authoring, filters and character movement
+in the normal play and export paths.
 
 ## V1-13
 

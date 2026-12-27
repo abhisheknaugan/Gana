@@ -694,7 +694,10 @@ fn read_bundle_manifest_cancellable(
         bytes.extend_from_slice(&chunk[..count]);
     }
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    if !matches!(text.lines().next(), Some("gana-scene 54" | "gana-scene 56")) {
+    if !matches!(
+        text.lines().next(),
+        Some("gana-scene 54" | "gana-scene 56" | "gana-scene 58")
+    ) {
         return Err("Unsupported scene bundle".into());
     }
     if text.len() > MAX_SCENE_BYTES {
@@ -857,6 +860,7 @@ fn encode_with_terrain_refs(
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
     scene.validate_box_distance_limits()?;
+    scene.validate_box_collision_filters()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
     scene.validate_particles()?;
@@ -875,7 +879,11 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if !scene.box_distance_limits.is_empty() && terrain_refs.is_some() {
+    let mut out = if !scene.box_collision_filters.is_empty() && terrain_refs.is_some() {
+        String::from("gana-scene 58\n")
+    } else if !scene.box_collision_filters.is_empty() {
+        String::from("gana-scene 57\n")
+    } else if !scene.box_distance_limits.is_empty() && terrain_refs.is_some() {
         String::from("gana-scene 56\n")
     } else if !scene.box_distance_limits.is_empty() {
         String::from("gana-scene 55\n")
@@ -1068,6 +1076,14 @@ fn encode_with_terrain_refs(
             }
         }
     }
+    for filter in &scene.box_collision_filters {
+        writeln!(
+            &mut out,
+            "box-collision-filter {} {} {}",
+            filter.object, filter.membership, filter.mask
+        )
+        .map_err(|e| e.to_string())?;
+    }
     for limit in &scene.box_distance_limits {
         writeln!(
             &mut out,
@@ -1179,6 +1195,8 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 58") => 58,
+        Some("gana-scene 57") => 57,
         Some("gana-scene 56") => 56,
         Some("gana-scene 55") => 55,
         Some("gana-scene 54") => 54,
@@ -1637,6 +1655,24 @@ fn decode_with_terrains(
                 .push(crate::SpotLight::from_values(values)?);
             continue;
         }
+        if version >= 57 && line.starts_with("box-collision-filter ") {
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 3 || scene.box_collision_filters.len() >= 4096 {
+                return Err("Invalid box collision filter".into());
+            }
+            scene.box_collision_filters.push(crate::BoxCollisionFilter {
+                object: parts[0]
+                    .parse()
+                    .map_err(|_| "Invalid box collision filter")?,
+                membership: parts[1]
+                    .parse()
+                    .map_err(|_| "Invalid box collision filter")?,
+                mask: parts[2]
+                    .parse()
+                    .map_err(|_| "Invalid box collision filter")?,
+            });
+            continue;
+        }
         if version >= 55 && line.starts_with("box-distance-limit ") {
             let parts: Vec<_> = line.split_whitespace().skip(1).collect();
             if parts.len() != 4 || scene.box_distance_limits.len() >= 1024 {
@@ -2020,6 +2056,7 @@ fn decode_with_terrains(
     }
     scene.validate_box_colliders()?;
     scene.validate_box_distance_limits()?;
+    scene.validate_box_collision_filters()?;
     scene.validate_mesh_ray_colliders()?;
     scene.validate_audio()?;
     scene.validate_particles()?;
@@ -2270,7 +2307,7 @@ mod tests {
     #[test]
     fn terrain_mesh_references_preserve_assets_and_read_legacy_scenes() {
         let field = crate::HeightField::flat(33, 33, 1., 4.).unwrap();
-        let asset = crate::MeshAsset::new("Terrain 🌱".into(), field.to_mesh().unwrap()).unwrap();
+        let asset = crate::MeshAsset::new("Terrain ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±".into(), field.to_mesh().unwrap()).unwrap();
         let mut scene = Scene::default();
         let id = scene.add_asset(asset.clone()).unwrap();
         scene.terrains.push(crate::TerrainAsset { mesh: id, field });
@@ -2915,7 +2952,7 @@ mod tests {
                 parent: None,
                 mesh: None,
                 material: None,
-                name: "Cube Î±".into(),
+                name: "Cube ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±".into(),
                 transform: Transform::default(),
             }],
             ..Scene::default()

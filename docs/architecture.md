@@ -3200,3 +3200,12 @@ before committing the origin. The host holds the audio lock for spatial changes,
 waits for streaming and rebuilds presentation caches. Particle and audio clocks
 restart after the restore. Camera and migrating-body residency are checked on
 the following sync. Checkpoint IO is synchronous.
+
+Authored box collision filters store an object ID, membership bits and mask bits.
+Unspecified boxes accept all groups. Solid rigid preview pairs require both
+masks to accept the other membership. Filter records survive scene and bundle
+serialization and world partitioning. Scene formats 57 and 58 carry the
+records, with 58 using external terrain documents. The translational play
+solver rejects filtered scenes until it supports the same semantics. Prefab
+capture and linked synchronization reject filtered members to avoid losing
+their settings. Explicit spatial queries retain their own query masks.

@@ -10,6 +10,60 @@ pub struct BoxCollider {
     pub body: Option<BoxBody>,
 }
 
+/// Authored collision groups for a box. Both masks must accept the other box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxCollisionFilter {
+    pub object: u64,
+    pub membership: u32,
+    pub mask: u32,
+}
+
+impl Scene {
+    /// Set one filter after checking that its box exists.
+    pub fn set_box_collision_filter(&mut self, filter: BoxCollisionFilter) -> Result<(), String> {
+        if !self.box_colliders.iter().any(|c| c.object == filter.object) {
+            return Err("Missing box collision filter owner".into());
+        }
+        self.validate_box_collision_filters()?;
+        if let Some(existing) = self
+            .box_collision_filters
+            .iter_mut()
+            .find(|f| f.object == filter.object)
+        {
+            *existing = filter;
+        } else {
+            if self.box_collision_filters.len() >= 4096 {
+                return Err("Too many box collision filters".into());
+            }
+            self.box_collision_filters.push(filter);
+        }
+        Ok(())
+    }
+
+    /// Remove a filter to restore the default all-groups behavior.
+    pub fn clear_box_collision_filter(&mut self, object: u64) -> bool {
+        let before = self.box_collision_filters.len();
+        self.box_collision_filters
+            .retain(|filter| filter.object != object);
+        self.box_collision_filters.len() != before
+    }
+
+    /// Filters are optional. Unspecified boxes accept every group.
+    pub fn validate_box_collision_filters(&self) -> Result<(), String> {
+        if self.box_collision_filters.len() > 4096 {
+            return Err("Too many box collision filters".into());
+        }
+        let boxes: HashSet<_> = self.box_colliders.iter().map(|c| c.object).collect();
+        let mut seen = HashSet::new();
+        for filter in &self.box_collision_filters {
+            if !boxes.contains(&filter.object) || !seen.insert(filter.object) {
+                return Err("Missing or duplicate box collision filter owner".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Authored center-distance interval between box colliders, at least one dynamic.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxDistanceLimit {
@@ -191,6 +245,113 @@ mod tests {
             max_distance: 5.,
         });
         scene
+    }
+
+    #[test]
+    fn authored_filters_round_trip_partition_and_reject_invalid_owners() {
+        let mut scene = limited_scene();
+        scene.box_distance_limits.clear();
+        scene.box_collision_filters = vec![
+            BoxCollisionFilter {
+                object: 1,
+                membership: 1,
+                mask: 2,
+            },
+            BoxCollisionFilter {
+                object: 2,
+                membership: 2,
+                mask: 0,
+            },
+        ];
+        let encoded = scene_io::encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 57\n"));
+        assert_eq!(scene_io::decode(&encoded).unwrap(), scene);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let bundle =
+            std::env::temp_dir().join(format!("gana-filters-{}-{nonce}", std::process::id()));
+        scene_io::save_bundle(&bundle, &scene).unwrap();
+        let manifest = std::fs::read_to_string(bundle.join("scene.gana-scene")).unwrap();
+        assert!(manifest.starts_with("gana-scene 58\n"));
+        assert_eq!(scene_io::load_bundle(&bundle).unwrap(), scene);
+        std::fs::remove_file(bundle.join("scene.gana-scene")).unwrap();
+        std::fs::remove_dir(bundle).unwrap();
+        let split = crate::WorldSceneCells::split(&scene, 2.).unwrap();
+        assert_eq!(
+            split
+                .cells
+                .values()
+                .map(|c| c.box_collision_filters.len())
+                .sum::<usize>(),
+            2
+        );
+        let combined =
+            crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined.box_collision_filters, scene.box_collision_filters);
+        assert!(Prefab::from_scene(&scene, 1).is_err());
+        let mut invalid = scene.clone();
+        invalid
+            .box_collision_filters
+            .push(invalid.box_collision_filters[0]);
+        assert!(scene_io::encode(&invalid).is_err());
+        invalid.box_collision_filters.pop();
+        invalid.box_collision_filters[0].object = 99;
+        assert!(scene_io::encode(&invalid).is_err());
+        assert!(scene_io::decode(
+            &encoded.replace("box-collision-filter 1 1 2", "box-collision-filter 99 1 2")
+        )
+        .is_err());
+        assert!(scene_io::decode(&encoded.replace(
+            "box-collision-filter 1 1 2",
+            "box-collision-filter 1 1 4294967296"
+        ))
+        .is_err());
+        assert!(scene.clear_box_collision_filter(1));
+        assert!(!scene.clear_box_collision_filter(1));
+        scene
+            .set_box_collision_filter(BoxCollisionFilter {
+                object: 2,
+                membership: 4,
+                mask: 1,
+            })
+            .unwrap();
+        assert_eq!(scene.box_collision_filters[0].membership, 4);
+        assert!(scene
+            .set_box_collision_filter(BoxCollisionFilter {
+                object: 99,
+                membership: 1,
+                mask: 1
+            })
+            .is_err());
+        scene.clear_box_collision_filter(2);
+        assert!(scene_io::encode(&scene)
+            .unwrap()
+            .starts_with("gana-scene 53\n"));
+    }
+
+    #[test]
+    fn linked_prefab_rejects_filtered_members_without_losing_data() {
+        let mut source = limited_scene();
+        source.box_distance_limits.clear();
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "box.prefab".into())
+            .unwrap();
+        scene
+            .set_box_collision_filter(BoxCollisionFilter {
+                object: root,
+                membership: 1,
+                mask: 2,
+            })
+            .unwrap();
+        let before = scene.clone();
+        assert!(prefab.preview_linked_sync(&scene, root, false).is_err());
+        assert!(prefab.sync_linked(&mut scene, root, false).is_err());
+        assert!(prefab.apply_linked(&scene, root).is_err());
+        assert_eq!(scene, before);
     }
 
     #[test]

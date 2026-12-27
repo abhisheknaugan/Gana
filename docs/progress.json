@@ -3849,6 +3849,16 @@
             "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#frame_clock_drives_fixed_steps_and_render_alpha"
           },
             {
+              "name": "Load authored collision filters into rigid preview contacts",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#authored_collision_filters_drive_rigid_preview_contacts"
+            },
+            {
+              "name": "Persist and partition authored box collision filters",
+              "status": "done",
+              "evidence": "crates/gana_core/src/collider.rs#authored_filters_round_trip_partition_and_reject_invalid_owners"
+            },
+            {
               "name": "Control dynamic rigid preview motion",
               "status": "done",
               "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#dynamic_motion_controls_reject_fixed_and_invalid_inputs"

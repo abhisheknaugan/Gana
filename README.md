@@ -18,6 +18,8 @@ The [readiness review](docs/v1-readiness-review.md) records current integration 
 
 For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md) and [editor UX architecture](docs/editor-ux-architecture.md).
 For runtime persistence, see [local save games](docs/save-games.md).
+Authored box collision filters are available in the rigid preview. Their
+current limits are documented in the [architecture](docs/architecture.md).
 For game export, standalone execution and streamed-world gameplay, see the [player guide](docs/standalone-player.md).
 The player guide also covers loading world layers, preserving them in quick saves and testing them with headless scripts.
 For the reproducible 10 km streaming fixture, see the [reference world guide](docs/reference-world.md).

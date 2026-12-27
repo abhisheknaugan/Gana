@@ -33,6 +33,7 @@ impl WorldSceneCells {
         if !global.objects.is_empty()
             || !global.box_colliders.is_empty()
             || !global.box_distance_limits.is_empty()
+            || !global.box_collision_filters.is_empty()
             || !global.prefab_links.is_empty()
             || !global.terrains.is_empty()
             || !global.lod_chains.is_empty()
@@ -89,6 +90,9 @@ impl WorldSceneCells {
                 .box_colliders
                 .extend(cell.box_colliders.iter().copied());
             result
+                .box_collision_filters
+                .extend(cell.box_collision_filters.iter().copied());
+            result
                 .box_distance_limits
                 .extend(cell.box_distance_limits.iter().copied());
             result
@@ -130,11 +134,13 @@ impl WorldSceneCells {
         result.terrains = terrains.into_values().collect();
         result.objects.sort_by_key(|o| o.id);
         result.box_colliders.sort_by_key(|c| c.object);
+        result.box_collision_filters.sort_by_key(|c| c.object);
         result.prefab_links.sort_by_key(|l| l.root);
         result.world_transforms()?;
         result.validate_assets()?;
         result.validate_terrains()?;
         result.validate_box_colliders()?;
+        result.validate_box_collision_filters()?;
         result.validate_box_distance_limits()?;
         result.validate_mesh_ray_colliders()?;
         result.validate_audio()?;
@@ -157,6 +163,7 @@ impl WorldSceneCells {
     ) -> Result<Option<PartitionBounds>, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;
+        scene.validate_box_collision_filters()?;
         scene.validate_box_distance_limits()?;
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
@@ -202,6 +209,7 @@ impl WorldSceneCells {
     pub fn split(scene: &Scene, cell_size: f64) -> Result<Self, String> {
         scene.validate_assets()?;
         scene.validate_box_colliders()?;
+        scene.validate_box_collision_filters()?;
         scene.validate_mesh_ray_colliders()?;
         scene.validate_audio()?;
         scene.validate_particles()?;
@@ -253,6 +261,16 @@ impl WorldSceneCells {
                     .ok_or("Missing dynamic object")?;
                 Self::include_moving_box(existing, bounds, collider, object);
             }
+        }
+        for filter in &scene.box_collision_filters {
+            let cell = owners
+                .get(&filter.object)
+                .ok_or("Missing collision filter owner")?;
+            cells
+                .get_mut(cell)
+                .ok_or("Missing world cell")?
+                .box_collision_filters
+                .push(*filter);
         }
         for limit in &scene.box_distance_limits {
             let a = owners.get(&limit.a).ok_or("Missing distance limit owner")?;
@@ -355,6 +373,7 @@ impl WorldSceneCells {
             cell.world_transforms()?;
             cell.validate_assets()?;
             cell.validate_box_colliders()?;
+            cell.validate_box_collision_filters()?;
             cell.validate_box_distance_limits()?;
             cell.validate_mesh_ray_colliders()?;
             cell.validate_audio()?;

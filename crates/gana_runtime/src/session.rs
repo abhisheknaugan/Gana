@@ -1475,6 +1475,10 @@ impl PlaySession {
         let mut dynamics = BoxDynamics::default();
         dynamics.set_continuous_pairs(scene.continuous_box_collisions);
         scene.validate_box_distance_limits()?;
+        scene.validate_box_collision_filters()?;
+        if !scene.box_collision_filters.is_empty() {
+            return Err("Authored box collision filters require the rigid preview; the play solver does not support them yet".into());
+        }
         let mut seen = std::collections::HashSet::new();
         let objects: std::collections::HashMap<_, _> = scene
             .objects

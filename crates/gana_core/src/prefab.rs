@@ -378,7 +378,22 @@ pub struct Prefab {
 }
 
 impl Prefab {
+    fn ensure_unfiltered_link(scene: &Scene, link: &PrefabLink) -> Result<(), String> {
+        let members: HashSet<_> = link.members.iter().map(|member| member.object).collect();
+        if scene
+            .box_collision_filters
+            .iter()
+            .any(|filter| members.contains(&filter.object))
+        {
+            return Err("Prefab synchronization does not yet support box collision filters".into());
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if !self.scene.box_collision_filters.is_empty() {
+            return Err("Prefab collision filters are not supported".into());
+        }
         if !self.scene.box_distance_limits.is_empty() {
             return Err("Prefab distance limits are not supported".into());
         }
@@ -420,6 +435,13 @@ impl Prefab {
     pub fn from_scene_flattened(scene: &Scene, root: u64) -> Result<Self, String> {
         let indices = scene.subtree(root)?;
         let objects: HashSet<_> = indices.iter().map(|&i| scene.objects[i].id).collect();
+        if scene
+            .box_collision_filters
+            .iter()
+            .any(|filter| objects.contains(&filter.object))
+        {
+            return Err("Prefab capture does not yet support box collision filters".into());
+        }
         if scene
             .box_distance_limits
             .iter()
@@ -644,6 +666,7 @@ impl Prefab {
             .iter()
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
+        Self::ensure_unfiltered_link(scene, link)?;
         let old: HashMap<_, _> = link
             .members
             .iter()
@@ -707,6 +730,7 @@ impl Prefab {
             .position(|l| l.root == root)
             .ok_or("Missing prefab link")?;
         let link = &scene.prefab_links[link_index];
+        Self::ensure_unfiltered_link(scene, link)?;
         let current_hashes = indexed_scene_hashes(scene);
         let template_hashes = indexed_scene_hashes(&self.scene);
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
@@ -1067,6 +1091,7 @@ impl Prefab {
             .iter()
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
+        Self::ensure_unfiltered_link(scene, link)?;
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
         let hashes = indexed_scene_hashes(&self.scene);
         if templates.len() != link.members.len()

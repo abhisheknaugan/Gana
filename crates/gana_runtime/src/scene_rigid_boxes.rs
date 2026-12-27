@@ -36,6 +36,7 @@ impl SceneRigidBoxes {
         }
         scene.validate_box_colliders()?;
         scene.validate_box_distance_limits()?;
+        scene.validate_box_collision_filters()?;
         let transforms = scene.world_transforms()?;
         let objects: HashMap<_, _> = scene
             .objects
@@ -71,6 +72,15 @@ impl SceneRigidBoxes {
             if collider.body.is_some() {
                 dynamic_scales.insert(collider.object, scene.objects[index].transform.scale);
             }
+        }
+        for filter in &scene.box_collision_filters {
+            world.set_collision_filter(
+                filter.object,
+                RigidCollisionFilter {
+                    membership: filter.membership,
+                    mask: filter.mask,
+                },
+            )?;
         }
         for limit in &scene.box_distance_limits {
             world.add_distance_limit(crate::DistanceLimitJoint {
@@ -698,6 +708,56 @@ mod tests {
             body: None,
         });
         scene
+    }
+
+    #[test]
+    fn authored_collision_filters_drive_rigid_preview_contacts() {
+        let mut source = scene();
+        source.objects[0].transform.position[1] = 0.25;
+        assert_eq!(
+            SceneRigidBoxes::from_scene_boxes(&source)
+                .unwrap()
+                .world()
+                .contacts()
+                .len(),
+            1
+        );
+        source.box_collision_filters = vec![
+            gana_core::BoxCollisionFilter {
+                object: 1,
+                membership: 1,
+                mask: 2,
+            },
+            gana_core::BoxCollisionFilter {
+                object: 2,
+                membership: 2,
+                mask: 0,
+            },
+        ];
+        let decoded =
+            gana_core::scene_io::decode(&gana_core::scene_io::encode(&source).unwrap()).unwrap();
+        let mut preview = SceneRigidBoxes::from_scene_boxes(&decoded).unwrap();
+        assert!(preview.world().contacts().is_empty());
+        preview
+            .set_collision_filter(
+                2,
+                RigidCollisionFilter {
+                    membership: 2,
+                    mask: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(preview.world().contacts().len(), 1);
+        assert!(crate::PlaySession::new_with_colliders(
+            &decoded,
+            [10., 3., 0.],
+            &decoded.box_colliders
+        )
+        .is_err());
+        source
+            .box_collision_filters
+            .push(source.box_collision_filters[0]);
+        assert!(SceneRigidBoxes::from_scene_boxes(&source).is_err());
     }
 
     #[test]

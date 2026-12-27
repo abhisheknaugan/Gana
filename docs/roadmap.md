@@ -1178,7 +1178,10 @@ Box distance limits now persist in scene and terrain bundles and load into
 play sessions. Same-cell world exports retain them. Cross-cell limits and
 prefab capture are rejected. The headless CLI reports peak error and can
 enforce an error budget. The experimental rigid preview now loads and solves
-these limits and exposes a headless error budget. Angular joints remain open.
+these limits and exposes a headless error budget. Authored collision masks
+survive scene and world-cell serialization and drive rigid preview contacts.
+The translational play solver and prefab workflows still reject filtered
+scenes or members. Angular joints remain open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports
