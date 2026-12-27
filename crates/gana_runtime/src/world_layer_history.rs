@@ -63,7 +63,17 @@ impl WorldLayerHistory {
     ) -> Result<(), String> {
         let mut next = layers.clone();
         next.apply_edits_in(edits, store, catalog, |_, _| Ok(()))?;
-        if &next == layers {
+        self.record_transition(layers, &next)?;
+        *layers = next;
+        Ok(())
+    }
+
+    pub(crate) fn record_transition(
+        &mut self,
+        layers: &WorldChangeLayers,
+        next: &WorldChangeLayers,
+    ) -> Result<(), String> {
+        if next == layers {
             return Ok(());
         }
         let bytes = layers
@@ -90,7 +100,6 @@ impl WorldLayerHistory {
             after: next.clone(),
             bytes,
         });
-        *layers = next;
         Ok(())
     }
 

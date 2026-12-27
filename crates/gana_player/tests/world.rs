@@ -846,6 +846,194 @@ fn cross_cell_hlod_gpu_smoke() {
 }
 
 #[test]
+fn streamed_layers_restore_collision_and_keep_history_atomic() {
+    use gana_runtime::{
+        WorldChangeHistory, WorldChangeLayer, WorldChangeLayers, WorldChangePatch, WorldChanges,
+        WorldLayerEdit, WorldLayerHistory,
+    };
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let platform = scene
+        .objects
+        .iter()
+        .find(|o| o.name == "Arrival platform")
+        .unwrap();
+    let mut moved = platform.transform.clone();
+    moved.position[0] += 2.;
+    let scratch = Scratch::scene(&scene, 1000.);
+    let bundle = WorldBundle::open(&scratch.0).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 0 };
+    let base = WorldChanges::default();
+    let mut changed = base.clone();
+    changed
+        .set_transform(
+            &bundle.catalog,
+            cell,
+            &bundle.store.load(cell).unwrap(),
+            platform.id,
+            moved.clone(),
+        )
+        .unwrap();
+    let layer = WorldChangeLayer::new(
+        1,
+        "Arrival".into(),
+        WorldChangePatch::between(&base, &changed),
+    )
+    .unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let mut layers = game.current_world_layers().unwrap();
+    let mut history = WorldLayerHistory::new(8, 1024 * 1024).unwrap();
+    let mut transforms = WorldChangeHistory::new(8).unwrap();
+    let mut worker = game
+        .validate_world_layers(&layers, vec![WorldLayerEdit::Insert { index: 0, layer }])
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prepared = loop {
+        if let Some(result) = worker.poll() {
+            break result.unwrap();
+        }
+        assert!(Instant::now() < deadline, "layer validation timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    game.install_prepared_world_layers(&mut layers, prepared, &mut history, &mut transforms)
+        .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    let position = |session: &gana_runtime::PlaySession| {
+        session
+            .scene()
+            .objects
+            .iter()
+            .find(|o| o.id == platform.id)
+            .unwrap()
+            .transform
+            .position
+    };
+    assert_eq!(position(&session)[0], moved.position[0]);
+    let path = scratch.0.join("layers.gana");
+    layers.save(&path).unwrap();
+    let cli = env!("CARGO_BIN_EXE_gana_player");
+    let output = Command::new(cli)
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--headless-ticks", "1", "--world-layers"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("World layers: 1 loaded"));
+    let mut rejected = game
+        .validate_world_layers(
+            &layers,
+            vec![WorldLayerEdit::Rename {
+                id: 1,
+                name: "Over budget".into(),
+            }],
+        )
+        .unwrap();
+    let prepared = loop {
+        if let Some(result) = rejected.poll() {
+            break result.unwrap();
+        }
+        assert!(Instant::now() < deadline, "budget validation timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let mut tiny_history = WorldLayerHistory::new(1, 1).unwrap();
+    let before = layers.encode().unwrap();
+    assert!(game
+        .install_prepared_world_layers(&mut layers, prepared, &mut tiny_history, &mut transforms)
+        .is_err());
+    assert_eq!(layers.encode().unwrap(), before);
+    assert_eq!(tiny_history.depths(), (0, 0));
+    let mut stale = game
+        .validate_world_layers(
+            &layers,
+            vec![WorldLayerEdit::Rename {
+                id: 1,
+                name: "Renamed".into(),
+            }],
+        )
+        .unwrap();
+    assert!(game
+        .undo_world_layers(&mut layers, &mut history, &mut transforms)
+        .unwrap());
+    let prepared = loop {
+        if let Some(result) = stale.poll() {
+            break result.unwrap();
+        }
+        assert!(Instant::now() < deadline, "stale validation timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let depths = history.depths();
+    assert!(game
+        .install_prepared_world_layers(&mut layers, prepared, &mut history, &mut transforms)
+        .is_err());
+    assert_eq!(history.depths(), depths);
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert_eq!(position(&session)[0], platform.transform.position[0]);
+    assert!(game
+        .redo_world_layers(&mut layers, &mut history, &mut transforms)
+        .unwrap());
+    game.edit_world_layers(
+        &mut layers,
+        &mut history,
+        &mut transforms,
+        &[WorldLayerEdit::SetEnabled {
+            id: 1,
+            enabled: false,
+        }],
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert_eq!(position(&session)[0], platform.transform.position[0]);
+    let old_depth = history.depths();
+    let bad = scratch.0.join("bad-layers.gana");
+    std::fs::write(&bad, "invalid").unwrap();
+    assert!(!Command::new(cli)
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--headless-ticks", "1", "--world-layers"])
+        .arg(&bad)
+        .status()
+        .unwrap()
+        .success());
+    assert!(game
+        .load_world_layers(&bad, &mut layers, &mut history, &mut transforms)
+        .is_err());
+    assert_eq!(history.depths(), old_depth);
+    let (mut fresh, _, mut fresh_session) = StreamedGame::start(&scratch.0).unwrap();
+    let mut fresh_layers: WorldChangeLayers = fresh.current_world_layers().unwrap();
+    fresh
+        .load_world_layers(&path, &mut fresh_layers, &mut history, &mut transforms)
+        .unwrap();
+    assert_eq!(history.depths(), (0, 0));
+    fresh.advance_ticks(&mut fresh_session, 1).unwrap();
+    assert_eq!(position(&fresh_session)[0], moved.position[0]);
+    let ray = fresh
+        .origin()
+        .to_local([
+            f64::from(moved.position[0]),
+            f64::from(moved.position[1]) + 10.,
+            f64::from(moved.position[2]),
+        ])
+        .unwrap();
+    assert_eq!(
+        fresh_session
+            .raycast_colliders(ray, [0., -1., 0.], 20., false, None)
+            .unwrap()
+            .unwrap()
+            .object,
+        platform.id
+    );
+}
+
+#[test]
 fn streamed_checkpoint_restores_edits_collision_and_origin() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 3,
@@ -1554,6 +1742,69 @@ fn reference_world_runs_as_streamed_gameplay() {
         .unwrap();
     assert!(vegetation.is_some());
     assert!(game.presentation_ready(&session).unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
+fn streamed_layers_gpu_smoke() {
+    use gana_runtime::{WorldChangeLayer, WorldChangeLayers, WorldChangePatch, WorldChanges};
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 1,
+        seed: 42,
+    })
+    .unwrap();
+    let platform = scene
+        .objects
+        .iter()
+        .find(|o| o.name == "Arrival platform")
+        .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let bundle = WorldBundle::open(&scratch.0).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 0 };
+    let mut moved = platform.transform.clone();
+    moved.position[0] += 2.;
+    let base = WorldChanges::default();
+    let mut changed = base.clone();
+    changed
+        .set_transform(
+            &bundle.catalog,
+            cell,
+            &bundle.store.load(cell).unwrap(),
+            platform.id,
+            moved,
+        )
+        .unwrap();
+    let mut layers = WorldChangeLayers::new(base.clone(), &bundle).unwrap();
+    layers
+        .push(
+            WorldChangeLayer::new(
+                1,
+                "Arrival".into(),
+                WorldChangePatch::between(&base, &changed),
+            )
+            .unwrap(),
+            &bundle,
+        )
+        .unwrap();
+    let path = scratch.0.join("layers.gana");
+    layers.save(&path).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--world-layers"])
+        .arg(path)
+        .arg("--smoke-test")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Streamed gameplay viewport smoke passed")
+    );
 }
 
 #[cfg(windows)]

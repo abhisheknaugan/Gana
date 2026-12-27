@@ -51,6 +51,9 @@ suspension dynamics. It can also select resident HLOD proxies at the vehicle pos
 The Windows player supports opt-in streamed quick saves with origin and view
 restoration, collision preflight and presentation reset. Broader world edits
 and checkpoint platform qualification remain open.
+The player can start from a validated world layer document. Its runtime host
+supports layer edits, bounded undo and redo, and background preparation.
+Layer metadata remains in a separate document from play checkpoints.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

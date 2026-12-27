@@ -81,6 +81,19 @@ mesh ray queries. Simulation waits while cells load. A nearby-cell check stops
 play if required collision data cannot fit within the residency limit.
 The current local coordinate range is 100 km from the origin.
 
+Load a validated world layer document when starting gameplay
+
+```powershell
+cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS
+cargo run -p gana_player -- --world WORLD --world-play --world-layers LAYERS --headless-ticks 120
+```
+
+Use `gana_world_layers` to inspect or edit the document. Invalid layers or
+conflicting source changes stop startup. Layer overrides are applied before
+collision is used. Quick saves store resolved overrides. The layer document
+remains a separate file and must be retained to preserve layer names and
+disabled patches.
+
 Re-export older world directories before gameplay. Catalog version 2 includes
 box collider extents in the streaming bounds. Older catalogs remain readable
 for inspection when their bounds cover their cells.

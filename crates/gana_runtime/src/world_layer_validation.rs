@@ -33,11 +33,20 @@ impl WorldLayerValidation {
         layers: &WorldChangeLayers,
         edits: Vec<WorldLayerEdit>,
     ) -> Result<Self, String> {
+        Self::start_in(&bundle.store, &bundle.catalog, layers, edits)
+    }
+
+    pub(crate) fn start_in(
+        store: &crate::WorldCellStore,
+        catalog: &gana_core::WorldCellCatalog,
+        layers: &WorldChangeLayers,
+        edits: Vec<WorldLayerEdit>,
+    ) -> Result<Self, String> {
         if edits.len() > 1024 {
             return Err("Too many world layer edits".into());
         }
-        let store = bundle.store.clone();
-        let catalog = bundle.catalog.clone();
+        let store = store.clone();
+        let catalog = catalog.clone();
         let original = layers.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let completed = Arc::new(AtomicUsize::new(0));

@@ -7,6 +7,29 @@ use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl StreamedWorld {
+    /// Create a layer stack based on the currently installed overrides.
+    pub fn current_world_layers(&self) -> Result<WorldChangeLayers, String> {
+        WorldChangeLayers::from_validated_base(
+            self.persistent_changes().cloned().unwrap_or_default(),
+        )
+        .revalidated_in(&self.store, &self.catalog)
+    }
+
+    /// Read and validate a layer document against this world's source cells.
+    /// This leaves live residency and overrides unchanged.
+    pub fn read_world_layers(&self, path: &std::path::Path) -> Result<WorldChangeLayers, String> {
+        WorldChangeLayers::load_in(path, &self.store, &self.catalog)
+    }
+
+    /// Prepare edits using the same source catalog as the live world.
+    pub fn validate_world_layers(
+        &self,
+        layers: &WorldChangeLayers,
+        edits: Vec<WorldLayerEdit>,
+    ) -> Result<crate::WorldLayerValidation, String> {
+        crate::WorldLayerValidation::start_in(&self.store, &self.catalog, layers, edits)
+    }
+
     /// Check the saved character's immediate collision cells before committing
     /// a checkpoint. This does not change residency or install overrides.
     pub fn validate_checkpoint_near(
@@ -149,6 +172,25 @@ impl StreamedWorld {
             history.clear();
         }
         layers.commit_prepared(prepared)
+    }
+
+    /// Install a prepared edit as one undoable layer operation.
+    /// History budget failures leave the live world and both histories unchanged.
+    pub fn install_prepared_layers_with_history(
+        &mut self,
+        layers: &mut WorldChangeLayers,
+        prepared: PreparedWorldLayers,
+        history: &mut WorldLayerHistory,
+        transforms: &mut WorldChangeHistory,
+    ) -> Result<(), String> {
+        if layers != &prepared.original {
+            return Err("World layers changed after preparation".into());
+        }
+        let mut next_history = history.clone();
+        next_history.record_transition(layers, prepared.layers())?;
+        self.install_prepared_layers(layers, prepared, transforms)?;
+        *history = next_history;
+        Ok(())
     }
 
     /// Replace a layer stack only when its previous result matches the live world.

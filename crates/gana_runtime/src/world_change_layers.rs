@@ -85,11 +85,15 @@ pub struct WorldChangeLayers {
 impl WorldChangeLayers {
     pub fn new(base: WorldChanges, bundle: &WorldBundle) -> Result<Self, String> {
         base.validate_bundle(bundle)?;
-        Ok(Self {
+        Ok(Self::from_validated_base(base))
+    }
+
+    pub(crate) fn from_validated_base(base: WorldChanges) -> Self {
+        Self {
             resolved: base.clone(),
             base,
             layers: Vec::new(),
-        })
+        }
     }
     pub fn layers(&self) -> &[WorldChangeLayer] {
         &self.layers
@@ -126,6 +130,14 @@ impl WorldChangeLayers {
     }
 
     pub fn decode(text: &str, bundle: &WorldBundle) -> Result<Self, String> {
+        Self::decode_in(text, &bundle.store, &bundle.catalog)
+    }
+
+    pub(crate) fn decode_in(
+        text: &str,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<Self, String> {
         fn line<'a>(rest: &mut &'a str) -> Result<&'a str, String> {
             let (head, tail) = rest.split_once('\n').ok_or("Truncated world layers")?;
             *rest = tail;
@@ -189,8 +201,8 @@ impl WorldChangeLayers {
         if !rest.is_empty() {
             return Err("Trailing world layer data".into());
         }
-        let mut result = Self::new(WorldChanges::default(), bundle)?;
-        result.install(base, layers, bundle)?;
+        let mut result = Self::from_validated_base(WorldChanges::default());
+        result.install_in(base, layers, store, catalog, |_, _| Ok(()))?;
         Ok(result)
     }
 
@@ -199,12 +211,7 @@ impl WorldChangeLayers {
     }
 
     pub fn load(path: &Path, bundle: &WorldBundle) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(MAX_LAYER_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
-        Self::decode(&text, bundle)
+        Self::load_in(path, &bundle.store, &bundle.catalog)
     }
 
     fn install(
@@ -214,6 +221,19 @@ impl WorldChangeLayers {
         bundle: &WorldBundle,
     ) -> Result<(), String> {
         self.install_in(base, layers, &bundle.store, &bundle.catalog, |_, _| Ok(()))
+    }
+
+    pub(crate) fn load_in(
+        path: &Path,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut text = String::new();
+        file.take(MAX_LAYER_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Self::decode_in(&text, store, catalog)
     }
 
     fn install_in(

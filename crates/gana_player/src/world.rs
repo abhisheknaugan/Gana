@@ -323,6 +323,109 @@ impl StreamedGame {
         Ok((scene, tree))
     }
 
+    /// Start a layer stack from the currently installed world overrides.
+    pub fn current_world_layers(&self) -> Result<gana_runtime::WorldChangeLayers, String> {
+        self.preview.world.current_world_layers()
+    }
+
+    /// Read a layer stack without changing the live world.
+    pub fn read_world_layers(
+        &self,
+        path: &Path,
+    ) -> Result<gana_runtime::WorldChangeLayers, String> {
+        self.preview.world.read_world_layers(path)
+    }
+
+    /// Resolve a batch on a worker against this world's source cells.
+    pub fn validate_world_layers(
+        &self,
+        layers: &gana_runtime::WorldChangeLayers,
+        edits: Vec<gana_runtime::WorldLayerEdit>,
+    ) -> Result<gana_runtime::WorldLayerValidation, String> {
+        self.preview.world.validate_world_layers(layers, edits)
+    }
+
+    fn update_layers(
+        &mut self,
+        update: impl FnOnce(&mut gana_runtime::StreamedWorld) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let generation = self.preview.world.changes_generation();
+        update(&mut self.preview.world)?;
+        if self.preview.world.changes_generation() != generation {
+            self.preview.dirty = true;
+            self.pending_install = true;
+        }
+        Ok(())
+    }
+
+    /// Apply layer edits and update both histories. Sync before advancing play.
+    pub fn edit_world_layers(
+        &mut self,
+        layers: &mut gana_runtime::WorldChangeLayers,
+        history: &mut gana_runtime::WorldLayerHistory,
+        transforms: &mut gana_runtime::WorldChangeHistory,
+        edits: &[gana_runtime::WorldLayerEdit],
+    ) -> Result<(), String> {
+        self.update_layers(|world| world.edit_world_layers(layers, history, transforms, edits))
+    }
+
+    pub fn undo_world_layers(
+        &mut self,
+        layers: &mut gana_runtime::WorldChangeLayers,
+        history: &mut gana_runtime::WorldLayerHistory,
+        transforms: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        self.update_layers(|world| {
+            changed = world.undo_world_layers(layers, history, transforms)?;
+            Ok(())
+        })?;
+        Ok(changed)
+    }
+
+    pub fn redo_world_layers(
+        &mut self,
+        layers: &mut gana_runtime::WorldChangeLayers,
+        history: &mut gana_runtime::WorldLayerHistory,
+        transforms: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        self.update_layers(|world| {
+            changed = world.redo_world_layers(layers, history, transforms)?;
+            Ok(())
+        })?;
+        Ok(changed)
+    }
+
+    /// Install a worker result only if its source stack and live overrides still match.
+    pub fn install_prepared_world_layers(
+        &mut self,
+        layers: &mut gana_runtime::WorldChangeLayers,
+        prepared: gana_runtime::PreparedWorldLayers,
+        history: &mut gana_runtime::WorldLayerHistory,
+        transforms: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<(), String> {
+        self.update_layers(|world| {
+            world.install_prepared_layers_with_history(layers, prepared, history, transforms)
+        })
+    }
+
+    /// Load a layer document and install its resolved collision at the next sync.
+    pub fn load_world_layers(
+        &mut self,
+        path: &Path,
+        layers: &mut gana_runtime::WorldChangeLayers,
+        history: &mut gana_runtime::WorldLayerHistory,
+        transforms: &mut gana_runtime::WorldChangeHistory,
+    ) -> Result<(), String> {
+        let next = self.read_world_layers(path)?;
+        self.update_layers(|world| world.replace_world_layers(layers, &next, transforms))?;
+        *layers = next;
+        history.clear();
+        transforms.clear();
+        Ok(())
+    }
+
     /// Edit authored transforms in global coordinates. Call sync before advancing
     /// simulation so the resident collision snapshot is refreshed.
     pub fn edit_world_transforms(
@@ -1192,7 +1295,11 @@ impl StreamedGame {
         self.scene_generation
     }
 
-    fn wait_for_session(&mut self, session: &mut gana_runtime::PlaySession) -> Result<(), String> {
+    /// Wait until resident collision and presentation reflect pending world changes.
+    pub fn wait_for_session(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+    ) -> Result<(), String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !self.sync(session)? {
             if std::time::Instant::now() >= deadline {

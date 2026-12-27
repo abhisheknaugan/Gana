@@ -18,6 +18,7 @@ struct Options {
     world_check: bool,
     world_play: bool,
     world_hlod: Option<PathBuf>,
+    world_layers: Option<PathBuf>,
     distant_hlod: bool,
     checkpoint: Option<(PathBuf, u128)>,
     world_smoke: bool,
@@ -35,6 +36,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut world_check = false;
     let mut world_play = false;
     let mut world_hlod = None;
+    let mut world_layers = None;
     let mut distant_hlod = false;
     let mut checkpoint_dir = None;
     let mut world_id = None;
@@ -56,6 +58,13 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         } else if arg == "--world-hlod" {
             world_hlod = Some(PathBuf::from(
                 args.next().ok_or("Expected an HLOD directory")?,
+            ));
+        } else if arg == "--world-layers" {
+            if world_layers.is_some() {
+                return Err("Duplicate --world-layers".into());
+            }
+            world_layers = Some(PathBuf::from(
+                args.next().ok_or("Expected a world layer document")?,
             ));
         } else if arg == "--distant-hlod" {
             if distant_hlod {
@@ -138,6 +147,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if world_hlod.is_some() && !world_play {
         return Err("--world-hlod requires --world-play".into());
     }
+    if world_layers.is_some() && !world_play {
+        return Err("--world-layers requires --world-play".into());
+    }
     if distant_hlod && (world_hlod.is_none() || !world_play || ticks.is_some()) {
         return Err("--distant-hlod requires interactive --world-play and --world-hlod".into());
     }
@@ -167,6 +179,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world_check,
         world_play,
         world_hlod,
+        world_layers,
         distant_hlod,
         checkpoint,
         world_smoke,
@@ -181,6 +194,14 @@ fn run() -> Result<(), String> {
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
+            if let Some(path) = &options.world_layers {
+                let mut layers = game.current_world_layers()?;
+                let mut history = gana_runtime::WorldLayerHistory::new(1, 1)?;
+                let mut transforms = gana_runtime::WorldChangeHistory::new(1)?;
+                game.load_world_layers(path, &mut layers, &mut history, &mut transforms)?;
+                game.wait_for_session(&mut session)?;
+                println!("World layers: {} loaded", layers.layers().len());
+            }
             if let Some(ticks) = options.ticks {
                 game.advance_ticks(&mut session, ticks)?;
                 if let Some(path) = &options.world_hlod {
@@ -294,6 +315,18 @@ mod tests {
         assert!(parse(&["--world", "w", "--scene", "s"]).is_err());
         assert!(parse(&["--world", "w", "--world-hlod", "h"]).is_err());
         assert!(parse(&["--world", "w", "--world-play", "--world-hlod", "h"]).is_ok());
+        assert!(parse(&["--world", "w", "--world-layers", "l"]).is_err());
+        assert!(parse(&["--world", "w", "--world-play", "--world-layers", "l"]).is_ok());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--world-layers",
+            "l",
+            "--world-layers",
+            "m"
+        ])
+        .is_err());
         assert!(parse(&["--world", "w", "--world-play", "--distant-hlod"]).is_err());
         assert!(parse(&[
             "--world",
