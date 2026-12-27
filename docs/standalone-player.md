@@ -367,11 +367,30 @@ Use `--profile-frames N` with an interactive scene or world to capture 1 to
 cargo run --release -p gana_player -- --world WORLD --world-play --profile-frames 300
 ```
 
-The player prints a CSV block with frame number, CPU render submission time and
-GPU elapsed time in nanoseconds to standard output. A percentile summary goes to
-standard error. GPU queries are collected asynchronously. Blank GPU values mean
-the query ring was busy or the result did not arrive before the final timeout.
-CPU timing covers rendering submission, excluding simulation, streaming updates
-and buffer swap. GPU timing covers the submitted rendering commands and excludes
-presentation. These measurements do not report total frame time or GPU memory.
-Use the same workload, build profile, hardware and settings for comparisons.
+The player prints a CSV block to standard output and percentile summaries to
+standard error. All times are in nanoseconds. `wall_ns` spans the main-thread
+cycle through buffer swap, including waits for streamed gameplay. The first
+preview sample can include startup waiting for a resident cell. `residency_ns`
+measures main-thread world update or gameplay sync, including snapshot work and
+repeated readiness checks. It excludes background worker execution.
+
+`cpu_render_ns` measures rendering submission and `gpu_render_ns` measures the
+elapsed GPU command interval, excluding presentation. GPU queries are collected
+asynchronously. Blank GPU values mean the query ring was busy or the result did
+not arrive before the final timeout.
+
+The mesh, instance, texture and cluster columns report requested upload bytes,
+CPU time in upload submission and submission groups. A mesh group includes its
+vertex and index buffers, a texture group can contain multiple mip levels, and
+a cluster group contains its updated buffers. Failed submissions can be counted.
+These counters exclude allocation without initial data, GPU copies, uniform
+updates, framebuffer storage and driver overhead. Upload CPU time is included
+in render submission time. Use the same workload, build profile, hardware and
+settings for comparisons.
+
+World captures also print streaming statistics to standard error. Queue time
+measures submission to worker start, and worker time covers the loader call,
+including failed or cooperatively cancelled work that started. Load latency
+measures submission through successful installation. Percentiles use the most
+recent 256 samples of each kind and include work before capture began. They
+describe observed completed jobs, not pending or unpolled work.

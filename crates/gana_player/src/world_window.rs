@@ -59,6 +59,9 @@ pub fn run(
         let mut last_title = start;
         let mut loaded_frames = 0;
         'render: loop {
+            if let Some(profile) = &mut profile {
+                profile.start_cycle();
+            }
             let mut msg = Msg::default();
             while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
                 match msg.message {
@@ -103,7 +106,11 @@ pub fn run(
                     return Err("Preview position exceeds local f32 range".into());
                 }
             }
-            world.update([f64::from(position[0]), f64::from(position[2])])?;
+            let observer = [f64::from(position[0]), f64::from(position[2])];
+            match &mut profile {
+                Some(profile) => profile.measure_residency(|| world.update(observer))?,
+                None => world.update(observer)?,
+            };
             let diagnostics = world.diagnostics();
             if smoke && start.elapsed() > Duration::from_secs(15) {
                 return Err("World preview did not load a cell within 15 seconds".into());
@@ -190,10 +197,13 @@ pub fn run(
             if SwapBuffers(window.dc) == 0 {
                 return Err("Could not present world preview".into());
             }
-            if let Some(profile) = &mut profile {
-                if profile.complete() {
-                    profile.report()?;
-                    break 'render;
+            if profiling_frame {
+                if let Some(profile) = &mut profile {
+                    profile.presented()?;
+                    if profile.complete() {
+                        profile.report(Some(world.stream_metrics()))?;
+                        break 'render;
+                    }
                 }
             }
             if smoke && diagnostics.resident_cells > 0 {

@@ -3395,3 +3395,16 @@ the reason and switches to uniforms for the rest of the session. The grid
 reuses its GPU snapshot when inputs are unchanged. Clustered local shadows
 remain outside this path. Dense scenes and moving cameras still require
 hardware profiling.
+
+## Player profiling and transfer accounting
+
+The opt-in player frame profiler combines nonblocking OpenGL elapsed queries
+with CPU render submission, main-thread residency work and wall time through
+presentation. The instrumented GL devices report upload groups and requested
+payload bytes through a thread-bound capture scoped to rendering. This keeps
+normal rendering free of timing queries and avoids forcing GPU completion.
+The counters describe submission costs and exclude driver memory, background
+worker time and allocations without initial data. Streamed worlds separately
+retain bounded samples of worker queue and load execution times, alongside
+end-to-end installation latency. See the
+[player guide](standalone-player.md#frame-profiling) for the CSV fields.

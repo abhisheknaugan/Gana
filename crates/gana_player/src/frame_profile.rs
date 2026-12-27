@@ -1,8 +1,9 @@
 //! Opt-in frame capture with asynchronous GPU results.
 use crate::gl;
-use gana_runtime::GlFrameTimer;
+use gana_runtime::{GlFrameTimer, GlTransferCapture, GlTransferStats, WorldStreamMetrics};
 use std::{
     collections::BTreeMap,
+    ffi::CStr,
     time::{Duration, Instant},
 };
 
@@ -10,8 +11,14 @@ pub(crate) struct FrameProfile {
     timer: GlFrameTimer,
     target: usize,
     cpu: Vec<u64>,
+    wall: Vec<u64>,
+    residency: Vec<u64>,
+    transfers: Vec<GlTransferStats>,
+    capture: Option<GlTransferCapture>,
     gpu: BTreeMap<u64, u64>,
     start: Option<Instant>,
+    cycle: Option<Instant>,
+    residency_ns: u64,
     querying: bool,
 }
 
@@ -23,12 +30,35 @@ impl FrameProfile {
         };
         let api = unsafe { gl::frame_timer_api()? };
         let timer = unsafe { GlFrameTimer::new(api)? };
+        let gl_string = |name| {
+            let ptr = unsafe { gana_win32::glGetString(name) };
+            if ptr.is_null() {
+                "unknown".into()
+            } else {
+                unsafe { CStr::from_ptr(ptr.cast()) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        eprintln!(
+            "Frame profile OpenGL vendor {}, renderer {}, version {}, debug assertions {}",
+            gl_string(0x1f00),
+            gl_string(0x1f01),
+            gl_string(0x1f02),
+            cfg!(debug_assertions)
+        );
         Ok(Some(Self {
             timer,
             target,
             cpu: Vec::with_capacity(target),
+            wall: Vec::with_capacity(target),
+            residency: Vec::with_capacity(target),
+            transfers: Vec::with_capacity(target),
+            capture: None,
             gpu: BTreeMap::new(),
             start: None,
+            cycle: None,
+            residency_ns: 0,
             querying: false,
         }))
     }
@@ -38,20 +68,44 @@ impl FrameProfile {
         Ok(())
     }
 
+    /// Keep the start across iterations that wait for streamed content.
+    pub(crate) fn start_cycle(&mut self) {
+        self.cycle.get_or_insert_with(Instant::now);
+    }
+
+    pub(crate) fn measure_residency<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let result = work();
+        self.residency_ns = self.residency_ns.saturating_add(nanos(start.elapsed()));
+        result
+    }
+
+    pub(crate) fn presented(&mut self) -> Result<(), String> {
+        let start = self.cycle.take().ok_or("Frame cycle was not started")?;
+        if self.cpu.len() != self.wall.len() + 1 {
+            return Err("Frame profile presentation out of order".into());
+        }
+        self.wall.push(nanos(start.elapsed()));
+        self.residency.push(std::mem::take(&mut self.residency_ns));
+        Ok(())
+    }
+
     pub(crate) fn begin(&mut self) -> Result<(), String> {
         self.poll()?;
         if self.start.is_some() || self.cpu.len() >= self.target {
             return Err("Invalid frame profile state".into());
         }
         self.querying = self.timer.begin(self.cpu.len() as u64)?;
+        self.capture = Some(GlTransferCapture::start()?);
         self.start = Some(Instant::now());
         Ok(())
     }
 
     pub(crate) fn end(&mut self) -> Result<(), String> {
         let start = self.start.take().ok_or("Frame profile was not started")?;
-        self.cpu
-            .push(start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
+        self.cpu.push(nanos(start.elapsed()));
+        self.transfers
+            .push(self.capture.take().ok_or("No transfer capture")?.finish());
         if self.querying {
             self.timer.end()?;
         }
@@ -65,7 +119,7 @@ impl FrameProfile {
 
     /// Call after presentation. Wait briefly for outstanding queries without
     /// forcing a GPU finish. Missing samples remain blank in the CSV.
-    pub(crate) fn report(&mut self) -> Result<(), String> {
+    pub(crate) fn report(&mut self, streaming: Option<WorldStreamMetrics>) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_millis(500);
         while self.timer.pending() != 0 && Instant::now() < deadline {
             self.poll()?;
@@ -74,13 +128,28 @@ impl FrameProfile {
             }
         }
         self.poll()?;
-        println!("frame,cpu_render_ns,gpu_render_ns");
+        if self.wall.len() != self.cpu.len() || self.residency.len() != self.cpu.len() {
+            return Err("Frame profile contains an unpresented frame".into());
+        }
+        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads");
         for (frame, cpu) in self.cpu.iter().enumerate() {
             let gpu = self
                 .gpu
                 .get(&(frame as u64))
                 .map_or(String::new(), u64::to_string);
-            println!("{frame},{cpu},{gpu}");
+            let transfer = self.transfers[frame];
+            let uploads = transfer
+                .bytes
+                .into_iter()
+                .chain(transfer.cpu_ns)
+                .chain(transfer.calls)
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            println!(
+                "{frame},{cpu},{gpu},{},{},{uploads}",
+                self.wall[frame], self.residency[frame]
+            );
         }
         let summary = |values: &mut Vec<u64>| {
             values.sort_unstable();
@@ -94,11 +163,26 @@ impl FrameProfile {
         };
         let cpu = summary(&mut self.cpu.clone());
         let gpu = summary(&mut self.gpu.values().copied().collect());
+        let wall = summary(&mut self.wall.clone());
+        let residency = summary(&mut self.residency.clone());
         eprintln!(
-            "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, GPU samples {}/{}",
+            "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, wall {wall:?}, residency {residency:?}, GPU samples {}/{}",
             self.gpu.len(),
             self.cpu.len()
         );
+        if let Some(stream) = streaming {
+            eprintln!(
+                "World streaming: loaded {}, failed {}, worker samples {}, queue p50/p95 {:?}/{:?}, worker p50/p95/max {:?}/{:?}/{:?}, load p50/p95/max {:?}/{:?}/{:?}",
+                stream.loaded, stream.failed, stream.worker_samples,
+                stream.queue_p50, stream.queue_p95,
+                stream.worker_p50, stream.worker_p95, stream.worker_max,
+                stream.latency_p50, stream.latency_p95, stream.latency_max
+            );
+        }
         Ok(())
     }
+}
+
+fn nanos(duration: Duration) -> u64 {
+    duration.as_nanos().min(u128::from(u64::MAX)) as u64
 }

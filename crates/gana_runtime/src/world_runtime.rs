@@ -839,6 +839,7 @@ impl StreamedWorld {
             }
         }
         while let Some(result) = self.loader.poll() {
+            self.metrics.record_worker(result.timing);
             let request = result.request;
             let submitted = self.submitted.remove(&request.ticket);
             match result.outcome {

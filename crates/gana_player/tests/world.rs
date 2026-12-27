@@ -2015,23 +2015,35 @@ fn world_frame_profile_gpu() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns")
+        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads")
         .expect("profile header");
     let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
     assert_eq!(rows.len(), 8, "{stdout}");
     let mut gpu_samples = 0;
+    let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 3);
+        assert_eq!(columns.len(), 17);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {
             columns[2].parse::<u64>().unwrap();
             gpu_samples += 1;
         }
+        let wall = columns[3].parse::<u64>().unwrap();
+        let residency = columns[4].parse::<u64>().unwrap();
+        assert!(wall >= columns[1].parse::<u64>().unwrap());
+        assert!(wall >= residency);
+        for column in &columns[5..] {
+            column.parse::<u64>().unwrap();
+        }
+        mesh_bytes += columns[5].parse::<u64>().unwrap();
     }
     assert!(gpu_samples > 0, "No GPU samples: {stdout}");
+    assert!(mesh_bytes > 0, "No mesh uploads: {stdout}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("Frame profile ns p50/p95/p99/max"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("World streaming: loaded"));
+    println!("{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[cfg(windows)]
@@ -2638,6 +2650,28 @@ fn streamed_gameplay_gpu_smoke() {
         6
     ];
     let dense = Scratch::scene(&scene, 100.);
+    let profile = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&dense.0)
+        .args([
+            "--world-play",
+            "--profile-frames",
+            "8",
+            "--clustered-lighting",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        profile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&profile.stderr)
+    );
+    let profile_stdout = String::from_utf8_lossy(&profile.stdout);
+    assert!(
+        profile_stdout.contains("cluster_upload_ns"),
+        "{profile_stdout}"
+    );
+    assert!(String::from_utf8_lossy(&profile.stderr).contains("Frame profile ns p50/p95/p99/max"));
     let clustered = Command::new(env!("CARGO_BIN_EXE_gana_player"))
         .arg("--world")
         .arg(&dense.0)

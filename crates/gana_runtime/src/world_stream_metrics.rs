@@ -19,15 +19,32 @@ pub struct WorldStreamMetrics {
     pub latency_p50: Duration,
     pub latency_p95: Duration,
     pub latency_max: Duration,
+    /// Jobs actually started by the loader, including failed or cancelled work.
+    pub worker_samples: usize,
+    pub queue_p50: Duration,
+    pub queue_p95: Duration,
+    pub worker_p50: Duration,
+    pub worker_p95: Duration,
+    pub worker_max: Duration,
 }
 
 #[derive(Default)]
 pub(crate) struct StreamMetrics {
     totals: WorldStreamMetrics,
     latencies: VecDeque<Duration>,
+    worker: VecDeque<crate::LoadTiming>,
 }
 
 impl StreamMetrics {
+    pub(crate) fn record_worker(&mut self, timing: Option<crate::LoadTiming>) {
+        if let Some(timing) = timing {
+            if self.worker.len() == LATENCY_SAMPLES {
+                self.worker.pop_front();
+            }
+            self.worker.push_back(timing);
+        }
+    }
+
     pub(crate) fn record(
         &mut self,
         submitted: usize,
@@ -72,18 +89,28 @@ impl StreamMetrics {
     pub(crate) fn snapshot(&self) -> WorldStreamMetrics {
         let mut values: Vec<_> = self.latencies.iter().copied().collect();
         values.sort_unstable();
-        let percentile = |percent: usize| {
+        let percentile = |values: &[Duration], percent: usize| {
             if values.is_empty() {
                 Duration::ZERO
             } else {
                 values[(values.len() * percent).div_ceil(100).saturating_sub(1)]
             }
         };
+        let mut queue: Vec<_> = self.worker.iter().map(|t| t.queue).collect();
+        let mut worker: Vec<_> = self.worker.iter().map(|t| t.work).collect();
+        queue.sort_unstable();
+        worker.sort_unstable();
         WorldStreamMetrics {
             latency_samples: values.len(),
-            latency_p50: percentile(50),
-            latency_p95: percentile(95),
+            latency_p50: percentile(&values, 50),
+            latency_p95: percentile(&values, 95),
             latency_max: values.last().copied().unwrap_or_default(),
+            worker_samples: worker.len(),
+            queue_p50: percentile(&queue, 50),
+            queue_p95: percentile(&queue, 95),
+            worker_p50: percentile(&worker, 50),
+            worker_p95: percentile(&worker, 95),
+            worker_max: worker.last().copied().unwrap_or_default(),
             ..self.totals
         }
     }
@@ -99,6 +126,11 @@ mod tests {
         let mut metrics = StreamMetrics::default();
         assert_eq!(metrics.snapshot(), WorldStreamMetrics::default());
         for i in 1..=300 {
+            metrics.record_worker(Some(crate::LoadTiming {
+                queue: Duration::from_millis(i as u64),
+                work: Duration::from_millis(i as u64 * 2),
+            }));
+            metrics.record_worker(None);
             let update = crate::WorldUpdate {
                 loaded: vec![CellCoord { x: i, z: 0 }],
                 budget_rejected: vec![CellCoord { x: i, z: 1 }],
@@ -117,5 +149,9 @@ mod tests {
         assert_eq!(snapshot.latency_p50, Duration::from_millis(172));
         assert_eq!(snapshot.latency_p95, Duration::from_millis(288));
         assert_eq!(snapshot.latency_max, Duration::from_millis(300));
+        assert_eq!(snapshot.worker_samples, 256);
+        assert_eq!(snapshot.queue_p95, Duration::from_millis(288));
+        assert_eq!(snapshot.worker_p50, Duration::from_millis(344));
+        assert_eq!(snapshot.worker_max, Duration::from_millis(600));
     }
 }

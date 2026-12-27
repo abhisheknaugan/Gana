@@ -1,5 +1,8 @@
 //! OpenGL instance buffers. The caller supplies functions from its current context.
-use crate::{InstanceBufferDevice, InstanceBufferKey, INSTANCE_FLOATS};
+use crate::{
+    gl_transfer::measure_transfer, GlTransferKind, InstanceBufferDevice, InstanceBufferKey,
+    INSTANCE_FLOATS,
+};
 use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
 
 const COPY_READ: u32 = 0x8f36;
@@ -159,7 +162,7 @@ impl InstanceBufferDevice for GlInstanceDevice {
         }
         let offset = start * STRIDE;
         let bytes = std::mem::size_of_val(data);
-        unsafe {
+        measure_transfer(GlTransferKind::Instance, bytes, || unsafe {
             (self.api.bind_buffer)(COPY_WRITE, buffer.name);
             (self.api.buffer_sub_data)(
                 COPY_WRITE,
@@ -168,7 +171,7 @@ impl InstanceBufferDevice for GlInstanceDevice {
                 data.as_ptr().cast(),
             );
             (self.api.bind_buffer)(COPY_WRITE, 0);
-        }
+        });
         self.check()
     }
 
@@ -288,8 +291,12 @@ mod tests {
         };
         let mut device = unsafe { GlInstanceDevice::new(api, 400) };
         device.resize(key, 2).unwrap();
+        let capture = crate::GlTransferCapture::start().unwrap();
         device.write(key, 1, &[3.; INSTANCE_FLOATS]).unwrap();
         device.resize(key, 3).unwrap();
+        let stats = capture.finish();
+        assert_eq!(stats.calls, [0, 1, 0, 0]);
+        assert_eq!(stats.bytes[1], STRIDE as u64);
         let name = device.buffer(key).unwrap();
         GL.with(|gl| {
             let gl = gl.borrow();

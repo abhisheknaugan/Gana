@@ -1,5 +1,7 @@
 //! OpenGL storage for indexed runtime meshes.
-use crate::{GlInstanceApi, MeshDrawData, MeshDrawRange};
+use crate::{
+    gl_transfer::measure_transfer, GlInstanceApi, GlTransferKind, MeshDrawData, MeshDrawRange,
+};
 use std::{collections::BTreeMap, marker::PhantomData, rc::Rc};
 
 const COPY_WRITE: u32 = 0x8f37;
@@ -102,7 +104,7 @@ impl GlMeshDevice {
             self.delete(names);
             return Err("OpenGL failed to create mesh buffers".into());
         }
-        unsafe {
+        measure_transfer(GlTransferKind::Mesh, bytes, || unsafe {
             (self.api.bind_buffer)(COPY_WRITE, names[0]);
             (self.api.buffer_data)(
                 COPY_WRITE,
@@ -118,7 +120,7 @@ impl GlMeshDevice {
                 STATIC_DRAW,
             );
             (self.api.bind_buffer)(COPY_WRITE, 0);
-        }
+        });
         if let Err(error) = self.check() {
             self.delete(names);
             return Err(error);
@@ -224,11 +226,15 @@ mod tests {
         .unwrap();
         let data = MeshDrawData::from_mesh(&mesh).unwrap();
         let mut device = unsafe { GlMeshDevice::new(api, 1024) };
+        let capture = crate::GlTransferCapture::start().unwrap();
         device.upload(1, &data).unwrap();
         let first = device.buffers(1).unwrap().0;
         let bytes = device.bytes();
         GL.with(|s| s.borrow_mut().fail = true);
         assert!(device.upload(1, &data).is_err());
+        let stats = capture.finish();
+        assert_eq!(stats.calls, [2, 0, 0, 0]);
+        assert_eq!(stats.bytes[0], 2 * bytes as u64);
         assert_eq!(device.buffers(1).unwrap().0, first);
         assert_eq!(device.bytes(), bytes);
         GL.with(|s| assert_eq!(s.borrow().live.len(), 2));

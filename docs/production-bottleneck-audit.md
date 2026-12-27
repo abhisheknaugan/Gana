@@ -36,7 +36,15 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
 - **B15 · High · Frame preparation copies.** [Terrain preparation](../crates/gana_runtime/src/scene_terrain.rs) clones the scene when building a frame. The Windows renderer now prepares draw-plan mesh snapshots without copying authoring and simulation collections. A synthetic benchmark covers a metadata-heavy scene. Measure allocations and CPU cost on larger moving scenes; remaining terrain and visibility preparation still require work.
 - **B16 · High · Lighting fallback.** [Uniform light selection](../crates/gana_runtime/src/local_light_selection.rs) selects at most four lights per type. [Clustered lighting](../crates/gana_runtime/src/gl_clustered_lights.rs) is a separate path. The Windows player now offers an opt-in clustered path and reports uniform selection loss. Test dense light scenes on supported hardware and qualify the grid and fallback policy.
 - **B17 · High · Shadow coverage.** The standalone player uses a local directional shadow map and reuses it for unchanged views. Moving views or casters invalidate it. Measure moving traversal, distant coverage and duplicate uploads. Evaluate cascades and static caching against measured cost.
-- **B18 · High · GPU measurement.** Payload byte counters omit driver allocation overhead and do not establish total GPU memory. The player now supports asynchronous GPU elapsed queries and CPU render submission samples through [frame profiling](standalone-player.md#frame-profiling), with percentile summaries. This covers rendering only. Capture upload, residency, simulation and presentation timings in the same run, compare quality presets on named hardware and record full frame time distributions before closing this item.
+- **B18 · High · GPU measurement.** Payload byte counters omit driver allocation overhead and do not establish total GPU memory. The player now supports asynchronous GPU elapsed queries, CPU render submission, wall time, main-thread residency, instrumented upload submission costs and bounded worker queue and execution samples through [frame profiling](standalone-player.md#frame-profiling). Compare quality presets on named hardware, measure actual memory pressure and qualify the full frame distributions before closing this item.
+
+An eight-frame Windows release smoke on an RTX 4070 with NVIDIA 621.14 and
+an AMD Ryzen 9 7900X returned all eight GPU queries. The tiny synthetic world
+reported one loaded cell, 705.4 µs worker execution and 4.0548 ms load latency.
+The first captured frame uploaded 216 mesh bytes and 200 instance bytes.
+This verifies instrumentation only. The short run and tiny workload cannot
+establish a production frame budget. Reproduce with
+`cargo test --release -p gana_player --test world world_frame_profile_gpu -- --ignored --nocapture`.
 
 ## 4. Gameplay and simulation
 

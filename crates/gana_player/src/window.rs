@@ -290,6 +290,9 @@ fn run_inner(
         let mut frames = 0;
         let smoke_hlod_deadline = Instant::now() + std::time::Duration::from_secs(15);
         'render: loop {
+            if let Some(profile) = &mut profile {
+                profile.start_cycle();
+            }
             let mut msg = Msg::default();
             while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
                 if msg.message == 0x0012 {
@@ -379,9 +382,12 @@ fn run_inner(
                     }
                 }
             }
-            let ready = match &mut game {
-                Some(game) => game.sync(&mut session)?,
-                None => true,
+            let ready = match (&mut game, &mut profile) {
+                (Some(game), Some(profile)) => {
+                    profile.measure_residency(|| game.sync(&mut session))?
+                }
+                (Some(game), None) => game.sync(&mut session)?,
+                (None, _) => true,
             };
             if !ready {
                 std::thread::sleep(std::time::Duration::from_millis(2));
@@ -855,8 +861,9 @@ fn run_inner(
             }
             frames += 1;
             if let Some(profile) = &mut profile {
+                profile.presented()?;
                 if profile.complete() {
-                    profile.report()?;
+                    profile.report(game.as_ref().map(|game| game.stream_metrics()))?;
                     break 'render;
                 }
             }

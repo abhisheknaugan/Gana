@@ -1,5 +1,6 @@
 //! OpenGL storage for individually resident texture mips.
 use super::{GlTextureApi, RGBA, RGBA8, SRGB8_ALPHA8, TEXTURE_2D, UNSIGNED_BYTE};
+use crate::{gl_transfer::measure_transfer, GlTransferKind};
 use crate::{MipUpload, RenderSurface, SurfaceMipStream, SurfaceTextureSet, TextureMip};
 use gana_core::{Mesh, Texture, TextureUsage};
 use std::{
@@ -84,26 +85,30 @@ impl GlMipTextureDevice {
         } else {
             RGBA8
         };
-        unsafe {
-            (self.api.bind_texture)(TEXTURE_2D, name);
-            (self.api.tex_image_2d)(
-                TEXTURE_2D,
-                0,
-                format,
-                upload.image.width() as i32,
-                upload.image.height() as i32,
-                0,
-                RGBA,
-                UNSIGNED_BYTE,
-                upload.image.pixels().as_ptr().cast(),
-            );
-            // Each resident mip is a complete single-level texture.
-            (self.api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2601);
-            (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2601);
-            (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x2901);
-            (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x2901);
-            (self.api.bind_texture)(TEXTURE_2D, 0);
-        }
+        measure_transfer(
+            GlTransferKind::Texture,
+            upload.image.pixels().len(),
+            || unsafe {
+                (self.api.bind_texture)(TEXTURE_2D, name);
+                (self.api.tex_image_2d)(
+                    TEXTURE_2D,
+                    0,
+                    format,
+                    upload.image.width() as i32,
+                    upload.image.height() as i32,
+                    0,
+                    RGBA,
+                    UNSIGNED_BYTE,
+                    upload.image.pixels().as_ptr().cast(),
+                );
+                // Each resident mip is a complete single-level texture.
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2601);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2601);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x2901);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x2901);
+                (self.api.bind_texture)(TEXTURE_2D, 0);
+            },
+        );
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
             unsafe {

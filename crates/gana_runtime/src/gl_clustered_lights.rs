@@ -1,5 +1,5 @@
 //! OpenGL texture buffers for the shared clustered material shader.
-use crate::{ClusteredLightFrame, LightGridLayout};
+use crate::{gl_transfer::measure_transfer, ClusteredLightFrame, GlTransferKind, LightGridLayout};
 use std::{ffi::c_void, marker::PhantomData, rc::Rc};
 
 const TEXTURE_BUFFER: u32 = 0x8c2a;
@@ -129,7 +129,7 @@ impl GlClusteredLights {
             valid: true,
             _thread: PhantomData,
         };
-        unsafe {
+        measure_transfer(GlTransferKind::Cluster, bytes, || unsafe {
             (api.gen_buffers)(4, result.buffers.as_mut_ptr());
             (api.gen_textures)(4, result.textures.as_mut_ptr());
             for (i, &(ptr, bytes, format)) in data.iter().enumerate() {
@@ -140,7 +140,7 @@ impl GlClusteredLights {
             }
             (api.bind_buffer)(TEXTURE_BUFFER, 0);
             (api.bind_texture)(TEXTURE_BUFFER, 0);
-        }
+        });
         let error = unsafe { (api.get_error)() };
         if error != 0 || result.buffers.contains(&0) || result.textures.contains(&0) {
             return Err(format!(
@@ -187,17 +187,15 @@ impl GlClusteredLights {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
         self.valid = false;
-        unsafe {
-            for (i, &(ptr, bytes, _)) in
-                data.iter()
-                    .enumerate()
-                    .skip(if shading_only { 2 } else { 0 })
-            {
+        let skip = if shading_only { 2 } else { 0 };
+        let bytes = data.iter().skip(skip).map(|(_, bytes, _)| *bytes).sum();
+        measure_transfer(GlTransferKind::Cluster, bytes, || unsafe {
+            for (i, &(ptr, bytes, _)) in data.iter().enumerate().skip(skip) {
                 (self.api.bind_buffer)(TEXTURE_BUFFER, self.buffers[i]);
                 (self.api.buffer_sub_data)(TEXTURE_BUFFER, 0, bytes as isize, ptr);
             }
             (self.api.bind_buffer)(TEXTURE_BUFFER, 0);
-        }
+        });
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
             return Err(format!("Cluster buffer update failed 0x{error:04x}"));
@@ -300,7 +298,11 @@ mod tests {
         let moved = ClusteredLightFrame::build([2.; 3], 1., [1; 3], &[], &[]).unwrap();
         let bigger = ClusteredLightFrame::build([0.; 3], 1., [2; 3], &[], &[]).unwrap();
         assert!(unsafe { GlClusteredLights::with_budget(api, &frame, 1) }.is_err());
+        let capture = crate::GlTransferCapture::start().unwrap();
         let mut gpu = unsafe { GlClusteredLights::new(api, &frame).unwrap() };
+        let stats = capture.finish();
+        assert_eq!(stats.calls, [0, 0, 0, 1]);
+        assert_eq!(stats.bytes[3], gpu.bytes() as u64);
         UPDATES.with(|n| n.set(0));
         assert!(gpu.update(&bigger).is_err());
         assert_eq!(UPDATES.with(Cell::get), 0);

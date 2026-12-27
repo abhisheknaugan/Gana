@@ -41,6 +41,7 @@ mod gl_scene_state;
 mod gl_surface_mip_stream;
 mod gl_texture_device;
 mod gl_tone_mapper;
+mod gl_transfer;
 mod gl_vegetation_renderer;
 mod graph;
 mod graph_io;
@@ -226,6 +227,7 @@ pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{GlMipTextureDevice, GlTextureApi, GlTextureDevice, GlTextureMemory};
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
+pub use gl_transfer::{GlTransferCapture, GlTransferKind, GlTransferStats};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphDebugChange, GraphDebugProbe,
@@ -391,7 +393,7 @@ pub use world_hlod_cross::{
 };
 pub use world_layer_history::WorldLayerHistory;
 pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
-pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
+pub use world_loader::{LoadOutcome, LoadResult, LoadTiming, WorldLoader};
 pub use world_mesh_cache::{WorldMeshCache, WorldMeshCacheBudget, WorldMeshCacheStats};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};
 pub use world_runtime::{

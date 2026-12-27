@@ -1,5 +1,8 @@
 //! OpenGL storage for usage-aware material textures.
-use crate::{RenderSurface, SurfaceTextureKey, SurfaceTextureSet};
+use crate::{
+    gl_transfer::measure_transfer, GlTransferKind, RenderSurface, SurfaceTextureKey,
+    SurfaceTextureSet,
+};
 use gana_core::{Mesh, Scene, Texture, TextureUsage};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -194,7 +197,7 @@ impl GlTextureDevice {
         } else {
             RGBA8
         };
-        unsafe {
+        measure_transfer(GlTransferKind::Texture, bytes, || unsafe {
             (self.api.bind_texture)(TEXTURE_2D, name);
             for (level, image) in levels.iter().enumerate() {
                 (self.api.tex_image_2d)(
@@ -214,7 +217,7 @@ impl GlTextureDevice {
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x2901);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x2901);
             (self.api.bind_texture)(TEXTURE_2D, 0);
-        }
+        });
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
             unsafe {
@@ -661,7 +664,12 @@ mod tests {
             )
             .unwrap();
         let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let capture = crate::GlTransferCapture::start().unwrap();
         let keys = device.bind_surface(&mesh, surface).unwrap();
+        device.bind_surface(&mesh, surface).unwrap();
+        let stats = capture.finish();
+        assert_eq!(stats.calls, [0, 0, 1, 0]);
+        assert_eq!(stats.bytes[2], 4);
         let name = device.name(keys.base.unwrap()).unwrap();
         GL.with(|s| {
             let s = s.borrow();

@@ -4,6 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq)]
 pub enum LoadOutcome<T> {
@@ -16,11 +17,20 @@ pub enum LoadOutcome<T> {
 pub struct LoadResult<T> {
     pub request: StreamRequest,
     pub outcome: LoadOutcome<T>,
+    /// Queue and worker time for jobs that started. Cancelled queued jobs have none.
+    pub timing: Option<LoadTiming>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadTiming {
+    pub queue: Duration,
+    pub work: Duration,
 }
 
 struct Job {
     request: StreamRequest,
     cancelled: Arc<AtomicBool>,
+    submitted: Instant,
 }
 
 /// A bounded background worker for loading cell payloads. The caller installs results.
@@ -70,11 +80,17 @@ impl<T: Send + 'static> WorldLoader<T> {
                 while let Ok(job) = jobs.recv() {
                     let cancelled =
                         || stopped.load(Ordering::Acquire) || job.cancelled.load(Ordering::Acquire);
+                    let mut timing = None;
                     let outcome = if cancelled() {
                         LoadOutcome::Cancelled
                     } else {
+                        let start = Instant::now();
                         let result =
                             catch_unwind(AssertUnwindSafe(|| load(job.request, &cancelled)));
+                        timing = Some(LoadTiming {
+                            queue: start.duration_since(job.submitted),
+                            work: start.elapsed(),
+                        });
                         if cancelled() {
                             LoadOutcome::Cancelled
                         } else {
@@ -89,6 +105,7 @@ impl<T: Send + 'static> WorldLoader<T> {
                         .send(LoadResult {
                             request: job.request,
                             outcome,
+                            timing,
                         })
                         .is_err()
                     {
@@ -125,6 +142,7 @@ impl<T: Send + 'static> WorldLoader<T> {
             .try_send(Job {
                 request,
                 cancelled: Arc::clone(&cancelled),
+                submitted: Instant::now(),
             })
             .map_err(|e| e.to_string())?;
         self.pending.insert(request.ticket, cancelled);
@@ -212,6 +230,7 @@ mod tests {
             thread::yield_now();
         };
         assert_eq!(result.outcome, LoadOutcome::Cancelled);
+        assert!(result.timing.is_some());
         loader.shutdown().unwrap();
     }
 
@@ -227,6 +246,7 @@ mod tests {
         loop {
             if let Some(result) = loader.poll() {
                 assert_eq!(result.outcome, LoadOutcome::Failed("missing 2".into()));
+                assert!(result.timing.is_some());
                 break;
             }
             assert!(Instant::now() < deadline);

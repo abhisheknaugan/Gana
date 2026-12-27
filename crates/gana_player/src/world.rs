@@ -101,6 +101,9 @@ impl WorldPreview {
     pub fn diagnostics(&self) -> WorldDiagnostics {
         self.world.diagnostics()
     }
+    pub fn stream_metrics(&self) -> gana_runtime::WorldStreamMetrics {
+        self.world.stream_metrics()
+    }
     pub fn start_position(&self) -> [f32; 3] {
         self.scene.player_start.map_or([0., 5., 0.], |s| {
             let mut position = s.position;
@@ -202,6 +205,9 @@ pub struct CheckpointEffects<'a> {
 }
 
 impl StreamedGame {
+    pub fn stream_metrics(&self) -> gana_runtime::WorldStreamMetrics {
+        self.preview.stream_metrics()
+    }
     pub(crate) fn hlod_snapshot(
         &self,
         session: &gana_runtime::PlaySession,

@@ -17,7 +17,7 @@ For the Windows editor workspaces and controls, see the [editor guide](docs/guid
 For runtime persistence, see [local save games](docs/save-games.md).
 Authored box collision filters work in rigid previews, play sessions and prefabs. Their
 current limits are documented in the [architecture](docs/architecture.md).
-For game export, streamed-world gameplay and GPU payload diagnostics, see the [player guide](docs/standalone-player.md).
+For game export, streamed-world gameplay, GPU payload diagnostics and frame profiling, see the [player guide](docs/standalone-player.md).
 The player guide also covers loading world layers, preserving them in quick saves and testing them with headless scripts.
 For the reproducible 10 km streaming fixture and shared mesh pages, see the [reference world guide](docs/reference-world.md).
 
