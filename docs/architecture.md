@@ -3521,3 +3521,5 @@ Vegetation density snapshots share samples until edited. Up to 32 mutations reta
 Vegetation streaming caches the ranked desired chunks for unchanged observers. Completed selections return immediately until observers, profile or residency change. A single moving observer uses a bounded nearest-chunk heap with the same distance and coordinate ordering as the multi-observer path. Selection still examines the search rectangle when the observer moves.
 
 Vegetation scatter reuses five rolling rows of deterministic site samples for spacing checks. Scratch storage is bounded by using direct sampling for regions wider than 8192 sites. Neighbor checks and output order are unchanged.
+
+Vegetation batch validation uses a hash set for site uniqueness. Batches retain deterministic object ordering. Frustum preparation first tests a conservative origin-centered mesh sphere, then tests transformed bounds for remaining instances. Fully sized groups transfer their instance storage directly into the output.
