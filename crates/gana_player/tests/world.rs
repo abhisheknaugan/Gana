@@ -2014,6 +2014,28 @@ fn world_preview_gpu_smoke() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("World preview smoke passed"));
+    let clustered = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args([
+            "--observer",
+            "1",
+            "1",
+            "--world-smoke",
+            "--clustered-lighting",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        clustered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clustered.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&clustered.stdout).contains("lighting clustered"),
+        "{}",
+        String::from_utf8_lossy(&clustered.stderr)
+    );
 }
 
 #[test]
@@ -2568,6 +2590,34 @@ fn streamed_gameplay_gpu_smoke() {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("Streamed gameplay viewport smoke passed")
+    );
+    scene.point_lights = vec![
+        gana_core::PointLight {
+            position: [4096., 3.6, 5.],
+            radius: 12.,
+            intensity: 0.1,
+            ..Default::default()
+        };
+        6
+    ];
+    let dense = Scratch::scene(&scene, 100.);
+    let clustered = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&dense.0)
+        .args(["--world-play", "--smoke-test", "--clustered-lighting"])
+        .output()
+        .unwrap();
+    assert!(
+        clustered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clustered.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&clustered.stdout)
+            .contains("Player lighting: clustered, 6 max lights/cell"),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&clustered.stdout),
+        String::from_utf8_lossy(&clustered.stderr)
     );
 }
 

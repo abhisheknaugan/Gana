@@ -1250,3 +1250,7 @@ budget enforcement, driver memory measurement and hardware validation remain ope
 V1-11 and V1-27 rendering paths use compact terrain snapshots with draw-plan
 assets and HLOD proxies. Public preparation retains full-scene compatibility.
 The production audit records the synthetic CPU timing and remaining work.
+
+V1-07 and V1-27 include an opt-in Windows player clustered lighting path and
+uniform selection diagnostics. Native smoke tests cover a six-light cell.
+Hardware profiling and local shadows remain open.

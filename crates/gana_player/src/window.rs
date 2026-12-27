@@ -1,13 +1,15 @@
 //! Windows presentation for the standalone runtime.
 use crate::{
-    gl, overlay, particles,
+    gl,
+    lighting::PlayerLighting,
+    overlay, particles,
     shadows::{PlayerShadows, ShadowSource},
     GamePackage,
 };
 use gana_player::streamed_hlod::{PreparedHlod, StreamedHlodWorker};
 use gana_runtime::{
     CameraMode, CameraRig, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, Listener,
-    ListenerMotion, MaterialLightSelector, PlaySession, SceneTerrain,
+    ListenerMotion, PlaySession, SceneTerrain,
 };
 use gana_win32::*;
 use std::{ptr, time::Instant};
@@ -124,8 +126,15 @@ impl Drop for Window {
     }
 }
 
-pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
-    run_inner(package, session, smoke, None, None, false, None, None)
+pub fn run(
+    package: GamePackage,
+    session: PlaySession,
+    smoke: bool,
+    clustered: bool,
+) -> Result<(), String> {
+    run_inner(
+        package, session, smoke, clustered, None, None, false, None, None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -134,6 +143,7 @@ pub fn run_streamed(
     session: PlaySession,
     game: gana_player::world::StreamedGame,
     smoke: bool,
+    clustered: bool,
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
     checkpoint: Option<(&std::path::Path, u128)>,
@@ -143,6 +153,7 @@ pub fn run_streamed(
         package,
         session,
         smoke,
+        clustered,
         Some(game),
         world_hlod,
         distant_hlod,
@@ -156,6 +167,7 @@ fn run_inner(
     package: GamePackage,
     mut session: PlaySession,
     smoke: bool,
+    clustered: bool,
     mut game: Option<gana_player::world::StreamedGame>,
     world_hlod: Option<&std::path::Path>,
     distant_hlod: bool,
@@ -197,7 +209,7 @@ fn run_inner(
         }
         let (buffers, draws, textures) = gl::draw_apis()?;
         let material_api = gl::material_api()?;
-        let program = GlMaterialProgram::new(material_api)?;
+        let mut program = GlMaterialProgram::new(material_api)?;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
@@ -228,7 +240,7 @@ fn run_inner(
         } else {
             Some(gana_runtime::HlodTree::new(&package.scene, &package.hlod)?)
         };
-        let mut lights = MaterialLightSelector::default();
+        let mut lights = PlayerLighting::new(&mut program, clustered);
         let (mut yaw, mut pitch) = package
             .scene
             .player_start
@@ -578,7 +590,10 @@ fn run_inner(
                     false,
                 )?;
             }
-            let frame = camera.scene_material_frame(session.scene(), &mut lights)?;
+            let frame = lights.frame(camera, session.scene(), &mut program)?;
+            if smoke && frames == 0 {
+                println!("Player lighting: {}", lights.description());
+            }
             textures.begin_frame();
             let shadow = shadows.render(
                 ShadowSource::Session(&mut session),
@@ -764,7 +779,12 @@ fn run_inner(
                 overlay::draw(session.scene(), ui.draws(), &mut textures, width, height)?;
             }
             if smoke && frames == 0 {
-                let memory = shadows.gpu_memory(&renderer, vegetation.as_ref(), &textures);
+                let memory = shadows.gpu_memory(
+                    &renderer,
+                    vegetation.as_ref(),
+                    &textures,
+                    lights.payload_bytes(),
+                );
                 println!("Player GPU payload: {} bytes", memory.total());
             }
             if smoke && (game.is_none() || session.ui().is_some()) && frames == 0 {

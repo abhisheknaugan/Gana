@@ -65,16 +65,42 @@ impl MaterialLocalLights {
     }
 }
 
+/// Visible light counts for one type in the uniform fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LightSelectionStats {
+    pub total: usize,
+    pub eligible: usize,
+    pub selected: usize,
+}
+
+impl LightSelectionStats {
+    pub fn omitted(self) -> usize {
+        self.eligible.saturating_sub(self.selected)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaterialLightDiagnostics {
+    pub points: LightSelectionStats,
+    pub spots: LightSelectionStats,
+}
+
 /// Retains selection history to reduce light switching as the camera moves.
 #[derive(Default)]
 pub struct MaterialLightSelector {
     points: crate::LocalLightSelection,
     spots: crate::LocalLightSelection,
+    diagnostics: MaterialLightDiagnostics,
 }
 
 impl MaterialLightSelector {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Statistics from the last successful selection for the uniform path.
+    pub fn diagnostics(&self) -> MaterialLightDiagnostics {
+        self.diagnostics
     }
 
     /// The visibility callback should conservatively intersect each light's
@@ -116,6 +142,18 @@ impl MaterialLightSelector {
             .map(|&i| scene.spot_lights[i])
             .collect();
         let packed = MaterialLocalLights::new(&selected_points, &selected_spots)?;
+        self.diagnostics = MaterialLightDiagnostics {
+            points: LightSelectionStats {
+                total: scene.point_lights.len(),
+                eligible: points.eligible(),
+                selected: selected_points.len(),
+            },
+            spots: LightSelectionStats {
+                total: scene.spot_lights.len(),
+                eligible: spots.eligible(),
+                selected: selected_spots.len(),
+            },
+        };
         self.points = points;
         self.spots = spots;
         Ok(packed)
@@ -136,9 +174,19 @@ mod tests {
         let mut selector = MaterialLightSelector::default();
         let lights = selector.select(&scene, [0.; 3], |_, _| true).unwrap();
         assert_eq!(lights.counts(), (4, 1));
+        assert_eq!(
+            selector.diagnostics().points,
+            LightSelectionStats {
+                total: 6,
+                eligible: 6,
+                selected: 4,
+            }
+        );
+        assert_eq!(selector.diagnostics().points.omitted(), 2);
         assert_eq!(lights.point_color[0][3], 100.);
         let hidden = selector.select(&scene, [0.; 3], |_, _| false).unwrap();
         assert_eq!(hidden.counts(), (0, 0));
+        assert_eq!(selector.diagnostics().points.eligible, 0);
         assert!(selector.select(&scene, [f32::NAN; 3], |_, _| true).is_err());
         selector.reset();
     }

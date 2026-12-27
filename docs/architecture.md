@@ -3379,3 +3379,19 @@ a 1,000,000-byte graph string took 25.6 ms for 20 full snapshots and 12.9 ms
 for 20 render snapshots after warmup. Both paths also perform terrain and
 visibility preparation. This single run does not measure GPU time or general
 scene performance. Run it with `cargo test -p gana_runtime --lib --release render_snapshot_preparation_benchmark -- --ignored --nocapture`.
+
+## Player local lighting policy
+
+The Windows player defaults to a bounded uniform selection of four point and
+four spot lights per view. Selection diagnostics count eligible, selected and
+omitted lights independently for each type. Eligibility uses the conservative
+view test and a positive finite score. The world preview shows the active path
+and uniform omissions. These counts describe the uniform selection only.
+
+The optional clustered player path prepares a camera-centered grid of 16 by 8 by
+16 cells, each 8 units wide, with a 32 MiB GPU payload budget. Fragments outside
+the grid use the uniform selection. A preparation or capability failure logs
+the reason and switches to uniforms for the rest of the session. The grid
+reuses its GPU snapshot when inputs are unchanged. Clustered local shadows
+remain outside this path. Dense scenes and moving cameras still require
+hardware profiling.

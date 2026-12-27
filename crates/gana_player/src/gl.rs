@@ -22,6 +22,34 @@ macro_rules! gl {
         unsafe { load::<$ty>(concat!($name, "\0").as_bytes())? }
     };
 }
+
+/// # Safety
+/// The player OpenGL context must be current through use and destruction.
+pub unsafe fn cluster_api() -> Result<gana_runtime::GlClusterApi, String> {
+    Ok(gana_runtime::GlClusterApi {
+        gen_buffers: gl!("glGenBuffers", unsafe extern "system" fn(i32, *mut u32)),
+        delete_buffers: gl!(
+            "glDeleteBuffers",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        bind_buffer: gl!("glBindBuffer", unsafe extern "system" fn(u32, u32)),
+        buffer_data: gl!(
+            "glBufferData",
+            unsafe extern "system" fn(u32, isize, *const c_void, u32)
+        ),
+        buffer_sub_data: gl!(
+            "glBufferSubData",
+            unsafe extern "system" fn(u32, isize, isize, *const c_void)
+        ),
+        gen_textures: native::glGenTextures,
+        delete_textures: native::glDeleteTextures,
+        bind_texture: native::glBindTexture,
+        tex_buffer: gl!("glTexBuffer", unsafe extern "system" fn(u32, u32, u32)),
+        active_texture: gl!("glActiveTexture", unsafe extern "system" fn(u32)),
+        get_integer: native::glGetIntegerv,
+        get_error: native::glGetError,
+    })
+}
 pub unsafe fn shadow_api() -> Result<gana_runtime::GlShadowApi, String> {
     Ok(gana_runtime::GlShadowApi {
         gen_framebuffers: gl!(

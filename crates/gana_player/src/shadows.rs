@@ -153,6 +153,7 @@ pub(crate) struct PlayerGpuMemory {
     shadow: usize,
     vegetation: usize,
     textures: usize,
+    clusters: usize,
 }
 
 impl PlayerGpuMemory {
@@ -161,6 +162,7 @@ impl PlayerGpuMemory {
             .saturating_add(self.shadow)
             .saturating_add(self.vegetation)
             .saturating_add(self.textures)
+            .saturating_add(self.clusters)
     }
 }
 
@@ -170,6 +172,7 @@ impl PlayerShadows {
         scene: &GlSceneRenderer,
         vegetation: Option<&GlVegetationRenderer>,
         textures: &GlTextureDevice,
+        cluster_bytes: usize,
     ) -> PlayerGpuMemory {
         let main = scene.memory();
         let shadow = self.scene.memory();
@@ -195,6 +198,7 @@ impl PlayerShadows {
                 .saturating_add(depth),
             vegetation: vegetation_bytes,
             textures: textures.bytes(),
+            clusters: cluster_bytes,
         }
     }
 

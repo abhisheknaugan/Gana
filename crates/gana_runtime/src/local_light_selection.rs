@@ -7,11 +7,17 @@ pub const MAX_SELECTED_LIGHTS: usize = 4;
 pub struct LocalLightSelection {
     indices: [usize; MAX_SELECTED_LIGHTS],
     count: usize,
+    eligible: usize,
 }
 
 impl LocalLightSelection {
     pub fn indices(&self) -> &[usize] {
         &self.indices[..self.count]
+    }
+
+    /// Visible lights with a positive, finite selection score.
+    pub fn eligible(&self) -> usize {
+        self.eligible
     }
 }
 
@@ -52,6 +58,7 @@ pub fn select_local_lights(
         if !score.is_finite() || score <= 0. {
             continue;
         }
+        result.eligible += 1;
         let position = (0..result.count)
             .find(|&i| score > scores[i])
             .unwrap_or(result.count);

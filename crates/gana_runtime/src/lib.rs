@@ -255,7 +255,9 @@ pub use light_clusters::{
 };
 pub use local_light_selection::{select_local_lights, LocalLightSelection, MAX_SELECTED_LIGHTS};
 pub use localization::{format_message, locale_id, LocalizationCatalog, PluralForm, PluralRule};
-pub use material_local_lights::{MaterialLightSelector, MaterialLocalLights};
+pub use material_local_lights::{
+    LightSelectionStats, MaterialLightDiagnostics, MaterialLightSelector, MaterialLocalLights,
+};
 pub use material_shader::{INSTANCED_MATERIAL_FRAGMENT, INSTANCED_MATERIAL_VERTEX};
 pub use memory::{MemoryKind, MemoryReservation, MemorySnapshot, MemoryTracker, MemoryUsage};
 pub use mesh_collision::MeshCollision;

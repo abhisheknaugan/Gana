@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod gl;
 #[cfg(windows)]
+mod lighting;
+#[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
 mod particles;
@@ -27,6 +29,7 @@ struct Options {
     world_smoke: bool,
     observers: Vec<[f64; 2]>,
     smoke: bool,
+    clustered_lighting: bool,
     ticks: Option<u32>,
 }
 
@@ -34,6 +37,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut args = args.into_iter();
     let mut scene = None;
     let mut smoke = false;
+    let mut clustered_lighting = false;
     let mut ticks = None;
     let mut world = None;
     let mut world_check = false;
@@ -124,6 +128,8 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             observers.push(point);
         } else if arg == "--smoke-test" {
             smoke = true;
+        } else if arg == "--clustered-lighting" {
+            clustered_lighting = true;
         } else if arg == "--headless-ticks" {
             let value = args.next().ok_or("Expected a tick count")?;
             let count: u32 = value
@@ -141,6 +147,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     }
     if smoke && ticks.is_some() {
         return Err("Choose either smoke or headless mode".into());
+    }
+    if clustered_lighting && (ticks.is_some() || world_check) {
+        return Err("Clustered lighting requires an interactive graphics session".into());
     }
     if world.is_some()
         && (scene.is_some() || (smoke && !world_play) || (ticks.is_some() && !world_play))
@@ -198,12 +207,15 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world_smoke,
         observers,
         smoke,
+        clustered_lighting,
         ticks,
     })
 }
 
 fn run() -> Result<(), String> {
     let options = options(std::env::args_os().skip(1))?;
+    #[cfg(not(windows))]
+    let _ = options.clustered_lighting;
     if let Some(path) = &options.world {
         if options.world_play {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
@@ -258,6 +270,7 @@ fn run() -> Result<(), String> {
                     session,
                     game,
                     options.smoke,
+                    options.clustered_lighting,
                     options.world_hlod.as_deref(),
                     options.distant_hlod,
                     options
@@ -289,6 +302,7 @@ fn run() -> Result<(), String> {
                 path,
                 options.observers.first().copied(),
                 options.world_smoke,
+                options.clustered_lighting,
             );
         }
         #[cfg(not(windows))]
@@ -319,7 +333,7 @@ fn run() -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        window::run(package, session, options.smoke)
+        window::run(package, session, options.smoke, options.clustered_lighting)
     }
     #[cfg(not(windows))]
     {
@@ -346,6 +360,20 @@ mod tests {
         assert!(parse(&["--scene"]).is_err());
         assert!(parse(&["--headless-ticks", "1000001"]).is_err());
         assert!(parse(&["--smoke-test", "--headless-ticks", "1"]).is_err());
+        assert!(parse(&[
+            "--scene",
+            "s",
+            "--headless-ticks",
+            "1",
+            "--clustered-lighting"
+        ])
+        .is_err());
+        assert!(parse(&["--world", "w", "--world-check", "--clustered-lighting"]).is_err());
+        assert!(
+            parse(&["--scene", "s", "--clustered-lighting"])
+                .unwrap()
+                .clustered_lighting
+        );
         assert!(parse(&["--unknown"]).is_err());
         assert!(parse(&["--world"]).is_err());
         assert!(parse(&["--world", "w", "--scene", "s"]).is_err());

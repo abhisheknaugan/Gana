@@ -339,8 +339,21 @@ cargo test -p gana_player --test world streamed_static_snapshot_rebuild_benchmar
 
 The Windows world preview title reports estimated GPU payload and texture
 evictions. The player smoke test prints a payload estimate. The estimate covers
-main and shadow mesh and instance buffers, vegetation, complete-chain textures
-and the shadow depth image. It excludes driver overhead, other framebuffer
+main and shadow mesh and instance buffers, vegetation, complete-chain textures,
+the shadow depth image and optional clustered light buffers. It excludes driver overhead, other framebuffer
 attachments and transient resources. Current-frame textures are protected from
 automatic eviction. A working set larger than the texture budget still fails
 with a budget error. Visible mesh retention can increase uploads at boundaries.
+
+## Clustered local lighting
+
+Add `--clustered-lighting` to an interactive player launch or world preview
+to enable the camera-centered light grid. The default uniform path selects up
+to four point lights and four spotlights per view. The world preview title
+shows the active path and omitted uniform lights or the cluster density and
+payload. Player smoke output also reports the active path.
+
+Outside the grid, the renderer uses uniform lights. If cluster preparation
+fails, the player logs the reason and uses uniforms for the rest of the
+session. The current grid has a 32 MiB payload budget. Local light shadows
+and broad hardware qualification remain open.

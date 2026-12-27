@@ -1,13 +1,13 @@
 //! Read-only streamed world flythrough for Windows.
 use crate::{
     gl,
+    lighting::PlayerLighting,
     shadows::{PlayerShadows, ShadowSource},
     window::Window,
 };
 use gana_player::world::WorldPreview;
 use gana_runtime::{
-    CameraPose, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, MaterialLightSelector,
-    RenderCamera, SceneTerrain,
+    CameraPose, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, RenderCamera, SceneTerrain,
 };
 use gana_win32::*;
 use std::{
@@ -15,7 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), String> {
+pub fn run(
+    path: &Path,
+    observer: Option<[f64; 2]>,
+    smoke: bool,
+    clustered: bool,
+) -> Result<(), String> {
     let mut world = WorldPreview::open(path)?;
     let mut position = world.start_position();
     if position.iter().any(|v| !v.is_finite() || v.abs() > 1e7) {
@@ -32,7 +37,7 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
     let result = unsafe {
         let (buffers, draws, textures) = gl::draw_apis()?;
         let material_api = gl::material_api()?;
-        let program = GlMaterialProgram::new(material_api)?;
+        let mut program = GlMaterialProgram::new(material_api)?;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
@@ -40,7 +45,7 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
         renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
         let mut terrain = SceneTerrain::new(32)?;
-        let mut lights = MaterialLightSelector::default();
+        let mut lights = PlayerLighting::new(&mut program, clustered);
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
         let (mut yaw, mut pitch) = world
             .scene()
@@ -120,7 +125,7 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 [width as u32, height as u32],
                 [0.1, 2000.],
             )?;
-            let frame = camera.scene_material_frame(world.scene(), &mut lights)?;
+            let frame = lights.frame(camera, world.scene(), &mut program)?;
             textures.begin_frame();
             let shadow = shadows.render(
                 ShadowSource::Scene(world.scene()),
@@ -175,8 +180,9 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 loaded_frames += 1;
                 if loaded_frames >= 3 {
                     println!(
-                        "World preview smoke passed: {} resident cells, error 0",
-                        diagnostics.resident_cells
+                        "World preview smoke passed: {} resident cells, error 0, lighting {}",
+                        diagnostics.resident_cells,
+                        lights.description()
                     );
                     break;
                 }
@@ -186,11 +192,12 @@ pub fn run(path: &Path, observer: Option<[f64; 2]>, smoke: bool) -> Result<(), S
                 SetWindowTextW(
                     window.hwnd,
                     wide(&format!(
-                        "Gana World Preview | {} cells | {} MiB CPU | {} MiB GPU payload | {} texture evictions",
+                        "Gana World Preview | {} cells | {} MiB CPU | {} MiB GPU payload | {} texture evictions | {}",
                         diagnostics.resident_cells,
                         diagnostics.estimated_bytes / (1024 * 1024),
-                        shadows.gpu_memory(&renderer, None, &textures).total() / (1024 * 1024),
-                        textures.memory().evictions
+                        shadows.gpu_memory(&renderer, None, &textures, lights.payload_bytes()).total() / (1024 * 1024),
+                        textures.memory().evictions,
+                        lights.description()
                     ))
                     .as_ptr(),
                 );
