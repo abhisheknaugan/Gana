@@ -63,6 +63,14 @@ class TerrainBundleAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fingerprint"):
             audit_bundle(self.root)
 
+    def test_audits_all_external_terrain_scene_versions(self):
+        self.bundle()
+        manifest = self.root / "scene.gana-scene"
+        original = manifest.read_text(encoding="utf-8")
+        for version in (54, 56, 58, 60):
+            manifest.write_text(original.replace("gana-scene 54", f"gana-scene {version}"), encoding="utf-8")
+            self.assertEqual(len(audit_bundle(self.root).terrains), 2)
+
     def test_rejects_duplicate_references_and_invalid_selection(self):
         self.bundle()
         manifest = self.root / "scene.gana-scene"

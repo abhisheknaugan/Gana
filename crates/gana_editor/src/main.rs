@@ -81,6 +81,8 @@ mod ui_text;
 #[cfg(any(windows, test))]
 mod vegetation_fields;
 #[cfg(any(windows, test))]
+mod vegetation_paint;
+#[cfg(any(windows, test))]
 mod vegetation_preview;
 #[cfg(any(windows, test))]
 mod viewport_profile;

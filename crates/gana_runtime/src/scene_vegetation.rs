@@ -45,6 +45,7 @@ pub struct SceneVegetation {
     stream: VegetationStream,
     render: VegetationRenderCache,
     config: SceneVegetationConfig,
+    density: Option<std::sync::Arc<gana_core::VegetationDensityMap>>,
     // Sites and density stay in the original global grid across local shifts.
     origin: [f64; 3],
 }
@@ -88,6 +89,7 @@ impl SceneVegetation {
                     stream,
                     render: VegetationRenderCache::default(),
                     config,
+                    density: scene.vegetation_density.clone(),
                     origin: [0.; 3],
                 },
             ),
@@ -194,6 +196,27 @@ impl SceneVegetation {
         }) {
             return Err("Missing scene vegetation mesh binding".into());
         }
+        match (&self.density, &scene.vegetation_density) {
+            (Some(old), Some(new)) if !std::sync::Arc::ptr_eq(old, new) => {
+                match old.changed_bounds(new) {
+                    Ok(Some([min, max])) => {
+                        self.stream.invalidate_bounds(min, max)?;
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        for [min, max] in [old.bounds(), new.bounds()] {
+                            self.stream.invalidate_bounds(min, max)?;
+                        }
+                    }
+                }
+            }
+            (None, Some(map)) | (Some(map), None) => {
+                let [min, max] = map.bounds();
+                self.stream.invalidate_bounds(min, max)?;
+            }
+            _ => {}
+        }
+        self.density = scene.vegetation_density.clone();
         let world = self.world_observers(observers)?;
         let origin = self.origin;
         let bounds = terrain.height_bounds();
@@ -211,7 +234,11 @@ impl SceneVegetation {
                     .map(|(height, normal)| VegetationSurface {
                         height: f64::from(height) + origin[1],
                         normal: normal.map(f64::from),
-                        density: density(x, z),
+                        density: density(x, z)
+                            * scene
+                                .vegetation_density
+                                .as_ref()
+                                .map_or(1., |map| map.scene_sample([x, z])),
                     }))
             })
     }
@@ -571,6 +598,42 @@ mod tests {
             .update_and_submit(&scene, &terrain, &[[0., 0.]], |_, _| 1., &mut device)
             .unwrap();
         assert!(stable.rendering.uploads.is_empty());
+    }
+
+    #[test]
+    fn saved_density_changes_invalidate_resident_scene_chunks() {
+        let mut scene = scene();
+        let terrain = TerrainCollision::new(&scene).unwrap();
+        let mut vegetation = SceneVegetation::from_scene(
+            &scene,
+            SceneVegetationConfig {
+                loads_per_update: 256,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let count = |frame: SceneVegetationBatches| {
+            frame
+                .batches
+                .iter()
+                .map(|b| b.instances.len())
+                .sum::<usize>()
+        };
+        let update = |vegetation: &mut SceneVegetation, scene: &Scene| {
+            vegetation
+                .update_batches(scene, &terrain, &[[0., 0.]], |_, _| 1.)
+                .unwrap()
+        };
+        assert!(count(update(&mut vegetation, &scene)) > 0);
+        scene.vegetation_density = Some(std::sync::Arc::new(
+            gana_core::VegetationDensityMap::new([-100., -100.], 100., 3, 3, vec![0; 9]).unwrap(),
+        ));
+        assert_eq!(count(update(&mut vegetation, &scene)), 0);
+        let saved = scene.vegetation_density.take();
+        assert!(count(update(&mut vegetation, &scene)) > 0);
+        scene.vegetation_density = saved;
+        assert_eq!(count(update(&mut vegetation, &scene)), 0);
     }
 
     #[test]

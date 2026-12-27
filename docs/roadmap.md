@@ -1190,7 +1190,9 @@ The editor binds selected scene meshes to vegetation species and exposes
 scene-wide placement, detail and species parameters on terrain. Profile edits
 support undo and save with the scene. The standalone player renders the
 generated vegetation. The editor now streams and renders a frustum-culled viewport
-preview, refreshing when the terrain or profile changes. Density painting remains open.
+preview, refreshing when the terrain or profile changes. Density painting is
+saved with the scene and invalidates affected vegetation chunks. Vegetation
+shadow casting remains open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports

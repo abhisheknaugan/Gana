@@ -2066,6 +2066,7 @@ fn open_workspace(e: &mut Editor, workspace: crate::editor_chrome::Workspace, se
     e.commit_edit();
     if e.workspace == Workspace::Terrain && workspace != Workspace::Terrain {
         e.terrain_brush = None;
+        e.vegetation_paint = None;
         e.terrain_paint = None;
         e.terrain_hover = None;
     }
@@ -2822,6 +2823,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             | Command::BrushSmaller
     ) {
         e.terrain_brush = None;
+        e.vegetation_paint = None;
         e.terrain_paint = None;
         e.terrain_hover = None;
     }
@@ -3497,6 +3499,10 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::PaintGrass => e.start_terrain_paint(1),
         Command::PaintSoil => e.start_terrain_paint(2),
         Command::PaintRock => e.start_terrain_paint(3),
+        Command::PaintVegetation | Command::EraseVegetation => {
+            crate::vegetation_paint::start(e, matches!(command, Command::PaintVegetation));
+        }
+        Command::ResetVegetationDensity => crate::vegetation_paint::clear(e),
         Command::ImportLayerImage => import_layer_image(hwnd, e),
         Command::ClearLayerImage => e.set_terrain_layer_texture(None),
         Command::FewerTiles => e.adjust_terrain_tiles(false),
@@ -3539,6 +3545,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::NarrowerTerrainPath => e.adjust_path_width(false),
         Command::SculptExit => {
             e.terrain_brush = None;
+            e.vegetation_paint = None;
             e.terrain_paint = None;
             e.terrain_hover = None;
             e.status = "Terrain sculpt ended".into();
@@ -3833,6 +3840,8 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             Action::AddVegetationSpecies => crate::vegetation_fields::add_species(e),
             Action::RemoveVegetationSpecies(id) => crate::vegetation_fields::remove_species(e, id),
             Action::ClearVegetation => crate::vegetation_fields::clear(e),
+            Action::PaintVegetation(fill) => crate::vegetation_paint::start(e, fill),
+            Action::ResetVegetationDensity => crate::vegetation_paint::clear(e),
             Action::RemoveDistanceLimit(index) => e.remove_distance_limit(index),
             Action::RemoveBox => e.edit_box_collider(2),
             Action::ResetCollisionFilter => crate::details::reset_collision_filter(e),
@@ -4091,6 +4100,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.water_view = false;
                 e.particle_page = None;
                 e.terrain_brush = None;
+                e.vegetation_paint = None;
                 e.terrain_paint = None;
                 e.terrain_hover = None;
                 e.status = "Object selected".into();
@@ -4693,6 +4703,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         let instances = render::vegetation_instances();
                         let pending = render::vegetation_pending();
+                        win.editor.scene.vegetation_density = Some(std::sync::Arc::new(
+                            gana_core::VegetationDensityMap::new([-100., -100.], 100., 3, 3, vec![0; 9]).unwrap()
+                        ));
+                        for _ in 0..64 {
+                            render::draw(&win.editor, w, h, win.font);
+                            if !render::vegetation_pending() { break; }
+                        }
+                        let erased_instances = render::vegetation_instances();
+                        win.editor.scene.vegetation_density = None;
+                        for _ in 0..64 {
+                            render::draw(&win.editor, w, h, win.font);
+                            if !render::vegetation_pending() { break; }
+                        }
+                        let restored_instances = render::vegetation_instances();
                         let geometry = win.editor.dock.geometry_in(w, h);
                         let width = geometry.viewport_width;
                         let height = win.editor.dock.viewport_height(h);
@@ -4706,7 +4730,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         let changed = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).filter(|(a,b)| a != b).count();
                         let error = glGetError();
                         println!("Vegetation smoke test: {instances} instances, {changed} changed pixels, pending {pending}, OpenGL error {error}");
-                        if instances == 0 || changed < 10 || pending || error != 0 {
+                        if instances == 0 || erased_instances != 0 || restored_instances == 0 || changed < 10 || pending || error != 0 {
                             win.smoke_error = Some("Vegetation preview did not render successfully".into());
                         }
                         render::draw(&win.editor, w, h, win.font);
@@ -8443,6 +8467,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         80 => e.begin_parent(),
                         49..=51 => {
                             e.terrain_brush = None;
+                            e.vegetation_paint = None;
                             e.terrain_paint = None;
                             e.terrain_hover = None;
                             e.mode = match wp {
@@ -8456,6 +8481,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                         27 if e.terrain_brush.take().is_some() => {
                             e.terrain_paint = None;
+                            e.vegetation_paint = None;
                             e.terrain_hover = None;
                             e.status = "Terrain sculpt ended".into()
                         }

@@ -25,6 +25,15 @@ pub fn visible(editor: &Editor) -> bool {
 }
 
 pub fn active(command: Command, editor: &Editor) -> bool {
+    if let Some(fill) = editor
+        .vegetation_paint
+        .filter(|_| editor.terrain_brush.is_some())
+    {
+        return matches!(
+            (command, fill),
+            (Command::PaintVegetation, true) | (Command::EraseVegetation, false)
+        );
+    }
     if let Some(layer) = editor.terrain_paint {
         return matches!(
             (command, layer),

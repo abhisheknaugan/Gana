@@ -3864,6 +3864,16 @@
               "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
             },
             {
+              "name": "Paint and persist vegetation density in the editor",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/vegetation_paint.rs#density_brush_paints_saves_and_undoes"
+            },
+            {
+              "name": "Invalidate runtime vegetation after saved density changes",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/scene_vegetation.rs#saved_density_changes_invalidate_resident_scene_chunks"
+            },
+            {
               "name": "Preview generated vegetation in the editor viewport",
               "status": "done",
               "evidence": "crates/gana_editor/src/vegetation_preview.rs#vegetation_preview_streams_and_refreshes_after_edits"

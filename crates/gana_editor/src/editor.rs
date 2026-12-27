@@ -282,6 +282,9 @@ pub enum Command {
     PaintGrass,
     PaintSoil,
     PaintRock,
+    PaintVegetation,
+    EraseVegetation,
+    ResetVegetationDensity,
     ImportLayerImage,
     ClearLayerImage,
     FewerTiles,
@@ -385,7 +388,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 416] = [
+pub static COMMANDS: [(Command, &str, &str); 419] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1169,6 +1172,13 @@ pub static COMMANDS: [(Command, &str, &str); 416] = [
     (Command::PaintGrass, "Paint terrain grass", ""),
     (Command::PaintSoil, "Paint terrain soil", ""),
     (Command::PaintRock, "Paint terrain rock", ""),
+    (Command::PaintVegetation, "Paint vegetation density", ""),
+    (Command::EraseVegetation, "Erase vegetation density", ""),
+    (
+        Command::ResetVegetationDensity,
+        "Reset vegetation density",
+        "",
+    ),
     (Command::ImportLayerImage, "Import terrain layer image", ""),
     (Command::ClearLayerImage, "Clear terrain layer image", ""),
     (Command::FewerTiles, "Decrease terrain image tiling", ""),
@@ -1631,6 +1641,7 @@ pub struct Editor {
     pub spot_cone_page: bool,
     pub terrain_brush: Option<gana_core::Brush>,
     pub terrain_paint: Option<usize>,
+    pub vegetation_paint: Option<bool>,
     pub terrain_hover: Option<[f32; 3]>,
     pub scatter_count: usize,
     pub scatter_radius: f32,
@@ -1776,6 +1787,7 @@ impl Default for Editor {
             spot_cone_page: false,
             terrain_brush: None,
             terrain_paint: None,
+            vegetation_paint: None,
             terrain_hover: None,
             scatter_count: 24,
             scatter_radius: 8.,
@@ -3904,6 +3916,7 @@ impl Editor {
                 self.selected = Some(self.scene.objects.len() - 1);
                 self.terrain_path = None;
                 self.terrain_brush = None;
+                self.vegetation_paint = None;
                 self.terrain_paint = None;
                 self.terrain_hover = None;
                 self.lighting_view = false;
@@ -3956,6 +3969,7 @@ impl Editor {
                 self.water_view = false;
                 self.particle_page = None;
                 self.terrain_brush = None;
+                self.vegetation_paint = None;
                 self.terrain_paint = None;
                 self.terrain_hover = None;
                 self.reveal_selection();
@@ -3966,6 +3980,7 @@ impl Editor {
     }
 
     pub fn start_terrain_sculpt(&mut self, mode: gana_core::BrushMode) {
+        self.vegetation_paint = None;
         let terrain = self
             .selected
             .and_then(|i| self.scene.objects.get(i))
@@ -4000,6 +4015,7 @@ impl Editor {
     }
 
     pub fn start_terrain_paint(&mut self, layer: usize) {
+        self.vegetation_paint = None;
         if layer >= 4 || !crate::terrain_toolbar::visible(self) {
             self.status = "Select a terrain first".into();
             return;
@@ -4045,6 +4061,7 @@ impl Editor {
             points: Vec::new(),
         });
         self.terrain_brush = None;
+        self.vegetation_paint = None;
         self.terrain_paint = None;
         self.terrain_hover = None;
         self.status = "Click terrain to add path points, Enter to finish, Esc to cancel".into();
@@ -4148,6 +4165,9 @@ impl Editor {
     }
 
     pub fn sculpt_terrain(&mut self, p: (f32, f32), w: f32, h: f32, checkpoint: bool) -> bool {
+        if self.vegetation_paint.is_some() {
+            return crate::vegetation_paint::paint(self, p, w, h, checkpoint);
+        }
         let result = (|| -> Result<Option<Scene>, String> {
             let brush = self.terrain_brush.ok_or("Terrain sculpt is inactive")?;
             let index = self.selected.ok_or("Select a terrain first")?;
@@ -7862,6 +7882,7 @@ impl Editor {
 
     pub fn pick(&mut self, p: (f32, f32), w: f32, h: f32) {
         self.terrain_brush = None;
+        self.vegetation_paint = None;
         self.terrain_paint = None;
         self.terrain_hover = None;
         self.material_view = false;

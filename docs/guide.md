@@ -38,8 +38,12 @@ support undo and are saved with the scene.
 
 The editor viewport and standalone player generate and render vegetation from
 this profile. The editor refreshes placements when terrain or profile settings
-change and reports preview errors in the status bar. Density painting is not
-connected to this profile workflow.
+change and reports preview errors in the status bar. Select terrain and choose
+Paint density or Erase density in Vegetation, then drag on the terrain. Use
+Increase terrain brush radius and Decrease terrain brush radius in Ctrl+P to
+resize the brush. Esc ends painting. Reset density removes the mask. Strokes
+support undo and redo and the world-space mask is saved with the scene. Outside
+the authored grid, density remains at its default value.
 
 ## Box distance limits
 

@@ -225,6 +225,8 @@ pub struct Scene {
     /// Optional vegetation placement and distance settings.
     pub vegetation_profile: Option<VegetationProfile>,
     pub vegetation_mesh_bindings: Vec<VegetationMeshBinding>,
+    /// Optional world-space density mask. Shared by scene snapshots until edited.
+    pub vegetation_density: Option<std::sync::Arc<VegetationDensityMap>>,
     /// Optional versioned localization catalog, validated by the runtime.
     pub localization_catalog: Option<String>,
     /// Optional versioned cinematic timeline, validated by the runtime.

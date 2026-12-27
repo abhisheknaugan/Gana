@@ -696,7 +696,7 @@ fn read_bundle_manifest_cancellable(
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     if !matches!(
         text.lines().next(),
-        Some("gana-scene 54" | "gana-scene 56" | "gana-scene 58")
+        Some("gana-scene 54" | "gana-scene 56" | "gana-scene 58" | "gana-scene 60")
     ) {
         return Err("Unsupported scene bundle".into());
     }
@@ -879,7 +879,11 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if !scene.box_collision_filters.is_empty() && terrain_refs.is_some() {
+    let mut out = if scene.vegetation_density.is_some() && terrain_refs.is_some() {
+        String::from("gana-scene 60\n")
+    } else if scene.vegetation_density.is_some() {
+        String::from("gana-scene 59\n")
+    } else if !scene.box_collision_filters.is_empty() && terrain_refs.is_some() {
         String::from("gana-scene 58\n")
     } else if !scene.box_collision_filters.is_empty() {
         String::from("gana-scene 57\n")
@@ -956,6 +960,13 @@ fn encode_with_terrain_refs(
         let text = profile.encode()?;
         out.push_str("scene-vegetation ");
         for byte in text.bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
+    if let Some(density) = &scene.vegetation_density {
+        out.push_str("scene-vegetation-density ");
+        for byte in density.encode()?.bytes() {
             write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
         }
         out.push('\n');
@@ -1195,6 +1206,8 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 60") => 60,
+        Some("gana-scene 59") => 59,
         Some("gana-scene 58") => 58,
         Some("gana-scene 57") => 57,
         Some("gana-scene 56") => 56,
@@ -1404,6 +1417,34 @@ fn decode_with_terrains(
                     species: species.parse().map_err(|_| "Invalid vegetation species")?,
                     mesh: mesh.parse().map_err(|_| "Invalid vegetation mesh")?,
                 });
+            continue;
+        }
+        if version >= 59 && line.starts_with("scene-vegetation-density ") {
+            if scene.vegetation_density.is_some() {
+                return Err("Duplicate vegetation density map".into());
+            }
+            let hex = &line["scene-vegetation-density ".len()..];
+            if hex.len() > (4_194_304 * 2 + 256) * 2
+                || !hex.len().is_multiple_of(2)
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("Invalid vegetation density map".into());
+            }
+            let bytes = hex
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| ())?, 16)
+                        .map_err(|_| ())
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Invalid vegetation density map")?;
+            let text = String::from_utf8(bytes).map_err(|_| "Invalid vegetation density map")?;
+            scene.vegetation_density = Some(std::sync::Arc::new(
+                crate::VegetationDensityMap::decode(&text)?,
+            ));
             continue;
         }
         if version >= 46 && line.starts_with("scene-vegetation ") {
@@ -2983,6 +3024,40 @@ mod tests {
 mod vegetation_scene_tests {
     use super::*;
     use crate::{VegetationLod, VegetationProfile, VegetationSettings, VegetationSpecies};
+
+    #[test]
+    fn scene_vegetation_density_round_trips_in_scenes_and_bundles() {
+        let scene = Scene {
+            vegetation_density: Some(std::sync::Arc::new(
+                crate::VegetationDensityMap::new([-2., 3.], 0.5, 2, 2, vec![0, 64, 128, 255])
+                    .unwrap(),
+            )),
+            ..Default::default()
+        };
+        let text = encode(&scene).unwrap();
+        assert!(text.starts_with("gana-scene 59\n"));
+        assert_eq!(decode(&text).unwrap(), scene);
+        let record = text
+            .lines()
+            .find(|line| line.starts_with("scene-vegetation-density "))
+            .unwrap();
+        assert!(decode(&text.replace(record, &format!("{record}\n{record}"))).is_err());
+        assert!(decode(&text.replace(record, "scene-vegetation-density zz")).is_err());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "gana-density-bundle-{}-{nonce}",
+            std::process::id()
+        ));
+        save_bundle(&dir, &scene).unwrap();
+        assert!(std::fs::read_to_string(dir.join("scene.gana-scene"))
+            .unwrap()
+            .starts_with("gana-scene 60\n"));
+        assert_eq!(load_bundle(&dir).unwrap(), scene);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn vegetation_mesh_bindings_round_trip_and_validate_references() {

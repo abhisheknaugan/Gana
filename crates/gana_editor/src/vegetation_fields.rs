@@ -150,6 +150,11 @@ pub fn terrain_rows(scene: &Scene) -> Vec<Row> {
                 .map(|v| Row::Property(label, v, Field::Vegetation(i)))
         })
         .collect();
+    rows.push(Row::Action("Paint density", Action::PaintVegetation(true)));
+    rows.push(Row::Action("Erase density", Action::PaintVegetation(false)));
+    if scene.vegetation_density.is_some() {
+        rows.push(Row::Action("Reset density", Action::ResetVegetationDensity));
+    }
     for species in profile.species() {
         let mesh = scene
             .vegetation_mesh_bindings

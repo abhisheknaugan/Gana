@@ -3233,3 +3233,10 @@ rebuilds the stream when the profile, mesh bindings, or transformed terrain
 changes. Visible batches use the editor mesh and instancing paths, with
 individual draws as a fallback. A timer requests frames only while generation
 is pending. Density-map authoring remains separate.
+
+Scene formats 59 and 60 store an optional world-space vegetation density map
+with inline or external terrain respectively. Older scenes retain full density.
+The runtime combines the saved mask with the caller density function and
+invalidates resident chunks within changed interpolation bounds. The editor
+paints a shared scene mask through terrain hits in world space, with one undo
+checkpoint per stroke. New grid space defaults to full density.

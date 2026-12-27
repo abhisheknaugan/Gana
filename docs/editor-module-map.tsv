@@ -120,6 +120,7 @@ crates/gana_editor/src/tooltip.rs	Editor / Interface
 crates/gana_editor/src/ui_editor.rs	Editor / UI
 crates/gana_editor/src/ui_text.rs	Editor / Interface
 crates/gana_editor/src/vegetation_fields.rs	Editor / World
+crates/gana_editor/src/vegetation_paint.rs	Editor / World
 crates/gana_editor/src/vegetation_preview.rs	Editor / World
 crates/gana_editor/src/viewport_profile.rs	Editor / Rendering
 crates/gana_editor/src/viewport_stats.rs	Editor / Rendering

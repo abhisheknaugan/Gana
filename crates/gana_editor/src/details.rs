@@ -78,6 +78,8 @@ pub enum Action {
     AddVegetationSpecies,
     RemoveVegetationSpecies(u32),
     ClearVegetation,
+    PaintVegetation(bool),
+    ResetVegetationDensity,
     Trigger,
     Dynamic,
     MeshRay,

@@ -1,4 +1,4 @@
-"""Read-only integrity and size audit for Gana v54 scene bundles."""
+"""Read-only integrity and size audit for Gana scene bundles."""
 from dataclasses import dataclass
 import math
 from pathlib import Path
@@ -69,8 +69,8 @@ def read_regular(path, limit):
 
 def references(manifest):
     lines = manifest.decode("utf-8").splitlines()
-    if not lines or lines[0] != "gana-scene 54":
-        raise ValueError("Expected a version 54 scene bundle")
+    if not lines or lines[0] not in {"gana-scene 54", "gana-scene 56", "gana-scene 58", "gana-scene 60"}:
+        raise ValueError("Expected a supported scene bundle version")
     refs = {}
     for line in lines[1:]:
         if not line.startswith("terrain-external"):

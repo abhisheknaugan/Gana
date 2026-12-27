@@ -153,6 +153,98 @@ pub struct VegetationDensityMap {
 }
 
 impl VegetationDensityMap {
+    pub fn grid(&self) -> ([f64; 2], f64, [usize; 2]) {
+        (self.origin, self.spacing, [self.width, self.depth])
+    }
+
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        [
+            self.origin,
+            [
+                self.origin[0] + (self.width - 1) as f64 * self.spacing,
+                self.origin[1] + (self.depth - 1) as f64 * self.spacing,
+            ],
+        ]
+    }
+
+    /// Extend the grid on its existing sample lattice, filling new space at full density.
+    pub fn expanded_to_include(&self, min: [f64; 2], max: [f64; 2]) -> Result<Self, String> {
+        if (0..2).any(|a| !min[a].is_finite() || !max[a].is_finite() || min[a] > max[a]) {
+            return Err("Invalid vegetation density bounds".into());
+        }
+        let dims = [self.width, self.depth];
+        let mut start = [0usize; 2];
+        let mut size = [0usize; 2];
+        let mut origin = self.origin;
+        for a in 0..2 {
+            let lo = ((min[a] - self.origin[a]) / self.spacing).floor().min(0.);
+            let hi = ((max[a] - self.origin[a]) / self.spacing)
+                .ceil()
+                .max((dims[a] - 1) as f64);
+            if !lo.is_finite() || !hi.is_finite() || hi - lo >= MAX_SAMPLES as f64 {
+                return Err("Vegetation density grid exceeds sample limit".into());
+            }
+            start[a] = (-lo) as usize;
+            size[a] = (hi - lo) as usize + 1;
+            origin[a] += lo * self.spacing;
+        }
+        let count = size[0]
+            .checked_mul(size[1])
+            .filter(|&n| n <= MAX_SAMPLES)
+            .ok_or("Vegetation density grid exceeds sample limit")?;
+        let mut samples = vec![255; count];
+        for z in 0..self.depth {
+            let offset = (z + start[1]) * size[0] + start[0];
+            samples[offset..offset + self.width]
+                .copy_from_slice(&self.samples[z * self.width..(z + 1) * self.width]);
+        }
+        Self::new(origin, self.spacing, size[0], size[1], samples)
+    }
+
+    /// Bounds of changed samples, expanded to cover bilinear interpolation.
+    /// A changed grid geometry requires invalidating both complete grids.
+    pub fn changed_bounds(&self, other: &Self) -> Result<Option<[[f64; 2]; 2]>, String> {
+        if self.grid() != other.grid() {
+            return Err("Vegetation density grid geometry changed".into());
+        }
+        let mut bounds: Option<[[usize; 2]; 2]> = None;
+        for (i, (a, b)) in self.samples.iter().zip(&other.samples).enumerate() {
+            if a == b {
+                continue;
+            }
+            let p = [i % self.width, i / self.width];
+            let b = bounds.get_or_insert([p, p]);
+            for axis in 0..2 {
+                b[0][axis] = b[0][axis].min(p[axis]);
+                b[1][axis] = b[1][axis].max(p[axis]);
+            }
+        }
+        Ok(bounds.map(|b| {
+            [
+                [
+                    self.origin[0] + b[0][0].saturating_sub(1) as f64 * self.spacing,
+                    self.origin[1] + b[0][1].saturating_sub(1) as f64 * self.spacing,
+                ],
+                [
+                    self.origin[0] + (b[1][0] + 1).min(self.width - 1) as f64 * self.spacing,
+                    self.origin[1] + (b[1][1] + 1).min(self.depth - 1) as f64 * self.spacing,
+                ],
+            ]
+        }))
+    }
+
+    /// Scene masks leave terrain outside the authored grid at full density.
+    pub fn scene_sample(&self, point: [f64; 2]) -> f64 {
+        if (0..2).any(|axis| {
+            point[axis] < self.origin[axis]
+                || point[axis]
+                    > self.origin[axis] + ([self.width, self.depth][axis] - 1) as f64 * self.spacing
+        }) {
+            return 1.;
+        }
+        self.sample(point).unwrap_or(0.)
+    }
+
     pub fn new(
         origin: [f64; 2],
         spacing: f64,
@@ -451,6 +543,23 @@ impl VegetationDensityMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expansion_preserves_samples_and_invalidates_interpolation_bounds() {
+        let map = VegetationDensityMap::new([0., 0.], 1., 2, 2, vec![0, 255, 255, 255]).unwrap();
+        let expanded = map.expanded_to_include([-2., -1.], [3., 2.]).unwrap();
+        assert_eq!(expanded.grid(), ([-2., -1.], 1., [6, 4]));
+        assert_eq!(expanded.sample([0., 0.]).unwrap(), 0.);
+        assert_eq!(expanded.scene_sample([-10., 0.]), 1.);
+        assert!(map.changed_bounds(&expanded).is_err());
+        let mut painted = map.clone();
+        painted.paint([1., 1.], 1., 0., 1.).unwrap();
+        assert_eq!(
+            map.changed_bounds(&painted).unwrap(),
+            Some([[0., 0.], [1., 1.]])
+        );
+        assert!(map.expanded_to_include([-1e20, 0.], [0., 0.]).is_err());
+    }
 
     #[test]
     fn samples_and_round_trips_density() {
