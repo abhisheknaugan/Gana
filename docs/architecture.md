@@ -3119,3 +3119,9 @@ hysteresis. Changed sources fall back to original geometry. Simulation and
 collision continue to use the original scene. Graph-controlled scenes bypass
 proxies to preserve per-object visibility. The bounded proxy cache uses serialized
 file sizes as its accounting unit. Loading is currently synchronous on first use.
+
+The headless speed verifier uses the streamed character collision path at
+configurable travel speeds. It can select resident HLOD proxies and enforce an
+estimated cell memory ceiling before each simulation tick. Its temporary speed
+setting is restored on success and failure. This provides a repeatable streaming
+probe without claiming vehicle dynamics or rendered performance qualification.

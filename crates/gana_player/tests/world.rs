@@ -437,6 +437,123 @@ fn reference_grid_walk_visits_both_axes_and_returns() {
 }
 
 #[test]
+fn reference_speed_probe_crosses_cells_and_restores_controller_speed() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let speed = session.character().config.speed;
+    assert!(session.set_character_speed(f32::INFINITY).is_err());
+    assert!(session.set_character_speed(-1.).is_err());
+    assert_eq!(session.character().config.speed, speed);
+    assert!(game
+        .verify_reference_speed(&mut session, 3, 30., None, Some(1))
+        .is_err());
+    assert_eq!(session.character().config.speed, speed);
+    assert!(game
+        .verify_reference_speed(&mut session, 2, f32::NAN, None, None)
+        .is_err());
+    let report = game
+        .verify_reference_speed(&mut session, 3, 30., None, Some(8 * 1024 * 1024))
+        .unwrap();
+    assert_eq!(session.character().config.speed, speed);
+    assert_eq!(report.waypoints_reached, 16);
+    assert!(report.peak_horizontal_speed > 29. && report.peak_horizontal_speed < 31.);
+    assert!(report.origin_shifts > 0 && report.scene_installs > 0);
+    assert!(report.grounded_ticks > 0);
+    let end = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    assert!((end[0] - 500.).hypot(end[2] - 500.) <= 0.05);
+}
+
+#[test]
+fn reference_speed_probe_selects_hlod_and_validates_cli() {
+    let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let marker_height = scene.player_start.unwrap().position[1] + 2.;
+    let mesh = scene
+        .add_asset(
+            MeshAsset::new(
+                "Marker".into(),
+                Mesh::new(
+                    vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                    vec![[0, 1, 2]],
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    for id in [90001, 90002] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: format!("Marker {id}"),
+            transform: Transform {
+                position: [510. + (id - 90001) as f32 * 2., marker_height, 510.],
+                ..Default::default()
+            },
+        });
+    }
+    let scratch = Scratch::scene(&scene, 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let baked = gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).unwrap();
+    assert!(baked.baked_cells > 0, "{baked:?}");
+    let mut bundle = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let source = world
+        .store
+        .load(gana_core::CellCoord { x: 0, z: 0 })
+        .unwrap();
+    assert!(bundle
+        .load_cell(gana_core::CellCoord { x: 0, z: 0 }, &source, game.origin())
+        .unwrap()
+        .is_some());
+    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert!(
+        !tree.select([10000., 0., 0.]).unwrap().proxies.is_empty(),
+        "source objects {:?}, session objects {:?}",
+        source.objects,
+        session.scene().objects
+    );
+    assert!(!tree.select([10000., 0., 0.]).unwrap().proxies.is_empty());
+    let report = game
+        .verify_reference_speed(&mut session, 2, 30., Some(&mut bundle), None)
+        .unwrap();
+    assert!(report.hlod_selected_ticks > 0 && report.peak_hlod_proxies > 0);
+    let cli = env!("CARGO_BIN_EXE_gana_speed_verify");
+    assert!(!Command::new(cli)
+        .arg(&scratch.0)
+        .args(["2", "NaN"])
+        .status()
+        .unwrap()
+        .success());
+    let result = Command::new(cli)
+        .arg(&scratch.0)
+        .args(["2", "30", "--hlod"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("\"hlod_selected_ticks\":"));
+}
+
+#[test]
 fn walk_verifier_cli_rejects_invalid_routes_and_emits_json() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 1,

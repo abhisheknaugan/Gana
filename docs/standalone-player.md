@@ -187,6 +187,16 @@ Proxy files are loaded synchronously on first use and cached with a 64 MiB
 serialized-size budget. This budget excludes decoded and GPU allocations.
 Unloaded-cell scenery and multilevel HLOD remain open.
 
+## Speed probe
+
+`gana_speed_verify WORLD TILES SPEED` drives the reference grid through streamed
+collision at a specified controller speed. Add `--hlod DIRECTORY` to exercise
+proxy selection and `--max-cell-bytes BYTES` to enforce an estimated resident
+cell budget. The JSON report includes measured horizontal speed, origin shifts,
+scene installations and HLOD selection counts. The probe restores the previous
+controller speed after completion or failure. It runs headlessly and does not
+simulate a vehicle or measure GPU allocations. See the [reference world guide](reference-world.md).
+
 ## Static streaming cost
 
 The snapshot rebuild currently reconstructs collision and terrain indexes when

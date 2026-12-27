@@ -3052,6 +3052,15 @@ impl PlaySession {
     pub fn character(&self) -> &Character {
         &self.character
     }
+
+    /// Set horizontal controller speed in world units per second.
+    pub fn set_character_speed(&mut self, speed: f32) -> Result<(), String> {
+        if !speed.is_finite() || !(0. ..=1000.).contains(&speed) {
+            return Err("Character speed must be finite and between 0 and 1000".into());
+        }
+        self.character.config.speed = speed;
+        Ok(())
+    }
     /// Start the timeline embedded in the scene. It never starts implicitly.
     pub fn start_scene_cinematic(&mut self, looping: bool) -> Result<(), String> {
         let timeline = self

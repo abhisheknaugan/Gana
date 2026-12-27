@@ -166,6 +166,9 @@ pub struct WalkVerification {
     pub peak_resident_cells: usize,
     pub peak_estimated_cell_bytes: u64,
     pub distance_travelled: f64,
+    pub peak_horizontal_speed: f64,
+    pub hlod_selected_ticks: u64,
+    pub peak_hlod_proxies: usize,
 }
 
 impl StreamedGame {
@@ -288,6 +291,8 @@ impl StreamedGame {
         let result = self.verify_walk_inner(
             session,
             &[[start[0] + distance, start[2]], [start[0], start[2]]],
+            None,
+            None,
         );
         session.input().clear();
         result
@@ -299,6 +304,47 @@ impl StreamedGame {
         session: &mut gana_runtime::PlaySession,
         tiles_per_side: u32,
     ) -> Result<WalkVerification, String> {
+        let route = self.reference_grid_route(session, tiles_per_side)?;
+        let result = self.verify_walk_inner(session, &route, None, None);
+        session.input().clear();
+        result
+    }
+
+    /// Exercise streaming and collision at a specified travel speed. This uses
+    /// the character controller as a speed probe and does not simulate a car.
+    pub fn verify_reference_speed(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        tiles_per_side: u32,
+        speed: f32,
+        hlod: Option<&mut gana_runtime::WorldHlodBundle>,
+        max_cell_bytes: Option<u64>,
+    ) -> Result<WalkVerification, String> {
+        if !speed.is_finite() || !(0.1..=100.).contains(&speed) {
+            return Err("Traversal speed must be between 0.1 and 100 units per second".into());
+        }
+        if hlod.is_some() && session.graph_state().is_some() {
+            return Err(
+                "Streamed HLOD selection is unavailable for graph-controlled scenes".into(),
+            );
+        }
+        if max_cell_bytes == Some(0) {
+            return Err("Traversal cell memory budget must be positive".into());
+        }
+        let route = self.reference_grid_route(session, tiles_per_side)?;
+        let previous_speed = session.character().config.speed;
+        session.set_character_speed(speed)?;
+        let result = self.verify_walk_inner(session, &route, hlod, max_cell_bytes);
+        session.input().clear();
+        session.set_character_speed(previous_speed)?;
+        result
+    }
+
+    fn reference_grid_route(
+        &self,
+        session: &gana_runtime::PlaySession,
+        tiles_per_side: u32,
+    ) -> Result<Vec<[f64; 2]>, String> {
         if !(1..=10).contains(&tiles_per_side) {
             return Err("Reference grid must have 1 to 10 tiles per side".into());
         }
@@ -325,18 +371,19 @@ impl StreamedGame {
         let back: Vec<_> = route.iter().rev().skip(1).copied().collect();
         route.extend(back);
         route.push([start[0], start[2]]);
-        let result = self.verify_walk_inner(session, &route);
-        session.input().clear();
-        result
+        Ok(route)
     }
 
     fn verify_walk_inner(
         &mut self,
         session: &mut gana_runtime::PlaySession,
         route: &[[f64; 2]],
+        mut hlod: Option<&mut gana_runtime::WorldHlodBundle>,
+        max_cell_bytes: Option<u64>,
     ) -> Result<WalkVerification, String> {
         let start = self.origin.to_world(session.character().position)?;
         let mut result = WalkVerification::default();
+        let mut hlod_tree: Option<(gana_runtime::HlodTree, u64, [f64; 3])> = None;
         let initial_generation = self.scene_generation;
         let mut previous = start;
         let mut stalled = 0u32;
@@ -347,7 +394,14 @@ impl StreamedGame {
             from = target;
         }
         // Allow twice the nominal walking time plus a bounded settling interval.
-        let limit = (distance * 24.).ceil() as u64 + 1200;
+        let speed = f64::from(session.character().config.speed);
+        if speed <= 0. {
+            return Err("Traversal requires a positive character speed".into());
+        }
+        let limit = ((distance * 120. / speed).ceil() as u64).saturating_add(1200);
+        if limit > 100_000_000 {
+            return Err("Traversal exceeds the maximum fixed tick budget".into());
+        }
         session.input().clear();
         session.set_view_yaw(0.)?;
         while result.ticks < limit {
@@ -366,10 +420,16 @@ impl StreamedGame {
                 result.waypoints_reached += 1;
                 continue;
             }
+            // Scale the final step to avoid overshooting at higher travel speeds.
+            let input_scale =
+                (remaining / (f64::from(session.character().config.speed) / 60.)).min(1.);
             // At zero view yaw, negative input axes move along positive world axes.
             session.input().set_stick(
                 0,
-                [(-dx / remaining) as f32, (-dz / remaining) as f32],
+                [
+                    (-dx / remaining * input_scale) as f32,
+                    (-dz / remaining * input_scale) as f32,
+                ],
                 0.,
             )?;
             if session
@@ -380,6 +440,34 @@ impl StreamedGame {
             }
             self.wait_for_session(session)?;
             let diagnostics = self.preview.diagnostics();
+            if max_cell_bytes.is_some_and(|limit| diagnostics.estimated_bytes > limit) {
+                return Err(format!(
+                    "Traversal exceeded the estimated cell memory budget: {} bytes",
+                    diagnostics.estimated_bytes
+                ));
+            }
+            if let Some(bundle) = hlod
+                .as_deref_mut()
+                .filter(|_| session.graph_state().is_none())
+            {
+                let generation = self.scene_generation;
+                let origin = self.origin.position();
+                if hlod_tree
+                    .as_ref()
+                    .is_none_or(|(_, g, o)| *g != generation || *o != origin)
+                {
+                    let (_, tree) = self.prepare_hlod(session, bundle)?;
+                    hlod_tree = Some((tree, generation, origin));
+                }
+                if let Some((tree, _, _)) = &mut hlod_tree {
+                    let selection = tree.select(session.character().position)?;
+                    if !selection.proxies.is_empty() {
+                        result.hlod_selected_ticks += 1;
+                        result.peak_hlod_proxies =
+                            result.peak_hlod_proxies.max(selection.proxies.len());
+                    }
+                }
+            }
             result.peak_resident_cells = result.peak_resident_cells.max(diagnostics.resident_cells);
             result.peak_estimated_cell_bytes = result
                 .peak_estimated_cell_bytes
@@ -394,6 +482,7 @@ impl StreamedGame {
             let next = self.origin.to_world(session.character().position)?;
             let moved = (next[0] - previous[0]).hypot(next[2] - previous[2]);
             result.distance_travelled += moved;
+            result.peak_horizontal_speed = result.peak_horizontal_speed.max(moved * 60.);
             stalled = if moved < 0.0001 { stalled + 1 } else { 0 };
             if stalled >= 120 || next[1] < -1000. {
                 return Err("Walk stalled or fell below the safety floor".into());

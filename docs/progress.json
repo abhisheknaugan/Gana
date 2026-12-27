@@ -5670,6 +5670,16 @@
             "evidence": "crates/gana_player/tests/world.rs#reference_grid_walk_visits_both_axes_and_returns"
           },
           {
+            "name": "Probe streamed traversal at vehicle-scale speeds with cell budgets",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#reference_speed_probe_crosses_cells_and_restores_controller_speed"
+          },
+          {
+            "name": "Exercise streamed HLOD selection during speed probes",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#reference_speed_probe_selects_hlod_and_validates_cli"
+          },
+          {
             "name": "Restore streamed transform edits and collision from headless checkpoints",
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#streamed_checkpoint_restores_edits_collision_and_origin"

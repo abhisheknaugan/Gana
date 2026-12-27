@@ -16,6 +16,7 @@ cargo run --release -p gana_runtime --bin gana_world_traverse -- C:\worlds\refer
 cargo run --release -p gana_player -- --world C:\worlds\reference-v1 --world-play
 cargo run --release -p gana_player --bin gana_walk_verify -- C:\worlds\reference-v1 2100
 cargo run --release -p gana_player --bin gana_walk_verify -- C:\worlds\reference-v1 grid 10
+cargo run --release -p gana_player --bin gana_speed_verify -- C:\worlds\reference-v1 10 30 --hlod C:\worlds\reference-hlod --max-cell-bytes 8388608
 ```
 
 Use `--tiles 2 --seed 42` for a smaller fixture. The default seed is 42 and the
@@ -35,6 +36,31 @@ its tick budget. The report includes ground contact ticks, origin shifts,
 scene installations, waypoints and peak estimated resident cell bytes as JSON. Wall time includes
 streaming waits. This check runs without rendering or audio output and does
 not simulate a vehicle.
+
+The speed verifier follows the same grid using the collision-aware character
+controller at a requested speed in units per second. It accepts speeds from
+0.1 through 100. The optional HLOD directory exercises proxy selection while
+traveling. The optional cell byte budget fails the run before the next tick if
+estimated resident cell memory exceeds the limit. Bake the HLOD directory first
+using `gana_world_hlod`. Graph-controlled scenes reject HLOD probing.
+
+The [speed report](../benchmarks/reference-speed-windows-ryzen7900x.json) records
+three release runs at 30 units per second across the 10 km grid and back.
+Each reached 198 waypoints, shifted origin 61 times and selected a proxy for
+2,519 ticks. Peak estimated cell memory was 223,920 bytes. Sampled process
+working-set peaks were approximately 7.9 MiB. The 10 ms sampling interval can
+miss the final peak. Headless wall time after opening was 2.64 to 2.66 seconds.
+This is a speed and collision probe. It does not simulate vehicle dynamics or
+measure GPU memory, rendered frame times or audio output.
+
+On Windows, reproduce the sampled working-set report with the release binary and
+the baked HLOD directory. Choose a new output path to preserve prior results.
+
+```powershell
+cargo build --release -p gana_player --bin gana_speed_verify
+cargo run --release -p gana_runtime --bin gana_world_hlod -- C:\worlds\reference-v1 C:\worlds\reference-hlod 150 --grid 32
+.\tools\measure_reference_speed.ps1 -Executable .\target\release\gana_speed_verify.exe -World C:\worlds\reference-v1 -Hlod C:\worlds\reference-hlod -Output C:\worlds\speed-report.json
+```
 
 The verifier checks required cells and terrain IDs, snapshots, load failures,
 budget exclusions and peak serialized and estimated resident cell memory.
@@ -64,8 +90,8 @@ headless simulation time and excludes initial loading, rendering and audio.
 The fixture ships without HLOD proxies. The optional world HLOD baker can
 generate static cell proxies, though this fixture has only two eligible objects.
 It has no animated character or full gameplay loop.
-The walk verifier covers the specified path. It does not measure rendered
-frame times, actual vehicle travel, process memory or GPU memory. Headless
+The walk verifier covers the specified path. The speed probe samples process
+working set. Neither measures rendered frame times, vehicle dynamics or GPU memory. Headless
 transform checkpoint recovery is covered by separate player tests. Complete the
 authored showcase, run vehicle traversal and measure the declared hardware
 and platform targets before closing the V1-11 release gates.

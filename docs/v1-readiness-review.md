@@ -84,7 +84,12 @@ the origin and play state. Tests cover a fresh session and rejected overlays.
 Optional streamed cell HLOD supports offline static proxy baking, conservative
 mesh reduction and source validation. A Windows GPU smoke exercises selection.
 
-Run vehicle movement with HLOD and full memory measurements. Add unloaded-cell
+The headless speed probe traverses the reference grid at 30 units per second
+with HLOD selection and sampled process working-set evidence. It uses character
+collision and does not simulate vehicle dynamics. The reference fixture has one
+proxy group. Vehicle dynamics, GPU memory and rendered frame measurements remain open.
+
+Run representative vehicle movement with HLOD and full memory measurements. Add unloaded-cell
 and multilevel HLOD, and move proxy IO off the render thread. Extend persistent
 edits beyond authored transforms and validate interactive checkpoint integration.
 The headless walk covers the tile grid with origin shifts. Spatial profiles

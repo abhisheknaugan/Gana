@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "date": "2026-12-27",
+  "fixture": "reference-world-v1",
+  "build": "release",
+  "tiles_per_side": 10,
+  "requested_speed": 30.0,
+  "max_cell_bytes": 8388608,
+  "machine": "AMD Ryzen 9 7900X 12-Core Processor",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "measurement": "Headless character speed probe. Wall seconds exclude world open. OS peak working set sampled every 10 ms may miss the final peak.",
+  "limitations": [
+    "No vehicle dynamics, rendering or audio output",
+    "Estimated cell bytes exclude global resources and GPU allocations"
+  ],
+  "runs": [
+    {
+      "requested_speed": 30,
+      "peak_horizontal_speed": 30.168,
+      "ticks": 396082,
+      "waypoints_reached": 198,
+      "grounded_ticks": 396035,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 197999.937,
+      "hlod_selected_ticks": 2519,
+      "peak_hlod_proxies": 1,
+      "wall_seconds": 2.656,
+      "peak_process_working_set_bytes": 8220672
+    },
+    {
+      "requested_speed": 30,
+      "peak_horizontal_speed": 30.168,
+      "ticks": 396082,
+      "waypoints_reached": 198,
+      "grounded_ticks": 396035,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 197999.937,
+      "hlod_selected_ticks": 2519,
+      "peak_hlod_proxies": 1,
+      "wall_seconds": 2.655,
+      "peak_process_working_set_bytes": 8245248
+    },
+    {
+      "requested_speed": 30,
+      "peak_horizontal_speed": 30.168,
+      "ticks": 396082,
+      "waypoints_reached": 198,
+      "grounded_ticks": 396035,
+      "origin_shifts": 61,
+      "scene_installs": 396,
+      "peak_resident_cells": 2,
+      "peak_estimated_cell_bytes": 223920,
+      "distance_travelled": 197999.937,
+      "hlod_selected_ticks": 2519,
+      "peak_hlod_proxies": 1,
+      "wall_seconds": 2.648,
+      "peak_process_working_set_bytes": 8245248
+    }
+  ]
+}
