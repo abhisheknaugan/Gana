@@ -277,6 +277,8 @@ fn run() -> Result<bool, String> {
     let churn_violations = report.churn_budget_violations(route.churn_limits);
     let churn_passed = churn_violations.is_empty();
     let valid = report.is_valid()
+        && report.metrics.budget_rejected == 0
+        && report.stops.iter().all(|stop| stop.budget_excluded == 0)
         && churn_passed
         && latency_passed
         && memory_passed

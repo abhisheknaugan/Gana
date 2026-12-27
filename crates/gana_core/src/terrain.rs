@@ -532,6 +532,19 @@ impl HeightField {
         self.paint.as_deref()
     }
 
+    /// Replace the layer blend map with one normalized weight per grid vertex.
+    pub fn set_paint_weights(&mut self, weights: Vec<[u8; 4]>) -> Result<(), String> {
+        if weights.len() != self.width * self.depth
+            || weights
+                .iter()
+                .any(|w| w.iter().map(|&v| u16::from(v)).sum::<u16>() != 255)
+        {
+            return Err("Invalid terrain paint weights".into());
+        }
+        self.paint = Some(weights.into());
+        Ok(())
+    }
+
     pub fn layer_texture(&self, layer: usize) -> Option<&Texture> {
         self.layers.get(layer)?.as_deref()
     }

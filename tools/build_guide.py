@@ -11,6 +11,7 @@ REPO = "https://github.com/abhisheknaugan/Gana"
 PAGES = {
     "guide": "Getting started",
     "standalone-player": "Standalone player",
+    "reference-world": "Reference world",
     "windows-setup": "Windows setup",
     "editor-design": "Editor",
     "asset-import": "Asset import",

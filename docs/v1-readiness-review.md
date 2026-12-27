@@ -74,10 +74,15 @@ Tests exercise movement, collision, trigger transitions, global graph and UI
 state, localization, object interactions and Windows rendering. Audio and
 particle residency and global vegetation resources are integrated. Dynamic
 boxes cross cells with pinned sources and retain state across play checkpoints.
-Origin rebasing, game packaging and the reference-world
-traversal remain open. See the [player guide](standalone-player.md).
+The standalone window coordinates origin rebasing. A deterministic 10 km
+terrain, water and vegetation fixture passes headless spatial route checks on
+Windows. See the [reference world guide](reference-world.md) and
+[player guide](standalone-player.md).
 
-Run the 10 km reference world with physics, vegetation, origin changes and persisted edits under memory budgets.
+Run the 10 km reference world with HLOD, physical walking and vehicle movement,
+origin changes and persisted edits under measured memory budgets. The current
+spatial profiles cover all tiles and enforce cell budgets. They do not establish
+full gameplay or platform acceptance.
 
 ## V1-12
 

@@ -3085,3 +3085,13 @@ localize subsequent snapshots with `localize_streamed_scene`. Use the origin
 checkpoint envelope when saving a rebased session. Loading the envelope coordinates
 the frame change with caller-owned effects. Plain saves and loads reject nonzero
 streamed frames. The standalone headless tick helper does not schedule rebases.
+
+## Reference world fixture
+
+The runtime generates aligned heightfields from a shared world-space noise
+field. Normalized paint weights assign shore, grass and rock layers by height.
+The fixture exports terrain bundles, water, a seeded vegetation profile and
+interactive runtime resources through the normal world exporter. The traversal
+tool checks every tile along generated outbound and return routes, including
+peak cell memory budgets. The [reference world guide](reference-world.md)
+records measurements and remaining acceptance work.

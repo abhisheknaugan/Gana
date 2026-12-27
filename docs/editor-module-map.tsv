@@ -159,6 +159,7 @@ crates/gana_runtime/src/bin/gana_graph_inspect.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_headless.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_nav_areas.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_prefab_inspect.rs	Delivery / Command line
+crates/gana_runtime/src/bin/gana_reference_world.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_rigid_headless.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_scene_bundle.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_scene_inspect.rs	Delivery / Command line
@@ -240,6 +241,7 @@ crates/gana_runtime/src/perception_behavior.rs	Gameplay / Navigation
 crates/gana_runtime/src/player_authority.rs	Networking / Multiplayer
 crates/gana_runtime/src/prediction.rs	Networking / Multiplayer
 crates/gana_runtime/src/quality.rs	Rendering / Viewport
+crates/gana_runtime/src/reference_world.rs	World / Streaming
 crates/gana_runtime/src/remote_players.rs	Networking / Multiplayer
 crates/gana_runtime/src/render_batches.rs	Rendering / Geometry
 crates/gana_runtime/src/render_camera.rs	Rendering / Viewport

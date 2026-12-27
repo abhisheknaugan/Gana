@@ -5645,6 +5645,26 @@
             "evidence": "crates/gana_runtime/tests/world_export_cli.rs#world_export_accepts_scene_bundles_and_terrain_cell_storage"
           },
           {
+            "name": "Generate aligned and painted reference terrain tiles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/reference_world.rs#reference_tiles_share_borders_and_partition_resources"
+          },
+          {
+            "name": "Generate reference traversal routes covering every tile",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/reference_world.rs#reference_routes_cover_outbound_and_return_cells"
+          },
+          {
+            "name": "Verify exported reference routes and reject exceeded budgets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/reference_world_cli.rs#exported_reference_routes_enforce_budgets_and_protect_existing_output"
+          },
+          {
+            "name": "Run reference terrain, water, audio and vegetation in streamed gameplay",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#reference_world_runs_as_streamed_gameplay"
+          },
+          {
             "name": "Implement, test and document Persistent world changes",
             "status": "todo"
           }

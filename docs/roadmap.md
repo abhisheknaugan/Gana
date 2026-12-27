@@ -26,8 +26,9 @@ pinned and collision loaded around their current positions. They pause and
 resume when the relevant regions leave and return to residency. Streamed play
 checkpoints preserve body state and migration records. Scene cameras and
 cinematic playback stream with shared-budget observers. The standalone window
-rebases its local frame as the character travels. Reference-world validation
-remains open under V1-11 and V1-23.
+rebases its local frame as the character travels. A deterministic 10 km fixture
+covers every tile in headless spatial route checks with cell memory limits.
+Physical traversal, HLOD and release validation remain open under V1-11 and V1-23.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

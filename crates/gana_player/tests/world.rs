@@ -135,6 +135,56 @@ fn streamed_game_rebases_spawn_and_keeps_catalog_queries_global() {
 }
 
 #[test]
+fn reference_world_runs_as_streamed_gameplay() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    assert!(!session.scene().terrains.is_empty());
+    assert!(!session.scene().audio_emitters.is_empty());
+    assert!(session.water_at([500., 19., 500.]).unwrap().is_some());
+    let start = session.character().position;
+    session.input().set_key(87, true);
+    game.advance_ticks(&mut session, 120).unwrap();
+    let p = session.character().position;
+    assert!((p[0] - start[0]).hypot(p[2] - start[2]) > 1.);
+    let vegetation = session
+        .prepare_vegetation_batches(&[[f64::from(p[0]), f64::from(p[2])]], |_, _| 1.)
+        .unwrap();
+    assert!(vegetation.is_some());
+    assert!(game.presentation_ready(&session).unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
+fn reference_world_gpu_smoke() {
+    let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 2,
+        seed: 42,
+    })
+    .unwrap();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--smoke-test"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Streamed gameplay viewport smoke passed")
+    );
+}
+
+#[test]
 fn corrupted_cell_is_reported_by_preview_and_route_check() {
     let scratch = Scratch::world();
     std::fs::write(scratch.0.join("cell_0_0.gana"), b"invalid scene").unwrap();

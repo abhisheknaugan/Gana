@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(metrics.generated_chunks, 1);
         assert_eq!(
             metrics.resident_instances,
-            stream.chunks().values().map(Vec::len).sum()
+            stream.chunks().values().map(Vec::len).sum::<usize>()
         );
         assert!(
             metrics.instance_capacity_bytes

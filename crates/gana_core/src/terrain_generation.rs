@@ -47,6 +47,19 @@ fn noise(x: f64, z: f64, seed: u64) -> f64 {
 impl HeightField {
     /// Replace heights with deterministic fractal value noise, keeping paint and layers.
     pub fn generate_noise(&mut self, settings: TerrainNoise) -> Result<(), String> {
+        self.generate_noise_at(settings, [0.; 2])
+    }
+
+    /// Sample the same noise field in world XZ coordinates. Adjacent translated
+    /// heightfields share identical border samples when their grids align.
+    pub fn generate_noise_at(
+        &mut self,
+        settings: TerrainNoise,
+        center: [f64; 2],
+    ) -> Result<(), String> {
+        if center.iter().any(|v| !v.is_finite() || v.abs() > 1e9) {
+            return Err("Invalid terrain noise origin".into());
+        }
         if !(0. ..=1000.).contains(&settings.amplitude)
             || !(0.01..=1_000_000.).contains(&settings.wavelength)
             || !(1..=8).contains(&settings.octaves)
@@ -62,8 +75,8 @@ impl HeightField {
                 for octave in 0..settings.octaves {
                     let scale = frequency / f64::from(settings.wavelength);
                     sum += noise(
-                        f64::from(p[0]) * scale,
-                        f64::from(p[2]) * scale,
+                        (f64::from(p[0]) + center[0]) * scale,
+                        (f64::from(p[2]) + center[1]) * scale,
                         settings.seed.wrapping_add(u64::from(octave)),
                     ) * weight;
                     total += weight;
@@ -113,5 +126,21 @@ mod tests {
             })
             .is_err());
         assert_eq!(same, before);
+    }
+
+    #[test]
+    fn world_offset_noise_and_paint_reject_invalid_inputs_atomically() {
+        let mut field = HeightField::flat(5, 5, 2., 0.).unwrap();
+        field
+            .generate_noise_at(TerrainNoise::default(), [1000., -2000.])
+            .unwrap();
+        field.set_paint_weights(vec![[0, 200, 55, 0]; 25]).unwrap();
+        let before = field.clone();
+        assert!(field
+            .generate_noise_at(TerrainNoise::default(), [f64::NAN, 0.])
+            .is_err());
+        assert!(field.set_paint_weights(vec![[0, 0, 0, 0]; 25]).is_err());
+        assert!(field.set_paint_weights(vec![[255, 0, 0, 0]; 24]).is_err());
+        assert_eq!(field, before);
     }
 }

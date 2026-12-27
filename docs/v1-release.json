@@ -300,7 +300,8 @@
         {
           "id": "V1-11-G04",
           "name": "Enforce traversal and memory budgets on the 10 km by 10 km reference world",
-          "status": "unassessed"
+          "status": "open",
+          "review": "docs/v1-readiness-review.md#v1-11"
         }
       ],
       "targets": [

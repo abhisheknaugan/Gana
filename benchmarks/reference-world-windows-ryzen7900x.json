@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "date": "2026-12-27",
+  "fixture": "reference-world-v1",
+  "seed": 42,
+  "tiles_per_side": 10,
+  "tile_meters": 1000,
+  "heightfield_side": 33,
+  "machine": "Windows AMD Ryzen 9 7900X",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "build": "release",
+  "cache": "generated immediately before runs; OS cache warm",
+  "measurement": "headless streaming and snapshot validation; wall time includes process and JSON output",
+  "limitations": [
+    "Spatial sampling profiles do not simulate walking or vehicle physics",
+    "Estimated cell memory excludes process RSS, GPU and global assets",
+    "No HLOD, animated character or full showcase validation"
+  ],
+  "runs": [
+    {
+      "elapsed_ms": 1457.17,
+      "reloads": 99,
+      "run": 1,
+      "stops": 1585,
+      "peak_estimated_bytes": 223920.0,
+      "profile": "walk",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6005999999999996,
+      "loaded": 199
+    },
+    {
+      "elapsed_ms": 1451.18,
+      "reloads": 99,
+      "run": 2,
+      "stops": 1585,
+      "peak_estimated_bytes": 223920.0,
+      "profile": "walk",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6103,
+      "loaded": 199
+    },
+    {
+      "elapsed_ms": 1434.89,
+      "reloads": 99,
+      "run": 3,
+      "stops": 1585,
+      "peak_estimated_bytes": 223920.0,
+      "profile": "walk",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6134,
+      "loaded": 199
+    },
+    {
+      "elapsed_ms": 743.93,
+      "reloads": 99,
+      "run": 1,
+      "stops": 199,
+      "peak_estimated_bytes": 128216.0,
+      "profile": "vehicle",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6199,
+      "loaded": 199
+    },
+    {
+      "elapsed_ms": 725.82,
+      "reloads": 99,
+      "run": 2,
+      "stops": 199,
+      "peak_estimated_bytes": 128216.0,
+      "profile": "vehicle",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6176,
+      "loaded": 199
+    },
+    {
+      "elapsed_ms": 720.47,
+      "reloads": 99,
+      "run": 3,
+      "stops": 199,
+      "peak_estimated_bytes": 128216.0,
+      "profile": "vehicle",
+      "valid": true,
+      "unloaded": 198,
+      "load_p95_ms": 2.6093,
+      "loaded": 199
+    }
+  ]
+}
