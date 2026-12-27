@@ -31,11 +31,15 @@ pub struct WorldPreview {
 
 impl WorldPreview {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let world = StreamedWorld::with_options(
+        let world = StreamedWorld::with_asset_caches(
             WorldBundle::open(path)?,
             stream_config(),
             stream_options(),
             None,
+            gana_runtime::WorldMeshCacheBudget {
+                serialized_bytes: 64 * 1024 * 1024,
+                estimated_bytes: 128 * 1024 * 1024,
+            },
         )?;
         let scene = world.snapshot()?;
         Ok(Self {

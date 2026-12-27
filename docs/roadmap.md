@@ -1237,3 +1237,8 @@ section bundles retain source links. Source fingerprints guard registry refresh,
 and incompatible section counts leave the scene unchanged. OBJ sectioning
 preserves smoothing across boundaries. On-demand source paging remains open
 under the production bottleneck audit.
+
+V1-04 and V1-23 now support verified mesh document reuse across streamed world
+cells. Asset bundle export externalizes meshes and terrain, and the editor and
+player use a bounded mesh cache. Source conversion paging and aggregate GPU
+residency remain open. The production audit tracks these independently.

@@ -127,8 +127,17 @@ impl WorldCellStore {
         &self,
         cell: CellCoord,
     ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
+        self.bundle_load_cancellable(cell, &|| false)
+    }
+
+    pub(crate) fn bundle_load_cancellable(
+        &self,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<scene_io::BundleSceneLoad>, String> {
         if self.is_bundle(cell)? {
-            scene_io::BundleSceneLoad::open(&self.bundle_path(cell)).map(Some)
+            scene_io::BundleSceneLoad::open_cancellable(&self.bundle_path(cell), cancelled)
+                .map(Some)
         } else {
             std::fs::metadata(self.path(cell)).map_err(|e| e.to_string())?;
             Ok(None)
@@ -435,6 +444,23 @@ impl WorldBundle {
         cell_size: f64,
         terrain_bundles: bool,
     ) -> Result<WorldExportPlan, String> {
+        Self::plan_export_storage(scene, cell_size, terrain_bundles, false)
+    }
+
+    /// Plan bundles for cells containing meshes or terrain.
+    pub fn plan_asset_bundle_export(
+        scene: &Scene,
+        cell_size: f64,
+    ) -> Result<WorldExportPlan, String> {
+        Self::plan_export_storage(scene, cell_size, true, true)
+    }
+
+    fn plan_export_storage(
+        scene: &Scene,
+        cell_size: f64,
+        terrain_bundles: bool,
+        mesh_bundles: bool,
+    ) -> Result<WorldExportPlan, String> {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let global_bytes = scene_io::encode(&split.global)?.len();
         let catalog_bytes = split.catalog()?.encode()?.len();
@@ -444,7 +470,8 @@ impl WorldBundle {
             .cells
             .iter()
             .map(|(&cell, scene)| {
-                let bundled = terrain_bundles && !scene.terrains.is_empty();
+                let bundled = (terrain_bundles && !scene.terrains.is_empty())
+                    || (mesh_bundles && !scene.assets.is_empty());
                 let bytes = if bundled {
                     scene_io::bundle_encoded_size(scene).and_then(|size| {
                         size.manifest_bytes
@@ -517,7 +544,7 @@ impl WorldBundle {
         scene: &Scene,
         cell_size: f64,
     ) -> Result<Self, String> {
-        Self::export_new_with_storage(root, scene, cell_size, false)
+        Self::export_new_with_storage(root, scene, cell_size, false, false)
     }
 
     /// Export terrain-bearing cells as bundles. Other cells retain inline storage.
@@ -526,7 +553,16 @@ impl WorldBundle {
         scene: &Scene,
         cell_size: f64,
     ) -> Result<Self, String> {
-        Self::export_new_with_storage(root, scene, cell_size, true)
+        Self::export_new_with_storage(root, scene, cell_size, true, false)
+    }
+
+    /// Externalize mesh and terrain documents in each applicable cell.
+    pub fn export_new_with_asset_bundles(
+        root: impl AsRef<Path>,
+        scene: &Scene,
+        cell_size: f64,
+    ) -> Result<Self, String> {
+        Self::export_new_with_storage(root, scene, cell_size, true, true)
     }
 
     fn export_new_with_storage(
@@ -534,6 +570,7 @@ impl WorldBundle {
         scene: &Scene,
         cell_size: f64,
         terrain_bundles: bool,
+        mesh_bundles: bool,
     ) -> Result<Self, String> {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let catalog = split.catalog()?;
@@ -545,7 +582,9 @@ impl WorldBundle {
         let write = || -> Result<(), String> {
             scene_io::save(&store.root.join("global.gana"), &split.global)?;
             for (&cell, scene) in &split.cells {
-                if terrain_bundles && !scene.terrains.is_empty() {
+                if (terrain_bundles && !scene.terrains.is_empty())
+                    || (mesh_bundles && !scene.assets.is_empty())
+                {
                     store.save_bundle_new(cell, scene)?;
                 } else {
                     store.save(cell, scene)?;
@@ -567,6 +606,81 @@ mod tests {
     use crate::{LoadOutcome, StreamAction, StreamConfig, WorldStreamer};
     use gana_core::{PartitionBounds, WorldPartition};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn asset_bundle_world_streams_shared_mesh_revisions() {
+        use crate::{StreamedWorld, WorldMeshCacheBudget, WorldStreamOptions};
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        let root =
+            std::env::temp_dir().join(format!("gana-world-mesh-stream-{}", std::process::id()));
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(
+                MeshAsset::new(
+                    "Triangle".into(),
+                    Mesh::new(
+                        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                        vec![[0, 1, 2]],
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        for (id, x) in [(1, 1.), (2, 21.)] {
+            let transform = Transform {
+                position: [x, 0., 1.],
+                ..Transform::default()
+            };
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: "Triangle".into(),
+                transform,
+            });
+        }
+        let plan = WorldBundle::plan_asset_bundle_export(&scene, 10.).unwrap();
+        assert!(plan.cells.iter().all(|c| c.bundled));
+        let bundle = WorldBundle::export_new_with_asset_bundles(&root, &scene, 10.).unwrap();
+        let config = StreamConfig {
+            load_distance: 2.,
+            unload_distance: 3.,
+            max_resident: 2,
+            max_in_flight: 1,
+        };
+        let options = WorldStreamOptions {
+            terrain_cache_bytes: Some(1_000_000),
+            ..Default::default()
+        };
+        let budget = WorldMeshCacheBudget {
+            serialized_bytes: 1_000_000,
+            estimated_bytes: 1_000_000,
+        };
+        let mut world =
+            StreamedWorld::with_asset_caches(bundle, config, options, None, budget).unwrap();
+        for (position, cell) in [
+            ([1., 1.], CellCoord { x: 0, z: 0 }),
+            ([21., 1.], CellCoord { x: 2, z: 0 }),
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = world.update(position).unwrap();
+                assert!(update.failed.is_empty());
+                if world.cells().contains_key(&cell) {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+        let stats = world.mesh_cache_stats().unwrap();
+        assert_eq!(stats.documents_read, 1);
+        assert_eq!(stats.reused_documents, 1);
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn terrain_cell_bundles_stream_with_actual_serialized_budgets() {

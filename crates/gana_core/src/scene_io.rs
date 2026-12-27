@@ -404,6 +404,106 @@ pub struct VerifiedBundleTerrain {
     terrain: crate::TerrainAsset,
 }
 
+/// An immutable external mesh revision referenced by a bundle manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BundleMeshEntry {
+    pub mesh: u64,
+    pub fingerprint: u64,
+    pub serialized_bytes: u64,
+}
+
+/// A decoded mesh whose identity and document fingerprint have been checked.
+#[derive(Clone)]
+pub struct VerifiedBundleMesh {
+    entry: BundleMeshEntry,
+    asset: crate::MeshAsset,
+}
+
+impl VerifiedBundleMesh {
+    pub fn entry(&self) -> BundleMeshEntry {
+        self.entry
+    }
+    pub fn asset(&self) -> &crate::MeshAsset {
+        &self.asset
+    }
+}
+
+/// Read individual mesh revisions from one captured bundle manifest.
+#[derive(Clone)]
+pub struct BundleMeshReader {
+    directory: std::path::PathBuf,
+    entries: std::collections::BTreeMap<u64, BundleMeshEntry>,
+}
+
+impl BundleMeshReader {
+    pub fn open(directory: &Path) -> Result<Self, String> {
+        let manifest = read_bundle_manifest(directory)?;
+        Self::from_manifest(directory, &manifest)
+    }
+
+    fn from_manifest(directory: &Path, manifest: &str) -> Result<Self, String> {
+        let directory = directory.canonicalize().map_err(|e| e.to_string())?;
+        let sizes = bundle_mesh_reference_sizes(&directory, manifest)?;
+        let mut entries = std::collections::BTreeMap::new();
+        for line in manifest
+            .lines()
+            .filter(|line| line.starts_with("mesh-external "))
+        {
+            let (mesh, fingerprint) = external_mesh_reference(line)?;
+            let serialized_bytes = *sizes
+                .get(&mesh_document_name(mesh, fingerprint))
+                .ok_or("Missing external mesh")?;
+            entries.insert(
+                mesh,
+                BundleMeshEntry {
+                    mesh,
+                    fingerprint,
+                    serialized_bytes,
+                },
+            );
+        }
+        Ok(Self { directory, entries })
+    }
+
+    pub fn entries(&self) -> impl ExactSizeIterator<Item = BundleMeshEntry> + '_ {
+        self.entries.values().copied()
+    }
+
+    pub fn load_verified(&self, id: u64) -> Result<VerifiedBundleMesh, String> {
+        self.load_verified_cancellable(id, &|| false)
+    }
+
+    pub fn load_verified_cancellable(
+        &self,
+        id: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<VerifiedBundleMesh, String> {
+        let entry = *self.entries.get(&id).ok_or("Mesh not found in bundle")?;
+        let path = self
+            .directory
+            .join(mesh_document_name(id, entry.fingerprint));
+        let size = std::fs::symlink_metadata(&path)
+            .map_err(|e| e.to_string())?
+            .len();
+        if size != entry.serialized_bytes {
+            return Err("Mesh document changed size".into());
+        }
+        let asset =
+            read_external_mesh_cancellable(&self.directory, id, entry.fingerprint, cancelled)?;
+        if cancelled() {
+            return Err("Bundle mesh loading cancelled".into());
+        }
+        if std::fs::symlink_metadata(&path)
+            .map_err(|e| e.to_string())?
+            .len()
+            != size
+        {
+            return Err("Mesh document changed size".into());
+        }
+        Ok(VerifiedBundleMesh { entry, asset })
+    }
+}
+
 impl VerifiedBundleTerrain {
     pub fn entry(&self) -> BundleTerrainEntry {
         self.entry
@@ -517,6 +617,7 @@ pub struct BundleSceneLoad {
     loaded: std::collections::HashMap<u64, (crate::TerrainAsset, usize)>,
     pending_meshes: std::collections::VecDeque<(u64, u64, u64)>,
     loaded_meshes: std::collections::HashMap<u64, (crate::MeshAsset, u64)>,
+    mesh_reader: BundleMeshReader,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -543,17 +644,17 @@ impl BundleSceneLoad {
             return Err("Bundle terrain loading cancelled".into());
         }
         let reader = BundleTerrainReader::from_manifest(directory, &manifest)?;
+        let mesh_reader = BundleMeshReader::from_manifest(directory, &manifest)?;
         let pending = reader.entries().collect();
-        let mesh_sizes = bundle_mesh_reference_sizes(&reader.directory, &manifest)?;
+        let mesh_entries: std::collections::HashMap<_, _> =
+            mesh_reader.entries().map(|e| (e.mesh, e)).collect();
         let pending_meshes = manifest
             .lines()
             .filter(|line| line.starts_with("mesh-external "))
             .map(|line| {
                 let (id, fingerprint) = external_mesh_reference(line)?;
-                let size = *mesh_sizes
-                    .get(&mesh_document_name(id, fingerprint))
-                    .ok_or("Missing external mesh")?;
-                Ok((id, fingerprint, size))
+                let entry = mesh_entries.get(&id).ok_or("Missing external mesh")?;
+                Ok((id, fingerprint, entry.serialized_bytes))
             })
             .collect::<Result<_, String>>()?;
         Ok(Self {
@@ -563,7 +664,51 @@ impl BundleSceneLoad {
             loaded: std::collections::HashMap::new(),
             pending_meshes,
             loaded_meshes: std::collections::HashMap::new(),
+            mesh_reader,
         })
+    }
+
+    /// Reader for the exact manifest captured by this staging session.
+    pub fn mesh_reader(&self) -> &BundleMeshReader {
+        &self.mesh_reader
+    }
+
+    /// Pending external mesh revisions in staging order.
+    pub fn pending_mesh_entries(&self) -> impl ExactSizeIterator<Item = BundleMeshEntry> + '_ {
+        self.pending_meshes
+            .iter()
+            .map(|&(mesh, fingerprint, serialized_bytes)| BundleMeshEntry {
+                mesh,
+                fingerprint,
+                serialized_bytes,
+            })
+    }
+
+    /// Stage verified revisions from this manifest atomically. No files are read.
+    pub fn stage_verified_meshes(
+        &mut self,
+        documents: &[&VerifiedBundleMesh],
+    ) -> Result<(), String> {
+        let pending: std::collections::HashMap<_, _> = self
+            .pending_mesh_entries()
+            .map(|entry| (entry.mesh, entry))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for document in documents {
+            let entry = document.entry();
+            if !seen.insert(entry.mesh) || pending.get(&entry.mesh) != Some(&entry) {
+                return Err("Verified mesh does not match a pending revision".into());
+            }
+        }
+        for document in documents {
+            let entry = document.entry();
+            self.loaded_meshes.insert(
+                entry.mesh,
+                (document.asset().clone(), entry.serialized_bytes),
+            );
+        }
+        self.pending_meshes.retain(|(id, _, _)| !seen.contains(id));
+        Ok(())
     }
 
     /// Move pending documents to the front in the supplied order. Unlisted
@@ -2527,6 +2672,42 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_reader_stages_only_matching_verified_revisions() {
+        let dir = std::env::temp_dir().join(format!("gana-mesh-reader-{}", std::process::id()));
+        let mesh = crate::Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(crate::MeshAsset::new("Original".into(), mesh).unwrap())
+            .unwrap();
+        save_bundle(&dir, &scene).unwrap();
+        let reader = BundleMeshReader::open(&dir).unwrap();
+        assert_eq!(reader.entries().len(), 1);
+        assert!(reader.load_verified_cancellable(id, &|| true).is_err());
+        let original = reader.load_verified(id).unwrap();
+        let mut load = BundleSceneLoad::open(&dir).unwrap();
+        assert!(load.stage_verified_meshes(&[&original, &original]).is_err());
+        assert_eq!(load.pending_mesh_entries().len(), 1);
+        scene.assets[0].name = "Renamed".into();
+        update_bundle(&dir, &scene).unwrap();
+        let mut updated = BundleSceneLoad::open(&dir).unwrap();
+        assert!(updated.stage_verified_meshes(&[&original]).is_err());
+        assert_eq!(updated.pending_mesh_entries().len(), 1);
+        load.stage_verified_meshes(&[&original]).unwrap();
+        assert_eq!(load.finish().unwrap().assets[0].name, "Original");
+        let entry = original.entry();
+        let file = dir.join(mesh_document_name(entry.mesh, entry.fingerprint));
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(file, bytes).unwrap();
+        assert!(reader.load_verified(id).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn mesh_payload_reads_legacy_and_rejects_invalid_compression() {

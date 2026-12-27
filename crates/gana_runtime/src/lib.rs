@@ -141,6 +141,7 @@ mod world_hlod_cross;
 mod world_layer_history;
 mod world_layer_validation;
 mod world_loader;
+mod world_mesh_cache;
 mod world_patch_validation;
 mod world_runtime;
 mod world_store;
@@ -387,6 +388,7 @@ pub use world_hlod_cross::{
 pub use world_layer_history::WorldLayerHistory;
 pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
 pub use world_loader::{LoadOutcome, LoadResult, WorldLoader};
+pub use world_mesh_cache::{WorldMeshCache, WorldMeshCacheBudget, WorldMeshCacheStats};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};
 pub use world_runtime::{
     StreamedWorld, WorldBudgetExclusion, WorldCellDiagnostics, WorldCellState, WorldDiagnostics,

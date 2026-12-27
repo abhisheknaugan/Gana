@@ -3328,3 +3328,20 @@ The background editor worker checks the source fingerprint and rejects stale
 scene links. Registry refresh checks that fingerprint again before publishing
 the updated dependency graph. See
 [sectioned models](asset-import.md#sectioned-static-models).
+
+## Verified world mesh pages
+
+World asset bundles externalize mesh documents per cell. A bundle reader captures
+the manifest revision and can verify and decode an individual mesh. Staging accepts
+only matching verified revisions. The world loader optionally reuses these meshes
+across cells with an LRU cache bounded by serialized bytes and estimated decoded
+heap bytes. The cache is separate from cell residency and GPU budgets. Eviction
+releases cache ownership while scenes may retain shared mesh allocations.
+
+Editor world export writes asset bundles. The player and editor preview enable
+the cache with 64 MiB serialized and 128 MiB estimated decoded budgets. Oversized
+pages bypass the cache and still load through the cell budget. The editor preview
+shows cache usage and reuse counts. Inline cells remain compatible and do not
+provide separately reusable mesh pages. This is cooked scene paging across cells.
+Source conversion still retains geometry in memory. See the
+[world guide](reference-world.md) for export and measurement commands.

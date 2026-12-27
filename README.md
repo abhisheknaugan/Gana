@@ -19,7 +19,7 @@ Authored box collision filters work in rigid previews, play sessions and prefabs
 current limits are documented in the [architecture](docs/architecture.md).
 For game export, standalone execution and streamed-world gameplay, see the [player guide](docs/standalone-player.md).
 The player guide also covers loading world layers, preserving them in quick saves and testing them with headless scripts.
-For the reproducible 10 km streaming fixture, see the [reference world guide](docs/reference-world.md).
+For the reproducible 10 km streaming fixture and shared mesh pages, see the [reference world guide](docs/reference-world.md).
 
 ## Why Gana?
 

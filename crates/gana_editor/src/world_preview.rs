@@ -24,7 +24,7 @@ pub struct WorldPreview {
 
 impl WorldPreview {
     pub fn new(bundle: WorldBundle, camera: Camera) -> Result<Self, String> {
-        let world = StreamedWorld::with_memory_budget(
+        let world = StreamedWorld::with_asset_caches(
             bundle,
             StreamConfig {
                 load_distance: 256.,
@@ -32,7 +32,15 @@ impl WorldPreview {
                 max_resident: 32,
                 max_in_flight: 4,
             },
-            QualityTier::Medium.settings().world_decoded_bytes,
+            gana_runtime::WorldStreamOptions {
+                estimated_cell_bytes: Some(QualityTier::Medium.settings().world_decoded_bytes),
+                ..Default::default()
+            },
+            None,
+            gana_runtime::WorldMeshCacheBudget {
+                serialized_bytes: 64 * 1024 * 1024,
+                estimated_bytes: 128 * 1024 * 1024,
+            },
         )?;
         let source = world.snapshot()?;
         let mut view = Editor::default();
@@ -156,8 +164,18 @@ impl WorldPreview {
             format!("World cell {}, {}: {error} | Esc to close", cell.x, cell.z)
         } else {
             let diagnostics = self.world.diagnostics();
+            let mesh_cache = self
+                .world
+                .mesh_cache_stats()
+                .map_or(String::new(), |cache| {
+                    format!(
+                        " | mesh cache {:.1} MiB, {} reused",
+                        cache.estimated_bytes as f64 / (1024. * 1024.),
+                        cache.reused_documents
+                    )
+                });
             format!(
-                "World preview | {} cells | {} pending | {:.1} MiB estimated | {} budget excluded | Esc to close",
+                "World preview | {} cells | {} pending | {:.1} MiB estimated | {} budget excluded{mesh_cache} | Esc to close",
                 diagnostics.resident_cells,
                 diagnostics.pending_loads,
                 diagnostics.estimated_bytes as f64 / (1024. * 1024.),

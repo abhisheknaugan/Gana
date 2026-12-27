@@ -26,6 +26,18 @@ impl HeapEstimate {
     }
 }
 
+impl crate::MeshAsset {
+    /// Estimated decoded heap storage for this asset, excluding GPU and temporary buffers.
+    pub fn estimated_heap_bytes(&self) -> u64 {
+        let mut heap = HeapEstimate::default();
+        heap.add(self.name.capacity());
+        if heap.shared(Arc::as_ptr(&self.mesh) as usize, size_of::<crate::Mesh>()) {
+            self.mesh.account_heap(&mut heap);
+        }
+        heap.bytes
+    }
+}
+
 impl Scene {
     /// Estimate decoded heap bytes. Shared allocations are counted once per scene.
     /// GPU resources, allocator overhead and temporary loading buffers are excluded.

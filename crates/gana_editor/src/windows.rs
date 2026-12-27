@@ -1365,7 +1365,11 @@ fn export_world_bundle(hwnd: Handle, e: &mut Editor) {
         return;
     };
     let root = parent.join("Gana World");
-    e.status = match gana_runtime::WorldBundle::export_new(&root, &e.scene, e.world_cell_size) {
+    e.status = match gana_runtime::WorldBundle::export_new_with_asset_bundles(
+        &root,
+        &e.scene,
+        e.world_cell_size,
+    ) {
         Ok(_) => format!("World exported to {}", root.display()),
         Err(error) => {
             alert(hwnd, &error);

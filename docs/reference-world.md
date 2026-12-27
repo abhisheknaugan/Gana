@@ -105,3 +105,27 @@ working set. Neither measures rendered frame times, vehicle dynamics or GPU memo
 transform checkpoint recovery is covered by separate player tests. Complete the
 authored showcase, run vehicle traversal and measure the declared hardware
 and platform targets before closing the V1-11 release gates.
+# World mesh pages
+
+Export a world with independently stored mesh and terrain documents using
+`cargo run -p gana_runtime --bin gana_world_export -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE --asset-bundles`.
+Use `plan SCENE_OR_BUNDLE CELL_SIZE --asset-bundles --json` to inspect the
+serialized cell sizes before exporting. The editor's world bundle export uses
+this storage mode. Existing inline worlds remain readable.
+
+The streamed player and editor preview cache verified external mesh revisions.
+The runtime API exposes `StreamedWorld::with_asset_caches` and
+`mesh_cache_stats` for custom budgets and counters. The cache budget excludes
+meshes retained by active scenes, temporary decoding buffers and GPU allocations.
+Decoded estimates count shared textures conservatively per cached mesh.
+An oversized mesh bypasses the cache and remains subject to the cell budgets.
+
+Run the synthetic release benchmark with
+`cargo test -p gana_runtime --lib --release shared_textured_mesh_cache_benchmark -- --ignored --nocapture`.
+It compares independent cell loads with shared verified mesh pages and reports
+estimated mesh storage and elapsed time. Results depend on the machine and filesystem.
+
+On one Windows release run, the synthetic 16-cell fixture took 47.8 ms with independent
+loads and 10.0 ms with caching. Estimated mesh storage was 4,203,872 bytes across
+independent loads versus 262,752 bytes in the cache. This is a single fixture run,
+not a general performance guarantee.

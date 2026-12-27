@@ -197,6 +197,16 @@ impl WorldTerrainCache {
         cell: CellCoord,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Scene, u64), String> {
+        self.load_with_mesh_cache(store, cell, cancelled, None)
+    }
+
+    pub(crate) fn load_with_mesh_cache(
+        &mut self,
+        store: &WorldCellStore,
+        cell: CellCoord,
+        cancelled: &dyn Fn() -> bool,
+        mut mesh_cache: Option<&mut crate::WorldMeshCache>,
+    ) -> Result<(Scene, u64), String> {
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
@@ -204,7 +214,11 @@ impl WorldTerrainCache {
         // position until the replacement scene has been validated successfully.
         let previous = self.cells.get(&cell).cloned();
         let Some(reader) = store.terrain_reader_cancellable(cell, cancelled)? else {
-            let result = store.load_with_size_cancellable(cell, cancelled)?;
+            let result = if let Some(cache) = mesh_cache.as_mut() {
+                cache.load_cell(store, cell, cancelled)?
+            } else {
+                store.load_with_size_cancellable(cell, cancelled)?
+            };
             self.remove_cell(cell);
             self.order.retain(|key| *key != cell);
             return Ok(result);
@@ -252,6 +266,9 @@ impl WorldTerrainCache {
         let mut load = store
             .bundle_load_reusing_cancellable(cell, &residency, cancelled)?
             .ok_or("World cell storage changed")?;
+        if let Some(cache) = mesh_cache.as_mut() {
+            cache.stage(&mut load, cancelled)?;
+        }
         loop {
             if cancelled() {
                 return Err("World cell load cancelled".into());
