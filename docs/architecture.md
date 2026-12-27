@@ -2923,6 +2923,10 @@ UNITS to fail a run when the peak exceeds a chosen tolerance. The initial
 scene is included in the peak, even if the first tick resolves the error.
 
 Dependency-triggered model reimport uses the asset registry's reverse graph.
+The registry maintains a derived reverse index when dependencies change and
+rebuilds it when loading a registry. Queries visit affected assets and their
+dependents without rebuilding the full graph. The index consumes additional
+memory and is not serialized independently of the forward dependencies.
 For scene sources with matching project-relative registry paths, it imports
 glTF, GLB or OBJ from a source snapshot, updates scene references and refreshes
 the dependency graph. Failure leaves both in-memory inputs unchanged. Source

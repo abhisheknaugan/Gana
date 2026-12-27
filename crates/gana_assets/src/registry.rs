@@ -46,6 +46,9 @@ impl RegistryAsset {
 pub struct AssetRegistry {
     assets: BTreeMap<AssetId, RegistryAsset>,
     paths: BTreeMap<String, AssetId>,
+    // Derived from dependencies and rebuilt on decode. Keep queries proportional
+    // to the affected subgraph instead of scanning every project edge.
+    dependents: BTreeMap<AssetId, BTreeSet<AssetId>>,
     last_id: u64,
     edge_count: usize,
 }
@@ -230,6 +233,18 @@ impl AssetRegistry {
                 pending.extend(asset.dependencies.iter().copied());
             }
         }
+        let previous = &self.assets[&id].dependencies;
+        for dep in previous.difference(&unique) {
+            if let Some(dependents) = self.dependents.get_mut(dep) {
+                dependents.remove(&id);
+                if dependents.is_empty() {
+                    self.dependents.remove(dep);
+                }
+            }
+        }
+        for dep in unique.difference(previous) {
+            self.dependents.entry(*dep).or_default().insert(id);
+        }
         self.edge_count = self.edge_count - old + unique.len();
         self.assets.get_mut(&id).unwrap().dependencies = unique;
         Ok(())
@@ -249,16 +264,10 @@ impl AssetRegistry {
         if pending.iter().any(|id| !self.assets.contains_key(id)) {
             return Err("Unknown asset ID".into());
         }
-        let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
-        for (&id, asset) in &self.assets {
-            for &dep in &asset.dependencies {
-                reverse.entry(dep).or_default().push(id);
-            }
-        }
         let mut found = BTreeSet::new();
         while let Some(id) = pending.pop() {
             if found.insert(id) {
-                if let Some(dependents) = reverse.get(&id) {
+                if let Some(dependents) = self.dependents.get(&id) {
                     pending.extend(dependents);
                 }
             }
@@ -354,7 +363,6 @@ impl AssetRegistry {
         }
         // Validate the whole graph in linear time, including forward references.
         let mut remaining = BTreeMap::new();
-        let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
         let mut ready = VecDeque::new();
         for (&id, asset) in &registry.assets {
             remaining.insert(id, asset.dependencies.len());
@@ -365,13 +373,13 @@ impl AssetRegistry {
                 if !registry.assets.contains_key(&dep) {
                     return Err("Unknown dependency ID".into());
                 }
-                reverse.entry(dep).or_default().push(id);
+                registry.dependents.entry(dep).or_default().insert(id);
             }
         }
         let mut visited = 0;
         while let Some(id) = ready.pop_front() {
             visited += 1;
-            if let Some(dependents) = reverse.get(&id) {
+            if let Some(dependents) = registry.dependents.get(&id) {
                 for dependent in dependents {
                     let count = remaining.get_mut(dependent).unwrap();
                     *count -= 1;
@@ -492,6 +500,80 @@ mod tests {
         assert!(registry.register("../escape").is_err());
         assert!(registry.register("A").is_err());
         assert_eq!(registry, before);
+    }
+
+    #[test]
+    fn reverse_index_tracks_replacement_and_round_trip() {
+        let mut registry = AssetRegistry::default();
+        let a = registry.register("a").unwrap();
+        let b = registry.register("b").unwrap();
+        let material = registry.register("material").unwrap();
+        let mesh = registry.register("mesh").unwrap();
+        registry.set_dependencies(material, &[a, a]).unwrap();
+        registry.set_dependencies(mesh, &[material]).unwrap();
+        registry.set_dependencies(material, &[b]).unwrap();
+        assert_eq!(registry.affected_by(a).unwrap(), BTreeSet::from([a]));
+        assert_eq!(
+            registry.affected_by(b).unwrap(),
+            BTreeSet::from([b, material, mesh])
+        );
+        let before = registry.clone();
+        assert!(registry.set_dependencies(b, &[mesh]).is_err());
+        assert_eq!(registry, before);
+        let mut loaded = AssetRegistry::decode(&registry.encode().unwrap()).unwrap();
+        assert_eq!(loaded, registry);
+        loaded.set_dependencies(material, &[]).unwrap();
+        assert_eq!(loaded.affected_by(b).unwrap(), BTreeSet::from([b]));
+        assert_eq!(
+            loaded.affected_by(material).unwrap(),
+            BTreeSet::from([material, mesh])
+        );
+    }
+
+    #[test]
+    #[ignore = "Synthetic catalog dependency query benchmark"]
+    fn reverse_index_query_benchmark() {
+        use std::time::Instant;
+        let mut registry = AssetRegistry::default();
+        let mut roots = Vec::new();
+        for group in 0..1000 {
+            let root = registry.register(&format!("group/{group}/root")).unwrap();
+            roots.push(root);
+            for item in 0..19 {
+                let id = registry.register(&format!("group/{group}/{item}")).unwrap();
+                registry.set_dependencies(id, &[root]).unwrap();
+            }
+        }
+        let start = Instant::now();
+        let indexed: Vec<_> = roots
+            .iter()
+            .take(100)
+            .map(|&id| registry.affected_by(id).unwrap())
+            .collect();
+        let indexed_time = start.elapsed();
+        let start = Instant::now();
+        for (&root, expected) in roots.iter().zip(&indexed) {
+            let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
+            for (&id, asset) in &registry.assets {
+                for &dep in &asset.dependencies {
+                    reverse.entry(dep).or_default().push(id);
+                }
+            }
+            let mut found = BTreeSet::new();
+            let mut pending = vec![root];
+            while let Some(id) = pending.pop() {
+                if found.insert(id) {
+                    if let Some(dependents) = reverse.get(&id) {
+                        pending.extend(dependents);
+                    }
+                }
+            }
+            assert_eq!(&found, expected);
+        }
+        eprintln!(
+            "20,000 assets, 100 queries: indexed {indexed_time:?}, rebuild {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

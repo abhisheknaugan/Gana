@@ -8,6 +8,8 @@ The [V1 readiness review](v1-readiness-review.md) records observed blockers and 
 
 The [production bottleneck audit](production-bottleneck-audit.md) records
 capacity limits, resource pressure risks and seven delivery workstreams.
+V1-04 and V1-05 use a maintained reverse dependency index for reimport queries.
+Partitioned catalog metadata and larger project validation remain open under B03.
 Prioritize asset storage, coordinated residency and representative measurements
 alongside the V1 gates. The [named limit inventory](engine-limit-inventory.tsv)
 is checked in CI and requires review when Rust limits change.
