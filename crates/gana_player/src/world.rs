@@ -169,6 +169,25 @@ pub struct WalkVerification {
 }
 
 impl StreamedGame {
+    /// Prepare render-only proxies for currently resident cells. Simulation
+    /// continues to use the original scene and collision data.
+    pub fn prepare_hlod(
+        &self,
+        session: &gana_runtime::PlaySession,
+        bundle: &mut gana_runtime::WorldHlodBundle,
+    ) -> Result<(Scene, gana_runtime::HlodTree), String> {
+        let mut scene = session.scene().clone();
+        let mut groups = Vec::new();
+        for (&cell, source) in self.preview.world.cells() {
+            if let Some((asset, group)) = bundle.load_cell(cell, source, self.origin)? {
+                scene.add_asset(asset)?;
+                groups.push(group);
+            }
+        }
+        let tree = gana_runtime::HlodTree::new(&scene, &groups)?;
+        Ok((scene, tree))
+    }
+
     /// Edit authored transforms in global coordinates. Call sync before advancing
     /// simulation so the resident collision snapshot is refreshed.
     pub fn edit_world_transforms(

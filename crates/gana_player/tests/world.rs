@@ -10,6 +10,170 @@ use std::{
 
 static SCRATCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn hlod_world_scene() -> Scene {
+    let mut scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [0., 2., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        ..Default::default()
+    };
+    let mesh = Mesh::new(
+        vec![[-2., -2., 0.], [2., -2., 0.], [0., 2., 0.]],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let mesh = scene
+        .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+        .unwrap();
+    for (id, x) in [(1, 0.), (2, 3.)] {
+        scene.objects.push(SceneObject {
+            id,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: format!("Static {id}"),
+            transform: Transform {
+                position: [x, 2., 100.],
+                ..Default::default()
+            },
+        });
+    }
+    scene
+}
+
+#[test]
+fn streamed_hlod_selects_proxies_and_falls_back_after_edits() {
+    let scene = hlod_world_scene();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report = gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).unwrap();
+    assert_eq!(report.baked_cells, 1);
+    assert_eq!(report.objects, 2);
+    assert!(gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).is_err());
+    let mut bundle = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert!(tree.select([0., 2., 100.]).unwrap().proxies.is_empty());
+    let far = tree.select([0., 2., 0.]).unwrap();
+    assert_eq!(far.proxies.len(), 1);
+    assert_eq!(far.hidden.len(), 2);
+    let mut moved = scene.objects[0].transform.clone();
+    moved.position[0] += 1.;
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.edit_world_transforms(
+        &mut history,
+        &[(gana_core::CellCoord { x: 0, z: 0 }, 1, moved)],
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert!(tree.select([0., 2., 0.]).unwrap().proxies.is_empty());
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    game.advance_ticks(&mut session, 1).unwrap();
+    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle).unwrap();
+    assert_eq!(tree.select([0., 2., 0.]).unwrap().proxies.len(), 1);
+}
+
+#[test]
+fn streamed_hlod_grid_reduces_geometry_and_rejects_corruption() {
+    let mut scene = hlod_world_scene();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for y in 0..=20 {
+        for x in 0..=20 {
+            vertices.push([x as f32, y as f32, 0.]);
+        }
+    }
+    for y in 0..20 {
+        for x in 0..20 {
+            let a = y * 21 + x;
+            triangles.extend([[a, a + 1, a + 21], [a + 1, a + 22, a + 21]]);
+        }
+    }
+    let mesh = scene
+        .add_asset(MeshAsset::new("Grid".into(), Mesh::new(vertices, triangles).unwrap()).unwrap())
+        .unwrap();
+    for object in &mut scene.objects {
+        object.mesh = Some(mesh);
+    }
+    scene.objects[1].transform.position[0] = 25.;
+    let scratch = Scratch::scene(&scene, 1000.);
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let output = scratch.0.join("reduced");
+    assert!(gana_runtime::WorldHlodBundle::bake_with_grid(&world, &output, 10., Some(0)).is_err());
+    assert!(!output.exists());
+    let report =
+        gana_runtime::WorldHlodBundle::bake_with_grid(&world, &output, 10., Some(5)).unwrap();
+    assert_eq!(report.simplified_cells, 1);
+    assert!(report.proxy_triangles < report.triangles);
+    let mut bundle = gana_runtime::WorldHlodBundle::open(&output).unwrap();
+    let cell = gana_core::CellCoord { x: 0, z: 0 };
+    let source = world.store.load(cell).unwrap();
+    let mut origin = gana_core::WorldOrigin::new(1024., 2048.).unwrap();
+    origin.rebase_exact([3000., 0., 0.]).unwrap();
+    let (_, group) = bundle.load_cell(cell, &source, origin).unwrap().unwrap();
+    assert_eq!(origin.to_world(group.transform.position).unwrap()[0], 500.);
+    std::fs::write(output.join("index.gana-hlod"), "invalid\n").unwrap();
+    assert!(gana_runtime::WorldHlodBundle::open(&output).is_err());
+}
+
+#[test]
+fn streamed_hlod_excludes_water_and_dynamic_bodies() {
+    let mut scene = hlod_world_scene();
+    let water = scene
+        .add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap())
+        .unwrap();
+    for (id, parent, mesh) in [(3, None, None), (5, None, Some(water))] {
+        scene.objects.push(SceneObject {
+            id,
+            parent,
+            mesh,
+            material: None,
+            name: format!("Excluded {id}"),
+            transform: Transform {
+                position: [50., 2., 100.],
+                ..Default::default()
+            },
+        });
+    }
+    scene.box_colliders.push(BoxCollider {
+        object: 3,
+        half_extents: [0.5; 3],
+        trigger: false,
+        body: Some(gana_core::BoxBody::default()),
+    });
+    let scratch = Scratch::scene(&scene, 1000.);
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    let report = gana_runtime::WorldHlodBundle::bake(&world, &scratch.0.join("hlod"), 10.).unwrap();
+    assert_eq!(report.objects, 2);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an interactive Windows OpenGL session"]
+fn streamed_hlod_gpu_smoke() {
+    let scratch = Scratch::scene(&hlod_world_scene(), 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .arg("--world-hlod")
+        .arg(&output)
+        .args(["--world-play", "--smoke-test"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[test]
 fn streamed_checkpoint_restores_edits_collision_and_origin() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {

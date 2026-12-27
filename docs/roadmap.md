@@ -33,6 +33,8 @@ the character controller and origin shifts. Vehicle movement, HLOD, persisted
 edits beyond transforms and release validation remain open under V1-11 and V1-23.
 Headless checkpoints restore streamed transform overlays and collision with
 origin-aware play state.
+Optional streamed cell HLOD supports static proxies with source validation and
+conservative mesh reduction. Unloaded-cell and multilevel HLOD remain open.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 

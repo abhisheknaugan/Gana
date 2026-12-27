@@ -168,6 +168,7 @@ crates/gana_runtime/src/bin/gana_terrain_extract.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_terrain_seams.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_world_audit.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_world_export.rs	Delivery / Command line
+crates/gana_runtime/src/bin/gana_world_hlod.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_world_layers.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_world_patch.rs	Delivery / Command line
 crates/gana_runtime/src/bin/gana_world_traverse.rs	Delivery / Command line
@@ -302,6 +303,7 @@ crates/gana_runtime/src/world_change_history.rs	World / Streaming
 crates/gana_runtime/src/world_change_layers.rs	World / Streaming
 crates/gana_runtime/src/world_change_patch.rs	World / Streaming
 crates/gana_runtime/src/world_changes.rs	World / Streaming
+crates/gana_runtime/src/world_hlod.rs	World / Streaming
 crates/gana_runtime/src/world_layer_history.rs	World / Streaming
 crates/gana_runtime/src/world_layer_validation.rs	World / Streaming
 crates/gana_runtime/src/world_loader.rs	World / Streaming

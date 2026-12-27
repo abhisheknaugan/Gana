@@ -17,6 +17,7 @@ struct Options {
     world: Option<PathBuf>,
     world_check: bool,
     world_play: bool,
+    world_hlod: Option<PathBuf>,
     world_smoke: bool,
     observers: Vec<[f64; 2]>,
     smoke: bool,
@@ -31,6 +32,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut world = None;
     let mut world_check = false;
     let mut world_play = false;
+    let mut world_hlod = None;
     let mut world_smoke = false;
     let mut observers = Vec::new();
     while let Some(arg) = args.next() {
@@ -46,6 +48,10 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             world_smoke = true;
         } else if arg == "--world-play" {
             world_play = true;
+        } else if arg == "--world-hlod" {
+            world_hlod = Some(PathBuf::from(
+                args.next().ok_or("Expected an HLOD directory")?,
+            ));
         } else if arg == "--world-check" {
             world_check = true;
         } else if arg == "--observer" {
@@ -96,6 +102,9 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if world_play && (world_check || world_smoke || !observers.is_empty()) {
         return Err("--world-play uses the authored spawn and cannot be combined with preview or check options".into());
     }
+    if world_hlod.is_some() && !world_play {
+        return Err("--world-hlod requires --world-play".into());
+    }
     if world_check && world_smoke {
         return Err("Choose either world check or world smoke".into());
     }
@@ -112,6 +121,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world,
         world_check,
         world_play,
+        world_hlod,
         world_smoke,
         observers,
         smoke,
@@ -126,6 +136,12 @@ fn run() -> Result<(), String> {
             let (mut game, package, mut session) = gana_player::world::StreamedGame::start(path)?;
             if let Some(ticks) = options.ticks {
                 game.advance_ticks(&mut session, ticks)?;
+                if let Some(path) = &options.world_hlod {
+                    let mut bundle = gana_runtime::WorldHlodBundle::open(path)?;
+                    let (_, mut tree) = game.prepare_hlod(&session, &mut bundle)?;
+                    let selection = tree.select(session.character().position)?;
+                    println!("World HLOD: {} selected proxies", selection.proxies.len());
+                }
                 println!(
                     "Streamed player: {ticks} ticks, {} resident objects",
                     session.scene().objects.len()
@@ -134,7 +150,13 @@ fn run() -> Result<(), String> {
             }
             #[cfg(windows)]
             {
-                return window::run_streamed(package, session, game, options.smoke);
+                return window::run_streamed(
+                    package,
+                    session,
+                    game,
+                    options.smoke,
+                    options.world_hlod.as_deref(),
+                );
             }
             #[cfg(not(windows))]
             {
@@ -218,6 +240,8 @@ mod tests {
         assert!(parse(&["--unknown"]).is_err());
         assert!(parse(&["--world"]).is_err());
         assert!(parse(&["--world", "w", "--scene", "s"]).is_err());
+        assert!(parse(&["--world", "w", "--world-hlod", "h"]).is_err());
+        assert!(parse(&["--world", "w", "--world-play", "--world-hlod", "h"]).is_ok());
         assert!(parse(&["--observer", "NaN", "0"]).is_err());
         assert!(parse(&["--world", "w", "--world-check", "--observer", "1", "2"]).is_ok());
         assert_eq!(

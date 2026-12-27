@@ -119,8 +119,8 @@ topology are unsupported. Re-export older worlds containing moving boxes to
 include their full cell coverage. Streamed play checkpoints store
 resident and suspended box states and solver settings. Restore at a frame
 boundary and apply the returned world changes through the streaming host.
-The combined body cache is limited to 4,096 bodies. Coordinated origin shifts
-remain unsupported for streamed sessions.
+The combined body cache is limited to 4,096 bodies. The Windows player
+coordinates origin shifts with spatial audio and particles.
 
 Global camera and timeline definitions must remain unchanged during streaming.
 Export Player still produces a scene package. Full streamed gameplay and
@@ -163,6 +163,29 @@ These helpers assume there is no external audio or particle playback. The
 interactive window must coordinate its audio lock, particles and listener
 through the effect-aware origin APIs. Transform overrides must remain inside
 their authored cell coverage. Other kinds of world edits are still open.
+
+## Streamed HLOD proxies
+
+Bake a new proxy directory from an exported world, then pass it to streamed play.
+
+```powershell
+cargo run --release -p gana_runtime --bin gana_world_hlod -- WORLD NEW_HLOD_DIRECTORY 150 --grid 32
+cargo run --release -p gana_player -- --world WORLD --world-play --world-hlod NEW_HLOD_DIRECTORY
+```
+
+The distance is measured from the nearest conservative group bound. The optional
+grid attempts conservative mesh simplification. The report shows source and proxy
+triangle counts and the number of successfully simplified cells. A cell that
+cannot be reduced retains its merged geometry. Existing output is never overwritten.
+
+The bake groups static objects within each cell. Terrain, water, dynamic bodies
+and their descendants are excluded. Cells with fewer than two or more than 256
+eligible objects are skipped. Source changes invalidate the affected proxy and
+the player uses original geometry until a new bake is supplied. The renderer
+uses proxies only for resident cells and disables them for graph-controlled scenes.
+Proxy files are loaded synchronously on first use and cached with a 64 MiB
+serialized-size budget. This budget excludes decoded and GPU allocations.
+Unloaded-cell scenery and multilevel HLOD remain open.
 
 ## Static streaming cost
 

@@ -3108,3 +3108,14 @@ installation leaves the session and origin unchanged. The caller's edit history
 is cleared only after a successful restore. Headless origin operations assume
 no external audio or particle state. Interactive hosts use the effect-aware
 operations and coordinate their presentation state explicitly.
+
+## Streamed cell HLOD
+
+The offline world HLOD baker groups static geometry per owning cell and stores
+separate proxy meshes with source signatures. An optional conservative mesh grid
+can reduce triangles. The player validates sources against the resident cell,
+localizes proxy anchors to the current origin and selects proxies with distance
+hysteresis. Changed sources fall back to original geometry. Simulation and
+collision continue to use the original scene. Graph-controlled scenes bypass
+proxies to preserve per-object visibility. The bounded proxy cache uses serialized
+file sizes as its accounting unit. Loading is currently synchronous on first use.

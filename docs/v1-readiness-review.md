@@ -81,8 +81,11 @@ tile grid and back with collision and origin shifts. See the [reference world gu
 [player guide](standalone-player.md).
 Headless checkpoints now restore transform overlays and collision together with
 the origin and play state. Tests cover a fresh session and rejected overlays.
+Optional streamed cell HLOD supports offline static proxy baking, conservative
+mesh reduction and source validation. A Windows GPU smoke exercises selection.
 
-Run vehicle movement with HLOD and full memory measurements. Extend persistent
+Run vehicle movement with HLOD and full memory measurements. Add unloaded-cell
+and multilevel HLOD, and move proxy IO off the render thread. Extend persistent
 edits beyond authored transforms and validate interactive checkpoint integration.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish

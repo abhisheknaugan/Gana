@@ -61,9 +61,11 @@ headless simulation time and excludes initial loading, rendering and audio.
 
 ## Remaining acceptance work
 
-The fixture has no HLOD proxies, animated character or full gameplay loop.
+The fixture ships without HLOD proxies. The optional world HLOD baker can
+generate static cell proxies, though this fixture has only two eligible objects.
+It has no animated character or full gameplay loop.
 The walk verifier covers the specified path. It does not measure rendered
-frame times, actual vehicle travel, process
-memory, GPU memory or persisted world edits. Complete the authored showcase,
-run physical traversal and recovery tests, and measure the declared hardware
+frame times, actual vehicle travel, process memory or GPU memory. Headless
+transform checkpoint recovery is covered by separate player tests. Complete the
+authored showcase, run vehicle traversal and measure the declared hardware
 and platform targets before closing the V1-11 release gates.

@@ -120,7 +120,7 @@ impl Drop for Window {
 }
 
 pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
-    run_inner(package, session, smoke, None)
+    run_inner(package, session, smoke, None, None)
 }
 
 pub fn run_streamed(
@@ -128,8 +128,9 @@ pub fn run_streamed(
     session: PlaySession,
     game: gana_player::world::StreamedGame,
     smoke: bool,
+    world_hlod: Option<&std::path::Path>,
 ) -> Result<(), String> {
-    run_inner(package, session, smoke, Some(game))
+    run_inner(package, session, smoke, Some(game), world_hlod)
 }
 
 fn run_inner(
@@ -137,7 +138,12 @@ fn run_inner(
     mut session: PlaySession,
     smoke: bool,
     mut game: Option<gana_player::world::StreamedGame>,
+    world_hlod: Option<&std::path::Path>,
 ) -> Result<(), String> {
+    let mut world_hlod = world_hlod
+        .map(gana_runtime::WorldHlodBundle::open)
+        .transpose()?;
+    let mut streamed_hlod: Option<(gana_core::Scene, gana_runtime::HlodTree, u64, [f64; 3])> = None;
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -396,7 +402,38 @@ fn run_inner(
             glClear(0x4000 | 0x0100);
             // Terrain and meshes share the same runtime renderer and camera.
             let view = camera.terrain_view(500., 2., 16, 65536)?;
-            if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
+            if let (Some(game), Some(bundle)) = (&game, &mut world_hlod) {
+                if session.graph_state().is_none() {
+                    let generation = game.scene_generation();
+                    let origin = game.origin().position();
+                    if streamed_hlod
+                        .as_ref()
+                        .is_none_or(|(_, _, g, o)| *g != generation || *o != origin)
+                    {
+                        let (scene, tree) = game.prepare_hlod(&session, bundle)?;
+                        streamed_hlod = Some((scene, tree, generation, origin));
+                    }
+                }
+            }
+            if let Some((scene, tree, _, _)) = streamed_hlod
+                .as_mut()
+                .filter(|_| session.graph_state().is_none())
+            {
+                scene.objects.clone_from(&session.scene().objects);
+                scene.lighting.clone_from(&session.scene().lighting);
+                let selection = tree.select(position)?;
+                renderer.render_world_hlod(
+                    scene,
+                    &mut terrain,
+                    gana_runtime::GlHlodWorldView {
+                        terrain: view,
+                        selection: &selection,
+                        material: &frame,
+                    },
+                    &mut textures,
+                    &program,
+                )?;
+            } else if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
                 renderer.render_world_hlod(
                     session.scene(),
