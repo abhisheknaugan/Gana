@@ -3435,7 +3435,8 @@ group. Replacements are published only after all changed groups succeed.
 Only objects with changed border normals receive cache updates. Selection
 resolution scans scene objects once per layout rather than once per object.
 Runtime checks reuse cached terrain-asset indices and verify their mesh IDs.
-Surface baking and a single large seam group can still exceed the build budget.
+Surface baking has a separate row budget. A single large seam group can still
+exceed the build budget.
 
 Terrain instances share baked surfaces through a weak runtime cache keyed by
 immutable paint and layer inputs and dimensions. Height-only edits can reuse a
@@ -3443,3 +3444,12 @@ surface even when the mesh ID changes. Surface keys are process-local and the
 surface retains its source inputs while alive. Changed paint or layer storage
 requires a new bake. A supplied surface is validated before replacing a render
 cache surface. Unused surfaces are released when their last cache is removed.
+
+`TerrainSurfaceBake` can resume texture generation in row-sized steps. The
+player and its shadow renderer each use a separate 64-row budget per prepare.
+Runtime caches keep the previous surface and meshes while an edit is baking.
+New terrain becomes available after its bake finishes. Obsolete pending bakes
+are discarded when their inputs leave the scene. Row counts cover pixel work.
+Texture finalization, hashing, weight copies and seam normals remain synchronous.
+The runtime reports processed rows and deferred objects. Player smoke checks
+wait for deferred surfaces before checking visible geometry.

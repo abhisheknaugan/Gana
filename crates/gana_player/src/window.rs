@@ -208,6 +208,7 @@ fn run_inner(
     };
     let mut smoke_checkpoint_saved = false;
     let mut smoke_checkpoint_loaded = false;
+    let mut smoke_geometry_checked = false;
     let world_hlod = world_hlod.map(StreamedHlodWorker::open).transpose()?;
     let mut streamed_hlod: Option<PreparedHlod> = None;
     let mut requested_hlod = None;
@@ -248,7 +249,7 @@ fn run_inner(
             ))
         };
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
-        let mut terrain = SceneTerrain::with_build_budget(32, 16)?;
+        let mut terrain = SceneTerrain::with_frame_budgets(32, 16, 64)?;
         let mut hlod = if package.hlod.is_empty() {
             None
         } else {
@@ -378,7 +379,7 @@ fn run_inner(
                         )?
                     };
                     if shifted.is_some() {
-                        terrain = SceneTerrain::with_build_budget(32, 16)?;
+                        terrain = SceneTerrain::with_frame_budgets(32, 16, 64)?;
                     }
                 }
             }
@@ -469,7 +470,7 @@ fn run_inner(
                                 if let Some(worker) = &world_hlod {
                                     worker.cancel()?;
                                 }
-                                terrain = SceneTerrain::with_build_budget(32, 16)?;
+                                terrain = SceneTerrain::with_frame_budgets(32, 16, 64)?;
                                 listener_motion = ListenerMotion::default();
                                 if let Some(output) = &audio {
                                     output.set_paused(true);
@@ -842,7 +843,7 @@ fn run_inner(
                     return Err("Player UI smoke button did not receive input".into());
                 }
             }
-            if smoke && frames == 0 {
+            if smoke && !smoke_geometry_checked && terrain.surface_deferred_objects() == 0 {
                 let mut center = [0u8; 4];
                 let mut corner = [0u8; 4];
                 glReadPixels(
@@ -858,6 +859,7 @@ fn run_inner(
                 if center == corner {
                     return Err("Player smoke scene did not render visible geometry".into());
                 }
+                smoke_geometry_checked = true;
             }
             if let Some(profile) = &mut profile {
                 profile.end()?;
@@ -881,6 +883,12 @@ fn run_inner(
                 }
             }
             if smoke && frames >= 3 {
+                if !smoke_geometry_checked || terrain.surface_deferred_objects() > 0 {
+                    if Instant::now() >= smoke_hlod_deadline {
+                        return Err("Timed out waiting for terrain surface baking".into());
+                    }
+                    continue;
+                }
                 if world_hlod.is_some()
                     && session.graph_state().is_none()
                     && streamed_hlod.is_none()

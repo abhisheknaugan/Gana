@@ -5190,6 +5190,21 @@
             "evidence": "crates/gana_runtime/src/scene_terrain.rs#sculpted_terrain_with_new_mesh_reuses_surface_inputs"
           },
           {
+            "name": "Resume color and material terrain bakes without changing pixels",
+            "status": "done",
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#incremental_surface_bakes_match_complete_bakes"
+          },
+          {
+            "name": "Budget surface rows while retaining existing terrain during edits",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#surface_rows_are_shared_and_old_terrain_survives_pending_edits"
+          },
+          {
+            "name": "Cancel obsolete terrain surface bakes and share row budgets",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_terrain.rs#surface_budget_covers_distinct_inputs_and_cancels_removed_objects"
+          },
+          {
             "name": "Query only nearby terrain tiles",
             "status": "done",
             "evidence": "crates/gana_core/src/terrain_chunks.rs#nearby_coordinates_cover_all_intersecting_tiles"

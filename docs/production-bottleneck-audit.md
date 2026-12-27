@@ -45,7 +45,16 @@ test on the Ryzen 9 7900X created 12 painted 257 by 257 terrain caches in
 27.30 ms with separate bakes and 2.31 ms with one shared bake. This measures
 cache construction, excluding chunk generation and GPU uploads. Run
 `cargo test --release -p gana_core --lib benchmark_shared_terrain_surfaces -- --ignored --nocapture`.
-Unique surfaces still require a complete synchronous bake.
+Unique surfaces can be baked in row-sized steps. The player limits pixel work
+to 64 rows per prepare, independently for its main and shadow terrain caches.
+Texture hashing, weight copies and large seam groups remain synchronous.
+
+On the Ryzen 9 7900X, a synthetic painted 257 by 257 field with color,
+normal and roughness layers took 11.64 ms in one bake step. Eight rows per
+step reduced the largest measured step to 0.37 ms over 96 steps. Final surface
+assembly took 0.32 ms in the incremental run. These measurements exclude GPU
+uploads and seam calculation. Run
+`cargo test --release -p gana_core --lib benchmark_incremental_surface_bakes -- --ignored --nocapture`.
 - **B11 · High · Vegetation scale.** [Vegetation placement](../crates/gana_core/src/vegetation.rs) bounds candidates and [density maps](../crates/gana_core/src/vegetation_density.rs) bound samples. [Runtime preparation](../crates/gana_runtime/src/scene_vegetation.rs) limits new chunks. Profile dense forests and regeneration, then partition density data and prioritize visible work. Preserve deterministic placement.
 - **B12 · High · Distant scenery.** [HLOD](../crates/gana_runtime/src/world_hlod.rs) and [cross-cell HLOD](../crates/gana_runtime/src/world_hlod_cross.rs) have bounded groups and caches. Existing route evidence covers limited proxy coverage. Test dense multi-level worlds, edit invalidation, cold loads and fallback quality before claiming scalable distance rendering.
 

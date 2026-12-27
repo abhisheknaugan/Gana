@@ -22,17 +22,17 @@ fn sample(texture: &Texture, u: f32, v: f32, tiles: u8) -> [f32; 3] {
     })
 }
 
-pub(super) fn bake(
+pub(super) fn bake_rows(
     maps: &Maps,
     weights: &[[u8; 4]],
-    width: usize,
-    depth: usize,
+    (width, depth): (usize, usize),
     tiles: u8,
     normals: bool,
-) -> Result<Texture, String> {
-    const SIDE: usize = 256;
-    let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
-    for z in 0..SIDE {
+    rows: std::ops::Range<usize>,
+    pixels: &mut Vec<u8>,
+) {
+    const SIDE: usize = super::layers::PREVIEW_SIDE;
+    for z in rows {
         for x in 0..SIDE {
             let (u, v) = (x as f32 / (SIDE - 1) as f32, z as f32 / (SIDE - 1) as f32);
             let (gx, gz) = (u * (width - 1) as f32, v * (depth - 1) as f32);
@@ -79,5 +79,4 @@ pub(super) fn bake(
             }
         }
     }
-    Texture::new(SIDE as u32, SIDE as u32, pixels)
 }

@@ -4,6 +4,10 @@ use crate::{Material, Mesh, MeshAsset, NormalTexture, Texture};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+#[path = "terrain_surface_bake.rs"]
+mod surface_bake;
+pub use surface_bake::TerrainSurfaceBake;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunkGrid {
     width: usize,
@@ -369,6 +373,17 @@ impl TerrainSurface {
     }
 
     pub fn new(field: &HeightField) -> Result<Self, String> {
+        let mut bake = TerrainSurfaceBake::new(field);
+        bake.step(usize::MAX)?;
+        bake.finish()
+    }
+
+    fn from_bakes(
+        field: &HeightField,
+        color: Option<Texture>,
+        mut normal_map: Option<Texture>,
+        mut roughness_map: Option<Texture>,
+    ) -> Result<Self, String> {
         let (width, depth, _) = field.dimensions();
         let mut result = Self {
             source: SurfaceSource {
@@ -394,13 +409,9 @@ impl TerrainSurface {
                     &defaults
                 }
             };
-            result.textures.push(layers::bake(
-                &field.layers,
-                weights,
-                width,
-                depth,
-                field.layer_tiles,
-            )?);
+            result
+                .textures
+                .push(color.ok_or("Missing terrain color bake")?);
             result.textures.push(Texture::new(
                 width as u32,
                 depth as u32,
@@ -425,14 +436,13 @@ impl TerrainSurface {
                     continue;
                 }
                 let index = result.textures.len() as u32;
-                result.textures.push(maps::bake(
-                    maps,
-                    weights,
-                    width,
-                    depth,
-                    field.layer_tiles,
-                    is_normal,
-                )?);
+                result.textures.push(if is_normal {
+                    normal_map.take().ok_or("Missing terrain normal bake")?
+                } else {
+                    roughness_map
+                        .take()
+                        .ok_or("Missing terrain roughness bake")?
+                });
                 if is_normal {
                     normal = Some(NormalTexture {
                         texture: index,
@@ -474,25 +484,6 @@ impl TerrainSurface {
                 result.metallic_roughness_textures.push(roughness);
             }
         } else if let Some(weights) = field.paint_weights() {
-            let mut pixels = Vec::with_capacity(weights.len() * 4);
-            for pixel in weights {
-                let channels: [f32; 3] = std::array::from_fn(|channel| {
-                    (0..4)
-                        .map(|layer| {
-                            TERRAIN_LAYER_COLORS[layer][channel] * f32::from(pixel[layer]) / 255.
-                        })
-                        .sum()
-                });
-                for linear in channels {
-                    let srgb = if linear <= 0.0031308 {
-                        linear * 12.92
-                    } else {
-                        1.055 * linear.powf(1. / 2.4) - 0.055
-                    };
-                    pixels.push((srgb.clamp(0., 1.) * 255.).round() as u8);
-                }
-                pixels.push(255);
-            }
             result.materials.push(Material {
                 base_color: [1.; 4],
                 ..Material::default()
@@ -500,7 +491,7 @@ impl TerrainSurface {
             result.material_textures.push(Some(0));
             result
                 .textures
-                .push(Texture::new(width as u32, depth as u32, pixels)?);
+                .push(color.ok_or("Missing terrain color bake")?);
             result.textures.push(Texture::new(
                 width as u32,
                 depth as u32,
@@ -1711,6 +1702,102 @@ mod tests {
                 .built;
         }
         assert_eq!(remaining, 3);
+    }
+
+    #[test]
+    fn incremental_surface_bakes_match_complete_bakes() {
+        let mut field = HeightField::flat(33, 17, 1., 0.).unwrap();
+        field.paint([0., 0.], 5., 1., 1).unwrap();
+        for mode in 0..3 {
+            if mode == 1 {
+                field
+                    .set_layer_texture(1, Some(Texture::new(1, 1, vec![20, 80, 30, 255]).unwrap()))
+                    .unwrap();
+            }
+            if mode == 2 {
+                field
+                    .set_normal_layer(
+                        1,
+                        Some(Texture::new(1, 1, vec![128, 128, 255, 255]).unwrap()),
+                    )
+                    .unwrap();
+                field
+                    .set_roughness_layer(1, Some(Texture::new(1, 1, vec![70, 0, 0, 255]).unwrap()))
+                    .unwrap();
+            }
+            let expected = TerrainSurface::new(&field).unwrap();
+            for rows in [1, 17, 256] {
+                let mut bake = TerrainSurfaceBake::new(&field);
+                assert!(!bake.step(0).unwrap());
+                while !bake.step(rows).unwrap() {}
+                let actual = bake.finish().unwrap();
+                assert_eq!(actual.materials, expected.materials);
+                assert_eq!(actual.material_textures, expected.material_textures);
+                assert_eq!(actual.normal_textures, expected.normal_textures);
+                assert_eq!(
+                    actual.metallic_roughness_textures,
+                    expected.metallic_roughness_textures
+                );
+                assert_eq!(actual.textures.len(), expected.textures.len());
+                for (a, b) in actual.textures.iter().zip(&expected.textures) {
+                    assert_eq!(a.content_id(), b.content_id());
+                    assert_eq!(a.pixels(), b.pixels());
+                }
+            }
+        }
+        assert!(TerrainSurfaceBake::new(&field).finish().is_err());
+        assert!(
+            TerrainSurfaceBake::new(&HeightField::flat(3, 3, 1., 0.).unwrap())
+                .finish()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    #[ignore = "synthetic incremental terrain bake benchmark"]
+    fn benchmark_incremental_surface_bakes() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        field
+            .set_paint_weights(vec![[128, 127, 0, 0]; 257 * 257])
+            .unwrap();
+        field
+            .set_layer_texture(1, Some(Texture::new(1, 1, vec![20, 80, 30, 255]).unwrap()))
+            .unwrap();
+        field
+            .set_normal_layer(
+                1,
+                Some(Texture::new(1, 1, vec![128, 128, 255, 255]).unwrap()),
+            )
+            .unwrap();
+        field
+            .set_roughness_layer(1, Some(Texture::new(1, 1, vec![70, 0, 0, 255]).unwrap()))
+            .unwrap();
+        for rows in [usize::MAX, 8] {
+            let total = Instant::now();
+            let mut bake = TerrainSurfaceBake::new(&field);
+            let mut peak = Duration::ZERO;
+            let mut steps = 0;
+            loop {
+                let start = Instant::now();
+                let done = bake.step(rows).unwrap();
+                peak = peak.max(start.elapsed());
+                steps += 1;
+                if done {
+                    break;
+                }
+            }
+            let start = Instant::now();
+            black_box(bake.finish().unwrap());
+            eprintln!(
+                "rows={rows}, steps={steps}, peak={peak:?}, assembly={:?}, total={:?}",
+                start.elapsed(),
+                total.elapsed()
+            );
+        }
     }
 
     #[test]

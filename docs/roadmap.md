@@ -1273,4 +1273,8 @@ heightfield storage. Surface baking and large individual seam groups still need
 bounded scheduling and workload qualification.
 
 Terrain instances and height-only edits now reuse validated surface bakes with
-matching paint and layer inputs. Individual bakes still need bounded scheduling.
+matching paint and layer inputs.
+
+Surface texture baking now advances under a per-prepare row budget in the
+player. Texture finalization and large seam groups still need profiling and
+bounded scheduling where measurements justify it.

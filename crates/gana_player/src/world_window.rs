@@ -46,7 +46,7 @@ pub fn run(
             GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)?;
         renderer.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
-        let mut terrain = SceneTerrain::with_build_budget(32, 16)?;
+        let mut terrain = SceneTerrain::with_frame_budgets(32, 16, 64)?;
         let mut lights = PlayerLighting::new(&mut program, clustered);
         let mut profile = FrameProfile::new(profile_frames)?;
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
@@ -178,7 +178,11 @@ pub fn run(
                 &program,
                 &frame,
             )?;
-            if smoke && diagnostics.resident_cells > 0 && loaded_frames == 0 {
+            if smoke
+                && diagnostics.resident_cells > 0
+                && terrain.surface_deferred_objects() == 0
+                && loaded_frames == 0
+            {
                 let mut center = [0u8; 4];
                 let mut corner = [0u8; 4];
                 glReadPixels(
@@ -216,7 +220,7 @@ pub fn run(
                     }
                 }
             }
-            if smoke && diagnostics.resident_cells > 0 {
+            if smoke && diagnostics.resident_cells > 0 && terrain.surface_deferred_objects() == 0 {
                 loaded_frames += 1;
                 if loaded_frames >= 3 {
                     println!(

@@ -3,7 +3,7 @@ use super::{Texture, TERRAIN_LAYER_COLORS};
 use std::{fmt::Write, sync::Arc};
 
 pub(super) const MAX_SIDE: u32 = super::MAX_TERRAIN_LAYER_SIDE;
-const PREVIEW_SIDE: usize = 256;
+pub(super) const PREVIEW_SIDE: usize = 256;
 type Layers = [Option<Arc<Texture>>; 4];
 
 pub(super) fn encode(layers: &Layers, tag: &str, out: &mut String) -> Result<(), String> {
@@ -73,24 +73,28 @@ fn srgb(linear: f32) -> u8 {
     (value.clamp(0., 1.) * 255.).round() as u8
 }
 
-/// Bake a bounded preview with repeating source images.
-pub(super) fn bake(
+/// Append selected rows of a preview with repeating source images.
+pub(super) fn bake_rows(
     layers: &Layers,
     weights: &[[u8; 4]],
     width: usize,
     depth: usize,
     tiles: u8,
-) -> Result<Texture, String> {
-    let linear: [f32; 256] = std::array::from_fn(|i| {
-        let v = i as f32 / 255.;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
+    rows: std::ops::Range<usize>,
+    pixels: &mut Vec<u8>,
+) {
+    static LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let linear = LINEAR.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let v = i as f32 / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
     });
-    let mut pixels = Vec::with_capacity(PREVIEW_SIDE * PREVIEW_SIDE * 4);
-    for z in 0..PREVIEW_SIDE {
+    for z in rows {
         for x in 0..PREVIEW_SIDE {
             let u = x as f32 / (PREVIEW_SIDE - 1) as f32;
             let v = z as f32 / (PREVIEW_SIDE - 1) as f32;
@@ -139,5 +143,4 @@ pub(super) fn bake(
             pixels.push(255);
         }
     }
-    Texture::new(PREVIEW_SIDE as u32, PREVIEW_SIDE as u32, pixels)
 }

@@ -2,7 +2,7 @@
 use crate::{RenderBatch, RenderBatcher, RenderInstance, ViewFrustum};
 use gana_core::{
     Affine, HeightField, Material, Scene, TerrainLodView, TerrainRenderCache, TerrainSeamNormals,
-    TerrainSurface, TerrainSurfaceKey,
+    TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -67,8 +67,12 @@ pub struct OrderedWorldTerrainFrame {
 pub struct SceneTerrain {
     cells: usize,
     build_budget: Option<usize>,
+    surface_row_budget: Option<usize>,
+    surface_rows_processed: usize,
+    surface_deferred_objects: usize,
     instances: BTreeMap<u64, TerrainInstance>,
     surfaces: HashMap<TerrainSurfaceKey, Weak<TerrainSurface>>,
+    surface_bakes: HashMap<TerrainSurfaceKey, TerrainSurfaceBake>,
     seam_groups: Vec<Vec<u64>>,
     seam_indices: Vec<usize>,
     seam_field_indices: Vec<usize>,
@@ -150,8 +154,12 @@ impl SceneTerrain {
         Ok(Self {
             cells,
             build_budget: None,
+            surface_row_budget: None,
+            surface_rows_processed: 0,
+            surface_deferred_objects: 0,
             instances: BTreeMap::new(),
             surfaces: HashMap::new(),
+            surface_bakes: HashMap::new(),
             seam_groups: Vec::new(),
             seam_indices: Vec::new(),
             seam_field_indices: Vec::new(),
@@ -163,16 +171,73 @@ impl SceneTerrain {
         })
     }
 
-    fn surface_for(&mut self, field: &HeightField) -> Result<Arc<TerrainSurface>, String> {
+    fn surface_for(
+        &mut self,
+        field: &HeightField,
+        rows: &mut usize,
+    ) -> Result<Option<Arc<TerrainSurface>>, String> {
         let key = TerrainSurfaceKey::of(field);
         if let Some(surface) = self.surfaces.get(&key).and_then(Weak::upgrade) {
             if surface.matches_field(field) {
-                return Ok(surface);
+                return Ok(Some(surface));
             }
         }
-        let surface = Arc::new(TerrainSurface::new(field)?);
+        let surface =
+            if self.surface_row_budget.is_some() && TerrainSurfaceBake::requires_rows(field) {
+                if *rows == 0 {
+                    return Ok(None);
+                }
+                let bake = self
+                    .surface_bakes
+                    .entry(key)
+                    .or_insert_with(|| TerrainSurfaceBake::new(field));
+                let used = (*rows).min(bake.remaining_rows());
+                let done = bake.step(used)?;
+                *rows -= used;
+                if !done {
+                    return Ok(None);
+                }
+                self.surface_bakes.remove(&key).unwrap().finish()?
+            } else {
+                TerrainSurface::new(field)?
+            };
+        let surface = Arc::new(surface);
         self.surfaces.insert(key, Arc::downgrade(&surface));
-        Ok(surface)
+        Ok(Some(surface))
+    }
+
+    /// Bound surface texture rows baked per prepare. Pending bakes survive frames.
+    pub fn set_surface_row_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain surface row budget must be positive".into());
+        }
+        self.surface_row_budget = budget;
+        if budget.is_none() {
+            self.surface_bakes.clear();
+        }
+        Ok(())
+    }
+
+    pub fn surface_rows_processed(&self) -> usize {
+        self.surface_rows_processed
+    }
+
+    pub fn pending_surface_bakes(&self) -> usize {
+        self.surface_bakes.len()
+    }
+
+    pub fn surface_deferred_objects(&self) -> usize {
+        self.surface_deferred_objects
+    }
+
+    pub fn with_frame_budgets(
+        cells: usize,
+        builds: usize,
+        surface_rows: usize,
+    ) -> Result<Self, String> {
+        let mut terrain = Self::with_build_budget(cells, builds)?;
+        terrain.set_surface_row_budget(Some(surface_rows))?;
+        Ok(terrain)
     }
 
     /// Set a shared per-prepare budget for new, edited and LOD-changing chunks.
@@ -593,6 +658,17 @@ impl SceneTerrain {
         });
         self.surfaces
             .retain(|_, surface| surface.strong_count() > 0);
+        if !self.surface_bakes.is_empty() {
+            let live_surfaces: HashSet<_> = objects
+                .iter()
+                .map(|object| TerrainSurfaceKey::of(object.3))
+                .collect();
+            self.surface_bakes
+                .retain(|key, _| live_surfaces.contains(key));
+        }
+        let mut surface_rows = self.surface_row_budget.unwrap_or(usize::MAX);
+        self.surface_rows_processed = 0;
+        self.surface_deferred_objects = 0;
         let mut output = Scene::default();
         let mut output_ids = BTreeSet::new();
         let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
@@ -609,63 +685,90 @@ impl SceneTerrain {
                 let has_edit = old.dirty.is_some() || old.surface_changed;
                 !compatible || (!has_edit && (old.mesh != mesh || !old.field.shares_storage(field)))
             });
-            if needs_new {
-                let surface = self.surface_for(field)?;
-                let cache = TerrainRenderCache::with_surface(field, self.cells, surface)?;
-                if let Some(old) = self.instances.get(&id) {
-                    frame.removed_chunks += old.cache.assets().count();
-                }
-                self.instances.insert(
-                    id,
-                    TerrainInstance {
-                        mesh,
-                        field: field.clone(),
-                        cache,
-                        dirty: None,
-                        surface_changed: false,
-                    },
-                );
+            // Compatible surface replacements can retain resident geometry while
+            // the new material and subsequent chunk rebuilds are scheduled.
+            let reuse_for_surface_edit = needs_new
+                && self.instances.get(&id).is_some_and(|old| {
+                    old.field.dimensions() == field.dimensions()
+                        && !old.cache.shared_surface().matches_field(field)
+                });
+            if reuse_for_surface_edit {
+                self.instances.get_mut(&id).unwrap().surface_changed = true;
             }
-            let surface = if self.instances[&id].surface_changed {
-                Some(self.surface_for(field)?)
+            let mut ready = true;
+            if needs_new && !reuse_for_surface_edit {
+                if let Some(surface) = self.surface_for(field, &mut surface_rows)? {
+                    let cache = TerrainRenderCache::with_surface(field, self.cells, surface)?;
+                    if let Some(old) = self.instances.get(&id) {
+                        frame.removed_chunks += old.cache.assets().count();
+                    }
+                    self.instances.insert(
+                        id,
+                        TerrainInstance {
+                            mesh,
+                            field: field.clone(),
+                            cache,
+                            dirty: None,
+                            surface_changed: false,
+                        },
+                    );
+                } else {
+                    ready = false;
+                    if !self.instances.contains_key(&id) {
+                        self.surface_deferred_objects += 1;
+                        continue;
+                    }
+                }
+            }
+            let surface = if ready && self.instances[&id].surface_changed {
+                let surface = self.surface_for(field, &mut surface_rows)?;
+                ready = surface.is_some();
+                surface
             } else {
                 None
             };
-            let instance = self.instances.get_mut(&id).unwrap();
-            let cache = &mut instance.cache;
-            if self.seam_updates.contains(&id) || needs_new {
-                cache.set_edge_normals(self.seam_normals.get(&id).cloned().unwrap_or_default())?;
-                self.seam_updates.remove(&id);
+            if !ready {
+                self.surface_deferred_objects += 1;
             }
-            let before = cache.assets().count();
-            let local_view = TerrainLodView {
-                max_pixels: view.max_pixels / error_scale,
-                ..view
-            };
-            let stream_view = gana_core::TerrainStreamView {
-                camera: local,
-                radius: local_radius,
-                lod: local_view,
-                max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
-            };
-            let update = cache.update_screen_work_budgeted_with_surface(
-                field,
-                instance.dirty,
-                surface,
-                stream_view,
-                self.build_budget.map_or(usize::MAX, |budget| {
-                    budget.saturating_sub(frame.rebuilt_chunks)
-                }),
-            )?;
-            let after = cache.assets().count();
-            instance.mesh = mesh;
-            instance.field = field.clone();
-            instance.dirty = None;
-            instance.surface_changed = false;
-            frame.loaded_chunks += after - (before - update.removed);
-            frame.rebuilt_chunks += update.built;
-            frame.removed_chunks += update.removed;
-            for (_, asset) in cache.assets() {
+            let instance = self.instances.get_mut(&id).unwrap();
+            if ready {
+                let cache = &mut instance.cache;
+                if self.seam_updates.contains(&id) || needs_new {
+                    cache.set_edge_normals(
+                        self.seam_normals.get(&id).cloned().unwrap_or_default(),
+                    )?;
+                    self.seam_updates.remove(&id);
+                }
+                let before = cache.assets().count();
+                let local_view = TerrainLodView {
+                    max_pixels: view.max_pixels / error_scale,
+                    ..view
+                };
+                let stream_view = gana_core::TerrainStreamView {
+                    camera: local,
+                    radius: local_radius,
+                    lod: local_view,
+                    max_new_chunks: max_new_chunks.saturating_sub(frame.loaded_chunks),
+                };
+                let update = cache.update_screen_work_budgeted_with_surface(
+                    field,
+                    instance.dirty,
+                    surface,
+                    stream_view,
+                    self.build_budget.map_or(usize::MAX, |budget| {
+                        budget.saturating_sub(frame.rebuilt_chunks)
+                    }),
+                )?;
+                let after = cache.assets().count();
+                instance.mesh = mesh;
+                instance.field = field.clone();
+                instance.dirty = None;
+                instance.surface_changed = false;
+                frame.loaded_chunks += after - (before - update.removed);
+                frame.rebuilt_chunks += update.built;
+                frame.removed_chunks += update.removed;
+            }
+            for (_, asset) in instance.cache.assets() {
                 if output_ids.insert(asset.id) {
                     output.assets.push(asset.clone());
                 }
@@ -682,6 +785,9 @@ impl SceneTerrain {
                 });
                 batch.instances.push(RenderInstance { object: id, world });
             }
+        }
+        if let Some(budget) = self.surface_row_budget {
+            self.surface_rows_processed = budget - surface_rows;
         }
         frame.scene = output;
         frame.batches = groups.into_values().collect();
@@ -750,6 +856,82 @@ mod tests {
         drop(updated);
         terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
         assert!(terrain.surfaces.is_empty());
+    }
+
+    #[test]
+    fn surface_rows_are_shared_and_old_terrain_survives_pending_edits() {
+        let mut scene = scene();
+        scene.terrains[0].field.paint([0., 0.], 3., 1., 1).unwrap();
+        let mut terrain = SceneTerrain::with_frame_budgets(8, 16, 3).unwrap();
+        assert!(terrain.set_surface_row_budget(Some(0)).is_err());
+        for _ in 0..5 {
+            let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            assert_eq!(terrain.surface_rows_processed(), 3);
+            assert_eq!(terrain.surface_deferred_objects(), 2);
+            assert_eq!(frame.loaded_chunks, 0);
+            assert_eq!(terrain.pending_surface_bakes(), 1);
+        }
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert_eq!(terrain.surface_rows_processed(), 2);
+        assert_eq!(terrain.surface_deferred_objects(), 0);
+        let old = terrain.instances[&1].cache.shared_surface();
+        assert!(Arc::ptr_eq(
+            &old,
+            &terrain.instances[&2].cache.shared_surface()
+        ));
+        terrain.set_build_budget(Some(1)).unwrap();
+        scene.terrains[0].field.paint([0., 0.], 3., 1., 2).unwrap();
+        terrain.invalidate(1, [[0, 0], [16, 16]], true).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(!frame.batches.is_empty());
+        assert!(Arc::ptr_eq(
+            &old,
+            &terrain.instances[&1].cache.shared_surface()
+        ));
+        assert_eq!(terrain.pending_surface_bakes(), 1);
+        let obsolete = TerrainSurfaceKey::of(&scene.terrains[0].field);
+        scene.terrains[0].field.paint([0., 0.], 3., 1., 3).unwrap();
+        for _ in 0..6 {
+            terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+            assert!(terrain.surface_rows_processed() <= 3);
+        }
+        assert!(!terrain.surface_bakes.contains_key(&obsolete));
+        assert_eq!(terrain.pending_surface_bakes(), 0);
+        let new = terrain.instances[&1].cache.shared_surface();
+        assert!(!Arc::ptr_eq(&old, &new));
+        assert!(Arc::ptr_eq(
+            &new,
+            &terrain.instances[&2].cache.shared_surface()
+        ));
+        assert_eq!(terrain.instances[&1].cache.assets().count(), 4);
+        assert_eq!(terrain.instances[&2].cache.assets().count(), 4);
+    }
+
+    #[test]
+    fn surface_budget_covers_distinct_inputs_and_cancels_removed_objects() {
+        let mut scene = scene();
+        scene.terrains[0].field.paint([0., 0.], 3., 1., 1).unwrap();
+        let mut second = scene.terrains[0].field.clone();
+        second.paint([0., 0.], 3., 1., 2).unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Second".into(), second.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset {
+            mesh,
+            field: second,
+        });
+        scene.objects[1].mesh = Some(mesh);
+        let mut terrain = SceneTerrain::with_frame_budgets(8, 16, 20).unwrap();
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert_eq!(terrain.surface_rows_processed(), 20);
+        assert_eq!(terrain.pending_surface_bakes(), 1);
+        scene.objects.remove(1);
+        scene.objects[0].mesh = Some(mesh);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 16).unwrap();
+        assert!(terrain.surface_rows_processed() <= 20);
+        assert!(terrain.surface_bakes.is_empty());
+        assert!(terrain.instances.contains_key(&1));
+        terrain.set_surface_row_budget(None).unwrap();
     }
 
     #[test]

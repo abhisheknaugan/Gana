@@ -230,7 +230,7 @@ impl PlayerShadows {
             target: None,
             depth: unsafe { GlMaterialProgram::new_depth(material)? },
             scene,
-            terrain: SceneTerrain::with_build_budget(32, 16)?,
+            terrain: SceneTerrain::with_frame_budgets(32, 16, 64)?,
             vegetation: None,
             cached: None,
             reuse_count: 0,

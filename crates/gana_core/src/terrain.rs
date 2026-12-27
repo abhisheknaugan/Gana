@@ -18,7 +18,7 @@ mod pgm;
 mod seams;
 pub use chunks::{
     TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainLodView,
-    TerrainRenderCache, TerrainStreamView, TerrainSurface, TerrainSurfaceKey,
+    TerrainRenderCache, TerrainStreamView, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
 pub use generation::TerrainNoise;
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
