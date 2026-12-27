@@ -2,7 +2,6 @@
 use gana_assets::{AssetRegistry, AssetWatch, AssetWatchMode, WatchIssue};
 use std::{
     collections::BTreeSet,
-    io::Read,
     path::Path,
     time::{Duration, Instant},
 };
@@ -32,16 +31,7 @@ fn run() -> Result<(), String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let mut text = String::new();
-    std::fs::File::open(Path::new(&registry_path))
-        .map_err(|e| e.to_string())?
-        .take(16 * 1024 * 1024 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    if text.len() > 16 * 1024 * 1024 {
-        return Err("Registry exceeds size limit".into());
-    }
-    let registry = AssetRegistry::decode(&text)?;
+    let registry = AssetRegistry::load(Path::new(&registry_path))?;
     let watch = AssetWatch::start_with_mode(
         Path::new(&root),
         &registry,

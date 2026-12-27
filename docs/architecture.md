@@ -2926,8 +2926,11 @@ Dependency-triggered model reimport uses the asset registry's reverse graph.
 Source discovery uses bounded filesystem batches and can run on an editor worker.
 The synchronous catalog API collects the same batches for command-line callers.
 Discovery has no fixed total entry or model count. Completed catalogs still
-occupy memory proportional to their contents, and the persistent registry retains
-separate serialization and graph limits. Disk-backed catalog pages remain open.
+occupy memory proportional to their contents. Registry files stream bounded
+records through buffered IO, with atomic replacement on save and compatibility
+with the existing text format. Aggregate asset, byte and edge counts have no
+fixed cap. Individual dependency records remain bounded and the graph resides
+in memory. Disk-backed catalog pages remain open.
 The registry maintains a derived reverse index when dependencies change and
 rebuilds it when loading a registry. Queries visit affected assets and their
 dependents without rebuilding the full graph. The index consumes additional

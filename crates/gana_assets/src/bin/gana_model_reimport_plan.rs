@@ -38,8 +38,7 @@ fn run() -> Result<(), String> {
     if paths.is_empty() {
         return Err(USAGE.into());
     }
-    let mut registry =
-        AssetRegistry::decode(&read_text(Path::new(&registry_path), 16 * 1024 * 1024)?)?;
+    let mut registry = AssetRegistry::load(Path::new(&registry_path))?;
     let scene_path = Path::new(&scene_path);
     let mut scene = if scene_path.is_dir() {
         scene_io::load_bundle(scene_path)?

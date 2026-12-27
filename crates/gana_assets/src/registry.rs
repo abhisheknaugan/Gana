@@ -1,13 +1,12 @@
 //! Persistent source identities and dependency relationships for project content.
 //! Paths are portable project-relative names. Filesystem resolution is the caller's responsibility.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write;
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
-const MAX_ASSETS: usize = 50_000;
 const MAX_DEPENDENCIES: usize = 4_096;
-const MAX_EDGES: usize = 250_000;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+// One ID, hex-encoded portable path, and at most MAX_DEPENDENCIES u64 IDs.
+const MAX_RECORD_BYTES: usize = 2048 + MAX_DEPENDENCIES * 21 + 24;
 const HEADER: &str = "gana-asset-registry 1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,7 +49,6 @@ pub struct AssetRegistry {
     // to the affected subgraph instead of scanning every project edge.
     dependents: BTreeMap<AssetId, BTreeSet<AssetId>>,
     last_id: u64,
-    edge_count: usize,
 }
 
 fn path_key(path: &str) -> Result<String, String> {
@@ -173,9 +171,6 @@ impl AssetRegistry {
                 Err("Asset path differs only by case".into())
             };
         }
-        if self.assets.len() >= MAX_ASSETS {
-            return Err("Asset registry is full".into());
-        }
         let next = self
             .last_id
             .checked_add(1)
@@ -209,19 +204,11 @@ impl AssetRegistry {
 
     /// Replace dependencies atomically, rejecting missing IDs and cycles.
     pub fn set_dependencies(&mut self, id: AssetId, deps: &[AssetId]) -> Result<(), String> {
-        let old = self
-            .assets
-            .get(&id)
-            .ok_or("Unknown asset ID")?
-            .dependencies
-            .len();
+        self.assets.get(&id).ok_or("Unknown asset ID")?;
         if deps.len() > MAX_DEPENDENCIES {
             return Err("Too many dependencies".into());
         }
         let unique: BTreeSet<_> = deps.iter().copied().collect();
-        if self.edge_count - old + unique.len() > MAX_EDGES {
-            return Err("Asset dependency limit exceeded".into());
-        }
         let mut seen = BTreeSet::new();
         let mut pending: Vec<_> = unique.iter().copied().collect();
         while let Some(dep) = pending.pop() {
@@ -245,7 +232,6 @@ impl AssetRegistry {
         for dep in unique.difference(previous) {
             self.dependents.entry(*dep).or_default().insert(id);
         }
-        self.edge_count = self.edge_count - old + unique.len();
         self.assets.get_mut(&id).unwrap().dependencies = unique;
         Ok(())
     }
@@ -277,41 +263,67 @@ impl AssetRegistry {
 
     /// Serialize in ID order. Paths are UTF-8 hex to keep each record on one line.
     pub fn encode(&self) -> Result<String, String> {
-        let mut out = format!("{HEADER}\n");
+        let mut out = Vec::new();
+        self.write_to(&mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
+    }
+
+    fn write_to(&self, out: &mut impl Write) -> Result<(), String> {
+        writeln!(out, "{HEADER}").map_err(|e| e.to_string())?;
         for (id, asset) in &self.assets {
             write!(
-                &mut out,
+                out,
                 "{}\t{}\t",
                 id.0,
                 super::digest::hex(asset.source.as_bytes())
             )
-            .unwrap();
+            .map_err(|e| e.to_string())?;
             for (index, dep) in asset.dependencies.iter().enumerate() {
                 if index != 0 {
-                    out.push(',');
+                    write!(out, ",").map_err(|e| e.to_string())?;
                 }
-                write!(&mut out, "{}", dep.0).unwrap();
+                write!(out, "{}", dep.0).map_err(|e| e.to_string())?;
             }
-            out.push('\n');
-            if out.len() > MAX_BYTES {
-                return Err("Asset registry exceeds size limit".into());
-            }
+            writeln!(out).map_err(|e| e.to_string())?;
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_BYTES {
-            return Err("Asset registry exceeds size limit".into());
+        Self::read_from(std::io::Cursor::new(text.as_bytes()))
+    }
+
+    fn read_from(mut reader: impl BufRead) -> Result<Self, String> {
+        fn record(reader: &mut impl BufRead) -> Result<Option<String>, String> {
+            let mut bytes = Vec::new();
+            reader
+                .by_ref()
+                .take((MAX_RECORD_BYTES + 1) as u64)
+                .read_until(b'\n', &mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() > MAX_RECORD_BYTES {
+                return Err("Asset registry record exceeds size limit".into());
+            }
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            if bytes.last() == Some(&b'\n') {
+                bytes.pop();
+            }
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+            String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| "Invalid registry UTF-8".into())
         }
-        let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
+        if record(&mut reader)?.as_deref() != Some(HEADER) {
             return Err("Unsupported asset registry version".into());
         }
         let mut registry = Self::default();
-        for line in lines {
+        while let Some(line) = record(&mut reader)? {
             let fields: Vec<_> = line.split('\t').collect();
-            if fields.len() != 3 || registry.assets.len() >= MAX_ASSETS {
+            if fields.len() != 3 {
                 return Err("Invalid asset registry record".into());
             }
             let id = AssetId(fields[0].parse::<u64>().map_err(|_| "Invalid asset ID")?);
@@ -347,10 +359,6 @@ impl AssetRegistry {
                         return Err("Invalid or duplicate dependency".into());
                     }
                 }
-            }
-            registry.edge_count += dependencies.len();
-            if registry.edge_count > MAX_EDGES {
-                return Err("Asset dependency limit exceeded".into());
             }
             registry.last_id = registry.last_id.max(id.0);
             registry.assets.insert(
@@ -396,13 +404,39 @@ impl AssetRegistry {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        gana_core::scene_io::save_text(path, &self.encode()?)
+        let name = path.file_name().ok_or("Registry path has no file name")?;
+        for attempt in 0..100 {
+            let mut temp_name = name.to_os_string();
+            temp_name.push(format!(".{}.{}.tmp", std::process::id(), attempt));
+            let temp = path.with_file_name(temp_name);
+            let file = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+            {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            let result = (|| {
+                let mut writer = std::io::BufWriter::new(file);
+                self.write_to(&mut writer)?;
+                writer.flush().map_err(|e| e.to_string())?;
+                writer.get_ref().sync_all().map_err(|e| e.to_string())?;
+                drop(writer);
+                std::fs::rename(&temp, path).map_err(|e| e.to_string())
+            })();
+            if result.is_err() {
+                let _ = std::fs::remove_file(&temp);
+            }
+            return result;
+        }
+        Err("Could not create a temporary registry file".into())
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = super::read_file(path, MAX_BYTES)?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid registry UTF-8")?;
-        Self::decode(text)
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        Self::read_from(std::io::BufReader::new(file))
     }
 }
 
@@ -588,6 +622,49 @@ mod tests {
         ] {
             assert!(AssetRegistry::decode(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn streaming_reader_bounds_records_and_accepts_legacy_lines() {
+        let text = "gana-asset-registry 1\r\n1\t61\t\r\n2\t62\t1";
+        let registry = AssetRegistry::decode(text).unwrap();
+        assert_eq!(registry.affected_by(AssetId(1)).unwrap().len(), 2);
+        let oversized = format!("{HEADER}\n{}\n", "x".repeat(MAX_RECORD_BYTES));
+        assert!(AssetRegistry::decode(&oversized).is_err());
+        let invalid = b"gana-asset-registry 1\n1\t\xff\t\n";
+        assert!(AssetRegistry::read_from(std::io::Cursor::new(invalid)).is_err());
+    }
+
+    #[test]
+    #[ignore = "Builds a large registry beyond the former aggregate limits"]
+    fn streaming_registry_exceeds_previous_limits() {
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("gana-large-registry-{nonce}.txt"));
+        let mut registry = AssetRegistry::default();
+        let roots: Vec<_> = (0..6)
+            .map(|i| registry.register(&format!("root/{i}")).unwrap())
+            .collect();
+        let prefix = "a".repeat(180);
+        for i in 0..50_001 {
+            let id = registry.register(&format!("{prefix}/{i}")).unwrap();
+            registry.set_dependencies(id, &roots).unwrap();
+        }
+        let start = Instant::now();
+        registry.save(&path).unwrap();
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        assert!(bytes > 16 * 1024 * 1024);
+        let loaded = AssetRegistry::load(&path).unwrap();
+        assert_eq!(loaded, registry);
+        assert_eq!(loaded.affected_by(roots[0]).unwrap().len(), 50_002);
+        eprintln!(
+            "50,007 assets, 300,006 edges, {bytes} bytes, save and load {:?}",
+            start.elapsed()
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

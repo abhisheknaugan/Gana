@@ -10,7 +10,8 @@ The [production bottleneck audit](production-bottleneck-audit.md) records
 capacity limits, resource pressure risks and seven delivery workstreams.
 V1-04 and V1-05 use a maintained reverse dependency index for reimport queries.
 Source discovery runs in batches on a cancellable editor worker without fixed
-total entry and model counts. Partitioned catalog metadata and larger project
+total entry and model counts. Registry IO streams records without aggregate
+asset, byte or edge caps. Partitioned catalog metadata and larger project
 validation remain open under B03.
 Prioritize asset storage, coordinated residency and representative measurements
 alongside the V1 gates. The [named limit inventory](engine-limit-inventory.tsv)
