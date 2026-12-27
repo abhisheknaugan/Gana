@@ -111,6 +111,40 @@ struct SeamFinalizer {
 }
 
 impl TerrainSeamSetup {
+    /// Begin capturing a selection one tile at a time.
+    pub fn begin_capture(count: usize) -> Result<Self, String> {
+        if count == 0 || count > super::super::MAX_TERRAINS {
+            return Err("Select between 1 and 256 terrain objects".into());
+        }
+        Ok(Self {
+            tiles: Vec::new(),
+            bounds: Vec::new(),
+            pairs: Vec::new(),
+            next: [0, 1],
+            remaining: count * (count - 1) / 2,
+            finalizer: None,
+            alignment: Some(alignment::AlignmentWork::with_count(count)),
+        })
+    }
+
+    pub fn remaining_capture_tiles(&self) -> usize {
+        self.alignment
+            .as_ref()
+            .map_or(0, |work| work.remaining_capture())
+    }
+
+    /// Capture the next immutable placement and height snapshot.
+    pub fn capture_tile(
+        &mut self,
+        object: &crate::SceneObject,
+        asset: &crate::TerrainAsset,
+    ) -> Result<(), String> {
+        self.alignment
+            .as_mut()
+            .ok_or("Terrain seam input capture is complete")?
+            .capture(object, asset)
+    }
+
     /// Capture immutable inputs for resumable placement and grid validation.
     pub fn begin_from_assets(
         selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
@@ -688,6 +722,43 @@ mod tests {
     }
 
     #[test]
+    fn seam_capture_requires_all_tiles_before_alignment() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        assert!(TerrainSeamSetup::begin_capture(0).is_err());
+        let mut setup = TerrainSeamSetup::begin_capture(selected.len()).unwrap();
+        for &(object, asset) in &selected {
+            assert!(setup.alignment_step(1).is_err());
+            setup.capture_tile(object, asset).unwrap();
+        }
+        assert_eq!(setup.remaining_capture_tiles(), 0);
+        assert!(setup.capture_tile(selected[0].0, selected[0].1).is_err());
+        while !setup.alignment_step(1).unwrap() {}
+        setup.step(usize::MAX).unwrap();
+        let mut bake = setup.finish().unwrap();
+        bake.step(usize::MAX).unwrap();
+        assert_eq!(
+            bake.finish().unwrap(),
+            scene.terrain_seam_normals(&ids).unwrap()
+        );
+    }
+
+    #[test]
     #[ignore = "synthetic seam alignment benchmark"]
     fn benchmark_budgeted_seam_alignment() {
         use std::{
@@ -711,20 +782,31 @@ mod tests {
                 (object, asset)
             })
             .collect();
-        for budgeted in [false, true] {
+        for mode in ["synchronous", "eager_capture", "budgeted_capture"] {
             let mut total = Duration::ZERO;
             let mut operations = Vec::new();
             for _ in 0..100 {
                 let start = Instant::now();
-                let mut setup = if budgeted {
-                    TerrainSeamSetup::begin_from_assets(&selected).unwrap()
-                } else {
-                    TerrainSeamSetup::from_assets(&selected).unwrap()
+                let mut setup = match mode {
+                    "synchronous" => TerrainSeamSetup::from_assets(&selected).unwrap(),
+                    "eager_capture" => TerrainSeamSetup::begin_from_assets(&selected).unwrap(),
+                    _ => TerrainSeamSetup::begin_capture(selected.len()).unwrap(),
                 };
                 let elapsed = start.elapsed();
                 total += elapsed;
                 operations.push(elapsed);
-                if budgeted {
+                if mode == "budgeted_capture" {
+                    for chunk in selected.chunks(16) {
+                        let start = Instant::now();
+                        for &(object, asset) in chunk {
+                            setup.capture_tile(object, asset).unwrap();
+                        }
+                        let elapsed = start.elapsed();
+                        total += elapsed;
+                        operations.push(elapsed);
+                    }
+                }
+                if mode != "synchronous" {
                     loop {
                         let start = Instant::now();
                         let done = setup.alignment_step(16).unwrap();
@@ -739,7 +821,7 @@ mod tests {
                 black_box(setup);
             }
             operations.sort_unstable();
-            eprintln!("256 tiles, 100 alignments, budgeted={budgeted}: total={total:?}, p95 operation={:?}, peak={:?}",
+            eprintln!("256 tiles, 100 alignments, mode={mode}: total={total:?}, p95 operation={:?}, peak={:?}",
                 operations[operations.len() * 95 / 100], operations.last().unwrap());
         }
     }

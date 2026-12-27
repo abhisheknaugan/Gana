@@ -81,6 +81,8 @@ pub struct SceneTerrain {
     surface_deferred_objects: usize,
     seam_sample_budget: Option<usize>,
     seam_pair_budget: Option<usize>,
+    seam_capture_budget: Option<usize>,
+    seam_capture_tiles_processed: usize,
     seam_alignment_budget: Option<usize>,
     seam_alignment_tiles_processed: usize,
     seam_finalize_budget: Option<usize>,
@@ -180,6 +182,8 @@ impl SceneTerrain {
             surface_deferred_objects: 0,
             seam_sample_budget: None,
             seam_pair_budget: None,
+            seam_capture_budget: None,
+            seam_capture_tiles_processed: 0,
             seam_alignment_budget: None,
             seam_alignment_tiles_processed: 0,
             seam_finalize_budget: None,
@@ -272,6 +276,7 @@ impl SceneTerrain {
         terrain.set_surface_row_budget(Some(surface_rows))?;
         terrain.set_seam_sample_budget(Some(1024))?;
         terrain.set_seam_pair_budget(Some(4096))?;
+        terrain.set_seam_capture_budget(Some(64))?;
         terrain.set_seam_alignment_budget(Some(64))?;
         terrain.set_seam_finalize_budget(Some(256))?;
         terrain.set_border_comparison_budget(Some(1024))?;
@@ -302,6 +307,19 @@ impl SceneTerrain {
 
     pub fn seam_pairs_processed(&self) -> usize {
         self.seam_pairs_processed
+    }
+
+    /// Bound immutable input capture across terrain groups.
+    pub fn set_seam_capture_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
+        if budget == Some(0) {
+            return Err("Terrain seam capture budget must be positive".into());
+        }
+        self.seam_capture_budget = budget;
+        Ok(())
+    }
+
+    pub fn seam_capture_tiles_processed(&self) -> usize {
+        self.seam_capture_tiles_processed
     }
 
     /// Bound placement validation and grid alignment across groups.
@@ -403,6 +421,7 @@ impl SceneTerrain {
     fn refresh_seam_normals(&mut self, scene: &Scene) -> Result<bool, String> {
         self.seam_samples_processed = 0;
         self.seam_pairs_processed = 0;
+        self.seam_capture_tiles_processed = 0;
         self.seam_alignment_tiles_processed = 0;
         self.seam_finalize_pairs_processed = 0;
         // Reuse object indices while IDs remain in place. Reordering or removal
@@ -524,34 +543,36 @@ impl SceneTerrain {
         }
         let mut remaining = self.seam_sample_budget.unwrap_or(usize::MAX);
         let mut pairs_remaining = self.seam_pair_budget.unwrap_or(usize::MAX);
+        let mut capture_remaining = self.seam_capture_budget.unwrap_or(usize::MAX);
         let mut alignment_remaining = self.seam_alignment_budget.unwrap_or(usize::MAX);
         let mut finalize_remaining = self.seam_finalize_budget.unwrap_or(usize::MAX);
         for &(index, start, end) in &needed {
             if self.seam_work[index].is_none() {
-                if pairs_remaining == 0 || alignment_remaining == 0 {
+                if capture_remaining == 0 || pairs_remaining == 0 || alignment_remaining == 0 {
                     continue;
                 }
-                let selected: Vec<_> = (start..end)
-                    .map(|i| {
-                        (
-                            &scene.objects[self.seam_indices[i]],
-                            &scene.terrains[self.seam_field_indices[i]],
-                        )
-                    })
-                    .collect();
                 self.seam_work[index] = Some(SeamWork {
                     signature: signature[start..end].to_vec(),
-                    fields: fields[start..end]
-                        .iter()
-                        .map(|field| field.height_snapshot())
-                        .collect(),
-                    setup: Some(TerrainSeamSetup::begin_from_assets(&selected)?),
+                    fields: Vec::with_capacity(end - start),
+                    setup: Some(TerrainSeamSetup::begin_capture(end - start)?),
                     bake: None,
                     normals: None,
                 });
             }
             let work = self.seam_work[index].as_mut().unwrap();
             if let Some(setup) = &mut work.setup {
+                while capture_remaining > 0 && work.fields.len() < end - start {
+                    let i = start + work.fields.len();
+                    setup.capture_tile(
+                        &scene.objects[self.seam_indices[i]],
+                        &scene.terrains[self.seam_field_indices[i]],
+                    )?;
+                    work.fields.push(fields[i].height_snapshot());
+                    capture_remaining -= 1;
+                }
+                if setup.remaining_capture_tiles() != 0 {
+                    continue;
+                }
                 let before = setup.remaining_alignment_tiles();
                 if before > 0 {
                     let aligned = setup.alignment_step(alignment_remaining)?;
@@ -585,6 +606,8 @@ impl SceneTerrain {
         }
         self.seam_samples_processed = self.seam_sample_budget.unwrap_or(usize::MAX) - remaining;
         self.seam_pairs_processed = self.seam_pair_budget.unwrap_or(usize::MAX) - pairs_remaining;
+        self.seam_capture_tiles_processed =
+            self.seam_capture_budget.unwrap_or(usize::MAX) - capture_remaining;
         self.seam_alignment_tiles_processed =
             self.seam_alignment_budget.unwrap_or(usize::MAX) - alignment_remaining;
         self.seam_finalize_pairs_processed =
@@ -1533,21 +1556,26 @@ mod tests {
         terrain.set_seam_finalize_budget(Some(2)).unwrap();
         assert!(terrain.set_seam_alignment_budget(Some(0)).is_err());
         terrain.set_seam_alignment_budget(Some(2)).unwrap();
+        assert!(terrain.set_seam_capture_budget(Some(0)).is_err());
+        terrain.set_seam_capture_budget(Some(2)).unwrap();
         terrain
             .set_seam_groups(vec![first.clone(), second.clone()])
             .unwrap();
         let mut pairs = 0;
         let mut finalized = 0;
         let mut aligned = 0;
+        let mut captured = 0;
         for _ in 0..100 {
             terrain.refresh_seam_normals(&scene).unwrap();
             assert!(terrain.seam_pairs_processed() <= 3);
             assert!(terrain.seam_samples_processed() <= 3);
             assert!(terrain.seam_finalize_pairs_processed() <= 2);
             assert!(terrain.seam_alignment_tiles_processed() <= 2);
+            assert!(terrain.seam_capture_tiles_processed() <= 2);
             pairs += terrain.seam_pairs_processed();
             finalized += terrain.seam_finalize_pairs_processed();
             aligned += terrain.seam_alignment_tiles_processed();
+            captured += terrain.seam_capture_tiles_processed();
             if terrain.pending_seam_objects() == 0 {
                 break;
             }
@@ -1556,8 +1584,56 @@ mod tests {
         assert_eq!(pairs, 72);
         assert_eq!(finalized, 40);
         assert_eq!(aligned, 36);
+        assert_eq!(captured, 18);
         assert_eq!(terrain.pending_seam_objects(), 0);
         assert_eq!(terrain.seam_normals.len(), first.len() + second.len());
+    }
+
+    #[test]
+    fn partial_seam_capture_restarts_when_captured_height_changes() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.set_seam_capture_budget(Some(1)).unwrap();
+        terrain.set_seam_groups(vec![ids.clone()]).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        assert_eq!(terrain.seam_work[0].as_ref().unwrap().fields.len(), 1);
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == ids[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        let field = &mut scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field;
+        let (width, depth, spacing) = field.dimensions();
+        let mut heights = field.heights().to_vec();
+        heights[width + 1] += 2.;
+        *field = HeightField::new(width, depth, spacing, heights).unwrap();
+        terrain.refresh_seam_normals(&scene).unwrap();
+        let work = terrain.seam_work[0].as_ref().unwrap();
+        assert_eq!(work.fields.len(), 1);
+        assert!(work.fields[0].matches_field(scene.terrain(mesh).unwrap()));
+        for _ in 0..10 {
+            terrain.refresh_seam_normals(&scene).unwrap();
+            if terrain.pending_seam_objects() == 0 {
+                break;
+            }
+        }
+        let plain: gana_core::TerrainSeamNormals = terrain
+            .seam_normals
+            .iter()
+            .map(|(&id, set)| (id, (**set).clone()))
+            .collect();
+        assert_eq!(plain, scene.terrain_seam_normals(&ids).unwrap());
     }
 
     #[test]

@@ -3488,9 +3488,10 @@ published only after validation succeeds. Segment construction also advances in
 resumable steps, with a shared budget of 256 touching pairs per prepare.
 Neighbor lists are allocated only for touching tiles and retain sorted order
 as pairs are processed. Placement validation
-and grid assignment share 64 tile operations per prepare. Capturing immutable
-inputs and allocating the initial per-tile buffers remain synchronous. Sorting
-the validated selection also runs synchronously after its first pass.
+and grid assignment share 64 tile operations per prepare. The runtime captures
+64 immutable tile inputs per prepare across groups. Captured height snapshots
+are checked against the current scene and stale work is discarded. Initial
+buffer allocation and sorting the validated selection remain synchronous.
 
 The render cache compares the union of old and new border coordinates in
 resumable steps. It retains active normals and stages affected chunk coordinates

@@ -1,7 +1,7 @@
 //! Incremental validation of terrain placement and sample-grid alignment.
 use super::super::{grid_from_origin, TilePlacement};
 use super::BakeTile;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 type TileBounds = ([i64; 2], [i64; 2]);
 
@@ -11,7 +11,8 @@ struct Input {
 }
 
 pub(super) struct AlignmentWork {
-    inputs: std::vec::IntoIter<Input>,
+    inputs: VecDeque<Input>,
+    captured: usize,
     unique: BTreeSet<u64>,
     spacing: Option<f32>,
     minimum: [f64; 2],
@@ -24,16 +25,18 @@ pub(super) struct AlignmentWork {
 
 impl AlignmentWork {
     pub(super) fn new(selected: &[(&crate::SceneObject, &crate::TerrainAsset)]) -> Self {
-        let inputs: Vec<_> = selected
-            .iter()
-            .map(|&(object, asset)| Input {
-                placement: TilePlacement::new(object, asset),
-                field: asset.field.height_snapshot(),
-            })
-            .collect();
-        let count = inputs.len();
+        let mut work = Self::with_count(selected.len());
+        for &(object, asset) in selected {
+            work.capture(object, asset)
+                .expect("Selection count matches");
+        }
+        work
+    }
+
+    pub(super) fn with_count(count: usize) -> Self {
         Self {
-            inputs: inputs.into_iter(),
+            inputs: VecDeque::with_capacity(count),
+            captured: 0,
             unique: BTreeSet::new(),
             spacing: None,
             minimum: [f64::INFINITY; 2],
@@ -45,13 +48,36 @@ impl AlignmentWork {
         }
     }
 
+    pub(super) fn remaining_capture(&self) -> usize {
+        self.count - self.captured
+    }
+
+    pub(super) fn capture(
+        &mut self,
+        object: &crate::SceneObject,
+        asset: &crate::TerrainAsset,
+    ) -> Result<(), String> {
+        if self.captured == self.count {
+            return Err("Terrain seam input capture is complete".into());
+        }
+        self.inputs.push_back(Input {
+            placement: TilePlacement::new(object, asset),
+            field: asset.field.height_snapshot(),
+        });
+        self.captured += 1;
+        Ok(())
+    }
+
     pub(super) fn remaining(&self) -> usize {
-        self.inputs.len() + self.count - self.tiles.len()
+        self.count - (self.captured - self.inputs.len()) + self.count - self.tiles.len()
     }
 
     pub(super) fn step(&mut self, budget: usize) -> Result<bool, String> {
         if self.failed {
             return Err("Terrain seam alignment previously failed".into());
+        }
+        if self.remaining_capture() != 0 {
+            return Err("Terrain seam input capture is incomplete".into());
         }
         let result = self.advance(budget);
         self.failed = result.is_err();
@@ -60,7 +86,7 @@ impl AlignmentWork {
 
     fn advance(&mut self, budget: usize) -> Result<bool, String> {
         for _ in 0..budget.min(self.remaining()) {
-            if let Some(input) = self.inputs.next() {
+            if let Some(input) = self.inputs.pop_front() {
                 let id = input.placement.id;
                 if !self.unique.insert(id) {
                     return Err("Duplicate terrain object".into());
@@ -82,7 +108,7 @@ impl AlignmentWork {
                     },
                     origin,
                 ));
-                if self.inputs.len() == 0 {
+                if self.inputs.is_empty() {
                     // Pop in ascending object ID order, as in the synchronous path.
                     self.staged
                         .sort_unstable_by_key(|(tile, _)| std::cmp::Reverse(tile.id));
