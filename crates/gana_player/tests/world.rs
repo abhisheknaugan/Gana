@@ -78,6 +78,98 @@ fn streamed_hlod_selects_proxies_and_falls_back_after_edits() {
 }
 
 #[test]
+fn streamed_hlod_worker_discards_cancelled_and_superseded_snapshots() {
+    use gana_player::streamed_hlod::StreamedHlodWorker;
+    let scene = hlod_world_scene();
+    let scratch = Scratch::scene(&scene, 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = StreamedHlodWorker::open(&output).unwrap();
+    worker.request(&game, &session).unwrap();
+    worker.cancel().unwrap();
+    worker.request(&game, &session).unwrap();
+    let mut moved = scene.objects[0].transform.clone();
+    moved.position[0] += 1.;
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    game.edit_world_transforms(
+        &mut history,
+        &[(gana_core::CellCoord { x: 0, z: 0 }, 1, moved)],
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    worker.request(&game, &session).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "HLOD worker timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.key, game.hlod_key());
+    assert!(prepared
+        .tree
+        .select([0., 2., 0.])
+        .unwrap()
+        .proxies
+        .is_empty());
+    assert!(worker.poll().unwrap().is_none());
+    assert!(game.undo_world_edit(&mut history).unwrap());
+    game.advance_ticks(&mut session, 1).unwrap();
+    worker.request(&game, &session).unwrap();
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "HLOD worker timed out after undo"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.key, game.hlod_key());
+}
+
+#[test]
+fn streamed_hlod_worker_reports_corrupt_proxy_without_affecting_simulation() {
+    use gana_player::streamed_hlod::StreamedHlodWorker;
+    let scratch = Scratch::scene(&hlod_world_scene(), 1000.);
+    let output = scratch.0.join("hlod");
+    let world = WorldBundle::open(&scratch.0).unwrap();
+    gana_runtime::WorldHlodBundle::bake(&world, &output, 10.).unwrap();
+    let proxy = output.join("cell_0_0.gana");
+    let original = std::fs::read(&proxy).unwrap();
+    std::fs::write(&proxy, "invalid\n").unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    let worker = StreamedHlodWorker::open(&output).unwrap();
+    worker.request(&game, &session).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match worker.poll() {
+            Err(_) => break,
+            Ok(Some(_)) => panic!("corrupt proxy accepted"),
+            Ok(None) => (),
+        }
+        assert!(Instant::now() < deadline, "HLOD error timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    game.advance_ticks(&mut session, 1).unwrap();
+    assert!(!session.scene().objects.is_empty());
+    std::fs::write(proxy, original).unwrap();
+    worker.request(&game, &session).unwrap();
+    let prepared = loop {
+        if let Some(prepared) = worker.poll().unwrap() {
+            break prepared;
+        }
+        assert!(Instant::now() < deadline, "HLOD recovery timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(prepared.key, game.hlod_key());
+}
+
+#[test]
 fn streamed_hlod_grid_reduces_geometry_and_rejects_corruption() {
     let mut scene = hlod_world_scene();
     let mut vertices = Vec::new();
@@ -172,6 +264,8 @@ fn streamed_hlod_gpu_smoke() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    assert!(String::from_utf8_lossy(&result.stdout)
+        .contains("Streamed HLOD background preparation smoke passed"));
 }
 
 #[test]

@@ -3118,7 +3118,14 @@ localizes proxy anchors to the current origin and selects proxies with distance
 hysteresis. Changed sources fall back to original geometry. Simulation and
 collision continue to use the original scene. Graph-controlled scenes bypass
 proxies to preserve per-object visibility. The bounded proxy cache uses serialized
-file sizes as its accounting unit. Loading is currently synchronous on first use.
+file sizes as its accounting unit. The Windows player snapshots the resident
+scene and cell sources when the generation or origin changes. A dedicated worker
+loads and validates proxies and builds the selection tree. It keeps only the
+latest pending request and rejects superseded results. The presentation thread
+uses original geometry until a matching result is ready. Cancellation is checked
+between cells and cannot interrupt an active file read. Snapshot cloning and
+GPU uploads still occur on the presentation path. Headless verification retains
+the synchronous preparation API.
 
 The headless speed verifier uses the streamed character collision path at
 configurable travel speeds. It can select resident HLOD proxies and enforce an

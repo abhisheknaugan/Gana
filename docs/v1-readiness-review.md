@@ -94,8 +94,13 @@ cover effect coordination, rejected collision cells and the windowed save/load
 path. Particle and audio playback restart after loading. Camera and migrating
 body residency are checked on the next stream sync.
 
+Windows streamed play prepares proxy IO and validation on a background worker,
+with source geometry used while preparation is pending or fails. Tests cover
+superseded requests, cancellation, corrupt proxies and recovery. Snapshot copies
+and GPU uploads remain on the presentation path.
+
 Run representative vehicle movement with HLOD and full memory measurements. Add unloaded-cell
-and multilevel HLOD, and move proxy IO off the render thread. Extend persistent
+and multilevel HLOD. Extend persistent
 edits beyond authored transforms and qualify interactive checkpoints on broader worlds.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish

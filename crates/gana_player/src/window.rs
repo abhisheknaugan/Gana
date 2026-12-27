@@ -1,5 +1,6 @@
 //! Windows presentation for the standalone runtime.
 use crate::{gl, overlay, particles, GamePackage};
+use gana_player::streamed_hlod::{PreparedHlod, StreamedHlodWorker};
 use gana_runtime::{
     CameraMode, CameraRig, GlMaterialProgram, GlSceneRenderer, GlTextureDevice, Listener,
     ListenerMotion, MaterialLightSelector, PlaySession, SceneTerrain,
@@ -162,10 +163,9 @@ fn run_inner(
     };
     let mut smoke_checkpoint_saved = false;
     let mut smoke_checkpoint_loaded = false;
-    let mut world_hlod = world_hlod
-        .map(gana_runtime::WorldHlodBundle::open)
-        .transpose()?;
-    let mut streamed_hlod: Option<(gana_core::Scene, gana_runtime::HlodTree, u64, [f64; 3])> = None;
+    let world_hlod = world_hlod.map(StreamedHlodWorker::open).transpose()?;
+    let mut streamed_hlod: Option<PreparedHlod> = None;
+    let mut requested_hlod = None;
     let window = Window::new()?;
     // All GPU resources are released before the window's GL context.
     let result = unsafe {
@@ -235,6 +235,7 @@ fn run_inner(
         };
         SetWindowTextW(window.hwnd, wide(default_title).as_ptr());
         let mut frames = 0;
+        let smoke_hlod_deadline = Instant::now() + std::time::Duration::from_secs(15);
         'render: loop {
             let mut msg = Msg::default();
             while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
@@ -393,6 +394,10 @@ fn run_inner(
                                 reset_presentation = true;
                                 presentation_generation = None;
                                 streamed_hlod = None;
+                                requested_hlod = None;
+                                if let Some(worker) = &world_hlod {
+                                    worker.cancel()?;
+                                }
                                 terrain = SceneTerrain::new(32)?;
                                 listener_motion = ListenerMotion::default();
                                 if let Some(output) = &audio {
@@ -548,20 +553,34 @@ fn run_inner(
             glClear(0x4000 | 0x0100);
             // Terrain and meshes share the same runtime renderer and camera.
             let view = camera.terrain_view(500., 2., 16, 65536)?;
-            if let (Some(game), Some(bundle)) = (&game, &mut world_hlod) {
+            if let (Some(game), Some(worker)) = (&game, &world_hlod) {
                 if session.graph_state().is_none() {
-                    let generation = game.scene_generation();
-                    let origin = game.origin().position();
-                    if streamed_hlod
-                        .as_ref()
-                        .is_none_or(|(_, _, g, o)| *g != generation || *o != origin)
-                    {
-                        let (scene, tree) = game.prepare_hlod(&session, bundle)?;
-                        streamed_hlod = Some((scene, tree, generation, origin));
+                    let key = game.hlod_key();
+                    if requested_hlod != Some(key) {
+                        streamed_hlod = None;
+                        worker.request(game, &session)?;
+                        requested_hlod = Some(key);
                     }
+                    if streamed_hlod.is_none() {
+                        match worker.poll() {
+                            Ok(Some(prepared)) if prepared.key == key => {
+                                streamed_hlod = Some(prepared)
+                            }
+                            Ok(_) => (),
+                            Err(error) if smoke => {
+                                return Err(format!("Streamed HLOD smoke failed: {error}"))
+                            }
+                            Err(error) => eprintln!(
+                                "Streamed HLOD unavailable, rendering source geometry: {error}"
+                            ),
+                        }
+                    }
+                } else if requested_hlod.take().is_some() {
+                    streamed_hlod = None;
+                    worker.cancel()?;
                 }
             }
-            if let Some((scene, tree, _, _)) = streamed_hlod
+            if let Some(PreparedHlod { scene, tree, .. }) = streamed_hlod
                 .as_mut()
                 .filter(|_| session.graph_state().is_none())
             {
@@ -682,6 +701,19 @@ fn run_inner(
             }
             frames += 1;
             if smoke && frames >= 3 {
+                if world_hlod.is_some()
+                    && session.graph_state().is_none()
+                    && streamed_hlod.is_none()
+                {
+                    if Instant::now() >= smoke_hlod_deadline {
+                        return Err("Timed out waiting for streamed HLOD smoke".into());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    continue;
+                }
+                if streamed_hlod.is_some() {
+                    println!("Streamed HLOD background preparation smoke passed");
+                }
                 if checkpoint.is_some() {
                     if !smoke_checkpoint_loaded {
                         return Err("Checkpoint smoke did not restore".into());

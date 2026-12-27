@@ -180,6 +180,32 @@ pub struct CheckpointEffects<'a> {
 }
 
 impl StreamedGame {
+    pub(crate) fn hlod_snapshot(
+        &self,
+        session: &gana_runtime::PlaySession,
+    ) -> crate::streamed_hlod::Snapshot {
+        crate::streamed_hlod::Snapshot {
+            key: self.hlod_key(),
+            origin: self.origin,
+            scene: session.scene().clone(),
+            cells: self
+                .preview
+                .world
+                .cells()
+                .iter()
+                .map(|(&cell, scene)| (cell, scene.clone()))
+                .collect(),
+        }
+    }
+
+    /// Identifies the resident scene and coordinate frame used by render proxies.
+    pub fn hlod_key(&self) -> crate::streamed_hlod::HlodKey {
+        crate::streamed_hlod::HlodKey {
+            generation: self.scene_generation,
+            origin: self.origin.position(),
+        }
+    }
+
     /// Prepare render-only proxies for currently resident cells. Simulation
     /// continues to use the original scene and collision data.
     pub fn prepare_hlod(

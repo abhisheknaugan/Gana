@@ -34,7 +34,8 @@ edits beyond transforms and release validation remain open under V1-11 and V1-23
 Headless checkpoints restore streamed transform overlays and collision with
 origin-aware play state.
 Optional streamed cell HLOD supports static proxies with source validation and
-conservative mesh reduction. Unloaded-cell and multilevel HLOD remain open.
+conservative mesh reduction. Windows play prepares proxies in the background
+while rendering source geometry. Unloaded-cell and multilevel HLOD remain open.
 The speed probe exercises collision, origin shifts and resident HLOD selection
 at vehicle-scale speeds with an optional cell memory ceiling. A sampled Windows
 process working-set report is available for the reference fixture. Vehicle

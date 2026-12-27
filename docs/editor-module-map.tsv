@@ -134,6 +134,7 @@ crates/gana_player/src/lib.rs	Runtime / Standalone player
 crates/gana_player/src/main.rs	Runtime / Standalone player
 crates/gana_player/src/overlay.rs	Runtime / Standalone player
 crates/gana_player/src/particles.rs	Runtime / Standalone player
+crates/gana_player/src/streamed_hlod.rs	Runtime / Standalone player
 crates/gana_player/src/window.rs	Runtime / Standalone player
 crates/gana_player/src/world.rs	Runtime / Standalone player
 crates/gana_player/src/world_window.rs	Runtime / Standalone player

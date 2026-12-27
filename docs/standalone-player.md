@@ -183,8 +183,12 @@ and their descendants are excluded. Cells with fewer than two or more than 256
 eligible objects are skipped. Source changes invalidate the affected proxy and
 the player uses original geometry until a new bake is supplied. The renderer
 uses proxies only for resident cells and disables them for graph-controlled scenes.
-Proxy files are loaded synchronously on first use and cached with a 64 MiB
-serialized-size budget. This budget excludes decoded and GPU allocations.
+The Windows player loads and validates proxy files on a background worker.
+It renders source geometry until the current resident scene and origin have a
+prepared proxy tree. New requests supersede older work. A proxy error is logged
+and source geometry remains available until the next scene change. The worker
+caches proxy files with a 64 MiB serialized-size budget. This budget excludes
+decoded and GPU allocations. The headless verification path remains synchronous.
 Unloaded-cell scenery and multilevel HLOD remain open.
 
 ## Speed probe
