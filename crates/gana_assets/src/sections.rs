@@ -21,15 +21,15 @@ fn empty_section(source: &Geometry) -> Geometry {
 
 // Preserve triangle order and material slots. Vertices shared across section
 // boundaries are copied, including their UVs and imported normals.
-fn partition_geometry(
+pub(super) fn partition_geometry(
     source: &Geometry,
     vertex_limit: usize,
     triangle_limit: usize,
-) -> Result<Vec<Geometry>, String> {
+    mut emit: impl FnMut(Geometry) -> Result<(), String>,
+) -> Result<(), String> {
     if vertex_limit < 3 || triangle_limit == 0 {
         return Err("Invalid mesh section budget".into());
     }
-    let mut sections = Vec::new();
     let mut section = empty_section(source);
     let mut remap = HashMap::<u32, u32>::new();
     for (triangle, &slot) in source.triangles.iter().zip(&source.slots) {
@@ -41,7 +41,7 @@ fn partition_geometry(
             && (section.vertices.len() + missing > vertex_limit
                 || section.triangles.len() >= triangle_limit)
         {
-            sections.push(section);
+            emit(section)?;
             section = empty_section(source);
             remap.clear();
         }
@@ -65,15 +65,39 @@ fn partition_geometry(
         section.slots.push(slot);
     }
     if !section.triangles.is_empty() {
-        sections.push(section);
+        emit(section)?;
     }
-    Ok(sections)
+    Ok(())
 }
 
 /// Import sections while checking that the source and dependencies remain stable.
 pub fn import_gltf_sections_snapshot(path: &Path) -> Result<(Vec<MeshAsset>, String), String> {
     let fingerprint = crate::model_fingerprint(path)?;
     let sections = import_gltf_sections(path)?;
+    if crate::model_fingerprint(path)? != fingerprint {
+        return Err("Model or dependency changed during section import; retry".into());
+    }
+    Ok((sections, fingerprint))
+}
+
+/// Import static model sections using the source format's importer.
+pub fn import_model_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("gltf" | "glb") => import_gltf_sections(path),
+        Some("obj") => super::obj::import_obj_sections(path),
+        _ => Err("Choose a glTF, GLB or OBJ file".into()),
+    }
+}
+
+/// Check source and dependency stability around a section import.
+pub fn import_model_sections_snapshot(path: &Path) -> Result<(Vec<MeshAsset>, String), String> {
+    let fingerprint = crate::model_fingerprint(path)?;
+    let sections = import_model_sections(path)?;
     if crate::model_fingerprint(path)? != fingerprint {
         return Err("Model or dependency changed during section import; retry".into());
     }
@@ -107,13 +131,14 @@ pub fn import_gltf_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
                 Some(primitive),
                 true,
             )?;
-            for section in partition_geometry(&geometry, MAX_VERTICES, MAX_TRIANGLES)? {
+            partition_geometry(&geometry, MAX_VERTICES, MAX_TRIANGLES, |section| {
                 if assets.len() >= 100_000 {
                     return Err("Mesh sections exceed the scene object limit".into());
                 }
                 let section_name = format!("{} section {}", name, assets.len() + 1);
                 assets.push(finish_geometry(section, section_name)?);
-            }
+                Ok(())
+            })?;
         }
         Ok(())
     })?;
@@ -151,7 +176,12 @@ mod tests {
             surface_textures: vec![Default::default(); 2],
             ..Default::default()
         };
-        let sections = partition_geometry(&source, 4, 2).unwrap();
+        let mut sections = Vec::new();
+        partition_geometry(&source, 4, 2, |section| {
+            sections.push(section);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(sections.len(), 2);
         let mut triangles = Vec::new();
         let mut slots = Vec::new();
@@ -178,6 +208,6 @@ mod tests {
             .collect();
         assert_eq!(triangles, expected);
         assert_eq!(slots, source.slots);
-        assert!(partition_geometry(&source, 2, 1).is_err());
+        assert!(partition_geometry(&source, 2, 1, |_| Ok(())).is_err());
     }
 }

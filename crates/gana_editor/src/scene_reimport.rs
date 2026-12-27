@@ -170,7 +170,7 @@ impl ReimportJob {
                         if source.section.is_some() {
                             let result = match root.join(&source.path).canonicalize() {
                                 Ok(path) if path.starts_with(&root) => {
-                                    gana_assets::import_gltf_sections_snapshot(&path)
+                                    gana_assets::import_model_sections_snapshot(&path)
                                 }
                                 _ => Err("Source is missing or outside the project folder".into()),
                             };

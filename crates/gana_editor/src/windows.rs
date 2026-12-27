@@ -1200,15 +1200,16 @@ fn import_mesh(hwnd: Handle, e: &mut Editor) {
     };
     import_mesh_at(hwnd, e, path);
 }
-fn import_gltf_sections(hwnd: Handle, e: &mut Editor) {
+fn import_model_sections(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_file(hwnd, false, true) else {
         return;
     };
-    if !path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb"))
-    {
-        alert(hwnd, "Section import requires a glTF or GLB file.");
+    if !path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("gltf")
+            || ext.eq_ignore_ascii_case("glb")
+            || ext.eq_ignore_ascii_case("obj")
+    }) {
+        alert(hwnd, "Section import requires a glTF, GLB or OBJ file.");
         return;
     }
     let path = match path.canonicalize() {
@@ -1222,7 +1223,7 @@ fn import_gltf_sections(hwnd: Handle, e: &mut Editor) {
         alert(hwnd, "Source path must be valid Unicode.");
         return;
     };
-    match gana_assets::import_gltf_sections_snapshot(&path) {
+    match gana_assets::import_model_sections_snapshot(&path) {
         Ok((sections, _)) => e.import_mesh_sections(sections, Some(source_path)),
         Err(error) => {
             e.status = "Section import failed".into();
@@ -1974,7 +1975,7 @@ fn refresh_source(hwnd: Handle, e: &mut Editor, relink: bool) {
     };
     let path_ref = std::path::Path::new(&path);
     if source.section.is_some() {
-        match gana_assets::import_gltf_sections_snapshot(path_ref) {
+        match gana_assets::import_model_sections_snapshot(path_ref) {
             Ok((sections, _)) => e.reimport_mesh_sections(source.id, sections, path),
             Err(error) => {
                 e.status = "Section reimport failed".into();
@@ -3700,7 +3701,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::SetParentLocal => e.begin_parent_local(),
         Command::ClearParentLocal => e.clear_parent_local(),
         Command::ImportMesh => import_mesh(hwnd, e),
-        Command::ImportGltfSections => import_gltf_sections(hwnd, e),
+        Command::ImportModelSections => import_model_sections(hwnd, e),
         Command::GenerateLod => e.generate_lod(),
         Command::IncreaseLodDistance => e.edit_lod_chain(Some(1.5)),
         Command::DecreaseLodDistance => e.edit_lod_chain(Some(1. / 1.5)),

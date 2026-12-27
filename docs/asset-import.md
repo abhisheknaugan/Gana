@@ -109,11 +109,12 @@ They verify direct import, cache reuse and reimport fingerprints.
 
 ## Sectioned static models
 
-Use File > Import glTF sections for a static model that exceeds the single mesh
-vertex or triangle budget. Each primitive is partitioned into independently
-placeable meshes. Triangle order, materials, UVs and imported normals are
-preserved. Node transforms are baked into the geometry. The editor adds all
-sections as one undoable operation.
+Use File > Import mesh sections for a static glTF, GLB or OBJ model that exceeds
+the single mesh vertex or triangle budget. Sections are independently placeable.
+Triangle order, materials, textured UVs and imported normals are preserved.
+glTF node transforms are baked into the geometry. OBJ smoothing is calculated
+across section boundaries before partitioning. The editor adds all sections as
+one undoable operation.
 
 Imported sections retain a link to the original file. Select any section and
 use Reimport source or Relink source to update the linked group in one undoable
@@ -131,7 +132,7 @@ Save with File > Save scene as bundle for larger scenes. To generate a bundle
 outside the editor, run
 
 ```text
-cargo run -p gana_assets --bin gana_model_sections -- INPUT.glb NEW_BUNDLE_DIRECTORY
+cargo run -p gana_assets --bin gana_model_sections -- INPUT.obj NEW_BUNDLE_DIRECTORY
 ```
 
 Open the resulting directory with File > Open scene bundle. The destination
@@ -139,9 +140,13 @@ must be new. The generated bundle retains the canonical source path for
 reimport. Use Relink source if its location changes. If sections share an
 identical mesh ID, the CLI warns and writes baked instances without links.
 Automatic project reimport requires the source to be inside the open project.
-This path supports static glTF and GLB geometry. Skinned and morph
-models use the character workflow. Individual accessors and source buffers still
-have validation limits, and the importer retains the resulting sections in memory.
+This path supports static glTF, GLB and OBJ geometry. Skinned and morph models use
+the character workflow. OBJ statements stream from disk, while section conversion
+retains source attributes and converted geometry in memory. The sectioned OBJ
+path accepts up to 4 million positions, UVs, normals or expanded vertices and
+6 million triangles. These are conversion safety limits. glTF accessors and
+source buffers retain their existing validation limits. Output sections remain
+resident until placed or saved. Demand paging is still open.
 
 ## Wavefront OBJ
 

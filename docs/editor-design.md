@@ -1,6 +1,6 @@
 # Editor design
 
-File > Import glTF sections imports large static models as separate scene
+File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or
 relink the group. The group is updated atomically and preserves instance
 transforms. Save large results as a scene

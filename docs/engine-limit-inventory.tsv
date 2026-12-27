@@ -7,6 +7,8 @@ crates/gana_assets/src/lib.rs	MAX_JSON	16 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_TOTAL_BUFFERS	128 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000
 crates/gana_assets/src/lib.rs	MAX_VERTICES	200_000
+crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_TRIANGLES	6_000_000
+crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_VERTICES	4_000_000
 crates/gana_assets/src/project.rs	MAX_ENTRIES	50_000
 crates/gana_assets/src/project.rs	MAX_MODELS	20_000
 crates/gana_assets/src/registry.rs	MAX_ASSETS	50_000
@@ -36,6 +38,7 @@ crates/gana_core/src/mesh.rs	MAX_VERTICES	200_000
 crates/gana_core/src/morph_animation.rs	MAX_DOCUMENT_BYTES	16 * 1024 * 1024
 crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLES	1_000_000
 crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLE_EMITTERS	256
+crates/gana_core/src/scene_io.rs	MAX_BUNDLE_MESH_DOCUMENT_BYTES	256 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_BYTES	512 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_SAMPLES	4 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_OBJECTS	100_000

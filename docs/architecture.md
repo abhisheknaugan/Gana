@@ -3313,9 +3313,11 @@ Large GLB cache and reimport paths check a streamed source fingerprint.
 Buffer views remain memory resident during conversion. See the
 [large source guide](asset-import.md#large-gltf-and-glb-sources).
 
-The optional static glTF section importer partitions primitives by triangle
-order and remaps vertices into engine-sized meshes. It preserves surface data
-and bakes node transforms. The editor places linked sections atomically and
+The static model section importer partitions triangles in source order and remaps
+vertices into engine-sized meshes. glTF imports bake node transforms. OBJ imports
+stream statements and calculate smoothing across section boundaries before
+partitioning. Conversion retains geometry in memory and uses explicit source
+budgets. The editor places linked sections atomically and
 the command-line tool writes a scene bundle. Scene format 62 stores section
 indices and counts alongside source links. Manual reimport replaces the group
 atomically, retaining instance transforms and rejecting changed counts.

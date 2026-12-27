@@ -1,6 +1,7 @@
 //! Apply dependency-triggered model imports as one in-memory transaction.
 use crate::{
-    import_gltf_sections_snapshot, import_model_snapshot, model_fingerprint, AssetId, AssetRegistry,
+    import_model_sections_snapshot, import_model_snapshot, model_fingerprint, AssetId,
+    AssetRegistry,
 };
 use gana_core::{Scene, SourceSection};
 use std::{
@@ -146,7 +147,7 @@ pub fn reimport_changed_models(
             return Err(format!("{}: model leaves the project folder", plan.path));
         }
         let (assets, fingerprint) = if plan.section.is_some() {
-            import_gltf_sections_snapshot(&path)
+            import_model_sections_snapshot(&path)
         } else {
             import_model_snapshot(&path).map(|(asset, stamp)| (vec![asset], stamp))
         }
@@ -217,6 +218,41 @@ pub fn reimport_changed_models(
 mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
+
+    #[test]
+    fn obj_sections_reimport_when_material_dependency_changes() {
+        let root =
+            std::env::temp_dir().join(format!("gana-obj-section-reimport-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("model.obj"),
+            "mtllib paint.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Paint\nf 1 2 3\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("paint.mtl"), "newmtl Paint\nKd 1 0 0\n").unwrap();
+        let mut registry = AssetRegistry::default();
+        registry.index_model(&root, "model.obj").unwrap();
+        let dependency = registry.find("paint.mtl").unwrap().unwrap();
+        let (sections, _) = import_model_sections_snapshot(&root.join("model.obj")).unwrap();
+        assert_eq!(sections.len(), 1);
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(sections.into_iter().next().unwrap())
+            .unwrap();
+        scene
+            .register_source_part(
+                mesh,
+                "model.obj".into(),
+                Some(SourceSection { index: 0, count: 1 }),
+            )
+            .unwrap();
+        std::fs::write(root.join("paint.mtl"), "newmtl Paint\nKd 0 1 0\n").unwrap();
+        let results =
+            reimport_changed_models(&root, &mut registry, &mut scene, [dependency]).unwrap();
+        assert_ne!(results[0].new_mesh, mesh);
+        assert_eq!(scene.asset_sources[0].mesh, results[0].new_mesh);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn sectioned_dependency_reimport_is_grouped_and_atomic() {

@@ -121,7 +121,9 @@ pub use model_reimport::{
     plan_model_reimports, plan_model_reimports_in_project, reimport_changed_models, ModelReimport,
     ModelReimportPlan,
 };
-pub use obj::{import_obj, inspect_obj_compatibility, inspect_obj_dependencies};
+pub use obj::{
+    import_obj, import_obj_sections, inspect_obj_compatibility, inspect_obj_dependencies,
+};
 pub use ogg::{decode_ogg, import_audio, import_ogg};
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentKind,
@@ -129,7 +131,10 @@ pub use project::{
 };
 pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
 pub use rig::{import_gltf_rig, ImportedRig};
-pub use sections::{import_gltf_sections, import_gltf_sections_snapshot};
+pub use sections::{
+    import_gltf_sections, import_gltf_sections_snapshot, import_model_sections,
+    import_model_sections_snapshot,
+};
 pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };

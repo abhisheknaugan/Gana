@@ -1231,8 +1231,9 @@ layer changes in revised documents. Retained document counts and bounded seam fi
 available in the report. These read-only checks do not validate complete
 runtime behavior.
 
-V1-04 and V1-25 now support grouped static glTF section reimport in the
+V1-04, V1-05 and V1-25 support grouped static glTF, GLB and OBJ section reimport in the
 dependency-directed editor workflow and read-only CLI verification. Generated
 section bundles retain source links. Source fingerprints guard registry refresh,
-and incompatible section counts leave the scene unchanged. OBJ sectioning and
-on-demand source paging remain open under the production bottleneck audit.
+and incompatible section counts leave the scene unchanged. OBJ sectioning
+preserves smoothing across boundaries. On-demand source paging remains open
+under the production bottleneck audit.

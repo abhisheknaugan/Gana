@@ -1,4 +1,4 @@
-//! Convert a static glTF into a scene bundle of mesh sections.
+//! Convert a static model into a scene bundle of mesh sections.
 use gana_core::{scene_io, MeshAsset, Scene, SceneObject, SourceSection, Transform};
 use std::collections::HashSet;
 use std::path::Path;
@@ -38,7 +38,8 @@ fn section_scene(sections: Vec<MeshAsset>, source: String) -> Result<Scene, Stri
 }
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_model_sections INPUT.gltf|INPUT.glb NEW_BUNDLE_DIRECTORY";
+    const USAGE: &str =
+        "Usage: gana_model_sections INPUT.gltf|INPUT.glb|INPUT.obj NEW_BUNDLE_DIRECTORY";
     let mut args = std::env::args_os().skip(1);
     let input = args.next().ok_or(USAGE)?;
     let output = args.next().ok_or(USAGE)?;
@@ -52,7 +53,7 @@ fn run() -> Result<(), String> {
         .to_str()
         .ok_or("Source path must be valid Unicode")?
         .to_owned();
-    let (sections, _) = gana_assets::import_gltf_sections_snapshot(&input)?;
+    let (sections, _) = gana_assets::import_model_sections_snapshot(&input)?;
     let count = sections.len();
     let scene = section_scene(sections, source)?;
     if scene.asset_sources.is_empty() {

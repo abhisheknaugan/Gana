@@ -1,13 +1,16 @@
 //! Bounded Wavefront OBJ static mesh import with a subset of MTL materials.
 use super::{
-    decode_texture, digest, read_file, source_name, texture_format, DependencyInspection,
-    ImportNotice, MAX_FILE, MAX_TRIANGLES, MAX_VERTICES,
+    decode_texture, digest, finish_geometry, read_file, source_name, texture_format,
+    DependencyInspection, Geometry, ImportNotice, MAX_FILE, MAX_TRIANGLES, MAX_VERTICES,
 };
 use gana_core::{Material, Mesh, MeshAsset, NormalTexture, SurfaceTextures, Texture};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Read};
 use std::path::{Component, Path, PathBuf};
+
+const MAX_OBJ_SECTION_VERTICES: usize = 4_000_000;
+const MAX_OBJ_SECTION_TRIANGLES: usize = 6_000_000;
 
 // Keep diagnostics tied to the first physical line of a continued statement.
 fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, str>), String>> {
@@ -787,6 +790,17 @@ pub fn import_obj(path: &Path) -> Result<MeshAsset, String> {
     convert_obj_lines(path, source_lines(path)?, ObjFiles::Live(base))
 }
 
+/// Stream OBJ statements and partition the converted geometry into engine-sized meshes.
+pub fn import_obj_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    parse_obj_lines(
+        path,
+        source_lines(path)?,
+        ObjFiles::Live(base),
+        Some((MAX_VERTICES, MAX_TRIANGLES)),
+    )
+}
+
 pub(super) fn convert_obj_snapshot(
     path: &Path,
     bytes: &[u8],
@@ -812,6 +826,28 @@ fn convert_obj_lines<'a>(
     lines: impl Iterator<Item = Result<(usize, Cow<'a, str>), String>>,
     files: ObjFiles<'_>,
 ) -> Result<MeshAsset, String> {
+    parse_obj_lines(path, lines, files, None)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No OBJ triangles found".into())
+}
+
+fn parse_obj_lines<'a>(
+    path: &Path,
+    lines: impl Iterator<Item = Result<(usize, Cow<'a, str>), String>>,
+    files: ObjFiles<'_>,
+    section_limits: Option<(usize, usize)>,
+) -> Result<Vec<MeshAsset>, String> {
+    let vertex_limit = if section_limits.is_some() {
+        MAX_OBJ_SECTION_VERTICES
+    } else {
+        MAX_VERTICES
+    };
+    let triangle_limit = if section_limits.is_some() {
+        MAX_OBJ_SECTION_TRIANGLES
+    } else {
+        MAX_TRIANGLES
+    };
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
     let mut normals = Vec::new();
@@ -834,13 +870,13 @@ fn convert_obj_lines<'a>(
         let mut parse = || -> Result<(), String> {
             match op {
                 "v" => {
-                    if positions.len() >= MAX_VERTICES {
+                    if positions.len() >= vertex_limit {
                         return Err("Too many OBJ positions".into());
                     }
                     positions.push(values::<3>(arg)?);
                 }
                 "vt" => {
-                    if uvs.len() >= MAX_VERTICES {
+                    if uvs.len() >= vertex_limit {
                         return Err("Too many OBJ UVs".into());
                     }
                     let [u, v] = if arg.split_whitespace().count() == 1 {
@@ -852,7 +888,7 @@ fn convert_obj_lines<'a>(
                     uvs.push([u, 1. - v]);
                 }
                 "vn" => {
-                    if normals.len() >= MAX_VERTICES {
+                    if normals.len() >= vertex_limit {
                         return Err("Too many OBJ normals".into());
                     }
                     let n = values::<3>(arg)?;
@@ -895,7 +931,7 @@ fn convert_obj_lines<'a>(
                         .collect::<Result<_, _>>()?;
                     let points: Vec<_> = parts.iter().map(|c| positions[c.position]).collect();
                     let faces = triangulate(&points)?;
-                    if triangles.len() + faces.len() > MAX_TRIANGLES {
+                    if triangles.len() + faces.len() > triangle_limit {
                         return Err("Too many OBJ triangles".into());
                     }
                     let mut indices = Vec::with_capacity(parts.len());
@@ -908,7 +944,7 @@ fn convert_obj_lines<'a>(
                         let i = if let Some(&i) = corners.get(&key) {
                             i
                         } else {
-                            if vertices.len() >= MAX_VERTICES {
+                            if vertices.len() >= vertex_limit {
                                 return Err("Too many OBJ vertices".into());
                             }
                             let i = vertices.len() as u32;
@@ -973,6 +1009,51 @@ fn convert_obj_lines<'a>(
         }
     }
     let pbr = materials.pack_pbr(files)?;
+    if let Some((section_vertices, section_triangles)) = section_limits {
+        let surface_textures = materials
+            .emissive
+            .into_iter()
+            .map(|emissive| SurfaceTextures {
+                emissive,
+                occlusion: None,
+            })
+            .collect();
+        let geometry = Geometry {
+            vertices,
+            triangles,
+            slots,
+            texcoords,
+            vertex_normals,
+            has_vertex_normals: has_normals,
+            materials: materials.materials,
+            textures: materials.textures,
+            material_textures: materials.slots,
+            normal_textures: materials.normals,
+            metallic_roughness_textures: pbr,
+            surface_textures,
+            ..Default::default()
+        };
+        let mut sections = Vec::new();
+        super::sections::partition_geometry(
+            &geometry,
+            section_vertices,
+            section_triangles,
+            |section| {
+                if sections.len() >= 100_000 {
+                    return Err("Mesh sections exceed the scene object limit".into());
+                }
+                sections.push(finish_geometry(
+                    section,
+                    format!("{} section {}", source_name(path), sections.len() + 1),
+                )?);
+                Ok(())
+            },
+        )?;
+        if sections.is_empty() {
+            return Err("No OBJ triangles found".into());
+        }
+        return Ok(sections);
+    }
     let mut mesh = Mesh::new(vertices, triangles)?.with_materials(materials.materials, slots)?;
     if has_normals {
         mesh = mesh.with_vertex_normals(vertex_normals)?;
@@ -991,7 +1072,7 @@ fn convert_obj_lines<'a>(
             .collect();
         mesh = mesh.with_surface_textures(surface)?;
     }
-    MeshAsset::new(source_name(path), mesh)
+    Ok(vec![MeshAsset::new(source_name(path), mesh)?])
 }
 
 #[cfg(test)]
@@ -1021,6 +1102,86 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn sectioned_obj_preserves_materials_uvs_and_smoothing_across_boundaries() {
+        let temp = Temp::new();
+        std::fs::write(
+            temp.0.join("paint.mtl"),
+            "newmtl Red\nKd 1 0 0\nmap_Kd color.png\nnewmtl Blue\nKd 0 0 1\nmap_Kd color.png\n",
+        )
+        .unwrap();
+        std::fs::write(
+            temp.0.join("color.png"),
+            include_bytes!("../../../examples/assets/paving.png"),
+        )
+        .unwrap();
+        let source = "mtllib paint.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\ns 1\nusemtl Red\nf 1/1 2/2 3/3\nusemtl Blue\nf -4/4 -1/2 -3/1\n";
+        let path = temp.write(source);
+        let single = import_obj(&path).unwrap();
+        let parts = parse_obj_lines(
+            &path,
+            logical_lines(source),
+            ObjFiles::Live(&temp.0),
+            Some((3, 1)),
+        )
+        .unwrap();
+        assert_eq!(parts.len(), 2);
+        for (index, part) in parts.iter().enumerate() {
+            let original = single.mesh.triangles()[index];
+            let section = part.mesh.triangles()[0];
+            assert_eq!(
+                part.mesh.triangle_materials()[0],
+                single.mesh.triangle_materials()[index]
+            );
+            assert_eq!(part.mesh.materials(), single.mesh.materials());
+            for (a, b) in original.into_iter().zip(section) {
+                assert_eq!(
+                    single.mesh.vertices()[a as usize],
+                    part.mesh.vertices()[b as usize]
+                );
+                assert_eq!(
+                    single.mesh.texcoords()[a as usize],
+                    part.mesh.texcoords()[b as usize]
+                );
+                assert_eq!(
+                    single.mesh.vertex_normals()[a as usize],
+                    part.mesh.vertex_normals()[b as usize]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sectioned_obj_exceeds_single_mesh_vertex_limit() {
+        use std::io::Write;
+        let temp = Temp::new();
+        let path = temp.0.join("large.obj");
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        let count = MAX_VERTICES + 1;
+        assert!(count.is_multiple_of(3));
+        for i in 0..count / 3 {
+            let x = i * 2;
+            writeln!(writer, "v {x} 0 0\nv {} 0 0\nv {x} 1 0", x + 1).unwrap();
+        }
+        for i in (1..count).step_by(3) {
+            writeln!(writer, "f {i} {} {}", i + 1, i + 2).unwrap();
+        }
+        writer.flush().unwrap();
+        assert!(import_obj(&path).is_err());
+        let sections = import_obj_sections(&path).unwrap();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(
+            sections
+                .iter()
+                .map(|s| s.mesh.triangles().len())
+                .sum::<usize>(),
+            count / 3
+        );
+        assert!(sections
+            .iter()
+            .all(|s| s.mesh.vertices().len() <= MAX_VERTICES));
     }
 
     #[test]
