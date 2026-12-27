@@ -95,6 +95,7 @@ pub fn import_terrain_texture_fitted_to(
     }
     import_texture(path)?.fit_within(max_side, usage)
 }
+mod paged_catalog;
 mod project;
 mod registry;
 mod rig;
@@ -125,6 +126,7 @@ pub use obj::{
     import_obj, import_obj_sections, inspect_obj_compatibility, inspect_obj_dependencies,
 };
 pub use ogg::{decode_ogg, import_audio, import_ogg};
+pub use paged_catalog::PagedContentCatalog;
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentFolderScan,
     ContentKind, ProjectAsset, ProjectCatalog,

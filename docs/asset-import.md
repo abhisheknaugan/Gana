@@ -1,5 +1,21 @@
 # Asset import
 
+## Disk-backed source catalogs
+
+Build a read-only metadata index and query it without loading all source paths.
+
+```powershell
+cargo run --release -p gana_assets --bin gana_catalog -- build PATH_TO_CONTENT PATH_TO_INDEX
+cargo run --release -p gana_assets --bin gana_catalog -- query PATH_TO_INDEX tree 0 30 model
+```
+
+Queries accept an offset, result limit and optional kind of `model`, `texture`
+or `audio`. Records follow filesystem discovery order, which stays stable for
+the saved index. Rebuild the index after source changes. Paths must be portable
+UTF-8. The reader retains up to eight pages internally, plus a page-offset index.
+Callers can retain returned pages longer. The editor still uses its in-memory
+catalogs. The index contains metadata only and does not import source files.
+
 ## Audio and content browser
 
 Open an asset folder in the editor to list models, textures and audio in the

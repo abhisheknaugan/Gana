@@ -2930,7 +2930,10 @@ occupy memory proportional to their contents. Registry files stream bounded
 records through buffered IO, with atomic replacement on save and compatibility
 with the existing text format. Aggregate asset, byte and edge counts have no
 fixed cap. Individual dependency records remain bounded and the graph resides
-in memory. Disk-backed catalog pages remain open.
+in memory. A separate disk-backed source catalog stores pages of 256 records
+with an offset index and an eight-page LRU cache. It supports bounded page reads
+and streaming searches through the asset library and CLI. Editor integration
+remains open. See [asset import](asset-import.md) for usage.
 The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized
 on demand. Scene assets are checked separately so edits remain visible. The

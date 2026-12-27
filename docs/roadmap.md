@@ -13,6 +13,8 @@ Source discovery runs in batches on a cancellable editor worker without fixed
 total entry and model counts. Registry IO streams records without aggregate
 asset, byte or edge caps. Partitioned catalog metadata and larger project
 validation remain open under B03.
+The asset library and CLI can build and query disk-backed source pages.
+Editor integration remains open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements
