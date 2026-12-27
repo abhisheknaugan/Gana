@@ -7,6 +7,40 @@ use gana_core::{CellCoord, Transform};
 use std::{collections::BTreeSet, sync::Arc};
 
 impl StreamedWorld {
+    /// Check the saved character's immediate collision cells before committing
+    /// a checkpoint. This does not change residency or install overrides.
+    pub fn validate_checkpoint_near(
+        &self,
+        position: [f64; 3],
+        changes: &WorldChanges,
+    ) -> Result<(), String> {
+        if !position.iter().all(|v| v.is_finite()) {
+            return Err("Invalid checkpoint position".into());
+        }
+        changes.validate_catalog(&self.catalog)?;
+        let cells = self.catalog.near([position[0], position[2]], 2.)?;
+        if cells.len() > self.config.max_resident {
+            return Err("Checkpoint collision cells exceed the residency limit".into());
+        }
+        let (mut serialized, mut estimated) = (0u64, 0u64);
+        for cell in cells {
+            let (mut scene, size) = self.store.load_with_size(cell)?;
+            changes.apply_to_cell(&self.catalog, cell, &mut scene)?;
+            serialized = serialized
+                .checked_add(size)
+                .ok_or("Checkpoint size overflow")?;
+            estimated = estimated
+                .checked_add(scene.estimated_heap_bytes())
+                .ok_or("Checkpoint memory overflow")?;
+            if self.byte_budget.is_some_and(|limit| serialized > limit)
+                || self.memory_budget.is_some_and(|limit| estimated > limit)
+            {
+                return Err("Checkpoint collision cells exceed the world memory budget".into());
+            }
+        }
+        Ok(())
+    }
+
     /// The active persistent overrides, if a change set has been installed.
     pub fn persistent_changes(&self) -> Option<&WorldChanges> {
         self.changes.as_deref()

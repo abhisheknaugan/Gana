@@ -309,7 +309,7 @@ impl PlaySession {
             catalog,
             frame,
             migrate,
-            |_| Ok(()),
+            |_, _| Ok(()),
             false,
         )
     }
@@ -336,8 +336,30 @@ impl PlaySession {
             catalog,
             CheckpointFrame::new(origin),
             migrate,
-            install,
+            |changes, _| install(changes),
             true,
+        )
+    }
+
+    /// Restore a streamed checkpoint and its world overlay at a frame boundary.
+    /// The host must hold its audio lock while supplying audio state in the frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_streamed_game_checkpoint_with_origin(
+        &mut self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Checkpoint requires a streamed session".into());
+        }
+        self.load_origin_checkpoint_inner(
+            store, slot, world_id, recovery, catalog, frame, migrate, install, false,
         )
     }
 
@@ -351,7 +373,7 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         frame: CheckpointFrame<'_>,
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
-        install: impl FnOnce(&crate::WorldChanges) -> Result<(), String>,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
         headless: bool,
     ) -> Result<crate::LoadedGameSession, String> {
         let loaded = store.load_migrated(slot, recovery, migrate)?;
@@ -406,7 +428,8 @@ impl PlaySession {
             data: play.as_bytes().to_vec(),
         };
         let result = candidate.restore_game_checkpoint(inner, world_id, catalog)?;
-        install(&result.changes)?;
+        let world_position = target.to_world(candidate.character.position)?;
+        install(&result.changes, world_position)?;
         if shifted {
             if let Some(p) = frame.particles {
                 p.shift_origin(delta)?;
@@ -3346,6 +3369,11 @@ impl PlaySession {
         self.set_view_yaw(yaw)?;
         self.view_pitch = pitch;
         Ok(())
+    }
+
+    /// Current authored input view, including a restored checkpoint direction.
+    pub fn view_direction(&self) -> (Option<f32>, f32) {
+        (self.view_yaw, self.view_pitch)
     }
 
     fn input_frame(input: &mut InputMap, yaw: Option<f32>) -> crate::InputFrame {

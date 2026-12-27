@@ -18,6 +18,7 @@ struct Options {
     world_check: bool,
     world_play: bool,
     world_hlod: Option<PathBuf>,
+    checkpoint: Option<(PathBuf, u128)>,
     world_smoke: bool,
     observers: Vec<[f64; 2]>,
     smoke: bool,
@@ -33,6 +34,8 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     let mut world_check = false;
     let mut world_play = false;
     let mut world_hlod = None;
+    let mut checkpoint_dir = None;
+    let mut world_id = None;
     let mut world_smoke = false;
     let mut observers = Vec::new();
     while let Some(arg) = args.next() {
@@ -52,6 +55,29 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
             world_hlod = Some(PathBuf::from(
                 args.next().ok_or("Expected an HLOD directory")?,
             ));
+        } else if arg == "--checkpoint-dir" {
+            if checkpoint_dir.is_some() {
+                return Err("Duplicate checkpoint directory".into());
+            }
+            checkpoint_dir = Some(PathBuf::from(
+                args.next().ok_or("Expected a checkpoint directory")?,
+            ));
+        } else if arg == "--world-id" {
+            if world_id.is_some() {
+                return Err("Duplicate world ID".into());
+            }
+            let value = args.next().ok_or("Expected a hexadecimal world ID")?;
+            let value = value.to_str().ok_or("Invalid world ID")?;
+            let value = value.strip_prefix("0x").unwrap_or(value);
+            if value.is_empty() || value.len() > 32 || !value.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("World ID must be a nonzero hexadecimal 128-bit value".into());
+            }
+            let id = u128::from_str_radix(value, 16).map_err(|_| "Invalid world ID")?;
+            if id == 0 {
+                return Err("World ID must be nonzero".into());
+            }
+            world_id = Some(id);
         } else if arg == "--world-check" {
             world_check = true;
         } else if arg == "--observer" {
@@ -105,6 +131,15 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
     if world_hlod.is_some() && !world_play {
         return Err("--world-hlod requires --world-play".into());
     }
+    let checkpoint = match (checkpoint_dir, world_id) {
+        (None, None) => None,
+        (Some(dir), Some(id)) if world_play && ticks.is_none() && !dir.as_os_str().is_empty() => {
+            Some((dir, id))
+        }
+        _ => {
+            return Err("Checkpoint directory and world ID require interactive --world-play".into())
+        }
+    };
     if world_check && world_smoke {
         return Err("Choose either world check or world smoke".into());
     }
@@ -122,6 +157,7 @@ fn options(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Options
         world_check,
         world_play,
         world_hlod,
+        checkpoint,
         world_smoke,
         observers,
         smoke,
@@ -156,11 +192,15 @@ fn run() -> Result<(), String> {
                     game,
                     options.smoke,
                     options.world_hlod.as_deref(),
+                    options
+                        .checkpoint
+                        .as_ref()
+                        .map(|(dir, id)| (dir.as_path(), *id)),
                 );
             }
             #[cfg(not(windows))]
             {
-                let _ = package;
+                let _ = (package, options.checkpoint);
                 return Err(
                     "Streamed player graphics require Windows. Use --headless-ticks.".into(),
                 );
@@ -242,6 +282,39 @@ mod tests {
         assert!(parse(&["--world", "w", "--scene", "s"]).is_err());
         assert!(parse(&["--world", "w", "--world-hlod", "h"]).is_err());
         assert!(parse(&["--world", "w", "--world-play", "--world-hlod", "h"]).is_ok());
+        assert!(parse(&["--world", "w", "--world-play", "--checkpoint-dir", "s"]).is_err());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--checkpoint-dir",
+            "s",
+            "--world-id",
+            "0"
+        ])
+        .is_err());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--checkpoint-dir",
+            "s",
+            "--world-id",
+            "2a"
+        ])
+        .is_ok());
+        assert!(parse(&[
+            "--world",
+            "w",
+            "--world-play",
+            "--checkpoint-dir",
+            "s",
+            "--world-id",
+            "2a",
+            "--headless-ticks",
+            "1"
+        ])
+        .is_err());
         assert!(parse(&["--observer", "NaN", "0"]).is_err());
         assert!(parse(&["--world", "w", "--world-check", "--observer", "1", "2"]).is_ok());
         assert_eq!(

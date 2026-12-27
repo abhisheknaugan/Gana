@@ -197,6 +197,28 @@ scene installations and HLOD selection counts. The probe restores the previous
 controller speed after completion or failure. It runs headlessly and does not
 simulate a vehicle or measure GPU allocations. See the [reference world guide](reference-world.md).
 
+## Interactive streamed checkpoints
+
+Enable quick save and load explicitly when opening a streamed world.
+
+```powershell
+cargo run -p gana_player -- --world WORLD --world-play --checkpoint-dir SAVE_DIRECTORY --world-id 2a
+```
+
+F5 saves the `quick` slot and F9 loads it. The window title reports the result.
+Use a stable, unique nonzero hexadecimal world ID for each world and keep it
+unchanged across launches of that world. The caller chooses the save directory.
+The player loads the primary slot; backup recovery remains available through the
+save API. The save includes supported play state, the origin and transform
+overrides. The window restores view direction, waits for streamed collision and
+recreates resident particles and audio after loading. Their playback clocks
+restart. Checkpoint operations and immediate collision preflight use synchronous
+file IO and can briefly stall the window and audio worker.
+
+The Windows `--smoke-test` with these checkpoint options exercises save and load
+using a unique `smoke-` slot in the supplied directory. It leaves the test save
+there. Use a temporary directory for smoke runs.
+
 ## Static streaming cost
 
 The snapshot rebuild currently reconstructs collision and terrain indexes when

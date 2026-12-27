@@ -171,6 +171,14 @@ pub struct WalkVerification {
     pub peak_hlod_proxies: usize,
 }
 
+/// Host-owned spatial effects that must move with a restored origin.
+#[derive(Default)]
+pub struct CheckpointEffects<'a> {
+    pub particles: Option<&'a mut gana_runtime::SceneParticles>,
+    pub audio: Option<&'a mut gana_runtime::SceneAudio>,
+    pub listener_motion: Option<&'a mut gana_runtime::ListenerMotion>,
+}
+
 impl StreamedGame {
     /// Prepare render-only proxies for currently resident cells. Simulation
     /// continues to use the original scene and collision data.
@@ -234,6 +242,17 @@ impl StreamedGame {
         slot: &str,
         world_id: u128,
     ) -> Result<(), String> {
+        self.save_checkpoint(session, store, slot, world_id)
+    }
+
+    /// Save play state, origin and world overrides at a synchronized frame boundary.
+    pub fn save_checkpoint(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+    ) -> Result<(), String> {
         self.wait_for_session(session)?;
         let empty = gana_runtime::WorldChanges::default();
         let changes = self.preview.world.persistent_changes().unwrap_or(&empty);
@@ -269,6 +288,47 @@ impl StreamedGame {
             &mut self.origin,
             |_, _| Err("Checkpoint migration is unavailable".into()),
             |changes| world.replace_changes(changes.clone()),
+        )?;
+        self.preview.dirty = true;
+        self.pending_install = true;
+        self.body_owners.clear();
+        history.clear();
+        Ok(loaded)
+    }
+
+    /// Restore a live host at a frame boundary. Hold the audio output lock when
+    /// passing audio. Call sync before advancing or presenting the next frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_checkpoint_with_effects(
+        &mut self,
+        session: &mut gana_runtime::PlaySession,
+        store: &gana_runtime::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: gana_runtime::SaveRecovery,
+        history: &mut gana_runtime::WorldChangeHistory,
+        effects: CheckpointEffects<'_>,
+    ) -> Result<gana_runtime::LoadedGameSession, String> {
+        let catalog = self.preview.world.catalog().clone();
+        let world = &mut self.preview.world;
+        let frame = gana_runtime::CheckpointFrame {
+            origin: &mut self.origin,
+            particles: effects.particles,
+            audio: effects.audio,
+            listener_motion: effects.listener_motion,
+        };
+        let loaded = session.load_streamed_game_checkpoint_with_origin(
+            store,
+            slot,
+            world_id,
+            recovery,
+            &catalog,
+            frame,
+            |_, _| Err("Checkpoint migration is unavailable".into()),
+            |changes, position| {
+                world.validate_checkpoint_near(position, changes)?;
+                world.replace_changes(changes.clone())
+            },
         )?;
         self.preview.dirty = true;
         self.pending_install = true;

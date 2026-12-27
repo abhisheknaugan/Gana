@@ -369,6 +369,104 @@ fn streamed_checkpoint_restores_edits_collision_and_origin() {
 }
 
 #[test]
+fn live_checkpoint_coordinates_effects_and_restores_view() {
+    let mut scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
+        tiles_per_side: 3,
+        seed: 42,
+    })
+    .unwrap();
+    let beacon = scene
+        .objects
+        .iter()
+        .find(|o| o.name == "Arrival beacon")
+        .unwrap()
+        .id;
+    scene
+        .particle_emitters
+        .push(gana_core::SceneParticleEmitter {
+            object: beacon,
+            seed: 42,
+            autostart: true,
+            settings: Default::default(),
+        });
+    let scratch = Scratch::scene(&scene, 1000.);
+    let store = gana_runtime::SaveStore::new(scratch.0.join("saves"), 1).unwrap();
+    let (mut game, _, mut session) = StreamedGame::start(&scratch.0).unwrap();
+    session.set_view_direction(0.75, 0.25).unwrap();
+    game.save_checkpoint(&mut session, &store, "live", 42)
+        .unwrap();
+    let saved = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    assert!(game.verify_walk(&mut session, 2100.).unwrap().origin_shifts > 0);
+    let mut particles = gana_runtime::SceneParticles::new(session.scene()).unwrap();
+    particles.advance(session.scene(), 0.05).unwrap();
+    let mut audio = gana_runtime::SceneAudio::new_streamed(session.scene(), 48_000).unwrap();
+    let mut listener = gana_runtime::ListenerMotion::default();
+    listener.sample(session.character().position, 0.01);
+    let mut history = gana_runtime::WorldChangeHistory::new(8).unwrap();
+    let before = session.character().clone();
+    let origin = game.origin();
+    assert!(game
+        .load_checkpoint_with_effects(
+            &mut session,
+            &store,
+            "live",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut history,
+            Default::default(),
+        )
+        .is_err());
+    assert_eq!(session.character(), &before);
+    assert_eq!(game.origin(), origin);
+    let cell_path = scratch.0.join("cell_0_0.gana");
+    let original = std::fs::read(&cell_path).unwrap();
+    std::fs::write(&cell_path, b"invalid cell").unwrap();
+    let rejected = game.load_checkpoint_with_effects(
+        &mut session,
+        &store,
+        "live",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut history,
+        gana_player::world::CheckpointEffects {
+            particles: Some(&mut particles),
+            audio: Some(&mut audio),
+            listener_motion: Some(&mut listener),
+        },
+    );
+    std::fs::write(&cell_path, original).unwrap();
+    assert!(rejected.is_err());
+    assert_eq!(session.character(), &before);
+    assert_eq!(game.origin(), origin);
+    game.load_checkpoint_with_effects(
+        &mut session,
+        &store,
+        "live",
+        42,
+        gana_runtime::SaveRecovery::PrimaryOnly,
+        &mut history,
+        gana_player::world::CheckpointEffects {
+            particles: Some(&mut particles),
+            audio: Some(&mut audio),
+            listener_motion: Some(&mut listener),
+        },
+    )
+    .unwrap();
+    game.advance_ticks(&mut session, 1).unwrap();
+    let restored = game
+        .origin()
+        .to_world(session.character().position)
+        .unwrap();
+    assert!((restored[0] - saved[0]).abs() < 0.1);
+    assert_eq!(session.view_direction(), (Some(0.75), 0.25));
+    particles.advance(session.scene(), 0.05).unwrap();
+    audio.sync_resident(session.scene()).unwrap();
+}
+
+#[test]
 fn reference_walk_uses_character_collision_and_returns() {
     let scene = gana_runtime::reference_world(gana_runtime::ReferenceWorldSpec {
         tiles_per_side: 1,
@@ -1241,6 +1339,78 @@ fn streamed_vegetation_keeps_global_species_meshes_without_resident_cells() {
     assert!(session
         .prepare_vegetation_batches(&[[0., 0.]], |_, _| 1.)
         .is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session"]
+fn streamed_checkpoint_gpu_smoke() {
+    let mut scene = Scene {
+        player_start: Some(PlayerStart {
+            position: [4096., 2., 0.],
+            yaw: 0.,
+            pitch: 0.,
+        }),
+        ..Default::default()
+    };
+    let mesh = Mesh::new(
+        vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let asset = scene
+        .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+        .unwrap();
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: Some(asset),
+        material: None,
+        name: "Triangle".into(),
+        transform: Transform {
+            position: [4096., 3.6, 5.],
+            ..Default::default()
+        },
+    });
+    scene
+        .particle_emitters
+        .push(gana_core::SceneParticleEmitter {
+            object: 1,
+            seed: 42,
+            autostart: true,
+            settings: Default::default(),
+        });
+    scene.audio_clips.push(gana_core::SceneAudioClip {
+        id: 1,
+        clip: gana_core::AudioClip::new(8000, 1, vec![0.01; 800]).unwrap(),
+    });
+    scene.audio_emitters.push(gana_core::AudioEmitter {
+        object: 1,
+        clip: 1,
+        looping: true,
+        ..Default::default()
+    });
+    let scratch = Scratch::scene(&scene, 1000.);
+    let saves = scratch.0.join("checkpoint-smoke");
+    let output = Command::new(env!("CARGO_BIN_EXE_gana_player"))
+        .arg("--world")
+        .arg(&scratch.0)
+        .args(["--world-play", "--smoke-test", "--checkpoint-dir"])
+        .arg(&saves)
+        .args(["--world-id", "2a"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Streamed checkpoint smoke passed"));
+    assert!(std::fs::read_dir(saves).unwrap().any(|entry| entry
+        .unwrap()
+        .path()
+        .extension()
+        .is_some_and(|ext| ext == "gana-save")));
 }
 
 #[cfg(windows)]

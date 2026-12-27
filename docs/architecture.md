@@ -3125,3 +3125,11 @@ configurable travel speeds. It can select resident HLOD proxies and enforce an
 estimated cell memory ceiling before each simulation tick. Its temporary speed
 setting is restored on success and failure. This provides a repeatable streaming
 probe without claiming vehicle dynamics or rendered performance qualification.
+
+The standalone Windows player can opt into streamed quick saves with an explicit
+world identity and save directory. The live restore stages session state, checks
+the saved character's immediate collision cells and installs the world overlay
+before committing the origin. The host holds the audio lock for spatial changes,
+waits for streaming and rebuilds presentation caches. Particle and audio clocks
+restart after the restore. Camera and migrating-body residency are checked on
+the following sync. Checkpoint IO is synchronous.

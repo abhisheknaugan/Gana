@@ -120,7 +120,7 @@ impl Drop for Window {
 }
 
 pub fn run(package: GamePackage, session: PlaySession, smoke: bool) -> Result<(), String> {
-    run_inner(package, session, smoke, None, None)
+    run_inner(package, session, smoke, None, None, None)
 }
 
 pub fn run_streamed(
@@ -129,8 +129,9 @@ pub fn run_streamed(
     game: gana_player::world::StreamedGame,
     smoke: bool,
     world_hlod: Option<&std::path::Path>,
+    checkpoint: Option<(&std::path::Path, u128)>,
 ) -> Result<(), String> {
-    run_inner(package, session, smoke, Some(game), world_hlod)
+    run_inner(package, session, smoke, Some(game), world_hlod, checkpoint)
 }
 
 fn run_inner(
@@ -139,7 +140,28 @@ fn run_inner(
     smoke: bool,
     mut game: Option<gana_player::world::StreamedGame>,
     world_hlod: Option<&std::path::Path>,
+    checkpoint: Option<(&std::path::Path, u128)>,
 ) -> Result<(), String> {
+    let checkpoint = checkpoint
+        .map(|(path, id)| {
+            gana_runtime::SaveStore::new(path.to_path_buf(), 1).map(|store| (store, id))
+        })
+        .transpose()?;
+    let mut checkpoint_history = gana_runtime::WorldChangeHistory::new(32)?;
+    let smoke_slot = if smoke && checkpoint.is_some() {
+        Some(format!(
+            "smoke-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos()
+        ))
+    } else {
+        None
+    };
+    let mut smoke_checkpoint_saved = false;
+    let mut smoke_checkpoint_loaded = false;
     let mut world_hlod = world_hlod
         .map(gana_runtime::WorldHlodBundle::open)
         .transpose()?;
@@ -202,6 +224,16 @@ fn run_inner(
         let mut last = Instant::now();
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
         let mut escape = EscapeLatch::default();
+        let mut save_key = EscapeLatch::default();
+        let mut load_key = EscapeLatch::default();
+        let mut checkpoint_notice: Option<Instant> = None;
+        let mut reset_presentation = false;
+        let default_title = if checkpoint.is_some() {
+            "Gana Player | F5 Save | F9 Load"
+        } else {
+            "Gana Player"
+        };
+        SetWindowTextW(window.hwnd, wide(default_title).as_ptr());
         let mut frames = 0;
         'render: loop {
             let mut msg = Msg::default();
@@ -300,6 +332,120 @@ fn run_inner(
             if !ready {
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 continue;
+            }
+            if let Some((store, world_id)) = &checkpoint {
+                if let Some(game) = &mut game {
+                    let save = if smoke {
+                        !smoke_checkpoint_saved
+                    } else {
+                        save_key.pressed(focused, GetAsyncKeyState(0x74) < 0)
+                    };
+                    let load = if smoke {
+                        smoke_checkpoint_saved && !smoke_checkpoint_loaded
+                    } else {
+                        load_key.pressed(focused, GetAsyncKeyState(0x78) < 0)
+                    };
+                    if save || load {
+                        let slot = smoke_slot.as_deref().unwrap_or("quick");
+                        let result = if save {
+                            game.save_checkpoint(&mut session, store, slot, *world_id)
+                        } else {
+                            let effects = particles.as_mut().map(|(effects, _)| effects);
+                            let restore = |audio: Option<&mut gana_runtime::SceneAudio>| {
+                                game.load_checkpoint_with_effects(
+                                    &mut session,
+                                    store,
+                                    slot,
+                                    *world_id,
+                                    gana_runtime::SaveRecovery::PrimaryOnly,
+                                    &mut checkpoint_history,
+                                    gana_player::world::CheckpointEffects {
+                                        particles: effects,
+                                        audio,
+                                        listener_motion: Some(&mut listener_motion),
+                                    },
+                                )
+                                .map(|_| ())
+                            };
+                            if let Some(output) = &audio {
+                                output.with_scene_audio(|audio| restore(Some(audio)))
+                            } else {
+                                restore(None)
+                            }
+                        };
+                        if smoke {
+                            if let Err(error) = &result {
+                                return Err(format!("Checkpoint smoke failed: {error}"));
+                            }
+                            if save {
+                                smoke_checkpoint_saved = true;
+                            } else {
+                                smoke_checkpoint_loaded = true;
+                            }
+                        }
+                        let notice = match result {
+                            Ok(()) if !save => {
+                                let (restored_yaw, restored_pitch) = session.view_direction();
+                                if let Some(value) = restored_yaw {
+                                    yaw = value;
+                                }
+                                pitch = restored_pitch;
+                                reset_presentation = true;
+                                presentation_generation = None;
+                                streamed_hlod = None;
+                                terrain = SceneTerrain::new(32)?;
+                                listener_motion = ListenerMotion::default();
+                                if let Some(output) = &audio {
+                                    output.set_paused(true);
+                                }
+                                "Checkpoint loaded".to_owned()
+                            }
+                            Ok(()) => "Checkpoint saved".to_owned(),
+                            Err(error) => {
+                                eprintln!("Checkpoint operation failed: {error}");
+                                "Checkpoint operation failed".to_owned()
+                            }
+                        };
+                        SetWindowTextW(
+                            window.hwnd,
+                            wide(&format!("Gana Player | {notice}")).as_ptr(),
+                        );
+                        checkpoint_notice = Some(Instant::now());
+                        if reset_presentation {
+                            continue;
+                        }
+                    }
+                }
+            }
+            if checkpoint_notice.is_some_and(|time| time.elapsed().as_secs() >= 4) {
+                SetWindowTextW(window.hwnd, wide(default_title).as_ptr());
+                checkpoint_notice = None;
+            }
+            if reset_presentation {
+                particles = if session.scene().particle_emitters.is_empty() {
+                    None
+                } else {
+                    Some((
+                        gana_runtime::SceneParticles::new(session.scene())?,
+                        particles::ParticleSprites::new()?,
+                    ))
+                };
+                if session.scene().audio_emitters.is_empty()
+                    && session.scene().audio_zones.is_empty()
+                {
+                    audio = None;
+                } else if let Some(output) = &audio {
+                    output.with_scene_audio(|audio| {
+                        *audio = gana_runtime::SceneAudio::new_streamed(session.scene(), 48_000)?;
+                        Ok(())
+                    })?;
+                    output.set_paused(false);
+                } else {
+                    audio = Some(gana_win32::audio_output::SceneOutput::start_streamed(
+                        session.scene(),
+                    )?);
+                }
+                reset_presentation = false;
             }
             if let Some(game) = &game {
                 let generation = Some(game.scene_generation());
@@ -536,6 +682,12 @@ fn run_inner(
             }
             frames += 1;
             if smoke && frames >= 3 {
+                if checkpoint.is_some() {
+                    if !smoke_checkpoint_loaded {
+                        return Err("Checkpoint smoke did not restore".into());
+                    }
+                    println!("Streamed checkpoint smoke passed");
+                }
                 if game.is_some() {
                     println!("Streamed gameplay viewport smoke passed: {frames} frames, error 0");
                 } else {

@@ -39,6 +39,9 @@ The speed probe exercises collision, origin shifts and resident HLOD selection
 at vehicle-scale speeds with an optional cell memory ceiling. A sampled Windows
 process working-set report is available for the reference fixture. Vehicle
 dynamics and rendered performance qualification remain open.
+The Windows player supports opt-in streamed quick saves with origin and view
+restoration, collision preflight and presentation reset. Broader world edits
+and checkpoint platform qualification remain open.
 Native Linux and macOS presentation and full feature parity remain open under
 V1-23.
 
@@ -46,8 +49,8 @@ Local save slots support serialized writers, previous-version backups, explicit
 recovery, bounded catalog verification and in-memory migrations. Persistent
 world transform overlays can be loaded against a world catalog and stable world
 identity. Play checkpoints also restore player, graph, behavior, dynamic box
-and cinematic state. External systems and the world-origin frame remain
-outside the checkpoint. See
+and cinematic state. Origin-aware checkpoints also include the world frame.
+External systems remain outside the checkpoint. See
 [local save games](save-games.md).
 
 The Windows editor provides a resizable Content drawer for reusable assets,

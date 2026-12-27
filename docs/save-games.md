@@ -106,6 +106,14 @@ rewound. External gameplay and network sessions are not captured. The caller
 must supply the frame actually used by the session and reconcile external
 systems separately.
 
+The standalone Windows player offers opt-in streamed quick saves. Its live
+restore checks the saved character's immediate collision cells before installing
+the overlay. Invalid cells leave the session and origin unchanged. The host
+rebuilds resident presentation after streaming completes, so particle and audio
+playback restart. Camera and migrating-body residency are checked during the
+subsequent stream sync. See the [player guide](standalone-player.md) for controls
+and the world ID requirement.
+
 ## Checksum measurement
 
 The ignored `save_checksum_benchmark` test compares the table implementation

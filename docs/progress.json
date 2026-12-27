@@ -5685,6 +5685,16 @@
             "evidence": "crates/gana_player/tests/world.rs#streamed_checkpoint_restores_edits_collision_and_origin"
           },
           {
+            "name": "Coordinate live checkpoint effects and reject invalid collision cells",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#live_checkpoint_coordinates_effects_and_restores_view"
+          },
+          {
+            "name": "Exercise streamed quick save and load in the Windows player",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world.rs#streamed_checkpoint_gpu_smoke"
+          },
+          {
             "name": "Select validated streamed cell HLOD proxies and fall back after edits",
             "status": "done",
             "evidence": "crates/gana_player/tests/world.rs#streamed_hlod_selects_proxies_and_falls_back_after_edits"

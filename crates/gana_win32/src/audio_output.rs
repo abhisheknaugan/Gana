@@ -270,6 +270,11 @@ pub struct SceneOutput {
 }
 
 impl SceneOutput {
+    /// Pause the output worker while a host restores its streamed presentation.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Release);
+    }
+
     /// Coordinate a frame-boundary operation with the audio worker.
     pub fn with_scene_audio<T>(
         &self,

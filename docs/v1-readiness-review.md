@@ -89,9 +89,14 @@ with HLOD selection and sampled process working-set evidence. It uses character
 collision and does not simulate vehicle dynamics. The reference fixture has one
 proxy group. Vehicle dynamics, GPU memory and rendered frame measurements remain open.
 
+Opt-in Windows quick saves restore the origin, view and world overlays. Tests
+cover effect coordination, rejected collision cells and the windowed save/load
+path. Particle and audio playback restart after loading. Camera and migrating
+body residency are checked on the next stream sync.
+
 Run representative vehicle movement with HLOD and full memory measurements. Add unloaded-cell
 and multilevel HLOD, and move proxy IO off the render thread. Extend persistent
-edits beyond authored transforms and validate interactive checkpoint integration.
+edits beyond authored transforms and qualify interactive checkpoints on broader worlds.
 The headless walk covers the tile grid with origin shifts. Spatial profiles
 enforce cell budgets. These checks do not establish
 full gameplay or platform acceptance.
