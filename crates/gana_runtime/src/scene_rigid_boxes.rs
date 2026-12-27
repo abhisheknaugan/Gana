@@ -753,7 +753,7 @@ mod tests {
             [10., 3., 0.],
             &decoded.box_colliders
         )
-        .is_err());
+        .is_ok());
         source
             .box_collision_filters
             .push(source.box_collision_filters[0]);

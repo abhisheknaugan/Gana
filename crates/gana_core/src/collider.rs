@@ -290,7 +290,7 @@ mod tests {
         let combined =
             crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
         assert_eq!(combined.box_collision_filters, scene.box_collision_filters);
-        assert!(Prefab::from_scene(&scene, 1).is_err());
+        assert!(Prefab::from_scene(&scene, 1).is_ok());
         let mut invalid = scene.clone();
         invalid
             .box_collision_filters
@@ -332,26 +332,53 @@ mod tests {
     }
 
     #[test]
-    fn linked_prefab_rejects_filtered_members_without_losing_data() {
+    fn linked_prefab_preserves_and_applies_collision_filter_overrides() {
         let mut source = limited_scene();
         source.box_distance_limits.clear();
-        let prefab = Prefab::from_scene(&source, 1).unwrap();
-        let mut scene = Scene::default();
-        let root = prefab
-            .instantiate_linked(&mut scene, Transform::default(), "box.prefab".into())
-            .unwrap();
-        scene
+        source
             .set_box_collision_filter(BoxCollisionFilter {
-                object: root,
+                object: 1,
                 membership: 1,
                 mask: 2,
             })
             .unwrap();
-        let before = scene.clone();
-        assert!(prefab.preview_linked_sync(&scene, root, false).is_err());
-        assert!(prefab.sync_linked(&mut scene, root, false).is_err());
-        assert!(prefab.apply_linked(&scene, root).is_err());
-        assert_eq!(scene, before);
+        let prefab = Prefab::from_scene(&source, 1).unwrap();
+        let prefab = Prefab::decode(&prefab.encode().unwrap()).unwrap();
+        let mut scene = Scene::default();
+        let root = prefab
+            .instantiate_linked(&mut scene, Transform::default(), "box.prefab".into())
+            .unwrap();
+        assert_eq!(scene.box_collision_filters[0].object, root);
+        scene
+            .set_box_collision_filter(BoxCollisionFilter {
+                object: root,
+                membership: 4,
+                mask: 8,
+            })
+            .unwrap();
+        assert_eq!(scene.prefab_override_count(root).unwrap(), 1);
+        let applied = prefab.apply_linked(&scene, root).unwrap();
+        let mut copy = Scene::default();
+        let copy_root = applied
+            .instantiate(&mut copy, Transform::default())
+            .unwrap();
+        assert_eq!(
+            copy.box_collision_filters[0],
+            BoxCollisionFilter {
+                object: copy_root,
+                membership: 4,
+                mask: 8,
+            }
+        );
+        prefab.sync_linked(&mut scene, root, false).unwrap();
+        assert_eq!(scene.box_collision_filters[0].membership, 4);
+        prefab.sync_linked(&mut scene, root, true).unwrap();
+        assert_eq!(scene.box_collision_filters[0].membership, 1);
+        assert_eq!(scene.prefab_override_count(root).unwrap(), 0);
+        source.clear_box_collision_filter(1);
+        let updated = Prefab::from_scene(&source, 1).unwrap();
+        updated.sync_linked(&mut scene, root, false).unwrap();
+        assert!(scene.box_collision_filters.is_empty());
     }
 
     #[test]

@@ -1180,8 +1180,10 @@ prefab capture are rejected. The headless CLI reports peak error and can
 enforce an error budget. The experimental rigid preview now loads and solves
 these limits and exposes a headless error budget. Authored collision masks
 survive scene and world-cell serialization and drive rigid preview contacts.
-The translational play solver and prefab workflows still reject filtered
-scenes or members. Angular joints remain open.
+The translational play solver honors masks for box pairs in discrete and
+continuous simulation. Prefab capture, placement and linked synchronization
+preserve filters and their collider overrides. Terrain, mesh and character
+queries retain their existing behavior. Angular joints remain open.
 
 The asset registry can drive transactional model reimports for scene sources
 with matching project-relative paths. The read-only reimport planner supports

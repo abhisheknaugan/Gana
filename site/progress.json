@@ -3854,6 +3854,26 @@
               "evidence": "crates/gana_runtime/src/scene_rigid_boxes.rs#authored_collision_filters_drive_rigid_preview_contacts"
             },
             {
+              "name": "Apply authored filters to play box pairs",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_control_discrete_and_continuous_dynamic_pairs"
+            },
+            {
+              "name": "Skip filtered static box contacts during play",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/dynamics.rs#authored_filters_skip_static_hits_and_preserve_later_contacts"
+            },
+            {
+              "name": "Verify collision filters in play sessions",
+              "status": "done",
+              "evidence": "crates/gana_runtime/src/session.rs#play_session_honors_authored_static_box_filters"
+            },
+            {
+              "name": "Preserve collision filter prefab overrides",
+              "status": "done",
+              "evidence": "crates/gana_core/src/collider.rs#linked_prefab_preserves_and_applies_collision_filter_overrides"
+            },
+            {
               "name": "Persist and partition authored box collision filters",
               "status": "done",
               "evidence": "crates/gana_core/src/collider.rs#authored_filters_round_trip_partition_and_reject_invalid_owners"

@@ -1,10 +1,76 @@
 use crate::{CollisionWorld, MeshCollision, TerrainCollision};
+use gana_core::BoxCollisionFilter;
 pub use gana_core::Buoyancy;
 use std::collections::BTreeMap;
 
 type V = [f32; 3];
 pub(crate) type MotionSegment = (V, V);
 pub(crate) type BodyPaths = BTreeMap<u64, Vec<MotionSegment>>;
+
+// Missing records use the same all-groups default as authored rigid previews.
+fn pair_allowed(filters: &BTreeMap<u64, BoxCollisionFilter>, a: u64, b: u64) -> bool {
+    if filters.is_empty() {
+        return true;
+    }
+    let (am, ax) = filters
+        .get(&a)
+        .map_or((u32::MAX, u32::MAX), |f| (f.membership, f.mask));
+    let (bm, bx) = filters
+        .get(&b)
+        .map_or((u32::MAX, u32::MAX), |f| (f.membership, f.mask));
+    am & bx != 0 && bm & ax != 0
+}
+
+// Filter only box pairs. Terrain and mesh surfaces retain their existing behavior.
+struct StaticQueries<'a> {
+    world: &'a CollisionWorld,
+    filters: &'a BTreeMap<u64, BoxCollisionFilter>,
+}
+
+impl StaticQueries<'_> {
+    fn cast(
+        &self,
+        body: &DynamicBox,
+        direction: V,
+        distance: f32,
+    ) -> Result<Option<crate::BoxCastHit>, String> {
+        if self.filters.is_empty() {
+            return self.world.cast_box(
+                body.position,
+                body.half_extents,
+                direction,
+                distance,
+                false,
+                None,
+            );
+        }
+        Ok(self
+            .world
+            .cast_box_all(
+                body.position,
+                body.half_extents,
+                direction,
+                distance,
+                false,
+                None,
+            )?
+            .into_iter()
+            .find(|hit| pair_allowed(self.filters, body.id, hit.object)))
+    }
+
+    fn overlap(&self, body: &DynamicBox) -> Result<Option<crate::BoxOverlap>, String> {
+        if self.filters.is_empty() {
+            return self
+                .world
+                .overlap_box(body.position, body.half_extents, None);
+        }
+        Ok(self
+            .world
+            .overlap_box_all(body.position, body.half_extents, None)?
+            .into_iter()
+            .find(|hit| pair_allowed(self.filters, body.id, hit.object)))
+    }
+}
 
 fn record_motion(paths: Option<&mut BodyPaths>, body: &DynamicBox, old: V) {
     if old != body.position {
@@ -41,18 +107,11 @@ fn cast_static(
     body: &DynamicBox,
     direction: V,
     distance: f32,
-    world: &CollisionWorld,
+    world: &StaticQueries<'_>,
     terrain: Option<&TerrainCollision>,
     meshes: Option<&MeshCollision>,
 ) -> Result<Option<crate::BoxCastHit>, String> {
-    let mut hit = world.cast_box(
-        body.position,
-        body.half_extents,
-        direction,
-        distance,
-        false,
-        None,
-    )?;
+    let mut hit = world.cast(body, direction, distance)?;
     for candidate in [
         terrain
             .map(|t| t.cast_box(body.position, body.half_extents, direction, distance, None))
@@ -77,7 +136,7 @@ fn cast_static(
 fn translate_static(
     body: &mut DynamicBox,
     delta: V,
-    world: &CollisionWorld,
+    world: &StaticQueries<'_>,
     terrain: Option<&TerrainCollision>,
     meshes: Option<&MeshCollision>,
 ) -> Result<(), String> {
@@ -97,13 +156,13 @@ fn translate_static(
 
 fn recover_static(
     body: &mut DynamicBox,
-    world: &CollisionWorld,
+    world: &StaticQueries<'_>,
     terrain: Option<&TerrainCollision>,
     meshes: Option<&MeshCollision>,
 ) -> Result<(), String> {
     // Bound correction distance and iteration count for invalid or conflicting geometry.
     for _ in 0..4 {
-        let mut hit = world.overlap_box(body.position, body.half_extents, None)?;
+        let mut hit = world.overlap(body)?;
         for candidate in [
             terrain
                 .map(|t| t.overlap_box(body.position, body.half_extents, None))
@@ -273,7 +332,7 @@ fn solve_overlapping_pair(
     bodies: &mut [DynamicBox],
     i: usize,
     j: usize,
-    static_world: &CollisionWorld,
+    static_world: &StaticQueries<'_>,
     terrain: Option<&TerrainCollision>,
     meshes: Option<&MeshCollision>,
     mut paths: Option<&mut BodyPaths>,
@@ -372,7 +431,7 @@ enum MotionImpact {
 // All bodies advance on the same clock so a static impact can change subsequent pair times.
 fn advance_continuous(
     bodies: &mut [DynamicBox],
-    world: &CollisionWorld,
+    world: &StaticQueries<'_>,
     terrain: Option<&TerrainCollision>,
     meshes: Option<&MeshCollision>,
     dt: f32,
@@ -422,6 +481,9 @@ fn advance_continuous(
                     break;
                 }
                 let (i, j) = (a.min(b), a.max(b));
+                if !pair_allowed(world.filters, bodies[i].id, bodies[j].id) {
+                    continue;
+                }
                 if let Some(hit) = sweep_pair(&bodies[i], &bodies[j], remaining) {
                     if next.is_none_or(|(t, _)| hit.time < t) {
                         next = Some((hit.time, MotionImpact::Pair(i, j, hit.normal)));
@@ -453,6 +515,7 @@ fn advance_continuous(
 #[derive(Clone, Debug)]
 pub struct BoxDynamics {
     bodies: BTreeMap<u64, DynamicBox>,
+    filters: BTreeMap<u64, BoxCollisionFilter>,
     distance_anchors: BTreeMap<u64, V>,
     joints: BTreeMap<(u64, u64), DistanceJoint>,
     limit_joints: BTreeMap<(u64, u64), DistanceLimitJoint>,
@@ -472,6 +535,7 @@ impl Default for BoxDynamics {
     fn default() -> Self {
         Self {
             bodies: BTreeMap::new(),
+            filters: BTreeMap::new(),
             distance_anchors: BTreeMap::new(),
             joints: BTreeMap::new(),
             limit_joints: BTreeMap::new(),
@@ -822,6 +886,7 @@ impl BoxDynamics {
                 _ => return Err("Invalid dynamics record".into()),
             }
         }
+        next.filters = self.filters.clone();
         if next.bodies.len() != self.bodies.len()
             || next.bodies.iter().any(|(id, body)| {
                 self.bodies.get(id).is_none_or(|original| {
@@ -896,6 +961,22 @@ impl BoxDynamics {
             return Err("Invalid gravity".into());
         }
         self.gravity = gravity;
+        Ok(())
+    }
+
+    /// Set authored pair filters for dynamic and static box IDs.
+    /// IDs not listed accept all groups. Explicit spatial queries remain unfiltered.
+    pub fn set_collision_filters(&mut self, filters: &[BoxCollisionFilter]) -> Result<(), String> {
+        if filters.len() > 4096 {
+            return Err("Too many box collision filters".into());
+        }
+        let mut next = BTreeMap::new();
+        for &filter in filters {
+            if filter.object == 0 || next.insert(filter.object, filter).is_some() {
+                return Err("Invalid or duplicate box collision filter".into());
+            }
+        }
+        self.filters = next;
         Ok(())
     }
 
@@ -1191,9 +1272,13 @@ impl BoxDynamics {
         if !(0.00001..=0.1).contains(&dt) {
             return Err("Invalid dynamics step".into());
         }
+        let static_queries = StaticQueries {
+            world: static_world,
+            filters: &self.filters,
+        };
         let mut bodies: Vec<_> = self.bodies.values().copied().collect();
         for body in &mut bodies {
-            recover_static(body, static_world, terrain, meshes)?;
+            recover_static(body, &static_queries, terrain, meshes)?;
             if let (Some(settings), Some(water)) = (self.buoyancy.get(&body.id), water) {
                 let mut bottom = body.position;
                 bottom[1] -= body.half_extents[1];
@@ -1223,7 +1308,7 @@ impl BoxDynamics {
                 }
                 let direction = body.velocity.map(|v| v / speed);
                 let distance = speed * remaining;
-                let hit = cast_static(body, direction, distance, static_world, terrain, meshes)?;
+                let hit = cast_static(body, direction, distance, &static_queries, terrain, meshes)?;
                 let old = body.position;
                 let Some(hit) = hit else {
                     body.position = add_scaled(body.position, direction, distance);
@@ -1241,16 +1326,28 @@ impl BoxDynamics {
             // Separate pre-existing overlaps before sweeping, without treating recovery as travel.
             for _ in 0..4 {
                 let pairs = overlapping_pairs(&bodies);
+                let pairs: Vec<_> = pairs
+                    .into_iter()
+                    .filter(|&(i, j)| pair_allowed(&self.filters, bodies[i].id, bodies[j].id))
+                    .collect();
                 if pairs.is_empty() {
                     break;
                 }
                 for (i, j) in pairs {
-                    solve_overlapping_pair(&mut bodies, i, j, static_world, terrain, meshes, None)?;
+                    solve_overlapping_pair(
+                        &mut bodies,
+                        i,
+                        j,
+                        &static_queries,
+                        terrain,
+                        meshes,
+                        None,
+                    )?;
                 }
             }
             advance_continuous(
                 &mut bodies,
-                static_world,
+                &static_queries,
                 terrain,
                 meshes,
                 dt,
@@ -1260,12 +1357,16 @@ impl BoxDynamics {
         // Rebuild candidates after corrections, in stable body ID order.
         for _ in 0..self.solver_iterations {
             let pairs = overlapping_pairs(&bodies);
+            let pairs: Vec<_> = pairs
+                .into_iter()
+                .filter(|&(i, j)| pair_allowed(&self.filters, bodies[i].id, bodies[j].id))
+                .collect();
             for &(i, j) in &pairs {
                 solve_overlapping_pair(
                     &mut bodies,
                     i,
                     j,
-                    static_world,
+                    &static_queries,
                     terrain,
                     meshes,
                     paths.as_deref_mut(),
@@ -1302,7 +1403,7 @@ impl BoxDynamics {
                         translate_static(
                             body,
                             normal.map(|v| -v * correction),
-                            static_world,
+                            &static_queries,
                             terrain,
                             meshes,
                         )?;
@@ -1332,7 +1433,7 @@ impl BoxDynamics {
                 translate_static(
                     a,
                     normal.map(|v| -v * correction * ia),
-                    static_world,
+                    &static_queries,
                     terrain,
                     meshes,
                 )?;
@@ -1341,7 +1442,7 @@ impl BoxDynamics {
                 translate_static(
                     b,
                     normal.map(|v| v * correction * ib),
-                    static_world,
+                    &static_queries,
                     terrain,
                     meshes,
                 )?;
@@ -1360,7 +1461,7 @@ impl BoxDynamics {
         }
         // Pair and joint corrections can push a body into a static surface.
         for body in &mut bodies {
-            recover_static(body, static_world, terrain, meshes)?;
+            recover_static(body, &static_queries, terrain, meshes)?;
         }
         for body in &bodies {
             body.validate()?;
@@ -1428,6 +1529,111 @@ mod tests {
             mass: 1.,
             restitution: 0.,
             friction: 0.5,
+        }
+    }
+
+    #[test]
+    fn authored_filters_skip_static_hits_and_preserve_later_contacts() {
+        let mut scene = Scene::default();
+        for (id, x) in [(2, 0.), (3, 3.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: None,
+            });
+        }
+        let mut world = CollisionWorld::default();
+        world.sync(&scene, &scene.box_colliders).unwrap();
+        for continuous in [false, true] {
+            let mut dynamics = BoxDynamics::default();
+            dynamics.set_gravity([0.; 3]).unwrap();
+            dynamics.set_continuous_pairs(continuous);
+            dynamics
+                .insert(body(1, [-5., 0., 0.], [100., 0., 0.]))
+                .unwrap();
+            dynamics
+                .set_collision_filters(&[
+                    BoxCollisionFilter {
+                        object: 1,
+                        membership: 1,
+                        mask: 2,
+                    },
+                    BoxCollisionFilter {
+                        object: 2,
+                        membership: 4,
+                        mask: 1,
+                    },
+                    BoxCollisionFilter {
+                        object: 3,
+                        membership: 2,
+                        mask: 1,
+                    },
+                ])
+                .unwrap();
+            let saved = dynamics.encode_checkpoint();
+            let mut restored = dynamics.decode_checkpoint(&saved).unwrap();
+            restored.step(&world, 0.1).unwrap();
+            let result = restored.body(1).unwrap();
+            assert!((result.position[0] - 2.).abs() < 0.01);
+            assert!(result.velocity[0].abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn authored_filters_control_discrete_and_continuous_dynamic_pairs() {
+        let world = CollisionWorld::default();
+        for continuous in [false, true] {
+            for allowed in [false, true] {
+                let mut dynamics = BoxDynamics::default();
+                dynamics.set_gravity([0.; 3]).unwrap();
+                dynamics.set_continuous_pairs(continuous);
+                let (a, b) = if continuous { (-2., 2.) } else { (-0.4, 0.4) };
+                let speed = if continuous { 40. } else { 1. };
+                dynamics
+                    .insert(body(1, [a, 0., 0.], [speed, 0., 0.]))
+                    .unwrap();
+                dynamics
+                    .insert(body(2, [b, 0., 0.], [-speed, 0., 0.]))
+                    .unwrap();
+                let filters = [
+                    BoxCollisionFilter {
+                        object: 1,
+                        membership: 1,
+                        mask: 2,
+                    },
+                    BoxCollisionFilter {
+                        object: 2,
+                        membership: 2,
+                        mask: if allowed { 1 } else { 0 },
+                    },
+                ];
+                dynamics.set_collision_filters(&filters).unwrap();
+                let before = dynamics.filters.clone();
+                assert!(dynamics
+                    .set_collision_filters(&[filters[0], filters[0]])
+                    .is_err());
+                assert_eq!(dynamics.filters, before);
+                dynamics.step(&world, 0.1).unwrap();
+                let velocity = dynamics.body(1).unwrap().velocity[0];
+                if allowed {
+                    assert!(velocity.abs() < 0.01);
+                } else {
+                    assert_eq!(velocity, speed);
+                    assert!(dynamics.body(1).unwrap().position[0] > a);
+                }
+            }
         }
     }
 

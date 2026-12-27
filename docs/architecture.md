@@ -1965,7 +1965,7 @@ choose the earliest hit with stable body ID ties.
 Rotating-box queries first reject pairs whose swept center paths cannot
 approach within their enclosing sphere radii. The calculation includes a
 floating-point margin. A seeded test compares rejected pairs against the
-unfiltered separating-axis sweep. One Windows release run measured 142 µs
+unfiltered separating-axis sweep. One Windows release run measured 142 Âµs
 for 10,000 separated queries versus 2.24 ms for the unfiltered sweep. This
 synthetic case excludes world traversal and does not establish a full-scene
 budget. Run
@@ -3205,7 +3205,10 @@ Authored box collision filters store an object ID, membership bits and mask bits
 Unspecified boxes accept all groups. Solid rigid preview pairs require both
 masks to accept the other membership. Filter records survive scene and bundle
 serialization and world partitioning. Scene formats 57 and 58 carry the
-records, with 58 using external terrain documents. The translational play
-solver rejects filtered scenes until it supports the same semantics. Prefab
-capture and linked synchronization reject filtered members to avoid losing
-their settings. Explicit spatial queries retain their own query masks.
+records, with 58 using external terrain documents. The translational play solver
+uses the same symmetric masks for dynamic and static box pairs, including
+continuous sweeps. Terrain, mesh surfaces, character movement and triggers
+retain their existing behavior. Explicit spatial queries retain their own
+query masks. Prefabs preserve filters through capture, placement, application
+and linked synchronization. Filter changes share the box collider override
+property. Unfiltered collider hashes retain their previous values.

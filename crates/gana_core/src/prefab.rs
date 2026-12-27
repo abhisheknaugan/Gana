@@ -229,6 +229,20 @@ pub(crate) fn mesh_ray_hash(enabled: bool) -> u64 {
     hash([u8::from(enabled)])
 }
 
+fn filtered_collider_hash(collider: u64, filter: Option<&crate::BoxCollisionFilter>) -> u64 {
+    match filter {
+        None => collider,
+        Some(filter) => hash(
+            collider
+                .to_le_bytes()
+                .into_iter()
+                .chain([0xfc])
+                .chain(filter.membership.to_le_bytes())
+                .chain(filter.mask.to_le_bytes()),
+        ),
+    }
+}
+
 #[cfg(test)]
 fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
     let [name, transform, mesh, material, collider, particle] = property_hashes(
@@ -244,7 +258,13 @@ fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
         transform,
         mesh,
         material,
-        collider,
+        filtered_collider_hash(
+            collider,
+            scene
+                .box_collision_filters
+                .iter()
+                .find(|f| f.object == object.id),
+        ),
         particle,
         audio_emitter_hash(scene.audio_emitters.iter().find(|e| e.object == object.id)),
         audio_zone_hash(scene.audio_zones.iter().find(|z| z.object == object.id)),
@@ -255,6 +275,11 @@ fn scene_hashes(object: &crate::SceneObject, scene: &Scene) -> [u64; 9] {
 /// Index components once for operations that inspect many prefab members.
 fn indexed_scene_hashes(scene: &Scene) -> HashMap<u64, [u64; 9]> {
     let boxes: HashMap<_, _> = scene.box_colliders.iter().map(|c| (c.object, c)).collect();
+    let filters: HashMap<_, _> = scene
+        .box_collision_filters
+        .iter()
+        .map(|f| (f.object, f))
+        .collect();
     let particles: HashMap<_, _> = scene
         .particle_emitters
         .iter()
@@ -279,7 +304,7 @@ fn indexed_scene_hashes(scene: &Scene) -> HashMap<u64, [u64; 9]> {
                     transform,
                     mesh,
                     material,
-                    collider,
+                    filtered_collider_hash(collider, filters.get(&object.id).copied()),
                     particle,
                     audio_emitter_hash(audio.get(&object.id).copied()),
                     audio_zone_hash(zones.get(&object.id).copied()),
@@ -378,22 +403,7 @@ pub struct Prefab {
 }
 
 impl Prefab {
-    fn ensure_unfiltered_link(scene: &Scene, link: &PrefabLink) -> Result<(), String> {
-        let members: HashSet<_> = link.members.iter().map(|member| member.object).collect();
-        if scene
-            .box_collision_filters
-            .iter()
-            .any(|filter| members.contains(&filter.object))
-        {
-            return Err("Prefab synchronization does not yet support box collision filters".into());
-        }
-        Ok(())
-    }
-
     fn validate(&self) -> Result<(), String> {
-        if !self.scene.box_collision_filters.is_empty() {
-            return Err("Prefab collision filters are not supported".into());
-        }
         if !self.scene.box_distance_limits.is_empty() {
             return Err("Prefab distance limits are not supported".into());
         }
@@ -404,6 +414,7 @@ impl Prefab {
         self.scene.validate_assets()?;
         self.scene.validate_terrains()?;
         self.scene.validate_box_colliders()?;
+        self.scene.validate_box_collision_filters()?;
         self.scene.validate_particles()?;
         self.scene.validate_audio()?;
         self.scene.validate_mesh_ray_colliders()?;
@@ -436,13 +447,6 @@ impl Prefab {
         let indices = scene.subtree(root)?;
         let objects: HashSet<_> = indices.iter().map(|&i| scene.objects[i].id).collect();
         if scene
-            .box_collision_filters
-            .iter()
-            .any(|filter| objects.contains(&filter.object))
-        {
-            return Err("Prefab capture does not yet support box collision filters".into());
-        }
-        if scene
             .box_distance_limits
             .iter()
             .any(|j| objects.contains(&j.a) || objects.contains(&j.b))
@@ -454,6 +458,13 @@ impl Prefab {
         let mut clips = HashSet::new();
         for i in indices {
             let mut object = scene.objects[i].clone();
+            if let Some(filter) = scene
+                .box_collision_filters
+                .iter()
+                .find(|f| f.object == object.id)
+            {
+                result.box_collision_filters.push(*filter);
+            }
             if let Some(collider) = scene.box_colliders.iter().find(|c| c.object == object.id) {
                 result.box_colliders.push(*collider);
             }
@@ -576,6 +587,12 @@ impl Prefab {
                 ..*collider
             });
         }
+        for filter in &self.scene.box_collision_filters {
+            next.box_collision_filters.push(crate::BoxCollisionFilter {
+                object: remap[&filter.object],
+                ..*filter
+            });
+        }
         for emitter in &self.scene.particle_emitters {
             next.particle_emitters.push(crate::SceneParticleEmitter {
                 object: remap[&emitter.object],
@@ -614,6 +631,7 @@ impl Prefab {
         next.validate_assets()?;
         next.validate_terrains()?;
         next.validate_box_colliders()?;
+        next.validate_box_collision_filters()?;
         next.validate_particles()?;
         next.validate_audio()?;
         next.validate_mesh_ray_colliders()?;
@@ -666,7 +684,6 @@ impl Prefab {
             .iter()
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
-        Self::ensure_unfiltered_link(scene, link)?;
         let old: HashMap<_, _> = link
             .members
             .iter()
@@ -730,7 +747,6 @@ impl Prefab {
             .position(|l| l.root == root)
             .ok_or("Missing prefab link")?;
         let link = &scene.prefab_links[link_index];
-        Self::ensure_unfiltered_link(scene, link)?;
         let current_hashes = indexed_scene_hashes(scene);
         let template_hashes = indexed_scene_hashes(&self.scene);
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
@@ -796,6 +812,8 @@ impl Prefab {
         next.objects.retain(|o| !removed_ids.contains(&o.id));
         next.box_colliders
             .retain(|c| !removed_ids.contains(&c.object));
+        next.box_collision_filters
+            .retain(|f| !removed_ids.contains(&f.object));
         next.particle_emitters
             .retain(|e| !removed_ids.contains(&e.object));
         next.audio_emitters
@@ -884,6 +902,19 @@ impl Prefab {
                 preserved += 1;
             } else {
                 next.box_colliders.retain(|c| c.object != member.object);
+                next.box_collision_filters
+                    .retain(|f| f.object != member.object);
+                if let Some(filter) = self
+                    .scene
+                    .box_collision_filters
+                    .iter()
+                    .find(|f| f.object == member.template)
+                {
+                    next.box_collision_filters.push(crate::BoxCollisionFilter {
+                        object: member.object,
+                        ..*filter
+                    });
+                }
                 if let Some(collider) = self
                     .scene
                     .box_colliders
@@ -998,6 +1029,17 @@ impl Prefab {
                         ..*collider
                     });
                 }
+                if let Some(filter) = self
+                    .scene
+                    .box_collision_filters
+                    .iter()
+                    .find(|f| f.object == template.id)
+                {
+                    next.box_collision_filters.push(crate::BoxCollisionFilter {
+                        object: id,
+                        ..*filter
+                    });
+                }
                 if let Some(emitter) = self
                     .scene
                     .particle_emitters
@@ -1075,6 +1117,7 @@ impl Prefab {
         next.validate_terrains()?;
         next.validate_prefab_links()?;
         next.validate_box_colliders()?;
+        next.validate_box_collision_filters()?;
         next.validate_particles()?;
         next.validate_audio()?;
         next.validate_mesh_ray_colliders()?;
@@ -1091,7 +1134,6 @@ impl Prefab {
             .iter()
             .find(|l| l.root == root)
             .ok_or("Missing prefab link")?;
-        Self::ensure_unfiltered_link(scene, link)?;
         let templates: HashMap<_, _> = self.scene.objects.iter().map(|o| (o.id, o)).collect();
         let hashes = indexed_scene_hashes(&self.scene);
         if templates.len() != link.members.len()
@@ -1130,6 +1172,7 @@ impl Prefab {
         captured.prefab_links.clear();
         captured.objects.clear();
         captured.box_colliders.clear();
+        captured.box_collision_filters.clear();
         captured.box_distance_limits.clear();
         captured.particle_emitters.clear();
         captured.audio_emitters.clear();
@@ -1155,6 +1198,18 @@ impl Prefab {
                     object: member.template,
                     ..*collider
                 });
+            }
+            if let Some(filter) = scene
+                .box_collision_filters
+                .iter()
+                .find(|f| f.object == member.object)
+            {
+                captured
+                    .box_collision_filters
+                    .push(crate::BoxCollisionFilter {
+                        object: member.template,
+                        ..*filter
+                    });
             }
             if let Some(emitter) = scene
                 .particle_emitters

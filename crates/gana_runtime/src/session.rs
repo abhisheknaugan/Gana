@@ -1476,9 +1476,7 @@ impl PlaySession {
         dynamics.set_continuous_pairs(scene.continuous_box_collisions);
         scene.validate_box_distance_limits()?;
         scene.validate_box_collision_filters()?;
-        if !scene.box_collision_filters.is_empty() {
-            return Err("Authored box collision filters require the rigid preview; the play solver does not support them yet".into());
-        }
+        dynamics.set_collision_filters(&scene.box_collision_filters)?;
         let mut seen = std::collections::HashSet::new();
         let objects: std::collections::HashMap<_, _> = scene
             .objects
@@ -7239,6 +7237,55 @@ mod tests {
             play.advance(1. / 60.).unwrap();
         }
         assert!(play.character().position[0] <= 1.251);
+    }
+
+    #[test]
+    fn play_session_honors_authored_static_box_filters() {
+        use gana_core::{BoxBody, BoxCollisionFilter, SceneObject, Transform};
+        let mut scene = Scene::default();
+        for (id, y) in [(1, 1.), (2, 0.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [0., y, 0.],
+                    ..Default::default()
+                },
+            });
+            scene.box_colliders.push(BoxCollider {
+                object: id,
+                half_extents: [0.5; 3],
+                trigger: false,
+                body: (id == 1).then(BoxBody::default),
+            });
+        }
+        for filtered in [false, true] {
+            let mut authored = scene.clone();
+            if filtered {
+                authored
+                    .set_box_collision_filter(BoxCollisionFilter {
+                        object: 1,
+                        membership: 1,
+                        mask: 0,
+                    })
+                    .unwrap();
+            }
+            let mut play =
+                PlaySession::new_with_colliders(&authored, [10., 3., 0.], &authored.box_colliders)
+                    .unwrap();
+            for _ in 0..20 {
+                play.advance(1. / 60.).unwrap();
+            }
+            let y = play.scene().objects[0].transform.position[1];
+            if filtered {
+                assert!(y < 0.8, "filtered body remained at {y}");
+            } else {
+                assert!(y >= 0.99, "solid body fell to {y}");
+            }
+        }
     }
 
     #[test]
