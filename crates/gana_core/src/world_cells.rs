@@ -189,8 +189,8 @@ impl WorldSceneCells {
         scene.validate_vegetation_bindings()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
-        let index = WorldPartition::from_scene(scene, cell_size)?;
         let transforms = scene.world_transforms()?;
+        let index = WorldPartition::from_scene_transforms(scene, cell_size, &transforms)?;
         let mut coverage: Option<PartitionBounds> = None;
         for (object, transform) in scene.objects.iter().zip(transforms) {
             if object.parent.is_none() {
@@ -235,8 +235,8 @@ impl WorldSceneCells {
         scene.validate_vegetation_bindings()?;
         scene.validate_terrains()?;
         scene.validate_prefab_links()?;
-        let index = WorldPartition::from_scene(scene, cell_size)?;
         let transforms = scene.world_transforms()?;
+        let index = WorldPartition::from_scene_transforms(scene, cell_size, &transforms)?;
         let mut owners = HashMap::<u64, CellCoord>::new();
         let mut cells = BTreeMap::<CellCoord, Scene>::new();
         let mut coverage = BTreeMap::<CellCoord, PartitionBounds>::new();

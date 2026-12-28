@@ -1,8 +1,5 @@
 use crate::WorldLoader;
-use gana_core::{
-    scene_io, CellCoord, Scene, WorldCellCatalog, WorldPartition, WorldSceneCells,
-    MAX_WORLD_INDEX_BYTES,
-};
+use gana_core::{scene_io, CellCoord, Scene, WorldCellCatalog, WorldPartition, WorldSceneCells};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -51,16 +48,9 @@ impl WorldCellStore {
     }
 
     pub fn load_index(&self) -> Result<WorldPartition, String> {
-        let file =
-            std::fs::File::open(self.root.join("world.gana-index")).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_WORLD_INDEX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
+        let text = std::fs::read_to_string(self.root.join("world.gana-index"))
             .map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_WORLD_INDEX_BYTES {
-            return Err("World index exceeds limits".into());
-        }
-        WorldPartition::decode(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+        WorldPartition::decode(&text)
     }
 
     pub fn save_index(&self, index: &WorldPartition) -> Result<(), String> {
@@ -68,16 +58,9 @@ impl WorldCellStore {
     }
 
     pub fn load_catalog(&self) -> Result<WorldCellCatalog, String> {
-        let file =
-            std::fs::File::open(self.root.join("world.gana-catalog")).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_WORLD_INDEX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
+        let text = std::fs::read_to_string(self.root.join("world.gana-catalog"))
             .map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_WORLD_INDEX_BYTES {
-            return Err("World catalog exceeds limits".into());
-        }
-        WorldCellCatalog::decode(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+        WorldCellCatalog::decode(&text)
     }
 
     pub fn load(&self, cell: CellCoord) -> Result<Scene, String> {
@@ -577,6 +560,36 @@ mod tests {
     use crate::{LoadOutcome, StreamAction, StreamConfig, WorldStreamer};
     use gana_core::{PartitionBounds, WorldPartition};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn store_reads_index_and_catalog_beyond_legacy_byte_ceiling() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-world-index-{}-{nonce}", std::process::id()));
+        let store = WorldCellStore::create(&root).unwrap();
+        let padding = " ".repeat(gana_core::MAX_WORLD_INDEX_BYTES + 1);
+        std::fs::write(
+            root.join("world.gana-index"),
+            format!("gana-world-index 1\ncell-size 1\nitem {padding}1 0 0 1 1\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("world.gana-catalog"),
+            format!("gana-world-catalog 2\ncell-size 1\ncell {padding}0 0 0 0 1 1\n"),
+        )
+        .unwrap();
+        assert!(store.load_index().unwrap().bounds(1).is_some());
+        assert_eq!(
+            store.load_catalog().unwrap().near([0., 0.], 0.).unwrap(),
+            vec![CellCoord { x: 0, z: 0 }]
+        );
+        std::fs::remove_file(root.join("world.gana-index")).unwrap();
+        std::fs::remove_file(root.join("world.gana-catalog")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn asset_bundle_world_streams_shared_mesh_revisions() {

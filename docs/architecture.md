@@ -3805,3 +3805,5 @@ The frustum benchmark also times a linear bounds scan with matching visible batc
 Runtime render batches now reuse the scene world-transform cache across frames. Pose edits recompose affected descendants and layout changes rebuild the cache. Scenes without LOD chains bypass per-object distance selection and LOD history.
 
 Runtime visibility reuses immutable transform snapshots and still checks mesh bindings and bounds. Static batching indexes larger asset catalogs, groups terrain IDs for lookup and transfers instance storage into output batches. Upload tracking shares unchanged snapshots while preserving transactional updates and device recovery.
+
+World partitions store large bounds in a sparse set when expanding cell references would be expensive. Queries combine indexed cells with exact sparse-bound tests. Catalog and index documents no longer enforce fixed item, reference or byte ceilings.

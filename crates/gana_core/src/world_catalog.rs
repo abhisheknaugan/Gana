@@ -1,5 +1,4 @@
-use crate::world_partition::MAX_INDEX_REFERENCES;
-use crate::{CellCoord, PartitionBounds, WorldPartition, MAX_WORLD_INDEX_BYTES};
+use crate::{CellCoord, PartitionBounds, WorldPartition};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -18,17 +17,9 @@ impl WorldCellCatalog {
         cell_size: f64,
         coverage: BTreeMap<CellCoord, PartitionBounds>,
     ) -> Result<Self, String> {
-        if coverage.len() > 100_000 {
-            return Err("Too many world cells".into());
-        }
         let mut index = WorldPartition::new(cell_size)?;
         let mut owners = Vec::with_capacity(coverage.len());
-        let mut references = 0;
         for (&cell, &bounds) in &coverage {
-            references += index.cell_reference_count(bounds)?;
-            if references > MAX_INDEX_REFERENCES {
-                return Err("World catalog exceeds reference limit".into());
-            }
             owners.push(cell);
             index.insert(owners.len() as u64, bounds)?;
         }
@@ -63,6 +54,9 @@ impl WorldCellCatalog {
         if !point.iter().all(|v| v.is_finite()) || !distance.is_finite() || distance < 0. {
             return Err("Invalid world catalog search".into());
         }
+        // An observer must be representable as a world cell, even when its
+        // search window extends beyond the edge of the indexed range.
+        self.index.cell_at(point)?;
         let bounds =
             PartitionBounds::new(point.map(|v| v - distance), point.map(|v| v + distance))?;
         Ok(self
@@ -87,16 +81,10 @@ impl WorldCellCatalog {
             )
             .map_err(|e| e.to_string())?;
         }
-        if text.len() > MAX_WORLD_INDEX_BYTES {
-            return Err("World catalog exceeds limits".into());
-        }
         Ok(text)
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_WORLD_INDEX_BYTES {
-            return Err("World catalog exceeds limits".into());
-        }
         let mut lines = text.lines();
         let includes_collider_bounds = match lines.next() {
             Some("gana-world-catalog 1") => false,
@@ -110,9 +98,6 @@ impl WorldCellCatalog {
             .ok_or("Invalid world cell size")?;
         let mut coverage = BTreeMap::new();
         for line in lines {
-            if coverage.len() >= 100_000 {
-                return Err("Too many world cells".into());
-            }
             let parts: Vec<_> = line.split_whitespace().collect();
             let ["cell", x, z, x0, z0, x1, z1] = parts.as_slice() else {
                 return Err("Invalid world catalog record".into());
@@ -173,5 +158,17 @@ mod tests {
         let text = catalog.encode().unwrap();
         assert_eq!(WorldCellCatalog::decode(&text).unwrap(), catalog);
         assert!(WorldCellCatalog::decode(&(text + "cell -3 0 0 0 1 1\n")).is_err());
+    }
+
+    #[test]
+    fn catalog_accepts_large_overhang_without_expanding_every_cell() {
+        let owner = CellCoord { x: 0, z: 0 };
+        let bounds = PartitionBounds::new([-100000., -100000.], [100000., 100000.]).unwrap();
+        let catalog = WorldCellCatalog::new(1., [(owner, bounds)].into()).unwrap();
+        assert_eq!(catalog.near([99999., 99999.], 0.).unwrap(), vec![owner]);
+        assert_eq!(
+            WorldCellCatalog::decode(&catalog.encode().unwrap()).unwrap(),
+            catalog
+        );
     }
 }

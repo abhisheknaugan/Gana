@@ -1,11 +1,51 @@
 use crate::Scene;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::fmt::Write;
 
+/// Maximum cell references stored for one item before using the sparse path.
 pub const MAX_CELLS_PER_ITEM: u64 = 4096;
-const MAX_INDEX_ITEMS: usize = 100_000;
-pub(crate) const MAX_INDEX_REFERENCES: usize = 1_000_000;
+/// Historical format guard retained for API compatibility. Index IO has no fixed byte ceiling.
 pub const MAX_WORLD_INDEX_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CellSpan {
+    next: Option<CellCoord>,
+    min: CellCoord,
+    max: CellCoord,
+}
+
+impl CellSpan {
+    fn new(min: CellCoord, max: CellCoord) -> Self {
+        Self {
+            next: Some(min),
+            min,
+            max,
+        }
+    }
+}
+
+impl Iterator for CellSpan {
+    type Item = CellCoord;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let cell = self.next?;
+        self.next = if cell.z < self.max.z {
+            Some(CellCoord {
+                x: cell.x,
+                z: cell.z + 1,
+            })
+        } else if cell.x < self.max.x {
+            Some(CellCoord {
+                x: cell.x + 1,
+                z: self.min.z,
+            })
+        } else {
+            None
+        };
+        Some(cell)
+    }
+}
 
 /// Horizontal world coordinates. Cells include their lower edge and exclude their upper edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,6 +80,7 @@ pub struct WorldPartition {
     cell_size: f64,
     cells: BTreeMap<CellCoord, BTreeSet<u64>>,
     items: BTreeMap<u64, PartitionBounds>,
+    wide_items: BTreeSet<u64>,
 }
 
 impl WorldPartition {
@@ -51,6 +92,7 @@ impl WorldPartition {
             cell_size,
             cells: BTreeMap::new(),
             items: BTreeMap::new(),
+            wide_items: BTreeSet::new(),
         })
     }
 
@@ -60,8 +102,19 @@ impl WorldPartition {
 
     /// Index scene objects using their composed transforms and all referenced LOD bounds.
     pub fn from_scene(scene: &Scene, cell_size: f64) -> Result<Self, String> {
-        let mut index = Self::new(cell_size)?;
         let transforms = scene.world_transforms()?;
+        Self::from_scene_transforms(scene, cell_size, &transforms)
+    }
+
+    pub(crate) fn from_scene_transforms(
+        scene: &Scene,
+        cell_size: f64,
+        transforms: &[crate::Affine],
+    ) -> Result<Self, String> {
+        if transforms.len() != scene.objects.len() {
+            return Err("World transform count does not match scene".into());
+        }
+        let mut index = Self::new(cell_size)?;
         let mut meshes: BTreeMap<_, _> = scene
             .assets
             .iter()
@@ -91,7 +144,7 @@ impl WorldPartition {
                 return Err("Duplicate world box collider".into());
             }
         }
-        for (object, world) in scene.objects.iter().zip(transforms) {
+        for (object, &world) in scene.objects.iter().zip(transforms) {
             let mut local = match object.mesh {
                 Some(id) => *meshes.get(&id).ok_or("Missing world mesh")?,
                 None => [[-0.5; 3], [0.5; 3]],
@@ -124,11 +177,6 @@ impl WorldPartition {
 
     /// Serialize the source bounds. Cell membership is rebuilt on load.
     pub fn encode(&self) -> Result<String, String> {
-        if self.items.len() > MAX_INDEX_ITEMS
-            || self.cells.values().map(BTreeSet::len).sum::<usize>() > MAX_INDEX_REFERENCES
-        {
-            return Err("World index exceeds limits".into());
-        }
         let mut text = format!("gana-world-index 1\ncell-size {}\n", self.cell_size);
         for (&id, bounds) in &self.items {
             writeln!(
@@ -137,17 +185,11 @@ impl WorldPartition {
                 bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]
             )
             .map_err(|e| e.to_string())?;
-            if text.len() > MAX_WORLD_INDEX_BYTES {
-                return Err("World index exceeds limits".into());
-            }
         }
         Ok(text)
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_WORLD_INDEX_BYTES {
-            return Err("World index exceeds limits".into());
-        }
         let mut lines = text.lines();
         if lines.next() != Some("gana-world-index 1") {
             return Err("Unsupported world index format".into());
@@ -158,23 +200,18 @@ impl WorldPartition {
             .and_then(|s| s.parse::<f64>().ok())
             .ok_or("Invalid world cell size")?;
         let mut partition = Self::new(size)?;
-        let mut references = 0usize;
         for line in lines {
             let fields: Vec<_> = line.split_whitespace().collect();
             let ["item", id, x0, z0, x1, z1] = fields.as_slice() else {
                 return Err("Invalid world index record".into());
             };
             let id = id.parse::<u64>().map_err(|_| "Invalid world item ID")?;
-            if partition.items.len() >= MAX_INDEX_ITEMS || partition.items.contains_key(&id) {
-                return Err("Duplicate world item or item limit reached".into());
+            if partition.items.contains_key(&id) {
+                return Err("Duplicate world item".into());
             }
             let number = |v: &str| v.parse::<f64>().map_err(|_| "Invalid world bound");
             let bounds =
                 PartitionBounds::new([number(x0)?, number(z0)?], [number(x1)?, number(z1)?])?;
-            references += partition.item_cells(bounds)?.len();
-            if references > MAX_INDEX_REFERENCES {
-                return Err("World index exceeds limits".into());
-            }
             partition.insert(id, bounds)?;
         }
         Ok(partition)
@@ -211,27 +248,14 @@ impl WorldPartition {
         Ok((self.cell_at(bounds.min)?, self.cell_at(bounds.max)?))
     }
 
-    fn item_cells(&self, bounds: PartitionBounds) -> Result<Vec<CellCoord>, String> {
+    fn item_span(&self, bounds: PartitionBounds) -> Result<(CellCoord, CellCoord, bool), String> {
         let (min, max) = self.span(bounds)?;
         let width = (i64::from(max.x) - i64::from(min.x) + 1) as u64;
         let depth = (i64::from(max.z) - i64::from(min.z) + 1) as u64;
-        if width
+        let wide = width
             .checked_mul(depth)
-            .is_none_or(|n| n > MAX_CELLS_PER_ITEM)
-        {
-            return Err("Item overlaps too many world cells".into());
-        }
-        let mut cells = Vec::with_capacity((width * depth) as usize);
-        for x in min.x..=max.x {
-            for z in min.z..=max.z {
-                cells.push(CellCoord { x, z });
-            }
-        }
-        Ok(cells)
-    }
-
-    pub(crate) fn cell_reference_count(&self, bounds: PartitionBounds) -> Result<usize, String> {
-        Ok(self.item_cells(bounds)?.len())
+            .is_none_or(|n| n > MAX_CELLS_PER_ITEM);
+        Ok((min, max, wide))
     }
 
     /// Insert or move an item. Invalid updates leave the previous index intact.
@@ -239,10 +263,14 @@ impl WorldPartition {
         if id == 0 {
             return Err("World item ID must be nonzero".into());
         }
-        let cells = self.item_cells(bounds)?;
+        let (min, max, wide) = self.item_span(bounds)?;
         self.remove(id);
-        for cell in cells {
-            self.cells.entry(cell).or_default().insert(id);
+        if wide {
+            self.wide_items.insert(id);
+        } else {
+            for cell in CellSpan::new(min, max) {
+                self.cells.entry(cell).or_default().insert(id);
+            }
         }
         self.items.insert(id, bounds);
         Ok(())
@@ -252,7 +280,11 @@ impl WorldPartition {
         let Some(bounds) = self.items.remove(&id) else {
             return false;
         };
-        for cell in self.item_cells(bounds).expect("indexed bounds are valid") {
+        if self.wide_items.remove(&id) {
+            return true;
+        }
+        let (min, max) = self.span(bounds).expect("indexed bounds are valid");
+        for cell in CellSpan::new(min, max) {
             if let Some(items) = self.cells.get_mut(&cell) {
                 items.remove(&id);
                 if items.is_empty() {
@@ -268,7 +300,38 @@ impl WorldPartition {
     }
 
     pub fn occupied_cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
-        self.cells.keys().copied()
+        let mut regular = self.cells.keys().copied().peekable();
+        let mut spans: Vec<_> = self
+            .wide_items
+            .iter()
+            .map(|id| {
+                let (min, max) = self.span(self.items[id]).expect("indexed bounds are valid");
+                CellSpan::new(min, max)
+            })
+            .collect();
+        let mut heap = BinaryHeap::new();
+        for (index, span) in spans.iter_mut().enumerate() {
+            if let Some(cell) = span.next() {
+                heap.push(Reverse((cell, index)));
+            }
+        }
+        std::iter::from_fn(move || {
+            let cell = match (regular.peek().copied(), heap.peek().map(|v| v.0 .0)) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => return None,
+            };
+            if regular.peek() == Some(&cell) {
+                regular.next();
+            }
+            while heap.peek().is_some_and(|v| v.0 .0 == cell) {
+                let Reverse((_, index)) = heap.pop().unwrap();
+                if let Some(next) = spans[index].next() {
+                    heap.push(Reverse((next, index)));
+                }
+            }
+            Some(cell)
+        })
     }
 
     /// Return occupied cells in a horizontal search square without scanning the whole world.
@@ -278,7 +341,7 @@ impl WorldPartition {
         }
         let low = point.map(|v| ((v - distance) / self.cell_size).floor() as i32);
         let high = point.map(|v| ((v + distance) / self.cell_size).floor() as i32);
-        Ok(self
+        let mut cells: BTreeSet<_> = self
             .cells
             .range(
                 CellCoord {
@@ -291,12 +354,34 @@ impl WorldPartition {
             )
             .map(|(cell, _)| *cell)
             .filter(|cell| cell.z >= low[1] && cell.z <= high[1])
-            .collect())
+            .collect();
+        for id in &self.wide_items {
+            let (min, max) = self.span(self.items[id])?;
+            let min = CellCoord {
+                x: min.x.max(low[0]),
+                z: min.z.max(low[1]),
+            };
+            let max = CellCoord {
+                x: max.x.min(high[0]),
+                z: max.z.min(high[1]),
+            };
+            if min.x <= max.x && min.z <= max.z {
+                cells.extend(CellSpan::new(min, max));
+            }
+        }
+        Ok(cells.into_iter().collect())
     }
 
     /// Return intersecting IDs once each, in ascending order.
     pub fn query(&self, bounds: PartitionBounds) -> Result<Vec<u64>, String> {
-        let (min, max) = self.span(bounds)?;
+        PartitionBounds::new(bounds.min, bounds.max)?;
+        // Queries may extend beyond the indexed coordinate range. Saturation
+        // keeps the search valid and the final bounds test removes false hits.
+        let cell = |point: [f64; 2]| CellCoord {
+            x: (point[0] / self.cell_size).floor() as i32,
+            z: (point[1] / self.cell_size).floor() as i32,
+        };
+        let (min, max) = (cell(bounds.min), cell(bounds.max));
         let mut candidates = BTreeSet::new();
         for (cell, ids) in self.cells.range(
             CellCoord {
@@ -311,6 +396,11 @@ impl WorldPartition {
                 candidates.extend(ids);
             }
         }
+        candidates.extend(
+            self.wide_items
+                .iter()
+                .filter(|id| self.items[id].intersects(bounds)),
+        );
         Ok(candidates
             .into_iter()
             .filter(|id| self.items[id].intersects(bounds))
@@ -393,9 +483,11 @@ mod tests {
         assert!(
             WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 NaN 0 1 1\n").is_err()
         );
-        assert!(
-            WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 0 0 100000 1\n")
-                .is_err()
+        let wide = WorldPartition::decode("gana-world-index 1\ncell-size 1\nitem 1 0 0 100000 1\n")
+            .unwrap();
+        assert_eq!(
+            wide.query(bounds([99999., 0.], [99999., 1.])).unwrap(),
+            vec![1]
         );
     }
 
@@ -446,12 +538,94 @@ mod tests {
         p.insert(1, bounds([1., 1.], [2., 2.])).unwrap();
         assert_eq!(p.query(bounds([0., 0.], [5., 5.])).unwrap(), vec![1, 2]);
         assert!(p.query(bounds([8., 8.], [9., 9.])).unwrap().contains(&2));
-        assert!(p.insert(2, bounds([0., 0.], [1e6, 1e6])).is_err());
+        assert!(p
+            .insert(
+                2,
+                PartitionBounds {
+                    min: [f64::NAN, 0.],
+                    max: [1., 1.]
+                }
+            )
+            .is_err());
         assert!(p.bounds(2).is_some());
         p.insert(2, bounds([100., 100.], [101., 101.])).unwrap();
         assert_eq!(p.query(bounds([0., 0.], [5., 5.])).unwrap(), vec![1]);
         assert!(p.remove(1));
         assert!(!p.remove(1));
         assert_eq!(p.occupied_cells().count(), 1);
+    }
+
+    #[test]
+    fn wide_bounds_use_sparse_storage_and_preserve_queries_and_cell_order() {
+        let mut p = WorldPartition::new(1.).unwrap();
+        p.insert(1, bounds([-100000., -100000.], [100000., 100000.]))
+            .unwrap();
+        p.insert(2, bounds([-1., -1.], [1., 1.])).unwrap();
+        assert_eq!(p.cells.len(), 9);
+        assert_eq!(p.wide_items.len(), 1);
+        assert_eq!(p.query(bounds([0., 0.], [0., 0.])).unwrap(), vec![1, 2]);
+        assert_eq!(
+            p.query(bounds([99999., 99999.], [99999., 99999.])).unwrap(),
+            vec![1]
+        );
+        assert_eq!(p.cells_near([0., 0.], 1.).unwrap().len(), 9);
+        assert_eq!(
+            p.occupied_cells().take(2).collect::<Vec<_>>(),
+            vec![
+                CellCoord {
+                    x: -100000,
+                    z: -100000
+                },
+                CellCoord {
+                    x: -100000,
+                    z: -99999
+                }
+            ]
+        );
+        p.insert(1, bounds([3., 3.], [3., 3.])).unwrap();
+        assert!(p.wide_items.is_empty());
+        assert_eq!(p.occupied_cells().count(), 10);
+        assert_eq!(
+            p.query(bounds([99999., 99999.], [99999., 99999.])).unwrap(),
+            Vec::<u64>::new()
+        );
+    }
+
+    #[test]
+    fn overlapping_sparse_spans_merge_and_queries_can_cross_coordinate_edges() {
+        let mut p = WorldPartition::new(1.).unwrap();
+        p.insert(1, bounds([-32., -32.], [32., 32.])).unwrap();
+        p.insert(2, bounds([0., 0.], [64., 64.])).unwrap();
+        p.insert(3, bounds([0., 0.], [1., 1.])).unwrap();
+        let cells: Vec<_> = p.occupied_cells().collect();
+        assert!(cells.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(cells.len(), 65 * 65 * 2 - 33 * 33);
+        assert_eq!(
+            p.cells_near([0., 0.], 0.).unwrap(),
+            vec![CellCoord { x: 0, z: 0 }]
+        );
+        assert_eq!(
+            p.query(bounds([-1e20, -1e20], [1e20, 1e20])).unwrap(),
+            vec![1, 2, 3]
+        );
+        assert!(p
+            .query(bounds([1e20, 1e20], [2e20, 2e20]))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    #[ignore = "large synthetic index scale check"]
+    fn index_round_trips_beyond_legacy_item_and_byte_limits() {
+        let mut partition = WorldPartition::new(1.).unwrap();
+        let extent = bounds([0.1, 0.1], [0.2, 0.2]);
+        for id in 1..=700_000 {
+            partition.insert(id, extent).unwrap();
+        }
+        let text = partition.encode().unwrap();
+        assert!(text.len() > MAX_WORLD_INDEX_BYTES);
+        let loaded = WorldPartition::decode(&text).unwrap();
+        assert_eq!(loaded.items.len(), 700_000);
+        assert_eq!(loaded.query(extent).unwrap().len(), 700_000);
     }
 }
