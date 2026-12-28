@@ -17,6 +17,35 @@ const UNSIGNED_BYTE: u32 = 0x1401;
 const RGBA8: i32 = 0x8058;
 const SRGB8_ALPHA8: i32 = 0x8c43;
 
+// Select the finest complete chain representable by GL and the payload budget.
+fn resident_chain(mut width: u32, mut height: u32, budget: usize) -> Option<(u8, usize)> {
+    let mut dimensions = Vec::new();
+    loop {
+        dimensions.push((width, height));
+        if width == 1 && height == 1 {
+            break;
+        }
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+    let mut bytes = Some(0usize);
+    let mut selected = None;
+    for (level, &(width, height)) in dimensions.iter().enumerate().rev() {
+        bytes = bytes.and_then(|tail| {
+            (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+                .checked_add(tail)
+        });
+        if width <= i32::MAX as u32 && height <= i32::MAX as u32 {
+            if let Some(bytes) = bytes.filter(|bytes| *bytes <= budget) {
+                selected = Some((level as u8, bytes));
+            }
+        }
+    }
+    selected
+}
+
 #[path = "gl_mip_texture_device.rs"]
 mod mip;
 pub use mip::GlMipTextureDevice;
@@ -42,6 +71,7 @@ pub struct GlTextureApi {
 struct Entry {
     name: u32,
     bytes: usize,
+    base_mip: u8,
     source: Texture,
     frame: Option<u64>,
     last_use: u64,
@@ -56,9 +86,11 @@ pub struct GlTextureMemory {
     pub resident_textures: usize,
     pub evictions: u64,
     pub pressure_failures: u64,
+    pub reduced_textures: usize,
 }
 
-/// Owns complete mip chains. Budget counts RGBA payload bytes across levels.
+/// Owns mip chains. Oversized chains start at the finest mip that fits the
+/// device budget. Budget counts RGBA payload bytes across resident levels.
 pub struct GlTextureDevice {
     api: GlTextureApi,
     entries: BTreeMap<SurfaceTextureKey, Entry>,
@@ -74,6 +106,7 @@ pub struct GlTextureDevice {
     clock: u64,
     evictions: u64,
     pressure_failures: u64,
+    reduced_textures: usize,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -95,6 +128,7 @@ impl GlTextureDevice {
             clock: 0,
             evictions: 0,
             pressure_failures: 0,
+            reduced_textures: 0,
             _thread: PhantomData,
         }
     }
@@ -123,7 +157,13 @@ impl GlTextureDevice {
             resident_textures: self.entries.len(),
             evictions: self.evictions,
             pressure_failures: self.pressure_failures,
+            reduced_textures: self.reduced_textures,
         }
+    }
+
+    /// The authored mip currently uploaded as GL level zero, if resident.
+    pub fn resident_base_mip(&self, key: SurfaceTextureKey) -> Option<u8> {
+        self.entries.get(&key).map(|entry| entry.base_mip)
     }
     pub fn name(&self, key: SurfaceTextureKey) -> Option<u32> {
         self.entries.get(&key).map(|e| e.name)
@@ -235,35 +275,25 @@ impl GlTextureDevice {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let (mut w, mut h) = (source.width(), source.height());
-        let mut bytes = 0usize;
-        loop {
-            bytes = bytes
-                .checked_add(w as usize * h as usize * 4)
-                .ok_or("Texture size overflow")?;
-            if w == 1 && h == 1 {
-                break;
-            }
-            w = (w / 2).max(1);
-            h = (h / 2).max(1);
-        }
-        if bytes > self.budget {
+        let Some((base_mip, bytes)) = resident_chain(source.width(), source.height(), self.budget)
+        else {
             self.pressure_failures = self.pressure_failures.saturating_add(1);
             return Err("Texture exceeds device budget".into());
-        }
-        if self.bytes > self.budget - bytes {
+        };
+        let remove = if self.bytes > self.budget - bytes {
             let needed = self.bytes - (self.budget - bytes);
             let Some(remove) = self.eviction_plan(needed, protected) else {
                 self.pressure_failures = self.pressure_failures.saturating_add(1);
                 return Err("Texture device budget exceeded by current frame".into());
             };
-            for key in remove {
-                self.remove(key);
-                self.evictions = self.evictions.saturating_add(1);
-            }
-        }
-        let total = self.bytes + bytes;
-        let levels = source.mipmaps(key.usage);
+            remove
+        } else {
+            Vec::new()
+        };
+        let levels = source
+            .mip_level(key.usage, base_mip)
+            .ok_or("Invalid texture mip")?
+            .mipmaps(key.usage);
         let mut name = 0;
         unsafe {
             (self.api.gen_textures)(1, &mut name);
@@ -304,6 +334,13 @@ impl GlTextureDevice {
             }
             return Err(format!("OpenGL texture upload error 0x{error:04x}"));
         }
+        // Keep the old cache usable if allocation or upload fails. The upload
+        // can temporarily require one additional chain of driver storage.
+        for key in remove {
+            self.remove(key);
+            self.evictions = self.evictions.saturating_add(1);
+        }
+        let total = self.bytes + bytes;
         let last_use = self.next_use();
         let usage_slot = match self.free_usage_slots.pop() {
             Some(slot) => {
@@ -320,12 +357,14 @@ impl GlTextureDevice {
             Entry {
                 name,
                 bytes,
+                base_mip,
                 source: source.clone(),
                 frame: self.frame,
                 last_use,
                 usage_slot,
             },
         );
+        self.reduced_textures += usize::from(base_mip > 0);
         self.usage_order.push_back((last_use, key, usage_slot));
         self.compact_order();
         self.bytes = total;
@@ -427,6 +466,7 @@ impl GlTextureDevice {
 
     pub fn remove(&mut self, key: SurfaceTextureKey) {
         if let Some(entry) = self.entries.remove(&key) {
+            self.reduced_textures -= usize::from(entry.base_mip > 0);
             self.usage_slots[entry.usage_slot] = 0;
             self.free_usage_slots.push(entry.usage_slot);
             self.compact_order();
@@ -509,6 +549,78 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn oversized_chains_keep_the_finest_resident_mip() {
+        assert_eq!(resident_chain(4, 4, 84), Some((0, 84)));
+        assert_eq!(resident_chain(4, 4, 20), Some((1, 20)));
+        assert_eq!(resident_chain(8, 1, 12), Some((2, 12)));
+        assert_eq!(resident_chain(9, 3, 4), Some((3, 4)));
+        assert_eq!(resident_chain(4, 4, 3), None);
+        assert!(resident_chain(u32::MAX, u32::MAX, 4).is_some());
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 20) };
+        let source = Texture::new(4, 4, vec![128; 64]).unwrap();
+        let key = SurfaceTextureKey {
+            content: source.content_id(),
+            usage: TextureUsage::Color,
+        };
+        device.ensure(key, &source).unwrap();
+        assert_eq!(device.resident_base_mip(key), Some(1));
+        assert_eq!(device.memory().reduced_textures, 1);
+        assert_eq!(device.bytes(), 20);
+        assert_eq!(source.width(), 4);
+        GL.with(|s| assert_eq!(s.borrow().levels.len(), 2));
+        device.remove(key);
+        assert_eq!(device.memory().reduced_textures, 0);
+    }
+
+    #[test]
+    fn failed_upload_preserves_planned_evictions() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 20) };
+        let first = Texture::new(2, 2, vec![1; 16]).unwrap();
+        let second = Texture::new(2, 2, vec![2; 16]).unwrap();
+        let key = SurfaceTextureKey {
+            content: first.content_id(),
+            usage: TextureUsage::Data,
+        };
+        let other = SurfaceTextureKey {
+            content: second.content_id(),
+            ..key
+        };
+        device.begin_frame();
+        device.ensure(key, &first).unwrap();
+        device.begin_frame();
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(device.ensure(other, &second).is_err());
+        assert!(device.name(key).is_some());
+        assert!(device.name(other).is_none());
+        assert_eq!(device.memory().evictions, 0);
+        assert_eq!(device.bytes(), 20);
+        GL.with(|s| s.borrow_mut().fail = false);
+        device.ensure(other, &second).unwrap();
+        assert!(device.name(key).is_none());
+        assert_eq!(device.memory().evictions, 1);
     }
 
     #[test]
@@ -901,6 +1013,7 @@ mod tests {
                 Entry {
                     name: 0,
                     bytes: 4,
+                    base_mip: 0,
                     source: source.clone(),
                     frame: if i % 7 == 0 { Some(1) } else { None },
                     last_use: i + 1,
