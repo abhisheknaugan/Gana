@@ -1527,6 +1527,7 @@ pub enum Field {
     AssetSearch,
     DetailsSearch,
     BrowserSearch,
+    HeightmapOption(usize),
     Collider(usize),
     CollisionFilter(usize),
     DistanceLimit(usize, bool),
@@ -1605,6 +1606,7 @@ pub struct CameraPlayback {
 }
 
 pub struct Editor {
+    pub heightmap_import: Option<crate::heightmap_import::Import>,
     pub outline_selected: Option<crate::scene_outline::Item>,
     pub outline_collapsed: HashSet<crate::scene_outline::Item>,
     pub folder_move: Option<crate::scene_outline::Member>,
@@ -1753,6 +1755,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            heightmap_import: None,
             outline_selected: None,
             outline_collapsed: HashSet::new(),
             folder_move: None,
@@ -6130,6 +6133,20 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::HeightmapOption(i) = field {
+            if let Some(text) = self
+                .heightmap_import
+                .as_ref()
+                .and_then(|m| m.options.get(i))
+            {
+                self.edit = Some(Edit {
+                    field,
+                    text: text.clone(),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::SceneFolderName(id) = field {
             if let Some(folder) = self.scene.organization.folders.iter().find(|f| f.id == id) {
                 self.edit = Some(Edit {
@@ -6687,7 +6704,8 @@ impl Editor {
                 | Field::UiLocalizationKey
                 | Field::UiImageId
                 | Field::UiValue(_)
-                | Field::SceneFolderName(_) => unreachable!(),
+                | Field::SceneFolderName(_)
+                | Field::HeightmapOption(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -7042,6 +7060,15 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::HeightmapOption(i) = edit.field {
+            if let Some(import) = self.heightmap_import.as_mut() {
+                if let Some(option) = import.options.get_mut(i) {
+                    *option = edit.text;
+                }
+                import.error = None;
+            }
+            return;
+        }
         if let Field::SceneFolderName(id) = edit.field {
             if !gana_core::SceneOrganization::valid_name(&edit.text) {
                 self.status = "Folder name must contain 1 to 128 bytes".into();

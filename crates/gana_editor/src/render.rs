@@ -4207,6 +4207,83 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         label(base, x + 46., y + 90., &value, 0.95);
         label(base, x + 150., y + 90., ">", 0.85);
     }
+    if let Some(import) = &e.heightmap_import {
+        use crate::heightmap_import::{Import, FIELD_STEP, FIELD_Y, IMPORT_Y, LABELS};
+        let r = Import::rect(w, h);
+        let (x, y, width) = (r.x as f32, r.y as f32, r.width as f32);
+        rounded_rect(x, y, width, r.height as f32, 8., [0.09, 0.10, 0.11]);
+        section_label(x + 16., y + 10., "Import heightmap");
+        label(
+            base,
+            x + 16.,
+            y + 43.,
+            &format!("{} x {} samples", import.dimensions.0, import.dimensions.1),
+            0.75,
+        );
+        for (i, name) in LABELS.iter().enumerate() {
+            let top = y + (FIELD_Y + i as i32 * FIELD_STEP) as f32;
+            label(base, x + 16., top + 2., name, 0.8);
+            rounded_rect(
+                x + width * 0.54,
+                top,
+                width * 0.46 - 16.,
+                25.,
+                4.,
+                [0.15, 0.16, 0.17],
+            );
+            let editing = e
+                .edit
+                .as_ref()
+                .filter(|v| v.field == Field::HeightmapOption(i));
+            label(
+                base,
+                x + width * 0.54 + 6.,
+                top + 2.,
+                editing.map_or(import.options[i].as_str(), |v| v.text.as_str()),
+                0.9,
+            );
+        }
+        match import.plan() {
+            Ok(plan) => {
+                label(
+                    base,
+                    x + 16.,
+                    y + 211.,
+                    &format!("{} x {} tiles", plan.grid[0], plan.grid[1]),
+                    0.85,
+                );
+                label(
+                    base,
+                    x + 16.,
+                    y + 234.,
+                    &format!(
+                        "Base data estimate: {:.1} MiB",
+                        (plan.sample_bytes + plan.mesh_bytes) as f64 / 1048576.
+                    ),
+                    0.7,
+                );
+            }
+            Err(error) => label(base, x + 16., y + 211., &error, 0.7),
+        }
+        if let Some(error) = &import.error {
+            label(base, x + 16., y + 257., error, 0.7);
+        }
+        let top = y + IMPORT_Y as f32;
+        rounded_rect(x + 12., top, 110., 28., 4., [0.19, 0.25, 0.28]);
+        label(
+            base,
+            x + 22.,
+            top + 3.,
+            if import.task.is_some() {
+                "Working"
+            } else {
+                "Import"
+            },
+            0.9,
+        );
+        rounded_rect(x + width - 100., top, 88., 28., 4., [0.15, 0.16, 0.17]);
+        label(base, x + width - 88., top + 3., "Cancel", 0.85);
+    }
     if let Some([hue, saturation, value]) = e.color_picker {
         use crate::editor_chrome::{hsv_to_rgb, picker_rect};
         let (left, top, width, height) = picker_rect(w, h);

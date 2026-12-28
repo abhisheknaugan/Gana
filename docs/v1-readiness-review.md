@@ -64,9 +64,9 @@ Author and replay a day/night weather transition with matching water, fog and ve
 
 ## V1-09
 
-**Open G01.** The editor heightmap dialog decodes a single bounded heightfield. Tiled import is available through the core and command-line paths. See [editor import](../crates/gana_editor/src/windows.rs), [tiled heightmaps](../crates/gana_core/src/terrain_pgm.rs) and [terrain importer](../crates/gana_assets/src/bin/gana_terrain_import.rs).
+**Open G01.** The editor previews tiled PGM and grayscale PNG imports with tile size, spacing, height range and a base data estimate. A focused test checks seam sculpting, collision and scene reload. See [editor import](../crates/gana_editor/src/heightmap_import.rs) and [tiled heightmaps](../crates/gana_core/src/terrain_pgm.rs).
 
-Expose tile layout, spacing and cost in the editor and test a seam-crossing edit with collision.
+Verify a representative streamed terrain with collision during traversal on each declared target.
 
 ## V1-10
 

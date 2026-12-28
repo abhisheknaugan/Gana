@@ -196,12 +196,24 @@ impl<'a> TiledHeightmap<'a> {
 
     /// Number of tiles on each axis, checked against the scene terrain limit.
     pub fn tile_grid(&self, tile_side: usize) -> Result<[usize; 2], String> {
+        Self::grid_for_dimensions(self.width, self.depth, tile_side)
+    }
+
+    /// Plan a tile grid without decoding the source again.
+    pub fn grid_for_dimensions(
+        width: usize,
+        depth: usize,
+        tile_side: usize,
+    ) -> Result<[usize; 2], String> {
+        if !(2..=MAX_MAP_SIDE).contains(&width) || !(2..=MAX_MAP_SIDE).contains(&depth) {
+            return Err("Invalid heightmap dimensions".into());
+        }
         if !(2..=MAX_TERRAIN_SIDE).contains(&tile_side) {
             return Err("Invalid terrain tile size".into());
         }
         let step = tile_side - 1;
-        let nx = (self.width - 1).div_ceil(step);
-        let nz = (self.depth - 1).div_ceil(step);
+        let nx = (width - 1).div_ceil(step);
+        let nz = (depth - 1).div_ceil(step);
         if nx * nz > MAX_TERRAINS {
             return Err("Heightmap requires too many terrain tiles".into());
         }

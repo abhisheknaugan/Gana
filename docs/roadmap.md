@@ -1367,3 +1367,5 @@ Dense stationary vegetation now reuses unchanged culled batches within a CPU cac
 Scene profiling now supports repeatable moving-camera captures. The dense moving reference test passes on RTX 4070. Streamed-world and larger-scene qualification remain open under B11.
 
 The default Scene sidebar places Details below the outline. Local lights are selectable and editable there. Content opens on request.
+
+The editor previews and imports tiled heightmaps with editable sampling. Seam sculpting, collision and scene reload have focused coverage. Representative streamed traversal qualification remains open under V1-09.

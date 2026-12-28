@@ -2998,6 +2998,16 @@
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#import_heightmap"
           },
+            {
+              "name": "Preview and import tiled heightmaps with editable sampling",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/heightmap_import.rs#preview_and_background_import_agree"
+            },
+            {
+              "name": "Imported tiles retain collision after seam sculpt and reload",
+              "status": "done",
+              "evidence": "crates/gana_editor/src/heightmap_import.rs#imported_tiles_keep_collision_after_seam_sculpt_and_reload"
+            },
           {
             "name": "Persist editable terrain in scenes",
             "status": "done",

@@ -397,3 +397,5 @@ snapshot in Details to choose a snapshot. Export again after registry changes.
 Snapshot export and inspection run in the background. The editor waits for an
 active export to finish before closing.
 Index focused project model runs on the background indexing worker.
+
+Import heightmap in command search opens a preview for binary PGM and grayscale PNG. Set tile side, sample spacing and the height range, then import. The preview shows the tile grid and an estimate of base height and mesh data. The estimate excludes caches and GPU allocations. Tile generation runs in the background and installs as one undoable scene edit. PNG decoding retains the existing 1024-pixel limit.

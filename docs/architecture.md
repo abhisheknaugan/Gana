@@ -3667,3 +3667,5 @@ Culled vegetation batches can be reused when stream revision, observers, origin,
 Scene profiling can translate the render camera over a deterministic XZ segment without rebasing the scene or moving the character. The profile uses fixed simulation steps and ignores interactive movement and pointer input. Streamed world gameplay does not use this camera-only route.
 
 The default editor dock stacks Scene above Details in the right sidebar. Local light selection uses contextual property rows. Content is an independent bottom drawer opened on request. Layout version 8 migrates older layouts to the shared right sidebar with Content closed.
+
+The editor heightmap preview plans tiles with the core grid validator. A worker builds the scene transaction and the editor checks the source scene before installation. Base data estimates exclude caches and GPU allocations.

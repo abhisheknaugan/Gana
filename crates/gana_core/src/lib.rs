@@ -89,7 +89,7 @@ pub use terrain::{
     TerrainSeamNormalSets, TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamPublisher,
     TerrainSeamReport, TerrainSeamSetup, TerrainStitchResult, TerrainStreamView, TerrainSurface,
     TerrainSurfaceBake, TerrainSurfaceKey, TiledHeightmap, MAX_TERRAIN_LAYER_SIDE,
-    TERRAIN_LAYER_COLORS,
+    MAX_TERRAIN_SIDE, TERRAIN_LAYER_COLORS,
 };
 pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{

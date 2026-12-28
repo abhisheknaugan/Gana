@@ -774,24 +774,130 @@ fn import_layer_image(hwnd: Handle, e: &mut Editor) {
     }
 }
 fn import_heightmap(hwnd: Handle, e: &mut Editor) {
-    let Some(path) = heightmap_dialog(hwnd, false) else {
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("Heightmap (*.pgm;*.png)\0*.pgm;*.png\0All files (*.*)\0*.*\0"),
+        wide("Import heightmap"),
+        "pgm",
+    ) else {
         return;
     };
-    let result = (|| -> Result<gana_core::HeightField, String> {
-        let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        if metadata.len() > 1_000_000 {
-            return Err("Heightmap exceeds the size limit".into());
+    match crate::heightmap_import::Import::open(&path) {
+        Ok(import) => {
+            e.commit_edit();
+            e.heightmap_import = Some(import);
         }
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        gana_core::HeightField::decode_pgm(&bytes)
-    })();
-    match result {
-        Ok(field) => e.add_terrain_field(field),
         Err(error) => {
             e.status = "Heightmap import failed".into();
             alert(hwnd, &error);
         }
     }
+}
+
+fn heightmap_modal_input(hwnd: Handle, e: &mut Editor, msg: u32, wp: usize, lp: isize) -> bool {
+    use crate::heightmap_import::{Import, FIELD_STEP, FIELD_Y, IMPORT_Y};
+    if e.heightmap_import.is_none() {
+        return false;
+    }
+    if msg == CHAR {
+        if let Some(ch) = char::from_u32(wp as u32) {
+            e.edit_char(ch);
+        }
+    } else if msg == KEY {
+        match wp {
+            27 if e.edit.is_some() => e.edit = None,
+            27 => {
+                e.heightmap_import = None;
+                unsafe {
+                    KillTimer(hwnd, 19);
+                }
+            }
+            13 => e.commit_edit(),
+            9 if e
+                .heightmap_import
+                .as_ref()
+                .is_some_and(|m| m.task.is_none()) =>
+            {
+                let next = match e.edit.as_ref().map(|v| v.field) {
+                    Some(Field::HeightmapOption(i)) => (i + 1) % 4,
+                    _ => 0,
+                };
+                e.commit_edit();
+                e.begin_edit(Field::HeightmapOption(next));
+            }
+            _ => {}
+        }
+    } else if msg == DOWN || msg == DOUBLE {
+        let (x, y) = xy(lp);
+        let (w, h) = dimensions(hwnd);
+        let r = Import::rect(w, h);
+        let (x, y) = (x - r.x, y - r.y);
+        e.commit_edit();
+        if (0..r.width).contains(&x) && (0..r.height).contains(&y) {
+            let index = (y - FIELD_Y).div_euclid(FIELD_STEP);
+            if (0..4).contains(&index) && e.heightmap_import.as_ref().unwrap().task.is_none() {
+                e.begin_edit(Field::HeightmapOption(index as usize));
+            } else if (IMPORT_Y..IMPORT_Y + 32).contains(&y) {
+                if x >= r.width - 110 {
+                    e.heightmap_import = None;
+                    unsafe {
+                        KillTimer(hwnd, 19);
+                    }
+                } else if x >= 12 {
+                    let import = e.heightmap_import.as_mut().unwrap();
+                    if import.task.is_none() {
+                        if let Err(error) = import.start(&e.scene) {
+                            import.error = Some(error);
+                        } else if unsafe { SetTimer(hwnd, 19, 100, 0) } == 0 {
+                            import.task = None;
+                            import.error = Some("Could not start import polling".into());
+                        }
+                    }
+                }
+            }
+        }
+    } else if !matches!(msg, UP | RIGHT_DOWN | RIGHT_UP | WHEEL | KEY_UP) {
+        return false;
+    }
+    invalidate(hwnd);
+    true
+}
+
+fn poll_heightmap_import(hwnd: Handle, e: &mut Editor) {
+    let result = e
+        .heightmap_import
+        .as_ref()
+        .and_then(|m| m.task.as_ref())
+        .map(|rx| rx.try_recv());
+    match result {
+        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+        Some(Ok(Ok(prepared))) if e.scene == prepared.original => {
+            e.checkpoint();
+            e.scene = prepared.scene;
+            e.selected = prepared
+                .objects
+                .first()
+                .and_then(|id| e.scene.objects.iter().position(|o| o.id == *id));
+            e.reveal_selection();
+            e.status = format!("Imported {} terrain tiles", prepared.objects.len());
+            e.heightmap_import = None;
+        }
+        other => {
+            if let Some(import) = e.heightmap_import.as_mut() {
+                import.task = None;
+                import.error = Some(match other {
+                    Some(Ok(Ok(_))) => "Scene changed during import. Try again.".into(),
+                    Some(Ok(Err(error))) => error,
+                    _ => "Heightmap worker stopped".into(),
+                });
+            }
+        }
+    }
+    unsafe {
+        KillTimer(hwnd, 19);
+    }
+    invalidate(hwnd);
 }
 fn export_heightmap(hwnd: Handle, e: &mut Editor) {
     let field = e
@@ -7297,6 +7403,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             return false;
         };
         let e = &mut win.editor;
+        if !e.player_mode && heightmap_modal_input(hwnd, e, msg, wp, lp) {
+            return true;
+        }
         if msg == MOVE {
             if let Some(WorkspaceDrag {
                 offset: (dx, dy), ..
@@ -8836,6 +8945,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             TIMER if wp == 18 => {
                 if poll_virtual_texture_job(hwnd, e) { invalidate(hwnd); }
+            }
+            TIMER if wp == 19 => {
+                poll_heightmap_import(hwnd, e);
             }
             TIMER if wp == 15 => {
                 if !poll_project_scan(Some(hwnd), e) {
