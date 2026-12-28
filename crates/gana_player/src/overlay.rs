@@ -72,97 +72,109 @@ pub unsafe fn draw(
         content,
         usage: TextureUsage::Color,
     };
-    if !sources.is_empty() {
-        textures.prepare_frame_textures(sources.iter().map(|(&id, &image)| (key(id), image)))?;
-    }
-    let names: HashMap<_, _> = needed
-        .iter()
-        .map(|&id| {
-            Ok((
-                id,
-                textures.name(key(id)).ok_or("Missing uploaded UI image")?,
-            ))
-        })
-        .collect::<Result<_, String>>()?;
-    unsafe {
-        crate::gl::use_fixed_pipeline()?;
-    }
-    unsafe {
-        glDisable(0x0b71);
-        glDisable(0x0b50);
-        glDisable(0x0b44);
-        glViewport(0, 0, width, height);
-        glMatrixMode(0x1701);
-        glLoadIdentity();
-        glOrtho(0., width as f64, height as f64, 0., -1., 1.);
-        glMatrixMode(0x1700);
-        glLoadIdentity();
-        glEnable(0x0c11);
-        glEnable(0x0be2);
-        glBlendFunc(0x0302, 0x0303);
-        glDisable(0x0de1);
-    }
+    let pins = if sources.is_empty() {
+        None
+    } else {
+        Some(
+            textures
+                .prepare_scoped_textures(sources.iter().map(|(&id, &image)| (key(id), image)))?,
+        )
+    };
     let result = (|| {
-        for item in draws {
-            let Some((left, top, right, bottom)) = visible_clip(item.clip, width, height) else {
-                continue;
-            };
-            let rect = item.rect;
-            unsafe {
-                glScissor(left, height - bottom, right - left, bottom - top);
-                glColor4f(item.color[0], item.color[1], item.color[2], item.color[3]);
-            }
-            match &item.content {
-                UiContent::Panel | UiContent::Button(_) => {
-                    unsafe {
-                        glBegin(7);
-                        for (x, y) in [
-                            (rect.x, rect.y),
-                            (rect.x + rect.width, rect.y),
-                            (rect.x + rect.width, rect.y + rect.height),
-                            (rect.x, rect.y + rect.height),
-                        ] {
-                            glVertex3f(x, y, 0.);
+        let names: HashMap<_, _> = needed
+            .iter()
+            .map(|&id| {
+                Ok((
+                    id,
+                    textures.name(key(id)).ok_or("Missing uploaded UI image")?,
+                ))
+            })
+            .collect::<Result<_, String>>()?;
+        unsafe {
+            crate::gl::use_fixed_pipeline()?;
+        }
+        unsafe {
+            glDisable(0x0b71);
+            glDisable(0x0b50);
+            glDisable(0x0b44);
+            glViewport(0, 0, width, height);
+            glMatrixMode(0x1701);
+            glLoadIdentity();
+            glOrtho(0., width as f64, height as f64, 0., -1., 1.);
+            glMatrixMode(0x1700);
+            glLoadIdentity();
+            glEnable(0x0c11);
+            glEnable(0x0be2);
+            glBlendFunc(0x0302, 0x0303);
+            glDisable(0x0de1);
+        }
+        let result = (|| {
+            for item in draws {
+                let Some((left, top, right, bottom)) = visible_clip(item.clip, width, height)
+                else {
+                    continue;
+                };
+                let rect = item.rect;
+                unsafe {
+                    glScissor(left, height - bottom, right - left, bottom - top);
+                    glColor4f(item.color[0], item.color[1], item.color[2], item.color[3]);
+                }
+                match &item.content {
+                    UiContent::Panel | UiContent::Button(_) => {
+                        unsafe {
+                            glBegin(7);
+                            for (x, y) in [
+                                (rect.x, rect.y),
+                                (rect.x + rect.width, rect.y),
+                                (rect.x + rect.width, rect.y + rect.height),
+                                (rect.x, rect.y + rect.height),
+                            ] {
+                                glVertex3f(x, y, 0.);
+                            }
+                            glEnd();
                         }
-                        glEnd();
+                        if let UiContent::Button(text) = &item.content {
+                            if item.focused {
+                                focus_border(rect);
+                            }
+                            if !ui_text::draw(text, rect.x + 8., rect.y, rect.height, [1.; 4]) {
+                                return Err("Could not render player UI text".into());
+                            }
+                        }
                     }
-                    if let UiContent::Button(text) = &item.content {
-                        if item.focused {
-                            focus_border(rect);
-                        }
-                        if !ui_text::draw(text, rect.x + 8., rect.y, rect.height, [1.; 4]) {
+                    UiContent::Label(text) => {
+                        if !ui_text::draw(text, rect.x, rect.y, rect.height, item.color) {
                             return Err("Could not render player UI text".into());
                         }
                     }
-                }
-                UiContent::Label(text) => {
-                    if !ui_text::draw(text, rect.x, rect.y, rect.height, item.color) {
-                        return Err("Could not render player UI text".into());
-                    }
-                }
-                UiContent::Image(id) => {
-                    let name = names[id];
-                    unsafe {
-                        glEnable(0x0de1);
-                        glBindTexture(0x0de1, name);
-                        glColor4f(1., 1., 1., item.color[3]);
-                        glBegin(7);
-                        for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
-                            glTexCoord2f(u, v);
-                            glVertex3f(rect.x + u * rect.width, rect.y + v * rect.height, 0.);
+                    UiContent::Image(id) => {
+                        let name = names[id];
+                        unsafe {
+                            glEnable(0x0de1);
+                            glBindTexture(0x0de1, name);
+                            glColor4f(1., 1., 1., item.color[3]);
+                            glBegin(7);
+                            for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                                glTexCoord2f(u, v);
+                                glVertex3f(rect.x + u * rect.width, rect.y + v * rect.height, 0.);
+                            }
+                            glEnd();
+                            glDisable(0x0de1);
                         }
-                        glEnd();
-                        glDisable(0x0de1);
                     }
                 }
             }
+            Ok(())
+        })();
+        unsafe {
+            glDisable(0x0c11);
+            glDisable(0x0be2);
+            glDisable(0x0de1);
         }
-        Ok(())
+        result
     })();
-    unsafe {
-        glDisable(0x0c11);
-        glDisable(0x0be2);
-        glDisable(0x0de1);
+    if let Some(pins) = pins {
+        textures.release_texture_pins(pins);
     }
     result
 }

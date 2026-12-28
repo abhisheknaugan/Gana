@@ -204,7 +204,7 @@ pub(crate) fn prepare_scene_textures<'a>(
     batches: impl Iterator<Item = &'a RenderBatch>,
     textures: &mut GlTextureDevice,
     depth: bool,
-) -> Result<(), String> {
+) -> Result<crate::GlTexturePins, String> {
     prepare_scene_textures_with(scene, batches, textures, |_, _, surface| {
         if depth {
             surface.depth_textures()
@@ -219,7 +219,7 @@ fn prepare_scene_textures_with<'a>(
     batches: impl Iterator<Item = &'a RenderBatch>,
     textures: &mut GlTextureDevice,
     mut filter: impl FnMut(u64, u32, RenderSurface) -> RenderSurface,
-) -> Result<(), String> {
+) -> Result<crate::GlTexturePins, String> {
     let ids: std::collections::BTreeSet<_> = batches
         .filter(|b| !b.instances.is_empty())
         .map(|b| b.mesh)
@@ -238,7 +238,7 @@ fn prepare_scene_textures_with<'a>(
             images.extend(SurfaceTextureSet::images(mesh, surface)?);
         }
     }
-    textures.prepare_frame_textures(images)
+    textures.prepare_scoped_textures(images)
 }
 
 fn virtual_fallback_surface(
@@ -313,8 +313,8 @@ impl GlSceneRenderer {
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
-        prepare_scene_textures(scene, plan.batches(), textures, program.is_depth())?;
-        render_passes(state, |transparent| {
+        let pins = prepare_scene_textures(scene, plan.batches(), textures, program.is_depth())?;
+        let result = render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
             } else {
@@ -322,7 +322,9 @@ impl GlSceneRenderer {
             };
             self.render_selected(scene, batches, textures, program, frame, Some(transparent))
         })
-        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded));
+        textures.release_texture_pins(pins);
+        result
     }
 
     /// # Safety
@@ -779,7 +781,7 @@ impl GlSceneRenderer {
             );
         }
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
-        prepare_scene_textures_with(
+        let pins = prepare_scene_textures_with(
             scene,
             plan.batches(),
             surfaces.textures,
@@ -793,7 +795,7 @@ impl GlSceneRenderer {
                 )
             },
         )?;
-        render_passes(state, |transparent| {
+        let result = render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
             } else {
@@ -808,7 +810,9 @@ impl GlSceneRenderer {
                 Some(transparent),
             )
         })
-        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded));
+        surfaces.textures.release_texture_pins(pins);
+        result
     }
 
     fn render_virtual_selected(
@@ -821,8 +825,8 @@ impl GlSceneRenderer {
         transparent: Option<bool>,
     ) -> Result<GlSceneFrame, String> {
         use crate::VirtualMaterialMap as Map;
-        if transparent.is_none() {
-            prepare_scene_textures_with(
+        let pins = if transparent.is_none() {
+            Some(prepare_scene_textures_with(
                 scene,
                 batches.iter(),
                 surfaces.textures,
@@ -835,8 +839,10 @@ impl GlSceneRenderer {
                         program.is_depth(),
                     )
                 },
-            )?;
-        }
+            )?)
+        } else {
+            None
+        };
         let result = self.render_with(
             scene,
             SceneDrawSelection {
@@ -880,6 +886,9 @@ impl GlSceneRenderer {
             },
         );
         let cleanup = surfaces.textures.unbind_surface();
+        if let Some(pins) = pins {
+            surfaces.textures.release_texture_pins(pins);
+        }
         finish_surface_render(result, cleanup)
     }
 
@@ -892,9 +901,16 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
         transparent: Option<bool>,
     ) -> Result<GlSceneFrame, String> {
-        if transparent.is_none() {
-            prepare_scene_textures(scene, batches.iter(), textures, program.is_depth())?;
-        }
+        let pins = if transparent.is_none() {
+            Some(prepare_scene_textures(
+                scene,
+                batches.iter(),
+                textures,
+                program.is_depth(),
+            )?)
+        } else {
+            None
+        };
         let result = self.render_with(
             scene,
             SceneDrawSelection {
@@ -916,6 +932,9 @@ impl GlSceneRenderer {
             |_, _| Ok(()),
         );
         let cleanup = textures.unbind_surface();
+        if let Some(pins) = pins {
+            textures.release_texture_pins(pins);
+        }
         finish_surface_render(result, cleanup)
     }
 

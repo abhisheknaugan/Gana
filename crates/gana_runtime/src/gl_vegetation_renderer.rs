@@ -87,17 +87,20 @@ impl GlVegetationRenderer {
                 self.release()?;
                 return Ok(None);
             };
-            crate::gl_scene_renderer::prepare_scene_textures(
+            let pins = crate::gl_scene_renderer::prepare_scene_textures(
                 session.scene(),
                 frame.batches.iter(),
                 textures,
                 false,
             )?;
-            self.draw_frame(session.scene(), frame, |id, mesh, surface| {
-                let keys = textures.bind_surface(mesh, surface)?;
-                bind_material(id, surface, keys)
-            })
-            .map(Some)
+            let result = self
+                .draw_frame(session.scene(), frame, |id, mesh, surface| {
+                    let keys = textures.bind_surface(mesh, surface)?;
+                    bind_material(id, surface, keys)
+                })
+                .map(Some);
+            textures.release_texture_pins(pins);
+            result
         })();
         let cleanup = textures.unbind_surface();
         match result {
@@ -130,24 +133,27 @@ impl GlVegetationRenderer {
                 self.release()?;
                 return Ok(None);
             };
-            crate::gl_scene_renderer::prepare_scene_textures(
+            let pins = crate::gl_scene_renderer::prepare_scene_textures(
                 session.scene(),
                 batches.batches.iter(),
                 textures,
                 program.is_depth(),
             )?;
-            self.draw_frame(session.scene(), batches, |_, mesh, surface| {
-                let keys = textures.bind_surface(
-                    mesh,
-                    if program.is_depth() {
-                        surface.depth_textures()
-                    } else {
-                        surface
-                    },
-                )?;
-                program.bind_surface(surface, keys)
-            })
-            .map(Some)
+            let result = self
+                .draw_frame(session.scene(), batches, |_, mesh, surface| {
+                    let keys = textures.bind_surface(
+                        mesh,
+                        if program.is_depth() {
+                            surface.depth_textures()
+                        } else {
+                            surface
+                        },
+                    )?;
+                    program.bind_surface(surface, keys)
+                })
+                .map(Some);
+            textures.release_texture_pins(pins);
+            result
         })();
         let cleanup = textures.unbind_surface();
         program.unbind();

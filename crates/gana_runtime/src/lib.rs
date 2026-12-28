@@ -238,7 +238,7 @@ pub use gl_sky::{GlSkyProgram, SKY_FRAGMENT, SKY_VERTEX};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{
     GlMipTextureDevice, GlTexSubImage2D, GlTextureApi, GlTextureDevice, GlTextureMemory,
-    GlVirtualAtlas, GlVirtualPageDevice,
+    GlTexturePins, GlVirtualAtlas, GlVirtualPageDevice,
 };
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_transfer::{GlTransferCapture, GlTransferKind, GlTransferStats};

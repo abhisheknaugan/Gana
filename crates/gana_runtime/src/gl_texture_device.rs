@@ -124,6 +124,15 @@ pub struct GlTextureMemory {
     pub demotions: u64,
 }
 
+/// Textures newly pinned by a scoped submission. Release after issuing all
+/// draws that use their names. Nested scopes must be released in reverse order.
+#[must_use = "Release texture pins after submitting the draws"]
+pub struct GlTexturePins {
+    owner: Rc<()>,
+    frame: u64,
+    keys: Vec<SurfaceTextureKey>,
+}
+
 /// Owns mip chains. Oversized chains start at the finest mip that fits the
 /// device budget. Budget counts RGBA payload bytes across resident levels.
 pub struct GlTextureDevice {
@@ -139,6 +148,7 @@ pub struct GlTextureDevice {
     budget: usize,
     frame: Option<u64>,
     frame_bytes: usize,
+    pin_owner: Rc<()>,
     clock: u64,
     evictions: u64,
     pressure_failures: u64,
@@ -164,6 +174,7 @@ impl GlTextureDevice {
             budget,
             frame: None,
             frame_bytes: 0,
+            pin_owner: Rc::new(()),
             clock: 0,
             evictions: 0,
             pressure_failures: 0,
@@ -371,6 +382,55 @@ impl GlTextureDevice {
             self.ensure_at_budget(key, image, &protected, budget, true)?;
         }
         Ok(())
+    }
+
+    /// Prepare textures for one submission. Earlier frame pins remain owned
+    /// by their original consumer. Release the returned pins after drawing.
+    pub fn prepare_scoped_textures<'a>(
+        &mut self,
+        sources: impl IntoIterator<Item = (SurfaceTextureKey, &'a Texture)>,
+    ) -> Result<GlTexturePins, String> {
+        if self.frame.is_none() {
+            self.begin_frame();
+        }
+        let frame = self.frame.unwrap();
+        let sources: Vec<_> = sources.into_iter().collect();
+        let keys: BTreeSet<_> = sources
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| {
+                self.entries
+                    .get(key)
+                    .is_none_or(|entry| entry.frame != Some(frame))
+            })
+            .collect();
+        let pins = GlTexturePins {
+            owner: Rc::clone(&self.pin_owner),
+            frame,
+            keys: keys.into_iter().collect(),
+        };
+        if let Err(error) = self.prepare_frame_textures(sources) {
+            self.release_texture_pins(pins);
+            return Err(error);
+        }
+        Ok(pins)
+    }
+
+    /// Release only pins acquired by this scope. GL retains resources needed
+    /// by already submitted commands. Callers must not retain texture names
+    /// after releasing their pins, and must release nested scopes in LIFO order.
+    pub fn release_texture_pins(&mut self, pins: GlTexturePins) {
+        if !Rc::ptr_eq(&self.pin_owner, &pins.owner) || self.frame != Some(pins.frame) {
+            return;
+        }
+        for key in pins.keys {
+            if let Some(entry) = self.entries.get_mut(&key) {
+                if entry.frame == self.frame {
+                    entry.frame = None;
+                    self.frame_bytes -= entry.bytes;
+                }
+            }
+        }
     }
 
     fn ensure_protected(
@@ -784,6 +844,42 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn scoped_pins_preserve_outer_consumers_and_allow_later_eviction() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let a = Texture::new(2, 2, vec![1; 16]).unwrap();
+        let b = Texture::new(2, 2, vec![2; 16]).unwrap();
+        let key = |t: &Texture| SurfaceTextureKey {
+            content: t.content_id(),
+            usage: TextureUsage::Color,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 20) };
+        device.begin_frame();
+        let outer = device.prepare_scoped_textures([(key(&a), &a)]).unwrap();
+        let inner = device.prepare_scoped_textures([(key(&a), &a)]).unwrap();
+        device.release_texture_pins(inner);
+        assert!(device.prepare_scoped_textures([(key(&b), &b)]).is_err());
+        assert!(device.name(key(&a)).is_some());
+        device.release_texture_pins(outer);
+        let next = device.prepare_scoped_textures([(key(&b), &b)]).unwrap();
+        assert!(device.name(key(&a)).is_none());
+        assert!(device.name(key(&b)).is_some());
+        device.begin_frame();
+        let current = device.prepare_scoped_textures([(key(&b), &b)]).unwrap();
+        device.release_texture_pins(next);
+        assert!(device.prepare_scoped_textures([(key(&a), &a)]).is_err());
+        device.release_texture_pins(current);
     }
 
     #[test]

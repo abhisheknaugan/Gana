@@ -39,6 +39,12 @@ before their draw loops. Sprite sources are resolved once per emitter list.
 Clipped UI draws do not request images. Both consumers use the remaining frame
 budget and preserve textures already pinned by earlier passes.
 
+Managed scene, vegetation, particle and UI submissions release their new pins
+after issuing their draws. OpenGL retains resources required by submitted
+commands. Later submissions may reuse the budget or evict idle textures.
+Nested scopes preserve outer pins and must be released in reverse order.
+The explicit `prepare_frame_textures` API still pins until the next frame.
+
 Eviction is planned before upload and committed after a successful upload.
 Allocation or upload failure leaves previously cached textures usable. The
 driver may temporarily hold the new chain alongside the old entries.
@@ -47,8 +53,9 @@ Tests cover rectangular and odd dimensions, exact budgets, oversized chains,
 shared material budgets, protected frame entries and upload failure while
 eviction is required. The budget measures payload
 bytes and excludes driver overhead. The cache still rejects simultaneous
-working sets whose minimum mip payload exceeds its budget. Current-frame maps
-remain pinned. Separate rendering consumers can still compete for the budget.
+working sets whose minimum mip payload exceeds its budget. Active submissions
+and explicitly frame-pinned textures remain protected. Separate consumers can
+still incur reuploads under pressure.
 Hardware maximum texture dimensions,
 out-of-core decoding, projected quality selection and visual qualification
 remain open. The separate mip streaming and virtual page paths support other

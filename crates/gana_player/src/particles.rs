@@ -73,78 +73,90 @@ impl ParticleSprites {
             content,
             usage: TextureUsage::Color,
         };
-        if !sources.is_empty() {
-            textures
-                .prepare_frame_textures(sources.iter().map(|(&id, &image)| (key(id), image)))?;
-        }
-        let images: HashMap<_, _> = sources
-            .keys()
-            .map(|&id| {
-                Ok((
-                    id,
-                    textures.name(key(id)).ok_or("Missing particle texture")?,
-                ))
-            })
-            .collect::<Result<_, String>>()?;
-        unsafe {
-            crate::gl::use_fixed_pipeline()?;
-        }
-        let view = camera.view_matrix();
-        let right = [view[0], view[4], view[8]];
-        let up = [view[1], view[5], view[9]];
-        unsafe {
-            glMatrixMode(0x1701);
-            glLoadIdentity();
-            glMultMatrixf(camera.view_projection().as_ptr());
-            glMatrixMode(0x1700);
-            glLoadIdentity();
-            glEnable(0x0b71);
-            glEnable(0x0be2);
-            glBlendFunc(0x0302, 0x0303);
-            glDepthMask(0);
-        }
-        let mut bound: Option<Option<u32>> = None;
-        for p in &self.instances {
-            let image = p
-                .sprite_texture_id
-                .or_else(|| (p.sprite == ParticleSprite::Soft).then_some(self.soft.content_id()))
-                .and_then(|id| images.get(&id).copied());
-            if bound != Some(image) {
-                unsafe {
-                    if bound.is_some() {
-                        glEnd();
+        let pins =
+            if sources.is_empty() {
+                None
+            } else {
+                Some(textures.prepare_scoped_textures(
+                    sources.iter().map(|(&id, &image)| (key(id), image)),
+                )?)
+            };
+        let result = (|| {
+            let images: HashMap<_, _> = sources
+                .keys()
+                .map(|&id| {
+                    Ok((
+                        id,
+                        textures.name(key(id)).ok_or("Missing particle texture")?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?;
+            unsafe {
+                crate::gl::use_fixed_pipeline()?;
+            }
+            let view = camera.view_matrix();
+            let right = [view[0], view[4], view[8]];
+            let up = [view[1], view[5], view[9]];
+            unsafe {
+                glMatrixMode(0x1701);
+                glLoadIdentity();
+                glMultMatrixf(camera.view_projection().as_ptr());
+                glMatrixMode(0x1700);
+                glLoadIdentity();
+                glEnable(0x0b71);
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+                glDepthMask(0);
+            }
+            let mut bound: Option<Option<u32>> = None;
+            for p in &self.instances {
+                let image = p
+                    .sprite_texture_id
+                    .or_else(|| {
+                        (p.sprite == ParticleSprite::Soft).then_some(self.soft.content_id())
+                    })
+                    .and_then(|id| images.get(&id).copied());
+                if bound != Some(image) {
+                    unsafe {
+                        if bound.is_some() {
+                            glEnd();
+                        }
+                        if let Some(name) = image {
+                            glEnable(0x0de1);
+                            glBindTexture(0x0de1, name);
+                        } else {
+                            glDisable(0x0de1);
+                        }
+                        glBegin(7);
                     }
-                    if let Some(name) = image {
-                        glEnable(0x0de1);
-                        glBindTexture(0x0de1, name);
-                    } else {
-                        glDisable(0x0de1);
-                    }
-                    glBegin(7);
+                    bound = Some(image);
                 }
-                bound = Some(image);
+                unsafe {
+                    glColor4f(p.color[0], p.color[1], p.color[2], p.color[3]);
+                    for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                        let x = (u - 0.5) * p.size;
+                        let y = (v - 0.5) * p.size;
+                        let point: [f32; 3] =
+                            std::array::from_fn(|i| p.position[i] + right[i] * x + up[i] * y);
+                        glTexCoord2f(u, 1. - v);
+                        glVertex3f(point[0], point[1], point[2]);
+                    }
+                }
             }
             unsafe {
-                glColor4f(p.color[0], p.color[1], p.color[2], p.color[3]);
-                for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
-                    let x = (u - 0.5) * p.size;
-                    let y = (v - 0.5) * p.size;
-                    let point: [f32; 3] =
-                        std::array::from_fn(|i| p.position[i] + right[i] * x + up[i] * y);
-                    glTexCoord2f(u, 1. - v);
-                    glVertex3f(point[0], point[1], point[2]);
+                if bound.is_some() {
+                    glEnd();
                 }
+                glDisable(0x0de1);
+                glBindTexture(0x0de1, 0);
+                glDepthMask(1);
+                glDisable(0x0be2);
             }
+            Ok(())
+        })();
+        if let Some(pins) = pins {
+            textures.release_texture_pins(pins);
         }
-        unsafe {
-            if bound.is_some() {
-                glEnd();
-            }
-            glDisable(0x0de1);
-            glBindTexture(0x0de1, 0);
-            glDepthMask(1);
-            glDisable(0x0be2);
-        }
-        Ok(())
+        result
     }
 }
