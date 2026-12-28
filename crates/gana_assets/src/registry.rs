@@ -3,10 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 #[path = "registry_disk.rs"]
 mod disk;
 pub use disk::DiskDependencyIndex;
+#[path = "registry_shared.rs"]
+mod shared;
+pub use shared::SharedMap;
 
 const MAX_DEPENDENCIES: usize = 4_096;
 // One ID, hex-encoded portable path, and at most MAX_DEPENDENCIES u64 IDs.
@@ -32,7 +36,16 @@ impl AssetId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegistryAsset {
     source: String,
-    dependencies: BTreeSet<AssetId>,
+    dependencies: Arc<BTreeSet<AssetId>>,
+}
+
+fn shared_dependencies(dependencies: BTreeSet<AssetId>) -> Arc<BTreeSet<AssetId>> {
+    static EMPTY: std::sync::OnceLock<Arc<BTreeSet<AssetId>>> = std::sync::OnceLock::new();
+    if dependencies.is_empty() {
+        Arc::clone(EMPTY.get_or_init(|| Arc::new(BTreeSet::new())))
+    } else {
+        Arc::new(dependencies)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,11 +67,11 @@ impl RegistryAsset {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AssetRegistry {
-    assets: BTreeMap<AssetId, RegistryAsset>,
-    paths: BTreeMap<String, AssetId>,
+    assets: SharedMap<AssetId, RegistryAsset>,
+    paths: SharedMap<String, AssetId>,
     // Derived from dependencies and rebuilt on decode. Keep queries proportional
     // to the affected subgraph instead of scanning every project edge.
-    dependents: BTreeMap<AssetId, BTreeSet<AssetId>>,
+    dependents: SharedMap<AssetId, Arc<BTreeSet<AssetId>>>,
     last_id: u64,
 }
 
@@ -83,7 +96,7 @@ impl AssetRegistry {
         disk::save(self, path)
     }
 
-    pub fn assets(&self) -> &BTreeMap<AssetId, RegistryAsset> {
+    pub fn assets(&self) -> &SharedMap<AssetId, RegistryAsset> {
         &self.assets
     }
 
@@ -184,17 +197,11 @@ impl AssetRegistry {
             })
         })();
         if result.is_err() {
-            let added: Vec<_> = self
-                .assets
-                .range((
-                    std::ops::Bound::Excluded(AssetId(previous_id)),
-                    std::ops::Bound::Unbounded,
-                ))
-                .map(|(&id, _)| id)
-                .collect();
-            for id in added {
-                let asset = self.assets.remove(&id).unwrap();
-                self.paths.remove(&path_key(&asset.source).unwrap());
+            if self.last_id > previous_id {
+                for value in previous_id + 1..=self.last_id {
+                    let asset = self.assets.remove(&AssetId(value)).unwrap();
+                    self.paths.remove(&path_key(&asset.source).unwrap());
+                }
             }
             self.last_id = previous_id;
         }
@@ -220,7 +227,7 @@ impl AssetRegistry {
             id,
             RegistryAsset {
                 source: path.to_owned(),
-                dependencies: BTreeSet::new(),
+                dependencies: shared_dependencies(BTreeSet::new()),
             },
         );
         self.paths.insert(key, id);
@@ -233,6 +240,9 @@ impl AssetRegistry {
         let key = path_key(path)?;
         let asset = self.assets.get(&id).ok_or("Unknown asset ID")?;
         let old_key = path_key(&asset.source)?;
+        if asset.source == path {
+            return Ok(());
+        }
         if self.paths.get(&key).is_some_and(|other| *other != id) {
             return Err("Asset path already registered".into());
         }
@@ -249,6 +259,9 @@ impl AssetRegistry {
             return Err("Too many dependencies".into());
         }
         let unique: BTreeSet<_> = deps.iter().copied().collect();
+        if *self.assets[&id].dependencies == unique {
+            return Ok(());
+        }
         let mut seen = BTreeSet::new();
         let mut pending: Vec<_> = unique.iter().copied().collect();
         while let Some(dep) = pending.pop() {
@@ -263,16 +276,19 @@ impl AssetRegistry {
         let previous = &self.assets[&id].dependencies;
         for dep in previous.difference(&unique) {
             if let Some(dependents) = self.dependents.get_mut(dep) {
-                dependents.remove(&id);
+                Arc::make_mut(dependents).remove(&id);
                 if dependents.is_empty() {
                     self.dependents.remove(dep);
                 }
             }
         }
         for dep in unique.difference(previous) {
-            self.dependents.entry(*dep).or_default().insert(id);
+            if self.dependents.get(dep).is_none() {
+                self.dependents.insert(*dep, Arc::new(BTreeSet::new()));
+            }
+            Arc::make_mut(self.dependents.get_mut(dep).unwrap()).insert(id);
         }
-        self.assets.get_mut(&id).unwrap().dependencies = unique;
+        self.assets.get_mut(&id).unwrap().dependencies = shared_dependencies(unique);
         Ok(())
     }
 
@@ -294,7 +310,7 @@ impl AssetRegistry {
         while let Some(id) = pending.pop() {
             if found.insert(id) {
                 if let Some(dependents) = self.dependents.get(&id) {
-                    pending.extend(dependents);
+                    pending.extend(dependents.iter());
                 }
             }
         }
@@ -405,7 +421,7 @@ impl AssetRegistry {
                 id,
                 RegistryAsset {
                     source,
-                    dependencies,
+                    dependencies: shared_dependencies(dependencies),
                 },
             );
         }
@@ -417,18 +433,21 @@ impl AssetRegistry {
             if asset.dependencies.is_empty() {
                 ready.push_back(id);
             }
-            for &dep in &asset.dependencies {
+            for &dep in asset.dependencies.iter() {
                 if !registry.assets.contains_key(&dep) {
                     return Err("Unknown dependency ID".into());
                 }
-                registry.dependents.entry(dep).or_default().insert(id);
+                if registry.dependents.get(&dep).is_none() {
+                    registry.dependents.insert(dep, Arc::new(BTreeSet::new()));
+                }
+                Arc::make_mut(registry.dependents.get_mut(&dep).unwrap()).insert(id);
             }
         }
         let mut visited = 0;
         while let Some(id) = ready.pop_front() {
             visited += 1;
             if let Some(dependents) = registry.dependents.get(&id) {
-                for dependent in dependents {
+                for dependent in dependents.iter() {
                     let count = remaining.get_mut(dependent).unwrap();
                     *count -= 1;
                     if *count == 0 {
@@ -525,6 +544,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registry_snapshots_isolate_paths_edges_and_serialization() {
+        let mut registry = AssetRegistry::default();
+        let texture = registry.register("texture.png").unwrap();
+        let model = registry.register("model.gltf").unwrap();
+        registry.set_dependencies(model, &[texture]).unwrap();
+        let snapshot = registry.clone();
+        let original = snapshot.encode().unwrap();
+        registry.move_source(texture, "renamed.png").unwrap();
+        registry.set_dependencies(model, &[]).unwrap();
+        registry.register("extra.bin").unwrap();
+        assert_eq!(snapshot.find("texture.png").unwrap(), Some(texture));
+        assert_eq!(snapshot.find("renamed.png").unwrap(), None);
+        assert_eq!(
+            snapshot.affected_by(texture).unwrap(),
+            BTreeSet::from([texture, model])
+        );
+        assert_eq!(
+            registry.affected_by(texture).unwrap(),
+            BTreeSet::from([texture])
+        );
+        assert_eq!(snapshot.encode().unwrap(), original);
+        assert_eq!(AssetRegistry::decode(&original).unwrap(), snapshot);
+    }
+
+    #[test]
     #[ignore = "Synthetic registry ownership benchmark, run in release mode"]
     fn registry_snapshot_ownership_benchmark() {
         let path =
@@ -537,13 +581,17 @@ mod tests {
             registry.set_dependencies(ids[i], &[ids[0]]).unwrap();
         }
         let start = std::time::Instant::now();
-        let copy = registry.clone();
-        let deep_copy = start.elapsed();
+        let mut copy = registry.clone();
+        let snapshot = start.elapsed();
+        let start = std::time::Instant::now();
+        copy.set_dependencies(*ids.last().unwrap(), &[]).unwrap();
+        let update = start.elapsed();
         let registry = std::sync::Arc::new(registry);
         let start = std::time::Instant::now();
         let shared = std::sync::Arc::clone(&registry);
         let shared_copy = start.elapsed();
-        assert_eq!(*shared, copy);
+        assert_eq!(shared.affected_by(ids[0]).unwrap().len(), 50_000);
+        assert_eq!(copy.affected_by(ids[0]).unwrap().len(), 49_999);
         drop(copy);
         let start = std::time::Instant::now();
         let fingerprint = registry.save_with_fingerprint(&path).unwrap();
@@ -551,7 +599,7 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(AssetRegistry::file_fingerprint(&path).unwrap(), fingerprint);
         let hash = start.elapsed();
-        eprintln!("50,000 assets, 49,999 edges: deep copy {deep_copy:?}, shared handle {shared_copy:?}, save and hash {save:?}, file hash {hash:?}");
+        eprintln!("50,000 assets, 49,999 edges: sharded snapshot {snapshot:?}, high fanout update {update:?}, shared handle {shared_copy:?}, save and hash {save:?}, file hash {hash:?}");
         std::fs::remove_file(path).unwrap();
     }
 
@@ -743,7 +791,7 @@ mod tests {
         for (&root, expected) in roots.iter().zip(&indexed) {
             let mut reverse: BTreeMap<AssetId, Vec<AssetId>> = BTreeMap::new();
             for (&id, asset) in &registry.assets {
-                for &dep in &asset.dependencies {
+                for &dep in asset.dependencies.iter() {
                     reverse.entry(dep).or_default().push(id);
                 }
             }

@@ -16,7 +16,8 @@ validation remain open under B03.
 The asset library and CLI can build and query disk-backed source pages.
 The editor opens these pages for browsing and individual source inspection.
 Bulk indexing streams disk-backed records. Read-only dependency snapshots
-support disk-backed impact queries. Editable registry residency, background
+support disk-backed impact queries. Registry snapshots share unchanged shards.
+Editable registry residency, background
 snapshot operations and representative scale validation remain open under B03.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.

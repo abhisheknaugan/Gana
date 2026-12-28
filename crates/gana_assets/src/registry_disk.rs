@@ -94,13 +94,13 @@ fn write_snapshot(registry: &AssetRegistry, out: &mut impl Write) -> Result<(), 
             .map_err(|e| e.to_string())?;
     }
     for asset in registry.assets.values() {
-        for id in &asset.dependencies {
+        for id in asset.dependencies.iter() {
             write_word(out, id.0)?;
         }
     }
     for id in registry.assets.keys() {
         if let Some(dependents) = registry.dependents.get(id) {
-            for dependent in dependents {
+            for dependent in dependents.iter() {
                 write_word(out, dependent.0)?;
             }
         }

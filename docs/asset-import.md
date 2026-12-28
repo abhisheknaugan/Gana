@@ -28,6 +28,8 @@ The editor indexes focused models in the background and shares registry
 snapshots with its file watcher. Registry saves detect external changes using
 the saved file's fingerprint. A byte-level change to the file requires
 reloading or saving to a different path.
+Registry snapshots share unchanged shards and dependency sets. Bulk edits can
+still copy most of the graph.
 
 ## Disk-backed source catalogs
 

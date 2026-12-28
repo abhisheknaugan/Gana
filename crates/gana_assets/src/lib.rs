@@ -132,7 +132,7 @@ pub use project::{
     ContentKind, ProjectAsset, ProjectCatalog,
 };
 pub use registry::{
-    AssetId, AssetRegistry, DiskDependencyIndex, RegistryAsset, RegistryInspection,
+    AssetId, AssetRegistry, DiskDependencyIndex, RegistryAsset, RegistryInspection, SharedMap,
 };
 pub use rig::{import_gltf_rig, ImportedRig};
 pub use sections::{

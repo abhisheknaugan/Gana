@@ -12,7 +12,7 @@ cargo run --release -p gana_assets --bin gana_dependency_index -- find INDEX tex
 cargo run --release -p gana_assets --bin gana_dependency_index -- affected INDEX 12
 cargo run --release -p gana_assets --bin gana_dependency_index -- source INDEX 12</code></pre>
 <p>The snapshot keeps paths, forward edges, reverse edges and lookup tables on disk. The reader caches up to 32 pages of 64 ID rows. Opening validates the row table in a sequential pass. The affected result set occupies memory proportional to the reachable graph. Export currently starts from the editable in-memory registry. Snapshot inspection and export run synchronously in the editor. The snapshot does not replace the editable registry or update itself.</p>
-<p>The editor indexes focused models in the background and shares registry snapshots with its file watcher. Registry saves detect external changes using the saved file&#x27;s fingerprint. A byte-level change to the file requires reloading or saving to a different path.</p>
+<p>The editor indexes focused models in the background and shares registry snapshots with its file watcher. Registry saves detect external changes using the saved file&#x27;s fingerprint. A byte-level change to the file requires reloading or saving to a different path. Registry snapshots share unchanged shards and dependency sets. Bulk edits can still copy most of the graph.</p>
 <h2 id="disk-backed-source-catalogs">Disk-backed source catalogs</h2>
 <p>Build a read-only metadata index and query it without loading all source paths.</p>
 <pre><code>cargo run --release -p gana_assets --bin gana_catalog -- build PATH_TO_CONTENT PATH_TO_INDEX
