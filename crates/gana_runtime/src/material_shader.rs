@@ -8,6 +8,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn virtual_material_channels_have_independent_sampling_bindings() {
+        for (index, map, table) in [
+            (0, "base_map", "virtual_table"),
+            (1, "normal_map", "virtual_normal_table"),
+            (2, "metallic_roughness_map", "virtual_mr_table"),
+            (3, "emissive_map", "virtual_emissive_table"),
+            (4, "occlusion_map", "virtual_occlusion_table"),
+        ] {
+            let call = format!(
+                "virtual_sample(uv, {map}, {table}, virtual_sizes[{index}], virtual_settings[{index}])"
+            );
+            assert!(INSTANCED_MATERIAL_FRAGMENT.contains(&call));
+            assert!(INSTANCED_MATERIAL_FRAGMENT.contains(&format!("virtual_mask & {}", 1 << index)));
+        }
+    }
+
+    #[test]
     fn depth_and_material_use_identical_virtual_sampling() {
         let depth = include_str!("../shaders/directional_depth.frag");
         let sampling = |source: &'static str| {

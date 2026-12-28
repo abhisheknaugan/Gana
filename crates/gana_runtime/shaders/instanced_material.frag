@@ -37,13 +37,14 @@ uniform sampler2D normal_map;
 uniform sampler2D metallic_roughness_map;
 uniform sampler2D emissive_map;
 uniform sampler2D occlusion_map;
-uniform sampler2D virtual_atlas;
 uniform sampler2D virtual_table;
-uniform vec3 virtual_size;
-uniform int virtual_root;
-uniform int virtual_columns;
-uniform int virtual_base;
-uniform int virtual_role;
+uniform sampler2D virtual_normal_table;
+uniform sampler2D virtual_mr_table;
+uniform sampler2D virtual_emissive_table;
+uniform sampler2D virtual_occlusion_table;
+uniform vec3 virtual_sizes[5];
+uniform vec3 virtual_settings[5];
+uniform int virtual_mask;
 uniform int has_base;
 uniform int has_normal;
 uniform int has_metallic_roughness;
@@ -54,37 +55,39 @@ uniform sampler2D shadow_map;
 uniform mat4 shadow_clip;
 const float PI = 3.14159265359;
 // Resolve each bilinear tap independently so filtering crosses page boundaries.
-vec4 virtual_texel(ivec2 p, int mip) {
+vec4 virtual_texel(ivec2 p, int mip, sampler2D atlas, sampler2D table, vec3 info, vec3 settings) {
     int scale = 1 << mip;
-    ivec2 size = (ivec2(virtual_size.xy) + scale - 1) / scale;
+    ivec2 size = (ivec2(info.xy) + scale - 1) / scale;
     p = ((p % size) + size) % size;
-    int tile = int(virtual_size.z);
+    int tile = int(info.z);
     int row = 0;
     for (int i = 0; i < mip; ++i) {
         int span = tile << i;
-        row += (int(virtual_size.y) + span - 1) / span;
+        row += (int(info.y) + span - 1) / span;
     }
     ivec2 page = p / tile;
-    vec4 entry = texelFetch(virtual_table, ivec2(page.x, row + page.y), 0);
+    vec4 entry = texelFetch(table, ivec2(page.x, row + page.y), 0);
     ivec4 bytes = ivec4(round(entry * 255.0));
     if (bytes.a == 0 || bytes.b < mip) return vec4(1.0, 0.0, 1.0, 1.0);
     int slot = bytes.r + bytes.g * 256;
     ivec2 local = (p >> (bytes.b - mip)) % tile;
-    ivec2 origin = ivec2(slot % virtual_columns, slot / virtual_columns) * tile;
-    return texelFetch(virtual_atlas, origin + local, 0);
+    int columns = int(settings.y);
+    ivec2 origin = ivec2(slot % columns, slot / columns) * tile;
+    return texelFetch(atlas, origin + local, 0);
 }
-vec4 virtual_bilinear(vec2 coord, int mip) {
-    vec2 p = fract(coord) * virtual_size.xy / exp2(float(mip)) - 0.5;
+vec4 virtual_bilinear(vec2 coord, int mip, sampler2D atlas, sampler2D table, vec3 info, vec3 settings) {
+    vec2 p = fract(coord) * info.xy / exp2(float(mip)) - 0.5;
     ivec2 lo = ivec2(floor(p));
     vec2 f = fract(p);
-    return mix(mix(virtual_texel(lo, mip), virtual_texel(lo + ivec2(1, 0), mip), f.x),
-        mix(virtual_texel(lo + ivec2(0, 1), mip), virtual_texel(lo + ivec2(1, 1), mip), f.x), f.y);
+    return mix(mix(virtual_texel(lo, mip, atlas, table, info, settings), virtual_texel(lo + ivec2(1, 0), mip, atlas, table, info, settings), f.x),
+        mix(virtual_texel(lo + ivec2(0, 1), mip, atlas, table, info, settings), virtual_texel(lo + ivec2(1, 1), mip, atlas, table, info, settings), f.x), f.y);
 }
-vec4 virtual_sample(vec2 coord) {
-    vec2 dx = dFdx(coord) * virtual_size.xy, dy = dFdy(coord) * virtual_size.xy;
-    float lod = clamp(log2(max(max(length(dx), length(dy)), 1.0)), 0.0, float(virtual_root));
-    int lo = int(floor(lod)), hi = min(lo + 1, virtual_root);
-    return mix(virtual_bilinear(coord, lo), virtual_bilinear(coord, hi), fract(lod));
+vec4 virtual_sample(vec2 coord, sampler2D atlas, sampler2D table, vec3 info, vec3 settings) {
+    vec2 dx = dFdx(coord) * info.xy, dy = dFdy(coord) * info.xy;
+    int root = int(settings.x);
+    float lod = clamp(log2(max(max(length(dx), length(dy)), 1.0)), 0.0, float(root));
+    int lo = int(floor(lod)), hi = min(lo + 1, root);
+    return mix(virtual_bilinear(coord, lo, atlas, table, info, settings), virtual_bilinear(coord, hi, atlas, table, info, settings), fract(lod));
 }
 vec3 safe_normal(vec3 v, vec3 fallback) {
     float len = length(v);
@@ -101,7 +104,7 @@ vec3 surface_normal() {
     tangent = safe_normal(tangent - n * dot(n, tangent), vec3(0));
     if (dot(tangent, tangent) < 0.5) return n;
     vec3 bitangent = safe_normal(cross(n, tangent), vec3(0)) * sign(det);
-    vec3 sample_normal = (virtual_role == 2 ? virtual_sample(uv) : texture(normal_map, uv)).xyz * 2.0 - 1.0;
+    vec3 sample_normal = ((virtual_mask & 2) != 0 ? virtual_sample(uv, normal_map, virtual_normal_table, virtual_sizes[1], virtual_settings[1]) : texture(normal_map, uv)).xyz * 2.0 - 1.0;
     sample_normal.xy *= normal_scale;
     return safe_normal(mat3(tangent, bitangent, n) * sample_normal, n);
 }
@@ -177,9 +180,9 @@ float directional_visibility(vec3 n, vec3 l) {
     return mix(1.0, visible / 9.0, smoothstep(0.0, 0.06, edge));
 }
 void main() {
-    vec4 base = base_color * (virtual_base != 0 ? virtual_sample(uv) : (has_base != 0 ? texture(base_map, uv) : vec4(1)));
+    vec4 base = base_color * ((virtual_mask & 1) != 0 ? virtual_sample(uv, base_map, virtual_table, virtual_sizes[0], virtual_settings[0]) : (has_base != 0 ? texture(base_map, uv) : vec4(1)));
     if (base_color.a >= 1.0 && has_base != 0 && base.a < 0.5) discard;
-    vec2 mr = has_metallic_roughness != 0 ? (virtual_role == 3 ? virtual_sample(uv) : texture(metallic_roughness_map, uv)).gb : vec2(1);
+    vec2 mr = has_metallic_roughness != 0 ? ((virtual_mask & 4) != 0 ? virtual_sample(uv, metallic_roughness_map, virtual_mr_table, virtual_sizes[2], virtual_settings[2]) : texture(metallic_roughness_map, uv)).gb : vec2(1);
     float r = clamp(roughness * mr.x, 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
     vec3 n = surface_normal();
@@ -197,8 +200,8 @@ void main() {
     float nv = max(dot(n, v), 0.0001);
     vec3 f0 = mix(vec3(0.04), base.rgb, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
-    float ao = has_occlusion != 0 ? mix(1.0, (virtual_role == 5 ? virtual_sample(uv) : texture(occlusion_map, uv)).r, occlusion_strength) : 1.0;
-    vec3 emission = emissive * (has_emissive != 0 ? (virtual_role == 4 ? virtual_sample(uv) : texture(emissive_map, uv)).rgb : vec3(1));
+    float ao = has_occlusion != 0 ? mix(1.0, ((virtual_mask & 16) != 0 ? virtual_sample(uv, occlusion_map, virtual_occlusion_table, virtual_sizes[4], virtual_settings[4]) : texture(occlusion_map, uv)).r, occlusion_strength) : 1.0;
+    vec3 emission = emissive * (has_emissive != 0 ? ((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_emissive_table, virtual_sizes[3], virtual_settings[3]) : texture(emissive_map, uv)).rgb : vec3(1));
     vec3 hemisphere = mix(ground_color, sky_color, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 reflected = reflect(-v, n);
     vec3 environment = mix(ground_color, sky_color, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));

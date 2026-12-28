@@ -246,6 +246,10 @@ impl GlVirtualAtlas {
     }
 
     pub fn bind(&self, texture: u64) -> Result<(), String> {
+        self.bind_channel(texture, VirtualMaterialMap::BaseColor)
+    }
+
+    fn bind_channel(&self, texture: u64, map: VirtualMaterialMap) -> Result<(), String> {
         if self.table_texture != Some(texture) {
             return Err("Virtual page table is not current".into());
         }
@@ -254,9 +258,9 @@ impl GlVirtualAtlas {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
         unsafe {
-            (self.api.active_texture)(0x84c0 + 10);
+            (self.api.active_texture)(0x84c0 + map.index() as u32);
             (self.api.bind_texture)(TEXTURE_2D, self.atlas);
-            (self.api.active_texture)(0x84c0 + 11);
+            (self.api.active_texture)(0x84c0 + 10 + map.index() as u32);
             (self.api.bind_texture)(TEXTURE_2D, self.table);
             (self.api.active_texture)(0x84c0);
         }
@@ -273,7 +277,7 @@ impl GlVirtualAtlas {
         if self.usage != map.usage() {
             return Err("Virtual atlas usage does not match the material channel".into());
         }
-        self.bind(texture)
+        self.bind_channel(texture, map)
     }
 
     pub fn remove(&mut self, slot: usize) {

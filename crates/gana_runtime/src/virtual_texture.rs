@@ -22,13 +22,13 @@ impl VirtualMaterialMap {
         }
     }
 
-    pub(crate) fn shader_index(self) -> i32 {
+    pub(crate) fn index(self) -> usize {
         match self {
-            Self::BaseColor => 1,
-            Self::Normal => 2,
-            Self::MetallicRoughness => 3,
-            Self::Emissive => 4,
-            Self::Occlusion => 5,
+            Self::BaseColor => 0,
+            Self::Normal => 1,
+            Self::MetallicRoughness => 2,
+            Self::Emissive => 3,
+            Self::Occlusion => 4,
         }
     }
 }
@@ -515,14 +515,14 @@ mod tests {
     #[test]
     fn material_channels_require_matching_texture_usage() {
         for (map, usage, index) in [
-            (VirtualMaterialMap::BaseColor, TextureUsage::Color, 1),
-            (VirtualMaterialMap::Normal, TextureUsage::Normal, 2),
-            (VirtualMaterialMap::MetallicRoughness, TextureUsage::Data, 3),
-            (VirtualMaterialMap::Emissive, TextureUsage::Color, 4),
-            (VirtualMaterialMap::Occlusion, TextureUsage::Data, 5),
+            (VirtualMaterialMap::BaseColor, TextureUsage::Color, 0),
+            (VirtualMaterialMap::Normal, TextureUsage::Normal, 1),
+            (VirtualMaterialMap::MetallicRoughness, TextureUsage::Data, 2),
+            (VirtualMaterialMap::Emissive, TextureUsage::Color, 3),
+            (VirtualMaterialMap::Occlusion, TextureUsage::Data, 4),
         ] {
             assert_eq!(map.usage(), usage);
-            assert_eq!(map.shader_index(), index);
+            assert_eq!(map.index(), index);
         }
     }
 

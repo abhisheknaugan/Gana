@@ -875,6 +875,104 @@ mod windows {
                 }
             }
         }
+        // Bind all five channels in one draw. The base uses fine green and blue
+        // pages while emission uses the red root from a separate atlas.
+        let make_root = |usage| -> Result<
+            (
+                gana_runtime::GlVirtualAtlas,
+                gana_runtime::VirtualTextureInfo,
+            ),
+            String,
+        > {
+            let mut channel = unsafe {
+                gana_runtime::GlVirtualAtlas::new(
+                    texture_api,
+                    sub_image,
+                    32,
+                    5,
+                    3,
+                    max_side as u32,
+                    usage,
+                )?
+            };
+            let mut stream =
+                gana_runtime::VirtualTextureStreamer::new(5).ok_or("Invalid virtual slots")?;
+            if !stream.register(1, std::sync::Arc::new(TestVirtualSource(usage))) {
+                return Err("Virtual channel registration failed".into());
+            }
+            stream.begin_frame();
+            for upload in stream.update(1) {
+                channel.install(&upload)?;
+            }
+            let table = stream.page_table(1, 64)?;
+            channel.set_table(&table)?;
+            Ok((channel, table.info))
+        };
+        let (emissive_atlas, emissive_info) = make_root(gana_core::TextureUsage::Color)?;
+        let (normal_atlas, normal_info) = make_root(gana_core::TextureUsage::Normal)?;
+        let (data_atlas, data_info) = make_root(gana_core::TextureUsage::Data)?;
+        let base_table = virtual_stream.page_table(1, 64)?;
+        atlas.set_table(&base_table)?;
+        material_program.bind_frame(&MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [1.; 3],
+            ..frame
+        })?;
+        unsafe {
+            glClear(0x4000);
+        }
+        draw.draw_batches(
+            &meshes,
+            &instances,
+            &textured_batches,
+            |_, range, material| {
+                let mut surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                surface.material.emissive = [1.; 3];
+                let keys = textures.bind_surface(&textured, surface)?;
+                material_program.bind_surface(surface, keys)?;
+                for (map, channel, info) in [
+                    (
+                        gana_runtime::VirtualMaterialMap::BaseColor,
+                        &atlas,
+                        base_table.info,
+                    ),
+                    (
+                        gana_runtime::VirtualMaterialMap::Normal,
+                        &normal_atlas,
+                        normal_info,
+                    ),
+                    (
+                        gana_runtime::VirtualMaterialMap::MetallicRoughness,
+                        &data_atlas,
+                        data_info,
+                    ),
+                    (
+                        gana_runtime::VirtualMaterialMap::Emissive,
+                        &emissive_atlas,
+                        emissive_info,
+                    ),
+                    (
+                        gana_runtime::VirtualMaterialMap::Occlusion,
+                        &data_atlas,
+                        data_info,
+                    ),
+                ] {
+                    channel.bind_map(1, map)?;
+                    material_program.bind_virtual_map(map, info, channel.columns())?;
+                }
+                Ok(())
+            },
+        )?;
+        let mut combined = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, combined.as_mut_ptr().cast());
+        }
+        if combined[0] < 200 || combined[1] < 35 || combined[2] < 35 {
+            return Err(format!(
+                "Simultaneous virtual material channels failed: {combined:?}"
+            ));
+        }
         drop(atlas);
         let plain = gana_runtime::RenderSurface {
             material: Material {

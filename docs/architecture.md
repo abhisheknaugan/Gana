@@ -25,12 +25,13 @@ previous GPU allocation on upload failure. Callers must reconcile failed uploads
 with the streamer. A physical atlas and page table support opt-in base-color
 sampling in the material and directional depth shaders. Each bilinear tap
 resolves its own page, including at wrap boundaries. The streamer revision lets
-callers reuse tables until mappings change. Normal, metallic-roughness, emissive
-and occlusion channels can also use the atlas in the material shader. Atlas usage
-must match the channel's color space. One virtual channel can be bound per draw
-with the current atlas and table pair. Other channels can use ordinary textures.
-Directional depth samples virtual base color only. Simultaneous virtual channels,
-automatic scene assignment and asynchronous reads remain open.
+callers reuse tables until mappings change. Each material channel can bind its
+own atlas and table, or use an ordinary texture. Atlas usage must match the
+channel's color space. The atlas occupies the channel's texture unit and its
+table uses units 10 through 14. Prepare all tables before binding surface textures,
+then bind each atlas and enable its channel on the material program. Directional
+depth samples virtual base color only. Automatic scene assignment and asynchronous
+reads remain open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

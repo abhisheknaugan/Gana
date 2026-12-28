@@ -115,6 +115,7 @@ pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
     depth: bool,
+    virtual_mask: std::cell::Cell<i32>,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
     shadow: std::cell::Cell<Option<crate::DirectionalShadow>>,
@@ -123,7 +124,29 @@ pub struct GlMaterialProgram {
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 50] = [
+const VIRTUAL_TABLES: [&str; 5] = [
+    "virtual_table",
+    "virtual_normal_table",
+    "virtual_mr_table",
+    "virtual_emissive_table",
+    "virtual_occlusion_table",
+];
+const VIRTUAL_SIZES: [&str; 5] = [
+    "virtual_sizes[0]",
+    "virtual_sizes[1]",
+    "virtual_sizes[2]",
+    "virtual_sizes[3]",
+    "virtual_sizes[4]",
+];
+const VIRTUAL_SETTINGS: [&str; 5] = [
+    "virtual_settings[0]",
+    "virtual_settings[1]",
+    "virtual_settings[2]",
+    "virtual_settings[3]",
+    "virtual_settings[4]",
+];
+
+const UNIFORMS: [&str; 59] = [
     "shadow_enabled",
     "shadow_map",
     "shadow_clip",
@@ -162,13 +185,22 @@ const UNIFORMS: [&str; 50] = [
     "metallic_roughness_map",
     "emissive_map",
     "occlusion_map",
-    "virtual_atlas",
     "virtual_table",
-    "virtual_size",
-    "virtual_root",
-    "virtual_columns",
-    "virtual_base",
-    "virtual_role",
+    "virtual_normal_table",
+    "virtual_mr_table",
+    "virtual_emissive_table",
+    "virtual_occlusion_table",
+    "virtual_sizes[0]",
+    "virtual_sizes[1]",
+    "virtual_sizes[2]",
+    "virtual_sizes[3]",
+    "virtual_sizes[4]",
+    "virtual_settings[0]",
+    "virtual_settings[1]",
+    "virtual_settings[2]",
+    "virtual_settings[3]",
+    "virtual_settings[4]",
+    "virtual_mask",
     "has_base",
     "has_normal",
     "has_metallic_roughness",
@@ -220,6 +252,7 @@ impl GlMaterialProgram {
             api,
             program,
             depth,
+            virtual_mask: std::cell::Cell::new(0),
             uniforms,
             frame_ready: std::cell::Cell::new(false),
             shadow: std::cell::Cell::new(None),
@@ -256,8 +289,9 @@ impl GlMaterialProgram {
             {
                 (api.uniform_1i)(result.location(name), (unit + 5) as i32);
             }
-            (api.uniform_1i)(result.location("virtual_atlas"), 10);
-            (api.uniform_1i)(result.location("virtual_table"), 11);
+            for (index, name) in VIRTUAL_TABLES.into_iter().enumerate() {
+                (api.uniform_1i)(result.location(name), 10 + index as i32);
+            }
         }
         result.check()?;
         Ok(result)
@@ -431,8 +465,7 @@ impl GlMaterialProgram {
         let m = surface.material;
         unsafe {
             (self.api.use_program)(self.program);
-            (self.api.uniform_1i)(self.location("virtual_base"), 0);
-            (self.api.uniform_1i)(self.location("virtual_role"), 0);
+            (self.api.uniform_1i)(self.location("virtual_mask"), 0);
             (self.api.uniform_4fv)(self.location("base_color"), 1, m.base_color.as_ptr());
             (self.api.uniform_3fv)(self.location("emissive"), 1, m.emissive.as_ptr());
             for (name, value) in [
@@ -456,11 +489,12 @@ impl GlMaterialProgram {
                 (self.api.uniform_1i)(self.location(name), i32::from(present.is_some()));
             }
         }
-        self.check()
+        self.check()?;
+        self.virtual_mask.set(0);
+        Ok(())
     }
 
-    /// Enable virtual base-color sampling after binding the surface and the
-    /// matching atlas and page table on texture units 10 and 11.
+    /// Enable virtual base-color sampling after binding the surface and atlas.
     pub fn bind_virtual_base(
         &self,
         info: crate::VirtualTextureInfo,
@@ -469,9 +503,8 @@ impl GlMaterialProgram {
         self.bind_virtual_map(crate::VirtualMaterialMap::BaseColor, info, columns)
     }
 
-    /// Select the channel sampled from the atlas on units 10 and 11.
-    /// Call `bind_surface` first and bind the matching atlas with `bind_map`.
-    /// Other channels continue to use their ordinary texture bindings.
+    /// Enable a channel after `bind_surface` and binding its atlas with `bind_map`.
+    /// Multiple channels can be enabled for the same surface.
     pub fn bind_virtual_map(
         &self,
         map: crate::VirtualMaterialMap,
@@ -481,7 +514,7 @@ impl GlMaterialProgram {
         if self.depth && map != crate::VirtualMaterialMap::BaseColor {
             return Err("Depth rendering only samples virtual base color".into());
         }
-        if !self.frame_ready.get() || !info.valid() || columns == 0 || columns > i32::MAX as u32 {
+        if !self.frame_ready.get() || !info.valid() || columns == 0 || columns > 65536 {
             return Err("Invalid virtual material binding".into());
         }
         let has_channel = match map {
@@ -493,19 +526,19 @@ impl GlMaterialProgram {
         };
         self.check()?;
         let size = [info.width as f32, info.height as f32, info.tile as f32];
+        let settings = [f32::from(info.root()), columns as f32, 0.];
+        let index = map.index();
+        let mask = self.virtual_mask.get() | (1 << index);
         unsafe {
             (self.api.use_program)(self.program);
-            (self.api.uniform_3fv)(self.location("virtual_size"), 1, size.as_ptr());
-            (self.api.uniform_1i)(self.location("virtual_root"), i32::from(info.root()));
-            (self.api.uniform_1i)(self.location("virtual_columns"), columns as i32);
-            (self.api.uniform_1i)(
-                self.location("virtual_base"),
-                i32::from(map == crate::VirtualMaterialMap::BaseColor),
-            );
-            (self.api.uniform_1i)(self.location("virtual_role"), map.shader_index());
+            (self.api.uniform_3fv)(self.location(VIRTUAL_SIZES[index]), 1, size.as_ptr());
+            (self.api.uniform_3fv)(self.location(VIRTUAL_SETTINGS[index]), 1, settings.as_ptr());
+            (self.api.uniform_1i)(self.location("virtual_mask"), mask);
             (self.api.uniform_1i)(self.location(has_channel), 1);
         }
-        self.check()
+        self.check()?;
+        self.virtual_mask.set(mask);
+        Ok(())
     }
 
     pub fn unbind(&self) {

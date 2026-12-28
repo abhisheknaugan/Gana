@@ -1193,6 +1193,11 @@
             "evidence": "crates/gana_runtime/src/virtual_texture.rs#material_channels_require_matching_texture_usage"
           },
           {
+            "name": "Bind independent virtual material channels together",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/material_shader.rs#virtual_material_channels_have_independent_sampling_bindings"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"
