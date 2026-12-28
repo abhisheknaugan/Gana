@@ -46,6 +46,31 @@ fn resident_chain(mut width: u32, mut height: u32, budget: usize) -> Option<(u8,
     selected
 }
 
+// Select complete chains for all missing maps together. Reduce the largest
+// chain first so a single map cannot consume the entire surface budget.
+fn surface_chain_budgets(
+    images: &[(SurfaceTextureKey, &Texture)],
+    available: usize,
+) -> Option<Vec<usize>> {
+    let mut costs: Vec<_> = images
+        .iter()
+        .map(|(_, image)| {
+            resident_chain(image.width(), image.height(), available).map(|(_, bytes)| bytes)
+        })
+        .collect::<Option<_>>()?;
+    let mut total: u128 = costs.iter().map(|&bytes| bytes as u128).sum();
+    while total > available as u128 {
+        let index = (0..costs.len())
+            .filter(|&i| costs[i] > 4)
+            .max_by_key(|&i| costs[i])?;
+        let image = images[index].1;
+        let (_, smaller) = resident_chain(image.width(), image.height(), costs[index] - 1)?;
+        total -= (costs[index] - smaller) as u128;
+        costs[index] = smaller;
+    }
+    Some(costs)
+}
+
 #[path = "gl_mip_texture_device.rs"]
 mod mip;
 pub use mip::GlMipTextureDevice;
@@ -105,6 +130,7 @@ pub struct GlTextureDevice {
     bytes: usize,
     budget: usize,
     frame: Option<u64>,
+    frame_bytes: usize,
     clock: u64,
     evictions: u64,
     pressure_failures: u64,
@@ -128,6 +154,7 @@ impl GlTextureDevice {
             bytes: 0,
             budget,
             frame: None,
+            frame_bytes: 0,
             clock: 0,
             evictions: 0,
             pressure_failures: 0,
@@ -152,6 +179,7 @@ impl GlTextureDevice {
             }
         }
         self.frame = Some(next);
+        self.frame_bytes = 0;
     }
 
     pub fn memory(&self) -> GlTextureMemory {
@@ -216,6 +244,9 @@ impl GlTextureDevice {
         }
         let stamp = self.next_use();
         let entry = self.entries.get_mut(&key).expect("cached texture");
+        if self.frame.is_some() {
+            self.frame_bytes += entry.bytes;
+        }
         entry.frame = self.frame;
         entry.last_use = stamp;
         self.usage_slots[entry.usage_slot] = stamp;
@@ -277,6 +308,16 @@ impl GlTextureDevice {
         source: &Texture,
         protected: &BTreeSet<SurfaceTextureKey>,
     ) -> Result<bool, String> {
+        self.ensure_at_budget(key, source, protected, self.budget)
+    }
+
+    fn ensure_at_budget(
+        &mut self,
+        key: SurfaceTextureKey,
+        source: &Texture,
+        protected: &BTreeSet<SurfaceTextureKey>,
+        chain_budget: usize,
+    ) -> Result<bool, String> {
         if source.content_id() != key.content {
             return Err("Texture content key mismatch".into());
         }
@@ -286,11 +327,11 @@ impl GlTextureDevice {
                 return Err("Texture content ID collision".into());
             }
             let better = entry.base_mip > 0
-                && self.budget > entry.selected_budget
-                && resident_chain(source.width(), source.height(), self.budget)
+                && chain_budget > entry.selected_budget
+                && resident_chain(source.width(), source.height(), chain_budget)
                     .is_some_and(|(level, _)| level < entry.base_mip);
-            if !better && self.budget > entry.selected_budget {
-                self.entries.get_mut(&key).unwrap().selected_budget = self.budget;
+            if !better && chain_budget > entry.selected_budget {
+                self.entries.get_mut(&key).unwrap().selected_budget = chain_budget;
             }
             if !better || (self.frame.is_some() && self.entries[&key].frame == self.frame) {
                 self.touch(key);
@@ -302,7 +343,7 @@ impl GlTextureDevice {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let Some((base_mip, bytes)) = resident_chain(source.width(), source.height(), self.budget)
+        let Some((base_mip, bytes)) = resident_chain(source.width(), source.height(), chain_budget)
         else {
             self.pressure_failures = self.pressure_failures.saturating_add(1);
             return Err("Texture exceeds device budget".into());
@@ -398,7 +439,7 @@ impl GlTextureDevice {
                 name,
                 bytes,
                 base_mip,
-                selected_budget: self.budget,
+                selected_budget: chain_budget,
                 source: source.clone(),
                 frame: self.frame,
                 last_use,
@@ -406,6 +447,9 @@ impl GlTextureDevice {
             },
         );
         self.reduced_textures += usize::from(base_mip > 0);
+        if self.frame.is_some() {
+            self.frame_bytes += bytes;
+        }
         self.usage_order.push_back((last_use, key, usage_slot));
         self.compact_order();
         self.bytes = total;
@@ -422,8 +466,54 @@ impl GlTextureDevice {
     ) -> Result<SurfaceTextureSet, String> {
         let keys = SurfaceTextureSet::resolve(mesh, surface)?;
         let protected: BTreeSet<_> = keys.units().into_iter().flatten().collect();
-        for (key, image) in SurfaceTextureSet::images(mesh, surface)? {
-            self.ensure_protected(key, image, &protected)?;
+        let sources = SurfaceTextureSet::images(mesh, surface)?;
+        if protected.iter().all(|key| self.entries.contains_key(key)) {
+            for (key, image) in sources {
+                self.ensure_protected(key, image, &protected)?;
+            }
+        } else {
+            let mut images = BTreeMap::new();
+            for (key, image) in sources {
+                if images.insert(key, image).is_some_and(|old| old != image)
+                    || self
+                        .entries
+                        .get(&key)
+                        .is_some_and(|entry| entry.source != *image)
+                {
+                    return Err("Texture content ID collision".into());
+                }
+            }
+            let missing: Vec<_> = images
+                .iter()
+                .filter(|(key, _)| !self.entries.contains_key(key))
+                .map(|(&key, &image)| (key, image))
+                .collect();
+            if !missing.is_empty() {
+                // Reserve all current-frame and surface entries before choosing
+                // mips for new maps. Unused cache entries can be evicted by ensure.
+                let locked = if self.frame.is_none() {
+                    self.bytes
+                } else {
+                    protected
+                        .iter()
+                        .filter_map(|key| self.entries.get(key))
+                        .filter(|entry| entry.frame != self.frame)
+                        .fold(self.frame_bytes, |sum, entry| {
+                            sum.saturating_add(entry.bytes)
+                        })
+                };
+                let available = self.budget.saturating_sub(locked);
+                let budgets = surface_chain_budgets(&missing, available).ok_or_else(|| {
+                    self.pressure_failures = self.pressure_failures.saturating_add(1);
+                    "Texture device budget exceeded by current frame".to_owned()
+                })?;
+                for ((key, image), budget) in missing.into_iter().zip(budgets) {
+                    self.ensure_at_budget(key, image, &protected, budget)?;
+                }
+            }
+            for (key, image) in images {
+                self.ensure_protected(key, image, &protected)?;
+            }
         }
         let mut names = [0; 5];
         for (name, key) in names.iter_mut().zip(keys.units()) {
@@ -507,6 +597,9 @@ impl GlTextureDevice {
 
     pub fn remove(&mut self, key: SurfaceTextureKey) {
         if let Some(entry) = self.entries.remove(&key) {
+            if self.frame.is_some() && entry.frame == self.frame {
+                self.frame_bytes -= entry.bytes;
+            }
             self.reduced_textures -= usize::from(entry.base_mip > 0);
             self.usage_slots[entry.usage_slot] = 0;
             self.free_usage_slots.push(entry.usage_slot);
@@ -590,6 +683,53 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn surface_maps_share_the_available_frame_budget() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let image = Texture::new(4, 4, vec![128; 64]).unwrap();
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(vec![[0.; 2]; 3], vec![image.clone()], vec![Some(0)])
+            .unwrap()
+            .with_normal_textures(vec![Some(gana_core::NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let mut device = unsafe { GlTextureDevice::new(api, 44) };
+        device.begin_frame();
+        let other = Texture::new(1, 1, vec![1; 4]).unwrap();
+        let other_key = SurfaceTextureKey {
+            content: other.content_id(),
+            usage: TextureUsage::Data,
+        };
+        device.ensure(other_key, &other).unwrap();
+        let keys = device.bind_surface(&mesh, surface).unwrap();
+        assert_eq!(device.resident_base_mip(keys.base.unwrap()), Some(1));
+        assert_eq!(device.resident_base_mip(keys.normal.unwrap()), Some(1));
+        assert_eq!(device.bytes(), 44);
+        assert!(device.name(other_key).is_some());
+        device.bind_surface(&mesh, surface).unwrap();
+        assert_eq!(device.memory().promotions, 0);
+
+        let mut too_small = unsafe { GlTextureDevice::new(api, 7) };
+        too_small.begin_frame();
+        assert!(too_small.bind_surface(&mesh, surface).is_err());
+        assert!(too_small.is_empty());
     }
 
     #[test]
@@ -1145,6 +1285,7 @@ mod tests {
             device.usage_order.push_back((i + 1, key, i as usize));
         }
         device.frame = Some(1);
+        device.frame_bytes = (0..count).filter(|i| i % 7 == 0).count() * 4;
         device.clock = count;
         device.bytes = count as usize * 4;
         device
