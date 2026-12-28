@@ -383,8 +383,9 @@ pub use vegetation_stream::{
 pub use vehicle::{VehicleConfig, VehicleController, VehicleInput, VehicleState};
 pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{
-    AsyncVirtualTextureStreamer, PageInstall, TexturePage, VirtualMaterialMap, VirtualPageTable,
-    VirtualPageUpload, VirtualTextureCache, VirtualTextureInfo, VirtualTextureStreamer,
+    AsyncVirtualTextureStreamer, PageInstall, SceneVirtualTextures, TexturePage,
+    VirtualMaterialMap, VirtualPageTable, VirtualPageUpload, VirtualTextureCache,
+    VirtualTextureInfo, VirtualTextureStreamer,
 };
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,

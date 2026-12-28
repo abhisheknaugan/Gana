@@ -8,6 +8,10 @@ mod async_stream;
 pub use async_stream::AsyncVirtualTextureStreamer;
 pub use gana_core::MaterialTextureChannel as VirtualMaterialMap;
 
+#[path = "scene_virtual_textures.rs"]
+mod scene_bindings;
+pub use scene_bindings::SceneVirtualTextures;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TexturePage {
     pub texture: u64,

@@ -41,6 +41,9 @@ material slot and channel. The asset resolver validates manifest usage and share
 sources across bindings. Bundles preserve the references and require the project
 root to resolve them. Product copying, editor assignment and automatic render
 binding remain open.
+  The runtime scene registry assigns shared IDs to manifests, validates channel
+  usage and schedules asynchronous page reads. GPU table installation and draw
+  binding remain caller owned.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
