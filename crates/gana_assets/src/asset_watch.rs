@@ -91,23 +91,20 @@ impl Debouncer {
         }
     }
 
-    fn update(&mut self, observed: BTreeMap<AssetId, Stamp>) -> BTreeSet<AssetId> {
-        let mut changes = BTreeSet::new();
-        for (id, current) in observed {
-            let Some(previous) = self.baseline.get_mut(&id) else {
-                continue;
-            };
-            if *previous == current {
-                self.candidates.remove(&id);
-            } else if self.candidates.get(&id) == Some(&current) {
-                *previous = current;
-                self.candidates.remove(&id);
-                changes.insert(id);
-            } else {
-                self.candidates.insert(id, current);
-            }
+    fn observe(&mut self, id: AssetId, current: Stamp) -> bool {
+        let Some(previous) = self.baseline.get_mut(&id) else {
+            return false;
+        };
+        if *previous == current {
+            self.candidates.remove(&id);
+        } else if self.candidates.get(&id) == Some(&current) {
+            *previous = current;
+            self.candidates.remove(&id);
+            return true;
+        } else {
+            self.candidates.insert(id, current);
         }
-        changes
+        false
     }
 }
 
@@ -210,30 +207,22 @@ impl AssetWatch {
         let worker = thread::Builder::new()
             .name("gana-asset-watch".into())
             .spawn(move || {
-                let scan = || -> Option<BTreeMap<AssetId, Stamp>> {
-                    let mut observed = BTreeMap::new();
-                    let completed = sources.visit(|id, path| {
-                        if stop.load(Ordering::Acquire) {
-                            return false;
-                        }
-                        observed.insert(id, stamp(&root, path, mode));
-                        true
-                    });
-                    completed.then_some(observed)
-                };
-                let Some(initial) = scan() else {
+                let mut initial = BTreeMap::new();
+                let mut initial_issues = BTreeMap::new();
+                if !sources.visit(|id, path| {
+                    if stop.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let current = stamp(&root, path, mode);
+                    if let Stamp::Unavailable(issue) = &current {
+                        initial_issues.insert(id, issue.clone());
+                    }
+                    initial.insert(id, current);
+                    true
+                }) {
                     return;
-                };
-                let update_issues = |observed: &BTreeMap<AssetId, Stamp>| {
-                    *diagnostics.lock().unwrap_or_else(|e| e.into_inner()) = observed
-                        .iter()
-                        .filter_map(|(&id, stamp)| match stamp {
-                            Stamp::Unavailable(issue) => Some((id, issue.clone())),
-                            _ => None,
-                        })
-                        .collect();
-                };
-                update_issues(&initial);
+                }
+                *diagnostics.lock().unwrap_or_else(|e| e.into_inner()) = initial_issues;
                 let mut debounce = Debouncer::new(initial);
                 started.store(true, Ordering::Release);
                 loop {
@@ -241,11 +230,26 @@ impl AssetWatch {
                     if stop.load(Ordering::Acquire) {
                         break;
                     }
-                    let Some(observed) = scan() else {
+                    let mut found = BTreeSet::new();
+                    let mut scan_issues = BTreeMap::new();
+                    // The source list is immutable for this watch. Update its
+                    // baseline in place instead of building another full map.
+                    if !sources.visit(|id, path| {
+                        if stop.load(Ordering::Acquire) {
+                            return false;
+                        }
+                        let current = stamp(&root, path, mode);
+                        if let Stamp::Unavailable(issue) = &current {
+                            scan_issues.insert(id, issue.clone());
+                        }
+                        if debounce.observe(id, current) {
+                            found.insert(id);
+                        }
+                        true
+                    }) {
                         break;
-                    };
-                    update_issues(&observed);
-                    let found = debounce.update(observed);
+                    }
+                    *diagnostics.lock().unwrap_or_else(|e| e.into_inner()) = scan_issues;
                     if !found.is_empty() {
                         pending
                             .lock()
@@ -328,6 +332,45 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "synthetic release benchmark"]
+    fn streaming_debounce_benchmark() {
+        const COUNT: u64 = 250_000;
+        const SCANS: usize = 10;
+        let id = |n| AssetId::from_value(n).unwrap();
+        let initial: BTreeMap<_, _> = (1..=COUNT)
+            .map(|n| (id(n), Stamp::Present(1, SystemTime::UNIX_EPOCH)))
+            .collect();
+        let stamp = |n| Stamp::Present(if n <= 10 { 2 } else { 1 }, SystemTime::UNIX_EPOCH);
+        let mut old = Debouncer::new(initial.clone());
+        let started = std::time::Instant::now();
+        let mut expected = BTreeSet::new();
+        for _ in 0..SCANS {
+            let observed: BTreeMap<_, _> = (1..=COUNT).map(|n| (id(n), stamp(n))).collect();
+            for (id, current) in observed {
+                if old.observe(id, current) {
+                    expected.insert(id);
+                }
+            }
+        }
+        let rebuilt = started.elapsed();
+        let mut streaming = Debouncer::new(initial);
+        let started = std::time::Instant::now();
+        let mut actual = BTreeSet::new();
+        for _ in 0..SCANS {
+            for n in 1..=COUNT {
+                if streaming.observe(id(n), stamp(n)) {
+                    actual.insert(id(n));
+                }
+            }
+        }
+        let streamed = started.elapsed();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 10);
+        assert_eq!(streaming.baseline, old.baseline);
+        eprintln!("{COUNT} stamps, {SCANS} scans: rebuilt {rebuilt:?}, streamed {streamed:?} (filesystem excluded)");
+    }
+
+    #[test]
     fn shared_watch_keeps_its_original_registry_snapshot() {
         let root = std::env::temp_dir().join(format!("gana-shared-watch-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -397,17 +440,14 @@ mod tests {
         let id = registry.register("a").unwrap();
         let original = Stamp::Present(1, SystemTime::UNIX_EPOCH);
         let changed = Stamp::Present(2, SystemTime::UNIX_EPOCH);
-        let sample = |stamp| BTreeMap::from([(id, stamp)]);
-        let mut debounce = Debouncer::new(sample(original.clone()));
-        assert!(debounce.update(sample(changed.clone())).is_empty());
-        assert!(debounce.update(sample(original)).is_empty());
-        assert!(debounce.update(sample(changed.clone())).is_empty());
-        assert_eq!(debounce.update(sample(changed)), BTreeSet::from([id]));
-        assert!(debounce.update(sample(Stamp::Missing)).is_empty());
-        assert_eq!(
-            debounce.update(sample(Stamp::Missing)),
-            BTreeSet::from([id])
-        );
+        let mut debounce = Debouncer::new(BTreeMap::from([(id, original.clone())]));
+        assert!(!debounce.observe(id, changed.clone()));
+        assert!(!debounce.observe(id, original));
+        assert!(!debounce.observe(id, changed.clone()));
+        assert!(debounce.observe(id, changed));
+        assert!(!debounce.observe(id, Stamp::Missing));
+        assert!(debounce.observe(id, Stamp::Missing));
+        assert!(!debounce.observe(AssetId::from_value(id.value() + 1).unwrap(), Stamp::Missing));
     }
 
     #[test]

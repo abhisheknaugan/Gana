@@ -35,6 +35,13 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   The regular sample workflow test also checks reimport fingerprints and staged
   dependency relinking against the checked-in OBJ and MTL files.
 
+  Watch scans now update the existing baseline in place. A synthetic release
+  benchmark of ten scans over 250,000 stamps measured 79 ms streamed versus
+  211 ms rebuilding the observation map. Filesystem IO is excluded, so the
+  measurement does not predict total polling time. The 1,000-model filesystem
+  workflow also passed after the change. Run
+  `cargo test --release -p gana_assets --lib streaming_debounce_benchmark -- --ignored --nocapture`.
+
 - **B04 · High · Per asset mesh and texture limits.** [Meshes](../crates/gana_core/src/mesh.rs) allow 200,000 vertices and 300,000 triangles. [Textures](../crates/gana_core/src/texture.rs) limit the side to 1024 and payload to 8 MiB. Evaluate tiled textures, mip streaming and mesh sections with stable asset identity. Measure peak decode memory and visible quality on large valid assets.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 

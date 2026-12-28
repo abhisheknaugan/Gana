@@ -6,6 +6,12 @@ dependency relinking across independent registry snapshots. A separate release
 benchmark exercises real filesystem operations on 1,000 replicated models.
 Shared small dependencies limit its usefulness for production memory estimates.
 
+The asset watcher updates its fixed source baseline during each scan. It retains
+only changed candidates, reported IDs and unavailable-file diagnostics alongside
+the baseline. Diagnostics and changes are published after a full scan. A cancelled
+scan exits without publishing partial results. Filesystem access still occurs for
+every registered source on each poll.
+
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
 Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.

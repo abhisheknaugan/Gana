@@ -881,6 +881,11 @@
             "evidence": "crates/gana_assets/tests/sample_dependency_workflow.rs#sample_models_reimport_after_material_edits"
           },
           {
+            "name": "Debounce watcher scans without rebuilding the full observation map",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/asset_watch.rs#debounce_ignores_transient_changes_and_tracks_deletion"
+          },
+          {
             "name": "Isolate registry edits with shared shards",
             "status": "done",
             "evidence": "crates/gana_assets/src/registry.rs#registry_snapshots_isolate_paths_edges_and_serialization"

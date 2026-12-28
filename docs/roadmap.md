@@ -22,6 +22,7 @@ representative project validation remain open under B03. A synthetic
 250,000-asset layered graph now exercises snapshot edits and disk queries.
 The checked-in sample workflow covers source decoding, watching and relinking.
 A filesystem benchmark covers 1,000 replicated models with shared dependencies.
+Watcher scans now update the baseline in place without rebuilding a full stamp map.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

@@ -7,6 +7,10 @@ release scale benchmark replicates the courtyard model with shared dependencies.
 It measures indexing, decoding and filesystem watching. See the
 [bottleneck audit](production-bottleneck-audit.md) for results and limitations.
 
+Watcher scans update the existing baseline in place. Two matching observations
+are still required before a change is reported. Polling continues to inspect each
+registered file, and content mode also reads files within its configured bound.
+
 ## Dependency snapshots
 
 Export dependency snapshot in the editor's Tools menu to save the current
