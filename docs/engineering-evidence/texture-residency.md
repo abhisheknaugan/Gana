@@ -28,6 +28,12 @@ counted once. Planning uses a priority heap to reduce the largest chains and
 performs safe demotions before uploads. Other consumers already used in the
 frame remain pinned. Call `begin_frame` once per frame when sharing a device.
 
+Directional depth rendering requests only the base-color map used for alpha
+testing. Textured vegetation plans its visible maps through the same device.
+Virtual-texture rendering plans only nonvirtual fallback channels, using the
+same channel filtering for preparation and binding. Virtual atlas residency
+is managed separately.
+
 Eviction is planned before upload and committed after a successful upload.
 Allocation or upload failure leaves previously cached textures usable. The
 driver may temporarily hold the new chain alongside the old entries.

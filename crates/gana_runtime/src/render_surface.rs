@@ -10,6 +10,18 @@ pub struct RenderSurface {
     pub extra: SurfaceTextures,
 }
 
+impl RenderSurface {
+    /// The directional depth shader samples only the base color alpha.
+    pub(crate) fn depth_textures(self) -> Self {
+        Self {
+            normal: None,
+            metallic_roughness: None,
+            extra: SurfaceTextures::default(),
+            ..self
+        }
+    }
+}
+
 /// Object overrides replace factors while retaining the source slot's textures.
 pub fn resolve_render_surface(
     mesh: &Mesh,
@@ -74,6 +86,12 @@ mod tests {
         assert_eq!(surface.metallic_roughness, Some(0));
         assert_eq!(surface.extra.emissive, Some(0));
         assert_eq!(surface.extra.occlusion.unwrap().strength, 0.4);
+        let depth = surface.depth_textures();
+        assert_eq!(depth.base, surface.base);
+        assert_eq!(depth.material, surface.material);
+        assert!(depth.normal.is_none());
+        assert!(depth.metallic_roughness.is_none());
+        assert_eq!(depth.extra, SurfaceTextures::default());
         let missing = resolve_render_surface(&mesh, None, None);
         assert!(missing.base.is_none());
         assert_eq!(missing.material, Material::default());

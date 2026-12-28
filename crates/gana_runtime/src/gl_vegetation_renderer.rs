@@ -82,10 +82,23 @@ impl GlVegetationRenderer {
             crate::SurfaceTextureSet,
         ) -> Result<(), String>,
     ) -> Result<Option<GlVegetationFrame>, String> {
-        let result = self.render(session, observers, density, |id, mesh, surface| {
-            let keys = textures.bind_surface(mesh, surface)?;
-            bind_material(id, surface, keys)
-        });
+        let result = (|| {
+            let Some(frame) = session.prepare_vegetation_batches(observers, density)? else {
+                self.release()?;
+                return Ok(None);
+            };
+            crate::gl_scene_renderer::prepare_scene_textures(
+                session.scene(),
+                frame.batches.iter(),
+                textures,
+                false,
+            )?;
+            self.draw_frame(session.scene(), frame, |id, mesh, surface| {
+                let keys = textures.bind_surface(mesh, surface)?;
+                bind_material(id, surface, keys)
+            })
+            .map(Some)
+        })();
         let cleanup = textures.unbind_surface();
         match result {
             Err(error) => Err(error),
@@ -117,8 +130,21 @@ impl GlVegetationRenderer {
                 self.release()?;
                 return Ok(None);
             };
+            crate::gl_scene_renderer::prepare_scene_textures(
+                session.scene(),
+                batches.batches.iter(),
+                textures,
+                program.is_depth(),
+            )?;
             self.draw_frame(session.scene(), batches, |_, mesh, surface| {
-                let keys = textures.bind_surface(mesh, surface)?;
+                let keys = textures.bind_surface(
+                    mesh,
+                    if program.is_depth() {
+                        surface.depth_textures()
+                    } else {
+                        surface
+                    },
+                )?;
                 program.bind_surface(surface, keys)
             })
             .map(Some)

@@ -199,10 +199,26 @@ fn finish_surface_render<T>(
 
 // Material overrides change factors only, so a mesh's used slots determine
 // its texture set across all batches and both ordered passes.
-fn prepare_scene_textures<'a>(
+pub(crate) fn prepare_scene_textures<'a>(
     scene: &'a Scene,
     batches: impl Iterator<Item = &'a RenderBatch>,
     textures: &mut GlTextureDevice,
+    depth: bool,
+) -> Result<(), String> {
+    prepare_scene_textures_with(scene, batches, textures, |_, _, surface| {
+        if depth {
+            surface.depth_textures()
+        } else {
+            surface
+        }
+    })
+}
+
+fn prepare_scene_textures_with<'a>(
+    scene: &'a Scene,
+    batches: impl Iterator<Item = &'a RenderBatch>,
+    textures: &mut GlTextureDevice,
+    mut filter: impl FnMut(u64, u32, RenderSurface) -> RenderSurface,
 ) -> Result<(), String> {
     let ids: std::collections::BTreeSet<_> = batches
         .filter(|b| !b.instances.is_empty())
@@ -214,11 +230,47 @@ fn prepare_scene_textures<'a>(
     for id in ids {
         let mesh = assets.get(&id).ok_or("Missing scene mesh source")?;
         for &slot in mesh.used_material_slots() {
-            let surface = crate::resolve_render_surface(mesh, Some(slot), None);
+            let surface = filter(
+                id,
+                slot,
+                crate::resolve_render_surface(mesh, Some(slot), None),
+            );
             images.extend(SurfaceTextureSet::images(mesh, surface)?);
         }
     }
     textures.prepare_frame_textures(images)
+}
+
+fn virtual_fallback_surface(
+    textures: &crate::SceneVirtualTextures,
+    mesh: u64,
+    slot: Option<u32>,
+    mut surface: RenderSurface,
+    depth: bool,
+) -> RenderSurface {
+    use crate::VirtualMaterialMap as Map;
+    if depth {
+        surface = surface.depth_textures();
+    }
+    if let Some(slot) = slot {
+        let virtual_channel = |channel| textures.texture(mesh, slot, channel).is_some();
+        if virtual_channel(Map::BaseColor) {
+            surface.base = None;
+        }
+        if virtual_channel(Map::Normal) {
+            surface.normal = None;
+        }
+        if virtual_channel(Map::MetallicRoughness) {
+            surface.metallic_roughness = None;
+        }
+        if virtual_channel(Map::Emissive) {
+            surface.extra.emissive = None;
+        }
+        if virtual_channel(Map::Occlusion) {
+            surface.extra.occlusion = None;
+        }
+    }
+    surface
 }
 
 fn record_ordered_uploads(
@@ -261,7 +313,7 @@ impl GlSceneRenderer {
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
-        prepare_scene_textures(scene, plan.batches(), textures)?;
+        prepare_scene_textures(scene, plan.batches(), textures, program.is_depth())?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -727,6 +779,20 @@ impl GlSceneRenderer {
             );
         }
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
+        prepare_scene_textures_with(
+            scene,
+            plan.batches(),
+            surfaces.textures,
+            |mesh, slot, surface| {
+                virtual_fallback_surface(
+                    surfaces.scene_textures,
+                    mesh,
+                    Some(slot),
+                    surface,
+                    program.is_depth(),
+                )
+            },
+        )?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -755,6 +821,22 @@ impl GlSceneRenderer {
         transparent: Option<bool>,
     ) -> Result<GlSceneFrame, String> {
         use crate::VirtualMaterialMap as Map;
+        if transparent.is_none() {
+            prepare_scene_textures_with(
+                scene,
+                batches.iter(),
+                surfaces.textures,
+                |mesh, slot, surface| {
+                    virtual_fallback_surface(
+                        surfaces.scene_textures,
+                        mesh,
+                        Some(slot),
+                        surface,
+                        program.is_depth(),
+                    )
+                },
+            )?;
+        }
         let result = self.render_with(
             scene,
             SceneDrawSelection {
@@ -763,26 +845,14 @@ impl GlSceneRenderer {
             },
             program,
             frame,
-            |id, slot, mesh, mut surface| {
-                if let Some(slot) = slot {
-                    let virtual_channel =
-                        |channel| surfaces.scene_textures.texture(id, slot, channel).is_some();
-                    if virtual_channel(Map::BaseColor) {
-                        surface.base = None;
-                    }
-                    if virtual_channel(Map::Normal) {
-                        surface.normal = None;
-                    }
-                    if virtual_channel(Map::MetallicRoughness) {
-                        surface.metallic_roughness = None;
-                    }
-                    if virtual_channel(Map::Emissive) {
-                        surface.extra.emissive = None;
-                    }
-                    if virtual_channel(Map::Occlusion) {
-                        surface.extra.occlusion = None;
-                    }
-                }
+            |id, slot, mesh, surface| {
+                let surface = virtual_fallback_surface(
+                    surfaces.scene_textures,
+                    id,
+                    slot,
+                    surface,
+                    program.is_depth(),
+                );
                 surfaces.textures.bind_surface(mesh, surface)
             },
             |mesh, slot| {
@@ -823,7 +893,7 @@ impl GlSceneRenderer {
         transparent: Option<bool>,
     ) -> Result<GlSceneFrame, String> {
         if transparent.is_none() {
-            prepare_scene_textures(scene, batches.iter(), textures)?;
+            prepare_scene_textures(scene, batches.iter(), textures, program.is_depth())?;
         }
         let result = self.render_with(
             scene,
@@ -833,7 +903,16 @@ impl GlSceneRenderer {
             },
             program,
             frame,
-            |_, _, mesh, surface| textures.bind_surface(mesh, surface),
+            |_, _, mesh, surface| {
+                textures.bind_surface(
+                    mesh,
+                    if program.is_depth() {
+                        surface.depth_textures()
+                    } else {
+                        surface
+                    },
+                )
+            },
             |_, _| Ok(()),
         );
         let cleanup = textures.unbind_surface();
@@ -1087,6 +1166,66 @@ impl GlSceneRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_fallback_keeps_only_channels_needed_by_the_pass() {
+        use gana_core::{
+            Material, MeshAsset, NormalTexture, Texture, TextureUsage, VirtualTextureBinding,
+            VirtualTextureSource,
+        };
+        use std::sync::Arc;
+        struct Source;
+        impl VirtualTextureSource for Source {
+            fn dimensions(&self) -> (u32, u32, u32) {
+                (64, 32, 32)
+            }
+            fn usage(&self) -> TextureUsage {
+                TextureUsage::Color
+            }
+            fn read_page(&self, _: u8, _: u32, _: u32) -> Result<Texture, String> {
+                Texture::new(32, 32, vec![255; 32 * 32 * 4])
+            }
+        }
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap()
+            .with_normal_textures(vec![Some(NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        let asset = MeshAsset::new("Triangle".into(), mesh).unwrap();
+        let id = asset.id;
+        let mut scene = Scene::default();
+        scene.assets.push(asset);
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel: gana_core::MaterialTextureChannel::BaseColor,
+                manifest: "textures/base.gvt".into(),
+            })
+            .unwrap();
+        let virtuals =
+            crate::SceneVirtualTextures::new(&scene, 4, 2, |_| Ok(Arc::new(Source))).unwrap();
+        let surface = crate::resolve_render_surface(&scene.assets[0].mesh, Some(0), None);
+        let lit = virtual_fallback_surface(&virtuals, id, Some(0), surface, false);
+        assert!(lit.base.is_none());
+        assert!(lit.normal.is_some());
+        let depth = virtual_fallback_surface(&virtuals, id, Some(0), surface, true);
+        assert!(depth.base.is_none());
+        assert!(depth.normal.is_none());
+        let fallback = virtual_fallback_surface(&virtuals, id, None, surface, true);
+        assert_eq!(fallback.base, surface.base);
+        assert!(fallback.normal.is_none());
+    }
 
     #[test]
     fn world_camera_validation_rejects_invalid_and_mismatched_frames() {
