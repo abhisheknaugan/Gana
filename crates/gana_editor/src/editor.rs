@@ -2077,10 +2077,6 @@ impl Editor {
         .into();
     }
 
-    pub fn build_world_index(&self) -> Result<gana_core::WorldPartition, String> {
-        gana_core::WorldPartition::from_scene(&self.scene, self.world_cell_size)
-    }
-
     /// Reuse the export index across edits, rebuilding when the cell size changes.
     pub fn refresh_world_index(&mut self) -> Result<&gana_core::WorldPartition, String> {
         if self
@@ -2093,7 +2089,10 @@ impl Editor {
                 .unwrap()
                 .refresh_from_scene(&self.scene)?;
         } else {
-            self.world_index = Some(self.build_world_index()?);
+            self.world_index = Some(gana_core::WorldPartition::from_scene_cached(
+                &self.scene,
+                self.world_cell_size,
+            )?);
         }
         Ok(self.world_index.as_ref().unwrap())
     }
@@ -8719,7 +8718,7 @@ mod tests {
     fn world_index_export_uses_editor_cell_size() {
         let mut editor = Editor::default();
         editor.resize_world_cells(false);
-        assert_eq!(editor.build_world_index().unwrap().cell_size(), 64.);
+        assert_eq!(editor.refresh_world_index().unwrap().cell_size(), 64.);
         for _ in 0..10 {
             editor.resize_world_cells(false);
         }
@@ -8744,11 +8743,17 @@ mod tests {
         editor.refresh_world_index().unwrap();
         editor.scene.objects[0].transform.position[0] = 200.;
         let refreshed = editor.refresh_world_index().unwrap().clone();
-        assert_eq!(refreshed, editor.build_world_index().unwrap());
+        assert_eq!(
+            refreshed,
+            gana_core::WorldPartition::from_scene(&editor.scene, editor.world_cell_size).unwrap()
+        );
         editor.resize_world_cells(false);
         let resized = editor.refresh_world_index().unwrap().clone();
         assert_eq!(resized.cell_size(), editor.world_cell_size);
-        assert_eq!(resized, editor.build_world_index().unwrap());
+        assert_eq!(
+            resized,
+            gana_core::WorldPartition::from_scene(&editor.scene, editor.world_cell_size).unwrap()
+        );
     }
 
     #[test]

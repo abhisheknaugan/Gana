@@ -1455,3 +1455,5 @@ World partitions store large bounds in a sparse set when expanding cell referenc
 Large world bounds use a lazy bounding hierarchy for spatial queries. Index and catalog records stream through buffered file IO with atomic replacement on successful writes. The decoded indexes remain resident.
 
 World index refresh preserves unchanged entries and refits moved large bounds. The editor reuses its export index across scene edits and rebuilds when cell size changes.
+
+Editor world-index refresh retains local bounds and composed transforms. Unchanged objects reuse their world bounds and only changed entries update the index. The cache is opt-in for other callers.

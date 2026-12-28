@@ -1,6 +1,6 @@
 use crate::Scene;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::io::{BufRead, Cursor, Write};
 use std::sync::OnceLock;
 
@@ -235,6 +235,20 @@ pub struct WorldPartition {
     items: BTreeMap<u64, PartitionBounds>,
     wide_items: BTreeSet<u64>,
     wide_index: OnceLock<WideBoundsTree>,
+    scene_transforms: Option<Box<crate::WorldTransformCache>>,
+    scene_bounds_cache: HashMap<u64, SceneBoundsEntry>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SceneBoundsEntry {
+    world: crate::Affine,
+    local: [[f32; 3]; 2],
+    bounds: PartitionBounds,
+}
+
+struct SceneBoundsChanges {
+    entries: Vec<(u64, SceneBoundsEntry)>,
+    reused: usize,
 }
 
 /// Changes applied when refreshing an index from an authored scene.
@@ -244,6 +258,10 @@ pub struct WorldPartitionUpdate {
     pub moved: usize,
     pub removed: usize,
     pub unchanged: usize,
+    /// Objects whose cached world bounds were reused.
+    pub bounds_reused: usize,
+    /// Objects whose world bounds were calculated during this refresh.
+    pub bounds_computed: usize,
 }
 
 impl Clone for WorldPartition {
@@ -254,6 +272,8 @@ impl Clone for WorldPartition {
             items: self.items.clone(),
             wide_items: self.wide_items.clone(),
             wide_index: OnceLock::new(),
+            scene_transforms: None,
+            scene_bounds_cache: HashMap::new(),
         }
     }
 }
@@ -278,6 +298,8 @@ impl WorldPartition {
             items: BTreeMap::new(),
             wide_items: BTreeSet::new(),
             wide_index: OnceLock::new(),
+            scene_transforms: None,
+            scene_bounds_cache: HashMap::new(),
         })
     }
 
@@ -291,14 +313,37 @@ impl WorldPartition {
         Self::from_scene_transforms(scene, cell_size, &transforms)
     }
 
+    /// Build an index with bounds and transform snapshots for subsequent scene edits.
+    pub fn from_scene_cached(scene: &Scene, cell_size: f64) -> Result<Self, String> {
+        let mut cache = crate::WorldTransformCache::default();
+        let transforms = cache.resolve(scene)?;
+        let mut index = Self::from_scene_transforms_cached(scene, cell_size, &transforms, true)?;
+        index.scene_transforms = Some(Box::new(cache));
+        Ok(index)
+    }
+
     pub(crate) fn from_scene_transforms(
         scene: &Scene,
         cell_size: f64,
         transforms: &[crate::Affine],
     ) -> Result<Self, String> {
+        Self::from_scene_transforms_cached(scene, cell_size, transforms, false)
+    }
+
+    fn from_scene_transforms_cached(
+        scene: &Scene,
+        cell_size: f64,
+        transforms: &[crate::Affine],
+        cache_bounds: bool,
+    ) -> Result<Self, String> {
         let mut index = Self::new(cell_size)?;
-        for (id, bounds) in Self::scene_bounds(scene, transforms)? {
-            index.insert(id, bounds)?;
+        let empty = HashMap::new();
+        let bounds = Self::scene_bounds(scene, transforms, cache_bounds.then_some(&empty))?;
+        for &(id, entry) in &bounds.entries {
+            index.insert(id, entry.bounds)?;
+        }
+        if cache_bounds {
+            index.scene_bounds_cache.extend(bounds.entries);
         }
         Ok(index)
     }
@@ -306,15 +351,18 @@ impl WorldPartition {
     /// Refresh bounds from the current scene, preserving the index for unchanged
     /// objects and refitting large moved objects. Invalid scenes leave it intact.
     pub fn refresh_from_scene(&mut self, scene: &Scene) -> Result<WorldPartitionUpdate, String> {
-        let transforms = scene.world_transforms()?;
-        let bounds = Self::scene_bounds(scene, &transforms)?;
-        for &(id, bound) in &bounds {
+        let transforms = self
+            .scene_transforms
+            .get_or_insert_with(Default::default)
+            .resolve(scene)?;
+        let bounds = Self::scene_bounds(scene, &transforms, Some(&self.scene_bounds_cache))?;
+        for &(id, entry) in &bounds.entries {
             if id == 0 {
                 return Err("World item ID must be nonzero".into());
             }
-            self.item_span(bound)?;
+            self.item_span(entry.bounds)?;
         }
-        let ids: BTreeSet<_> = bounds.iter().map(|(id, _)| *id).collect();
+        let ids: HashSet<_> = scene.objects.iter().map(|object| object.id).collect();
         let removed: Vec<_> = self
             .items
             .keys()
@@ -323,12 +371,16 @@ impl WorldPartition {
             .collect();
         let mut update = WorldPartitionUpdate {
             removed: removed.len(),
+            unchanged: bounds.reused,
+            bounds_reused: bounds.reused,
+            bounds_computed: bounds.entries.len(),
             ..Default::default()
         };
         for id in removed {
             self.remove(id);
         }
-        for (id, bound) in bounds {
+        for &(id, entry) in &bounds.entries {
+            let bound = entry.bounds;
             match self.items.get(&id) {
                 Some(previous) if *previous == bound => update.unchanged += 1,
                 Some(_) => {
@@ -341,17 +393,21 @@ impl WorldPartition {
                 }
             }
         }
+        self.scene_bounds_cache.retain(|id, _| ids.contains(id));
+        self.scene_bounds_cache.extend(bounds.entries);
         Ok(update)
     }
 
     fn scene_bounds(
         scene: &Scene,
         transforms: &[crate::Affine],
-    ) -> Result<Vec<(u64, PartitionBounds)>, String> {
+        previous: Option<&HashMap<u64, SceneBoundsEntry>>,
+    ) -> Result<SceneBoundsChanges, String> {
         if transforms.len() != scene.objects.len() {
             return Err("World transform count does not match scene".into());
         }
-        let mut bounds = Vec::with_capacity(scene.objects.len());
+        let mut entries = Vec::new();
+        let mut reused = 0;
         let mut meshes: BTreeMap<_, _> = scene
             .assets
             .iter()
@@ -392,24 +448,38 @@ impl WorldPartition {
                     local[1][axis] = local[1][axis].max(extent);
                 }
             }
-            let mut min = [f64::INFINITY; 2];
-            let mut max = [f64::NEG_INFINITY; 2];
-            for corner in 0..8 {
-                let p = world.point(std::array::from_fn(|i| local[(corner >> i) & 1][i]));
-                if !p.iter().all(|v| v.is_finite()) {
-                    return Err("World bounds overflow".into());
-                }
-                for (axis, value) in [p[0] as f64, p[2] as f64].into_iter().enumerate() {
-                    min[axis] = min[axis].min(value);
-                    max[axis] = max[axis].max(value);
-                }
+            let cached = previous
+                .and_then(|entries| entries.get(&object.id))
+                .filter(|entry| entry.world == world && entry.local == local);
+            if cached.is_some() {
+                reused += 1;
+                continue;
             }
-            bounds.push((object.id, PartitionBounds::new(min, max)?));
+            let result = {
+                let mut min = [f64::INFINITY; 2];
+                let mut max = [f64::NEG_INFINITY; 2];
+                for corner in 0..8 {
+                    let p = world.point(std::array::from_fn(|i| local[(corner >> i) & 1][i]));
+                    if !p.iter().all(|v| v.is_finite()) {
+                        return Err("World bounds overflow".into());
+                    }
+                    for (axis, value) in [p[0] as f64, p[2] as f64].into_iter().enumerate() {
+                        min[axis] = min[axis].min(value);
+                        max[axis] = max[axis].max(value);
+                    }
+                }
+                SceneBoundsEntry {
+                    world,
+                    local,
+                    bounds: PartitionBounds::new(min, max)?,
+                }
+            };
+            entries.push((object.id, result));
         }
         if !colliders.is_empty() {
             return Err("Missing world box collider object".into());
         }
-        Ok(bounds)
+        Ok(SceneBoundsChanges { entries, reused })
     }
 
     /// Serialize the source bounds. Cell membership is rebuilt on load.
@@ -520,6 +590,7 @@ impl WorldPartition {
         if self.items.get(&id) == Some(&bounds) {
             return Ok(());
         }
+        self.scene_bounds_cache.remove(&id);
         if wide && self.wide_items.contains(&id) {
             self.items.insert(id, bounds);
             let keep = self
@@ -548,6 +619,7 @@ impl WorldPartition {
         let Some(bounds) = self.items.remove(&id) else {
             return false;
         };
+        self.scene_bounds_cache.remove(&id);
         if self.wide_items.remove(&id) {
             self.wide_index.take();
             return true;
@@ -834,8 +906,29 @@ mod tests {
             ],
             ..Default::default()
         };
-        let mut index = WorldPartition::from_scene(&scene, 10.).unwrap();
-        assert_eq!(index.refresh_from_scene(&scene).unwrap().unchanged, 3);
+        let mut index = WorldPartition::from_scene_cached(&scene, 10.).unwrap();
+        let unchanged = index.refresh_from_scene(&scene).unwrap();
+        assert_eq!(
+            (
+                unchanged.unchanged,
+                unchanged.bounds_reused,
+                unchanged.bounds_computed
+            ),
+            (3, 3, 0)
+        );
+        index.insert(1, bounds([100., 100.], [101., 101.])).unwrap();
+        assert!(index.remove(2));
+        let restored = index.refresh_from_scene(&scene).unwrap();
+        assert_eq!(
+            (
+                restored.bounds_reused,
+                restored.bounds_computed,
+                restored.added,
+                restored.moved
+            ),
+            (1, 2, 1, 1)
+        );
+        assert_eq!(index, WorldPartition::from_scene(&scene, 10.).unwrap());
         scene.objects[0].transform.position[0] = 30.;
         scene.objects.pop();
         scene.objects.push(object(4, None, 50.));
@@ -846,6 +939,8 @@ mod tests {
                 moved: 2,
                 removed: 1,
                 unchanged: 0,
+                bounds_reused: 0,
+                bounds_computed: 3,
             }
         );
         assert_eq!(index, WorldPartition::from_scene(&scene, 10.).unwrap());
@@ -857,6 +952,101 @@ mod tests {
         scene.objects[0].mesh = Some(u64::MAX);
         assert!(index.refresh_from_scene(&scene).is_err());
         assert_eq!(index.encode().unwrap(), valid);
+    }
+
+    #[test]
+    fn cached_bounds_follow_collider_and_mesh_changes() {
+        use crate::{BoxCollider, Mesh, MeshAsset};
+        let mut scene = Scene::default();
+        for id in 1..=2 {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform::default(),
+            });
+        }
+        let mut index = WorldPartition::from_scene_cached(&scene, 10.).unwrap();
+        scene.box_colliders.push(BoxCollider {
+            object: 1,
+            half_extents: [5., 1., 3.],
+            trigger: false,
+            body: None,
+        });
+        let update = index.refresh_from_scene(&scene).unwrap();
+        assert_eq!(
+            (update.bounds_reused, update.bounds_computed, update.moved),
+            (1, 1, 1)
+        );
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [8., 0., 0.], [0., 0., 8.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Larger".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects[1].mesh = Some(mesh);
+        let update = index.refresh_from_scene(&scene).unwrap();
+        assert_eq!(
+            (update.bounds_reused, update.bounds_computed, update.moved),
+            (1, 1, 1)
+        );
+        assert_eq!(index, WorldPartition::from_scene(&scene, 10.).unwrap());
+        scene.assets[0].mesh = std::sync::Arc::new(
+            Mesh::new(
+                vec![[0., 0., 0.], [16., 0., 0.], [0., 0., 16.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap(),
+        );
+        let update = index.refresh_from_scene(&scene).unwrap();
+        assert_eq!(
+            (update.bounds_reused, update.bounds_computed, update.moved),
+            (1, 1, 1)
+        );
+        assert_eq!(index, WorldPartition::from_scene(&scene, 10.).unwrap());
+    }
+
+    #[test]
+    #[ignore = "synthetic scene bounds refresh benchmark"]
+    fn benchmark_scene_bounds_refresh_against_rebuild() {
+        use std::time::{Duration, Instant};
+        let mut scene = Scene::default();
+        for id in 1..=50_000 {
+            let x = ((id - 1) % 250) as f32 * 4.;
+            let z = ((id - 1) / 250) as f32 * 4.;
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform {
+                    position: [x, 0., z],
+                    ..Default::default()
+                },
+            });
+        }
+        let mut index = WorldPartition::from_scene_cached(&scene, 128.).unwrap();
+        let mut refresh = Duration::ZERO;
+        let mut rebuild = Duration::ZERO;
+        for step in 0..10 {
+            scene.objects[step].transform.position[0] += 1.;
+            let start = Instant::now();
+            let update = index.refresh_from_scene(&scene).unwrap();
+            refresh += start.elapsed();
+            assert_eq!((update.bounds_reused, update.bounds_computed), (49_999, 1));
+            let start = Instant::now();
+            let full = WorldPartition::from_scene(&scene, 128.).unwrap();
+            rebuild += start.elapsed();
+            assert_eq!(index, full);
+        }
+        println!(
+            "Scene bounds 50000 objects 10 sparse edits: refresh {refresh:?}, rebuild {rebuild:?}"
+        );
     }
 
     #[test]

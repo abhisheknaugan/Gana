@@ -134,3 +134,5 @@ Visibility now skips the pose comparison for identical immutable snapshots while
 The [world index evidence](engineering-evidence/world-index-scale.md) also measures hierarchical queries and records buffered index and catalog IO.
 
 The editor now refreshes its cached world export index. The [world index evidence](engineering-evidence/world-index-scale.md) includes sparse refit measurements and remaining rebuild costs.
+
+The [world index evidence](engineering-evidence/world-index-scale.md) records cached scene bounds and a sparse-edit refresh benchmark. Full scene scans and cache memory remain under review.
