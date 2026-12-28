@@ -3,7 +3,10 @@ use gana_core::Scene;
 use gana_runtime::{
     StreamConfig, StreamedWorld, WorldBundle, WorldDiagnostics, WorldStreamOptions,
 };
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 pub fn stream_config() -> StreamConfig {
     StreamConfig {
@@ -24,6 +27,7 @@ pub fn stream_options() -> WorldStreamOptions {
 
 /// A read-only presentation snapshot. Cell IO stays in the runtime's worker.
 pub struct WorldPreview {
+    root: PathBuf,
     world: StreamedWorld,
     scene: Scene,
     dirty: bool,
@@ -31,6 +35,7 @@ pub struct WorldPreview {
 
 impl WorldPreview {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let root = path.canonicalize().map_err(|e| e.to_string())?;
         let world = StreamedWorld::with_asset_caches(
             WorldBundle::open(path)?,
             stream_config(),
@@ -43,6 +48,7 @@ impl WorldPreview {
         )?;
         let scene = world.snapshot()?;
         Ok(Self {
+            root,
             world,
             scene,
             dirty: false,
@@ -97,6 +103,9 @@ impl WorldPreview {
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
     }
     pub fn diagnostics(&self) -> WorldDiagnostics {
         self.world.diagnostics()
@@ -205,6 +214,9 @@ pub struct CheckpointEffects<'a> {
 }
 
 impl StreamedGame {
+    pub fn world_root(&self) -> &Path {
+        self.preview.root()
+    }
     pub fn stream_metrics(&self) -> gana_runtime::WorldStreamMetrics {
         self.preview.stream_metrics()
     }

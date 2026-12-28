@@ -38,6 +38,9 @@ pub fn run(
     let window = Window::new()?;
     let result = unsafe {
         let (buffers, draws, textures) = gl::draw_apis()?;
+        let mut streamed_virtual =
+            crate::streamed_virtual_textures::StreamedVirtualTextures::new(world.root(), textures);
+        let mut virtual_textures = None;
         let material_api = gl::material_api()?;
         let mut program = GlMaterialProgram::new(material_api)?;
         let mut shadows =
@@ -142,21 +145,24 @@ pub fn run(
                 }
             }
             let frame = lights.frame(camera, world.scene(), &mut program)?;
+            streamed_virtual.update(world.scene(), &mut virtual_textures, profile.is_some())?;
             textures.begin_frame();
             let shadow = match &mut profile {
                 Some(profile) if profiling_frame => profile.measure_shadow(|| {
-                    shadows.render(
+                    shadows.render_with_virtual(
                         ShadowSource::Scene(world.scene()),
                         camera,
                         &frame,
                         &mut textures,
+                        virtual_textures.as_mut(),
                     )
                 })?,
-                _ => shadows.render(
+                _ => shadows.render_with_virtual(
                     ShadowSource::Scene(world.scene()),
                     camera,
                     &frame,
                     &mut textures,
+                    virtual_textures.as_mut(),
                 )?,
             };
             program.set_directional_shadow(shadow);
@@ -170,18 +176,42 @@ pub fn run(
             );
             glEnable(0x0b71);
             glClear(0x4000 | 0x0100);
-            renderer.render_world(
-                world.scene(),
-                &mut terrain,
-                camera.terrain_view(500., 2., 16, 65536)?,
-                &mut textures,
-                &program,
-                &frame,
-            )?;
+            let view = camera.terrain_view(500., 2., 16, 65536)?;
+            if let Some(virtual_textures) = &mut virtual_textures {
+                let (_, _, streaming) = renderer.render_world_virtual(
+                    world.scene(),
+                    &mut terrain,
+                    gana_runtime::GlVirtualWorldView {
+                        terrain: view,
+                        material: &frame,
+                        selection: None,
+                        viewport: Some([width as u32, height as u32]),
+                    },
+                    &mut gana_runtime::GlWorldVirtualBindings {
+                        textures: &mut textures,
+                        virtual_textures,
+                    },
+                    &program,
+                    |_| true,
+                )?;
+                if let Some(profile) = &mut profile {
+                    profile.record_virtual_textures(streaming, virtual_textures.memory());
+                }
+            } else {
+                renderer.render_world(
+                    world.scene(),
+                    &mut terrain,
+                    view,
+                    &mut textures,
+                    &program,
+                    &frame,
+                )?;
+            }
             if smoke
                 && diagnostics.resident_cells > 0
                 && terrain.surface_deferred_objects() == 0
                 && terrain.pending_seam_objects() == 0
+                && (world.scene().virtual_texture_bindings.is_empty() || virtual_textures.is_some())
                 && loaded_frames == 0
             {
                 let mut center = [0u8; 4];
@@ -225,6 +255,7 @@ pub fn run(
                 && diagnostics.resident_cells > 0
                 && terrain.surface_deferred_objects() == 0
                 && terrain.pending_seam_objects() == 0
+                && (world.scene().virtual_texture_bindings.is_empty() || virtual_textures.is_some())
             {
                 loaded_frames += 1;
                 if loaded_frames >= 3 {

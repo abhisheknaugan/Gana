@@ -5231,6 +5231,16 @@
             "evidence": "crates/gana_player/tests/world_virtual_export.rs#portable_world_export_copies_products_before_publishing"
           },
           {
+            "name": "Reuse registered virtual pages across streamed binding changes",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/scene_virtual_textures.rs#streamed_rebinding_reuses_pages_and_is_atomic"
+          },
+          {
+            "name": "Prepare streamed world virtual products with cancellation",
+            "status": "done",
+            "evidence": "crates/gana_player/src/streamed_virtual_textures.rs#world_preparation_checks_products_and_cancellation"
+          },
+          {
             "name": "Retain vegetation material bindings in the global world scene",
             "status": "done",
             "evidence": "crates/gana_core/src/world_cells.rs#vegetation_virtual_bindings_remain_global_without_resident_cells"

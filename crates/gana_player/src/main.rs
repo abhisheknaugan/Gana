@@ -13,6 +13,8 @@ mod pass_timer;
 #[cfg(windows)]
 mod shadows;
 #[cfg(windows)]
+mod streamed_virtual_textures;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 mod world_window;

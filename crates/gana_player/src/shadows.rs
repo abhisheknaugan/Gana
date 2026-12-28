@@ -253,16 +253,6 @@ impl PlayerShadows {
         (self.reuse_count, self.refresh_count)
     }
 
-    pub fn render(
-        &mut self,
-        source: ShadowSource<'_>,
-        camera: RenderCamera,
-        frame: &MaterialFrame,
-        textures: &mut GlTextureDevice,
-    ) -> Result<Option<DirectionalShadow>, String> {
-        self.render_with_virtual(source, camera, frame, textures, None)
-    }
-
     pub fn render_with_virtual(
         &mut self,
         mut source: ShadowSource<'_>,

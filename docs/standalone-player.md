@@ -434,5 +434,8 @@ Run the dense moving reference check with "cargo test --release -p gana_player -
 For a world with virtual material bindings, export a portable directory with
 `cargo run -p gana_player --bin gana_world_export_portable -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE`.
 Use `--asset-root DIRECTORY` when products live in a separate project folder.
-The export verifies products before publishing. Streamed world preview virtual
-page rendering remains open.
+The export verifies products before publishing. Windows world preview and
+gameplay prepare virtual textures on a worker and install GPU resources over
+multiple frames. Known manifests retain their cache across cell changes.
+New manifests rebuild the registry. Representative GPU traversal qualification
+remains open.

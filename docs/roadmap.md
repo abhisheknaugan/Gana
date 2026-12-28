@@ -1373,9 +1373,11 @@ The editor previews and imports tiled heightmaps with editable sampling. Seam sc
 World partitioning preserves virtual material bindings with each referenced mesh.
 Vegetation bindings remain in the global scene. Resident snapshots deduplicate
 shared channels and reject conflicts. A disk-backed world test checks bindings
-after streaming between cells. Virtual page rendering and product packaging for
-streamed world previews remain open under V1-04 and V1-11.
+after streaming between cells.
 
 The editor world export and portable world export command now copy and verify
-virtual texture products before publishing the world directory. Streamed preview
-virtual page rendering remains open under V1-04 and V1-11.
+virtual texture products before publishing the world directory. The Windows
+world preview and streamed player prepare virtual materials on a worker and
+install GPU resources incrementally. Known manifests retain their page cache
+across cell changes. New manifests require a registry rebuild. Sustained
+traversal and GPU qualification remain open under V1-04 and V1-11.

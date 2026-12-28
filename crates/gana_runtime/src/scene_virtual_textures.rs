@@ -128,6 +128,28 @@ impl SceneVirtualTextures {
         })
     }
 
+    /// Switch the active bindings without discarding resident pages. Returns
+    /// false when a new manifest requires a new registry. Failure leaves the
+    /// existing bindings unchanged.
+    pub fn rebind_scene(&mut self, scene: &Scene) -> Result<bool, String> {
+        scene.validate_virtual_texture_bindings()?;
+        let mut bindings = BTreeMap::new();
+        for binding in &scene.virtual_texture_bindings {
+            let Some(&id) = self.manifests.get(&binding.manifest) else {
+                return Ok(false);
+            };
+            if self.usage.get(&id) != Some(&binding.channel.usage()) {
+                return Err(format!(
+                    "Virtual texture usage mismatch: {}",
+                    binding.manifest
+                ));
+            }
+            bindings.insert((binding.mesh, binding.material, binding.channel), id);
+        }
+        self.bindings = bindings;
+        Ok(true)
+    }
+
     pub fn texture(
         &self,
         mesh: u64,
@@ -322,5 +344,50 @@ mod tests {
         })
         .is_err());
         assert!(SceneVirtualTextures::new(&scene, 4, 2, |_| Err("missing".into())).is_err());
+    }
+
+    #[test]
+    fn streamed_rebinding_reuses_pages_and_is_atomic() {
+        let scene = scene();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut loads = 0;
+        let mut textures = SceneVirtualTextures::new(&scene, 4, 2, |_| {
+            loads += 1;
+            Ok(Arc::new(Source {
+                usage: TextureUsage::Color,
+                reads: Arc::clone(&reads),
+            }))
+        })
+        .unwrap();
+        let id = textures
+            .texture(scene.assets[0].id, 0, MaterialTextureChannel::BaseColor)
+            .unwrap();
+        assert_eq!(textures.schedule(1).unwrap(), 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while textures.poll(1).is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let resident = textures.revision();
+        let mut unloaded = scene.clone();
+        unloaded.virtual_texture_bindings.clear();
+        assert!(textures.rebind_scene(&unloaded).unwrap());
+        assert!(textures.matches_scene(&unloaded));
+        assert!(textures.rebind_scene(&scene).unwrap());
+        assert_eq!(
+            textures.texture(scene.assets[0].id, 0, MaterialTextureChannel::BaseColor),
+            Some(id)
+        );
+        let mut missing = scene.clone();
+        missing.virtual_texture_bindings[0].manifest = "textures/new.gvt".into();
+        assert!(!textures.rebind_scene(&missing).unwrap());
+        assert!(textures.matches_scene(&scene));
+        let mut wrong_usage = scene.clone();
+        wrong_usage.virtual_texture_bindings[0].channel = MaterialTextureChannel::Normal;
+        assert!(textures.rebind_scene(&wrong_usage).is_err());
+        assert!(textures.matches_scene(&scene));
+        assert_eq!(loads, 1);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(textures.revision(), resident);
     }
 }

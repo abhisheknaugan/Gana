@@ -295,6 +295,11 @@ impl GlSceneVirtualTextures {
         &self.registry
     }
 
+    /// Reuse the existing atlas and page cache when all manifests are known.
+    pub fn rebind_scene(&mut self, scene: &Scene) -> Result<bool, String> {
+        self.registry.rebind_scene(scene)
+    }
+
     pub fn revision(&self) -> u64 {
         self.registry.revision()
     }

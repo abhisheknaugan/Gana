@@ -277,7 +277,15 @@ fn run_inner(
         };
         let texture_api = textures;
         let mut textures = GlTextureDevice::new(texture_api, 128 * 1024 * 1024);
-        let mut virtual_textures = if session.scene().virtual_texture_bindings.is_empty() {
+        let mut streamed_virtual = game.as_ref().map(|game| {
+            crate::streamed_virtual_textures::StreamedVirtualTextures::new(
+                game.world_root(),
+                texture_api,
+            )
+        });
+        let mut virtual_textures = if game.is_some()
+            || session.scene().virtual_texture_bindings.is_empty()
+        {
             None
         } else {
             let mut max_side = 0;
@@ -698,6 +706,9 @@ fn run_inner(
             if let Some(profile) = &mut profile {
                 profile.begin()?;
             }
+            if let Some(streamed) = &mut streamed_virtual {
+                streamed.update(session.scene(), &mut virtual_textures, profile.is_some())?;
+            }
             let frame = lights.frame(camera, session.scene(), &mut program)?;
             if smoke && frames == 0 {
                 println!("Player lighting: {}", lights.description());
@@ -1067,7 +1078,9 @@ fn run_inner(
                 }
             }
             if smoke && frames >= 3 {
-                if virtual_textures.is_some() && virtual_pages_uploaded == 0 {
+                if !session.scene().virtual_texture_bindings.is_empty()
+                    && virtual_pages_uploaded == 0
+                {
                     if Instant::now() >= smoke_hlod_deadline {
                         return Err("Timed out waiting for virtual texture page streaming".into());
                     }
