@@ -114,6 +114,7 @@ impl MaterialFrame {
 pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
+    depth: bool,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
     shadow: std::cell::Cell<Option<crate::DirectionalShadow>>,
@@ -122,7 +123,7 @@ pub struct GlMaterialProgram {
     _thread: PhantomData<Rc<()>>,
 }
 
-const UNIFORMS: [&str; 49] = [
+const UNIFORMS: [&str; 50] = [
     "shadow_enabled",
     "shadow_map",
     "shadow_clip",
@@ -167,6 +168,7 @@ const UNIFORMS: [&str; 49] = [
     "virtual_root",
     "virtual_columns",
     "virtual_base",
+    "virtual_role",
     "has_base",
     "has_normal",
     "has_metallic_roughness",
@@ -217,6 +219,7 @@ impl GlMaterialProgram {
         let result = Self {
             api,
             program,
+            depth,
             uniforms,
             frame_ready: std::cell::Cell::new(false),
             shadow: std::cell::Cell::new(None),
@@ -429,6 +432,7 @@ impl GlMaterialProgram {
         unsafe {
             (self.api.use_program)(self.program);
             (self.api.uniform_1i)(self.location("virtual_base"), 0);
+            (self.api.uniform_1i)(self.location("virtual_role"), 0);
             (self.api.uniform_4fv)(self.location("base_color"), 1, m.base_color.as_ptr());
             (self.api.uniform_3fv)(self.location("emissive"), 1, m.emissive.as_ptr());
             for (name, value) in [
@@ -462,9 +466,31 @@ impl GlMaterialProgram {
         info: crate::VirtualTextureInfo,
         columns: u32,
     ) -> Result<(), String> {
+        self.bind_virtual_map(crate::VirtualMaterialMap::BaseColor, info, columns)
+    }
+
+    /// Select the channel sampled from the atlas on units 10 and 11.
+    /// Call `bind_surface` first and bind the matching atlas with `bind_map`.
+    /// Other channels continue to use their ordinary texture bindings.
+    pub fn bind_virtual_map(
+        &self,
+        map: crate::VirtualMaterialMap,
+        info: crate::VirtualTextureInfo,
+        columns: u32,
+    ) -> Result<(), String> {
+        if self.depth && map != crate::VirtualMaterialMap::BaseColor {
+            return Err("Depth rendering only samples virtual base color".into());
+        }
         if !self.frame_ready.get() || !info.valid() || columns == 0 || columns > i32::MAX as u32 {
             return Err("Invalid virtual material binding".into());
         }
+        let has_channel = match map {
+            crate::VirtualMaterialMap::BaseColor => "has_base",
+            crate::VirtualMaterialMap::Normal => "has_normal",
+            crate::VirtualMaterialMap::MetallicRoughness => "has_metallic_roughness",
+            crate::VirtualMaterialMap::Emissive => "has_emissive",
+            crate::VirtualMaterialMap::Occlusion => "has_occlusion",
+        };
         self.check()?;
         let size = [info.width as f32, info.height as f32, info.tile as f32];
         unsafe {
@@ -472,8 +498,12 @@ impl GlMaterialProgram {
             (self.api.uniform_3fv)(self.location("virtual_size"), 1, size.as_ptr());
             (self.api.uniform_1i)(self.location("virtual_root"), i32::from(info.root()));
             (self.api.uniform_1i)(self.location("virtual_columns"), columns as i32);
-            (self.api.uniform_1i)(self.location("virtual_base"), 1);
-            (self.api.uniform_1i)(self.location("has_base"), 1);
+            (self.api.uniform_1i)(
+                self.location("virtual_base"),
+                i32::from(map == crate::VirtualMaterialMap::BaseColor),
+            );
+            (self.api.uniform_1i)(self.location("virtual_role"), map.shader_index());
+            (self.api.uniform_1i)(self.location(has_channel), 1);
         }
         self.check()
     }

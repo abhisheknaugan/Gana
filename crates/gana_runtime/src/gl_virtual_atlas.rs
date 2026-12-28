@@ -1,6 +1,6 @@
-//! OpenGL atlas and page-table storage for virtual base-color sampling.
+//! OpenGL atlas and page-table storage for virtual material sampling.
 use super::{GlTextureApi, RGBA, RGBA8, SRGB8_ALPHA8, TEXTURE_2D, UNSIGNED_BYTE};
-use crate::{TexturePage, VirtualPageTable, VirtualPageUpload};
+use crate::{TexturePage, VirtualMaterialMap, VirtualPageTable, VirtualPageUpload};
 use gana_core::TextureUsage;
 use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
 
@@ -266,6 +266,14 @@ impl GlVirtualAtlas {
         } else {
             Err(format!("OpenGL virtual atlas binding error 0x{error:04x}"))
         }
+    }
+
+    /// Bind a current table only when its atlas has the channel's color space.
+    pub fn bind_map(&self, texture: u64, map: VirtualMaterialMap) -> Result<(), String> {
+        if self.usage != map.usage() {
+            return Err("Virtual atlas usage does not match the material channel".into());
+        }
+        self.bind(texture)
     }
 
     pub fn remove(&mut self, slot: usize) {

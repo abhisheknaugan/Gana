@@ -3,6 +3,36 @@ use gana_core::{Texture, TextureUsage, VirtualTextureSource};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+/// The material channel sampled from a virtual atlas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VirtualMaterialMap {
+    BaseColor,
+    Normal,
+    MetallicRoughness,
+    Emissive,
+    Occlusion,
+}
+
+impl VirtualMaterialMap {
+    pub fn usage(self) -> TextureUsage {
+        match self {
+            Self::BaseColor | Self::Emissive => TextureUsage::Color,
+            Self::Normal => TextureUsage::Normal,
+            Self::MetallicRoughness | Self::Occlusion => TextureUsage::Data,
+        }
+    }
+
+    pub(crate) fn shader_index(self) -> i32 {
+        match self {
+            Self::BaseColor => 1,
+            Self::Normal => 2,
+            Self::MetallicRoughness => 3,
+            Self::Emissive => 4,
+            Self::Occlusion => 5,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TexturePage {
     pub texture: u64,
@@ -481,6 +511,20 @@ impl VirtualTextureStreamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_channels_require_matching_texture_usage() {
+        for (map, usage, index) in [
+            (VirtualMaterialMap::BaseColor, TextureUsage::Color, 1),
+            (VirtualMaterialMap::Normal, TextureUsage::Normal, 2),
+            (VirtualMaterialMap::MetallicRoughness, TextureUsage::Data, 3),
+            (VirtualMaterialMap::Emissive, TextureUsage::Color, 4),
+            (VirtualMaterialMap::Occlusion, TextureUsage::Data, 5),
+        ] {
+            assert_eq!(map.usage(), usage);
+            assert_eq!(map.shader_index(), index);
+        }
+    }
 
     #[test]
     #[ignore = "synthetic page-table construction benchmark"]

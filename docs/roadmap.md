@@ -27,7 +27,9 @@ An offline PNG converter produces individual tiles from sources up to 4096 pixel
 per side. Automatic tiled material sampling remains open under B04.
 Virtual texture products now feed the runtime page cache and OpenGL page device.
 Opt-in base-color and shadow sampling now resolve and filter across atlas pages.
-Automatic editor assignment, other material roles and asynchronous reads remain open.
+The material shader also supports virtual normal, metallic-roughness, emissive
+and occlusion channels. Simultaneous virtual channels, automatic editor assignment
+and asynchronous reads remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

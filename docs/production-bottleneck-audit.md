@@ -62,8 +62,12 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   with 512 requested fine pages took 50.5 ms in a release run. Reuse tables until
   the streamer revision changes. Run
   `cargo test --release -p gana_runtime --lib virtual_page_table_scale_benchmark -- --ignored --nocapture`.
-  Automatic editor assignment, other material roles, asynchronous reads and
-  production GPU qualification remain open.
+  The material shader also supports virtual normal, metallic-roughness, emissive
+  and occlusion channels. The atlas checks channel usage before binding. The
+  Windows WGL smoke exercises each channel and checks emissive and occlusion
+  readback. A single atlas and table pair currently serves one virtual channel
+  per draw. Simultaneous virtual channels, automatic editor assignment,
+  asynchronous reads and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

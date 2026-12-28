@@ -25,8 +25,12 @@ previous GPU allocation on upload failure. Callers must reconcile failed uploads
 with the streamer. A physical atlas and page table support opt-in base-color
 sampling in the material and directional depth shaders. Each bilinear tap
 resolves its own page, including at wrap boundaries. The streamer revision lets
-callers reuse tables until mappings change. Other material roles, automatic
-scene assignment and asynchronous reads remain open.
+callers reuse tables until mappings change. Normal, metallic-roughness, emissive
+and occlusion channels can also use the atlas in the material shader. Atlas usage
+must match the channel's color space. One virtual channel can be bound per draw
+with the current atlas and table pair. Other channels can use ordinary textures.
+Directional depth samples virtual base color only. Simultaneous virtual channels,
+automatic scene assignment and asynchronous reads remain open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
@@ -741,7 +745,7 @@ Use `python tools/compare_benchmarks.py baseline.json candidate.json` to compare
 
 ## Virtual texture residency
 
-The runtime tracks tiled texture requests, coarse mip fallback and physical slots with pinned roots and least recently used eviction. The caller owns GPU page uploads and page table updates. Sparse GPU texture sampling remains to be implemented.
+The runtime tracks tiled texture requests, coarse mip fallback and physical slots with pinned roots and least recently used eviction. The caller owns GPU page uploads and page table updates. The OpenGL atlas samples physical pages through a page table. Hardware sparse texture allocation remains unimplemented.
 
 ## Diffuse light probes
 

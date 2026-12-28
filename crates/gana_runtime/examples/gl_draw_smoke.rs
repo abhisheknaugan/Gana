@@ -15,13 +15,13 @@ mod windows {
     use std::ffi::c_void;
     type Handle = *mut c_void;
 
-    struct TestVirtualSource;
+    struct TestVirtualSource(gana_core::TextureUsage);
     impl gana_core::VirtualTextureSource for TestVirtualSource {
         fn dimensions(&self) -> (u32, u32, u32) {
             (64, 64, 32)
         }
         fn usage(&self) -> gana_core::TextureUsage {
-            gana_core::TextureUsage::Color
+            self.0
         }
         fn read_page(&self, mip: u8, x: u32, _: u32) -> Result<Texture, String> {
             let color = if mip != 0 {
@@ -718,7 +718,10 @@ mod windows {
         };
         let mut virtual_stream =
             gana_runtime::VirtualTextureStreamer::new(5).ok_or("Invalid virtual slots")?;
-        if !virtual_stream.register(1, std::sync::Arc::new(TestVirtualSource)) {
+        if !virtual_stream.register(
+            1,
+            std::sync::Arc::new(TestVirtualSource(gana_core::TextureUsage::Color)),
+        ) {
             return Err("Virtual source registration failed".into());
         }
         virtual_stream.begin_frame();
@@ -726,7 +729,8 @@ mod windows {
             atlas.install(&upload)?;
         }
         let mut draw_virtual = |atlas: &mut gana_runtime::GlVirtualAtlas,
-                                stream: &gana_runtime::VirtualTextureStreamer|
+                                stream: &gana_runtime::VirtualTextureStreamer,
+                                map: gana_runtime::VirtualMaterialMap|
          -> Result<[u8; 4], String> {
             let table = stream.page_table(1, 64)?;
             atlas.set_table(&table)?;
@@ -738,12 +742,15 @@ mod windows {
                 &instances,
                 &textured_batches,
                 |_, range, material| {
-                    let surface =
+                    let mut surface =
                         gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    if map == gana_runtime::VirtualMaterialMap::Emissive {
+                        surface.material.emissive = [1.; 3];
+                    }
                     let keys = textures.bind_surface(&textured, surface)?;
                     material_program.bind_surface(surface, keys)?;
-                    atlas.bind(1)?;
-                    material_program.bind_virtual_base(table.info, atlas.columns())
+                    atlas.bind_map(1, map)?;
+                    material_program.bind_virtual_map(map, table.info, atlas.columns())
                 },
             )?;
             let mut pixel = [0u8; 4];
@@ -752,7 +759,11 @@ mod windows {
             }
             Ok(pixel)
         };
-        let fallback = draw_virtual(&mut atlas, &virtual_stream)?;
+        let fallback = draw_virtual(
+            &mut atlas,
+            &virtual_stream,
+            gana_runtime::VirtualMaterialMap::BaseColor,
+        )?;
         if fallback[0] < 80 || u16::from(fallback[0]) < u16::from(fallback[1]) + 50 {
             return Err(format!("Virtual fallback failed: {fallback:?}"));
         }
@@ -772,9 +783,97 @@ mod windows {
         for upload in virtual_stream.update(4) {
             atlas.install(&upload)?;
         }
-        let filtered = draw_virtual(&mut atlas, &virtual_stream)?;
+        let filtered = draw_virtual(
+            &mut atlas,
+            &virtual_stream,
+            gana_runtime::VirtualMaterialMap::BaseColor,
+        )?;
         if filtered[1] < 35 || filtered[2] < 35 || filtered[0] > 50 {
             return Err(format!("Virtual page seam filtering failed: {filtered:?}"));
+        }
+        material_program.bind_frame(&MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [0.; 3],
+            ..frame
+        })?;
+        let emission = draw_virtual(
+            &mut atlas,
+            &virtual_stream,
+            gana_runtime::VirtualMaterialMap::Emissive,
+        )?;
+        if emission[0] > 50 || emission[1] < 35 || emission[2] < 35 {
+            return Err(format!("Virtual emissive filtering failed: {emission:?}"));
+        }
+        if atlas
+            .bind_map(1, gana_runtime::VirtualMaterialMap::Normal)
+            .is_ok()
+        {
+            return Err("Color atlas accepted a normal channel".into());
+        }
+        for (usage, maps) in [
+            (
+                gana_core::TextureUsage::Normal,
+                &[gana_runtime::VirtualMaterialMap::Normal][..],
+            ),
+            (
+                gana_core::TextureUsage::Data,
+                &[
+                    gana_runtime::VirtualMaterialMap::MetallicRoughness,
+                    gana_runtime::VirtualMaterialMap::Occlusion,
+                ][..],
+            ),
+        ] {
+            let mut channel_atlas = unsafe {
+                gana_runtime::GlVirtualAtlas::new(
+                    texture_api,
+                    sub_image,
+                    32,
+                    5,
+                    3,
+                    max_side as u32,
+                    usage,
+                )?
+            };
+            let mut stream =
+                gana_runtime::VirtualTextureStreamer::new(5).ok_or("Invalid virtual slots")?;
+            if !stream.register(1, std::sync::Arc::new(TestVirtualSource(usage))) {
+                return Err("Virtual channel registration failed".into());
+            }
+            stream.begin_frame();
+            for upload in stream.update(1) {
+                channel_atlas.install(&upload)?;
+            }
+            for y in 0..2 {
+                for x in 0..2 {
+                    stream.request(
+                        gana_runtime::TexturePage {
+                            texture: 1,
+                            mip: 0,
+                            x,
+                            y,
+                        },
+                        1.,
+                    );
+                }
+            }
+            for upload in stream.update(4) {
+                channel_atlas.install(&upload)?;
+            }
+            for &map in maps {
+                if map == gana_runtime::VirtualMaterialMap::Occlusion {
+                    material_program.bind_frame(&MaterialFrame {
+                        ambient_color: [1.; 3],
+                        light_color: [0.; 3],
+                        ..frame
+                    })?;
+                }
+                let pixel = draw_virtual(&mut channel_atlas, &stream, map)?;
+                if map == gana_runtime::VirtualMaterialMap::Occlusion
+                    && pixel[..3].iter().any(|&c| c > 20)
+                {
+                    return Err(format!("Virtual occlusion filtering failed: {pixel:?}"));
+                }
+            }
         }
         drop(atlas);
         let plain = gana_runtime::RenderSurface {
@@ -1116,6 +1215,20 @@ mod windows {
                 view_projection: shadow.clip,
                 ..frame
             })?;
+            if depth
+                .bind_virtual_map(
+                    gana_runtime::VirtualMaterialMap::Normal,
+                    gana_runtime::VirtualTextureInfo {
+                        width: 64,
+                        height: 64,
+                        tile: 32,
+                    },
+                    3,
+                )
+                .is_ok()
+            {
+                return Err("Depth accepted a non-base virtual channel".into());
+            }
             draw.draw_batches(&meshes, &instances, &caster, |_, range, material| {
                 let surface =
                     gana_runtime::resolve_render_surface(&textured, range.material, material);

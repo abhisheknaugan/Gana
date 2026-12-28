@@ -43,6 +43,7 @@ uniform vec3 virtual_size;
 uniform int virtual_root;
 uniform int virtual_columns;
 uniform int virtual_base;
+uniform int virtual_role;
 uniform int has_base;
 uniform int has_normal;
 uniform int has_metallic_roughness;
@@ -100,7 +101,7 @@ vec3 surface_normal() {
     tangent = safe_normal(tangent - n * dot(n, tangent), vec3(0));
     if (dot(tangent, tangent) < 0.5) return n;
     vec3 bitangent = safe_normal(cross(n, tangent), vec3(0)) * sign(det);
-    vec3 sample_normal = texture(normal_map, uv).xyz * 2.0 - 1.0;
+    vec3 sample_normal = (virtual_role == 2 ? virtual_sample(uv) : texture(normal_map, uv)).xyz * 2.0 - 1.0;
     sample_normal.xy *= normal_scale;
     return safe_normal(mat3(tangent, bitangent, n) * sample_normal, n);
 }
@@ -178,7 +179,7 @@ float directional_visibility(vec3 n, vec3 l) {
 void main() {
     vec4 base = base_color * (virtual_base != 0 ? virtual_sample(uv) : (has_base != 0 ? texture(base_map, uv) : vec4(1)));
     if (base_color.a >= 1.0 && has_base != 0 && base.a < 0.5) discard;
-    vec2 mr = has_metallic_roughness != 0 ? texture(metallic_roughness_map, uv).gb : vec2(1);
+    vec2 mr = has_metallic_roughness != 0 ? (virtual_role == 3 ? virtual_sample(uv) : texture(metallic_roughness_map, uv)).gb : vec2(1);
     float r = clamp(roughness * mr.x, 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
     vec3 n = surface_normal();
@@ -196,8 +197,8 @@ void main() {
     float nv = max(dot(n, v), 0.0001);
     vec3 f0 = mix(vec3(0.04), base.rgb, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
-    float ao = has_occlusion != 0 ? mix(1.0, texture(occlusion_map, uv).r, occlusion_strength) : 1.0;
-    vec3 emission = emissive * (has_emissive != 0 ? texture(emissive_map, uv).rgb : vec3(1));
+    float ao = has_occlusion != 0 ? mix(1.0, (virtual_role == 5 ? virtual_sample(uv) : texture(occlusion_map, uv)).r, occlusion_strength) : 1.0;
+    vec3 emission = emissive * (has_emissive != 0 ? (virtual_role == 4 ? virtual_sample(uv) : texture(emissive_map, uv)).rgb : vec3(1));
     vec3 hemisphere = mix(ground_color, sky_color, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 reflected = reflect(-v, n);
     vec3 environment = mix(ground_color, sky_color, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
