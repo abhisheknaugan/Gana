@@ -203,6 +203,20 @@ impl AudioMixer {
         self.slots.len()
     }
 
+    /// Grow the voice pool outside the real-time render callback.
+    pub fn ensure_voice_capacity(&mut self, capacity: usize) -> Result<(), String> {
+        if capacity > self.slots.len() {
+            self.slots
+                .try_reserve(capacity - self.slots.len())
+                .map_err(|_| "Insufficient memory for audio voices")?;
+            self.slots.resize_with(capacity, || Slot {
+                generation: 0,
+                voice: None,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_origin_shift(&self, delta: V) -> Result<(), String> {
         if !delta.iter().all(|v| v.is_finite()) {
             return Err("Invalid audio origin shift".into());
@@ -237,17 +251,12 @@ impl AudioMixer {
     }
 
     pub fn new(rate: u32, max_voices: usize) -> Result<Self, String> {
-        if !(8_000..=192_000).contains(&rate) || !(1..=1024).contains(&max_voices) {
+        if !(8_000..=192_000).contains(&rate) || max_voices == 0 {
             return Err("Invalid audio mixer configuration".into());
         }
-        Ok(Self {
+        let mut mixer = Self {
             rate,
-            slots: (0..max_voices)
-                .map(|_| Slot {
-                    generation: 0,
-                    voice: None,
-                })
-                .collect(),
+            slots: Vec::new(),
             listener: Listener::default(),
             master: 1.,
             buses: [1.; 3],
@@ -261,7 +270,9 @@ impl AudioMixer {
             reverb_target: [0., 0.35],
             reverb_ramp_frames: (rate as f32 * 0.02).round() as u32,
             reverb_remaining: 0,
-        })
+        };
+        mixer.ensure_voice_capacity(max_voices)?;
+        Ok(mixer)
     }
     pub fn set_listener(&mut self, mut listener: Listener) -> Result<(), String> {
         let n = length(listener.right);
@@ -325,19 +336,17 @@ impl AudioMixer {
 
     /// The strongest overlapping zone controls the listener's reverb.
     pub fn set_zones(&mut self, zones: Vec<AudioZone>) -> Result<(), String> {
-        if zones.len() > 128
-            || zones.iter().any(|z| {
-                !finite(z.center)
-                    || !z.inner_radius.is_finite()
-                    || !z.outer_radius.is_finite()
-                    || z.inner_radius < 0.
-                    || z.outer_radius <= z.inner_radius
-                    || !z.wet.is_finite()
-                    || !(0. ..=1.).contains(&z.wet)
-                    || !z.feedback.is_finite()
-                    || !(0. ..=0.95).contains(&z.feedback)
-            })
-        {
+        if zones.iter().any(|z| {
+            !finite(z.center)
+                || !z.inner_radius.is_finite()
+                || !z.outer_radius.is_finite()
+                || z.inner_radius < 0.
+                || z.outer_radius <= z.inner_radius
+                || !z.wet.is_finite()
+                || !(0. ..=1.).contains(&z.wet)
+                || !z.feedback.is_finite()
+                || !(0. ..=0.95).contains(&z.feedback)
+        }) {
             return Err("Invalid audio zone".into());
         }
         self.zones = zones;

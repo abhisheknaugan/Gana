@@ -51,9 +51,8 @@ impl SceneAudio {
                 feedback: z.feedback,
             })
             .collect();
-        if scene.audio_emitters.len() > self.mixer.voice_capacity() {
-            return Err("Resident audio emitters exceed mixer capacity".into());
-        }
+        self.mixer
+            .ensure_voice_capacity(scene.audio_emitters.len().max(1))?;
         // Validate zones before changing voices or ownership.
         self.mixer.set_zones(zones)?;
         let configs: HashMap<_, _> = scene.audio_emitters.iter().map(|e| (e.object, e)).collect();
@@ -101,10 +100,10 @@ impl SceneAudio {
         Ok(())
     }
 
-    /// A resident mixer reserves capacity for emitters that enter later.
+    /// The voice pool grows as emitters become resident, outside rendering.
     pub fn new_streamed(scene: &Scene, rate: u32) -> Result<Self, String> {
         let mut audio = Self {
-            mixer: AudioMixer::new(rate, gana_core::MAX_AUDIO_EMITTERS)?,
+            mixer: AudioMixer::new(rate, scene.audio_emitters.len().max(1))?,
             clips: HashMap::new(),
             emitters: Vec::new(),
             zones: Vec::new(),
@@ -455,6 +454,30 @@ mod tests {
         audio.sync_resident(&Scene::default()).unwrap();
         assert!(!audio.interact(1).unwrap());
         assert!(audio.zones.is_empty());
+    }
+
+    #[test]
+    fn streamed_voice_pool_grows_without_restarting_existing_voice() {
+        let mut scene = scene();
+        scene.audio_emitters[0].start = AudioStart::SceneStart;
+        let mut audio = SceneAudio::new_streamed(&scene, 8_000).unwrap();
+        let voice = audio.emitters[0].voice;
+        for id in 2..=1025 {
+            scene.objects.push(gana_core::SceneObject {
+                id,
+                ..scene.objects[0].clone()
+            });
+            scene.audio_emitters.push(AudioEmitter {
+                object: id,
+                clip: scene.audio_emitters[0].clip,
+                start: AudioStart::Interact,
+                ..Default::default()
+            });
+        }
+        audio.sync_resident(&scene).unwrap();
+        assert_eq!(audio.mixer.voice_capacity(), 1025);
+        assert_eq!(audio.emitters[0].voice, voice);
+        assert!(audio.interact(1025).unwrap());
     }
 
     #[test]

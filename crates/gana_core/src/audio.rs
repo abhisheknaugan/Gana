@@ -13,7 +13,6 @@ impl AudioClip {
         if !(8_000..=192_000).contains(&sample_rate)
             || !(1..=2).contains(&channels)
             || samples.is_empty()
-            || samples.len() > 64 * 1024 * 1024
             || !samples.len().is_multiple_of(usize::from(channels))
             || samples
                 .iter()
@@ -114,9 +113,6 @@ impl AudioEmitter {
     }
 }
 
-pub const MAX_SCENE_AUDIO_SAMPLES: usize = 2_000_000;
-pub const MAX_AUDIO_EMITTERS: usize = 1024;
-
 /// Spherical reverb zone centered on a scene object. Radii are world units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneAudioZone {
@@ -147,12 +143,6 @@ impl SceneAudioZone {
 impl crate::Scene {
     pub fn validate_audio(&self) -> Result<(), String> {
         use std::collections::HashSet;
-        if self.audio_clips.len() > MAX_AUDIO_EMITTERS
-            || self.audio_emitters.len() > MAX_AUDIO_EMITTERS
-            || self.audio_zones.len() > 128
-        {
-            return Err("Too many scene audio entries".into());
-        }
         let mut clips = HashSet::new();
         let mut samples = 0usize;
         for clip in &self.audio_clips {
@@ -162,9 +152,6 @@ impl crate::Scene {
             samples = samples
                 .checked_add(clip.clip.samples().len())
                 .ok_or("Audio size overflow")?;
-        }
-        if samples > MAX_SCENE_AUDIO_SAMPLES {
-            return Err("Scene audio sample limit exceeded".into());
         }
         let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
         let mut zones = HashSet::new();

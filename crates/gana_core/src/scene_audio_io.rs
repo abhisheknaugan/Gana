@@ -58,25 +58,20 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
 pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
     let parts: Vec<_> = line.split_whitespace().collect();
     if parts.first() == Some(&"audio-clip") {
-        if parts.len() != 5 || scene.audio_clips.len() >= crate::MAX_AUDIO_EMITTERS {
+        if parts.len() != 5 {
             return Err("Invalid audio clip record".into());
         }
         let id = parts[1].parse().map_err(|_| "Invalid audio clip ID")?;
         let rate = parts[2].parse().map_err(|_| "Invalid audio rate")?;
         let channels = parts[3].parse().map_err(|_| "Invalid audio channels")?;
         let hex = parts[4];
-        let count: usize = scene
-            .audio_clips
-            .iter()
-            .map(|a| a.clip.samples().len())
-            .sum();
-        if !hex.is_ascii()
-            || hex.len() % 8 != 0
-            || hex.len() / 8 > crate::MAX_SCENE_AUDIO_SAMPLES - count
-        {
-            return Err("Invalid or oversized audio samples".into());
+        if !hex.is_ascii() || hex.len() % 8 != 0 {
+            return Err("Invalid audio samples".into());
         }
-        let mut samples = Vec::with_capacity(hex.len() / 8);
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(hex.len() / 8)
+            .map_err(|_| "Insufficient memory for audio samples")?;
         for chunk in hex.as_bytes().as_chunks::<8>().0 {
             let digits = std::str::from_utf8(chunk).map_err(|_| "Invalid audio sample")?;
             let bits = u32::from_str_radix(digits, 16).map_err(|_| "Invalid audio sample")?;
@@ -87,7 +82,7 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
             clip: AudioClip::new(rate, channels, samples)?,
         });
     } else if parts.first() == Some(&"audio-emitter") {
-        if parts.len() != 11 || scene.audio_emitters.len() >= crate::MAX_AUDIO_EMITTERS {
+        if parts.len() != 11 {
             return Err("Invalid audio emitter record".into());
         }
         let flag = |s| match s {
@@ -120,7 +115,7 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
         emitter.validate()?;
         scene.audio_emitters.push(emitter);
     } else if parts.first() == Some(&"audio-zone") {
-        if parts.len() != 6 || scene.audio_zones.len() >= 128 {
+        if parts.len() != 6 {
             return Err("Invalid audio zone record".into());
         }
         let number = |s: &str| s.parse::<f32>().map_err(|_| "Invalid audio zone number");
@@ -179,6 +174,34 @@ mod tests {
                 .audio_emitters
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn large_audio_scene_round_trips_past_legacy_limits() {
+        let mut scene = scene();
+        scene.audio_clips[0].clip = AudioClip::new(8_000, 1, vec![0.; 2_000_001]).unwrap();
+        for id in 2..=1025 {
+            scene.objects.push(SceneObject {
+                id,
+                ..scene.objects[0].clone()
+            });
+            scene.audio_emitters.push(AudioEmitter {
+                object: id,
+                clip: 7,
+                ..Default::default()
+            });
+        }
+        for object in 1..=129 {
+            scene.audio_zones.push(SceneAudioZone {
+                object,
+                inner_radius: 1.,
+                outer_radius: 2.,
+                wet: 0.5,
+                feedback: 0.2,
+            });
+        }
+        let text = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&text).unwrap(), scene);
     }
 
     #[test]

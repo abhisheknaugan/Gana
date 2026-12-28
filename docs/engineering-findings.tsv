@@ -2,7 +2,7 @@ id	domain	source	observation	goal	status	evidence
 F01	world	crates/gana_core/src/scene_io.rs	Historical aggregate 32 MiB scene bound removed. Full document residency remains under W01.	W01	resolved	docs/engineering-evidence/scene-scale.md
 F02	assets	crates/gana_assets/src/lib.rs	Aggregate glTF buffer ceiling removed. Geometry, image and JSON bounds and memory residency remain under review.	A02	investigating	docs/engineering-evidence/gltf-buffer-scale.md
 F03	assets	crates/gana_assets/src/registry.rs	Former per-asset dependency ceiling removed. Graph residency remains subject to qualification.	A03	resolved	docs/engineering-evidence/registry-fanout.md
-F04	audio	crates/gana_core/src/audio.rs	MAX_AUDIO_EMITTERS and MAX_SCENE_AUDIO_SAMPLES require workload and residency review.	S02	open	-
+F04	audio	crates/gana_core/src/audio.rs	Aggregate audio authoring ceilings removed. Voice virtualization and residency profiling remain under review.	S02	investigating	docs/engineering-evidence/audio-scene-scale.md
 F05	animation	crates/gana_core/src/animation_document.rs	MAX_BYTES and MAX_KEYS require review for long and dense animation sequences.	C01	open	-
 F06	effects	crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLES and MAX_SCENE_PARTICLE_EMITTERS require scale and scheduling review.	F01	open	-
 F07	core	crates/gana_runtime/src/save_game.rs	MAX_BYTES requires review for persistent world saves and recovery.	W03	open	-

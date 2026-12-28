@@ -52,7 +52,6 @@ pub use animation::{
 pub use animation_events::AnimationEventDocument;
 pub use audio::{
     AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
-    MAX_AUDIO_EMITTERS, MAX_SCENE_AUDIO_SAMPLES,
 };
 pub use character_take::{CharacterTake, CharacterTakePose};
 pub use collider::{BoxBody, BoxCollider, BoxCollisionFilter, BoxDistanceLimit, Buoyancy};

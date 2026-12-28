@@ -2375,9 +2375,6 @@ impl Editor {
             .audio_emitters
             .iter()
             .position(|e| e.object == object);
-        if existing.is_none() && self.scene.audio_emitters.len() >= gana_core::MAX_AUDIO_EMITTERS {
-            return Err("Audio emitter limit reached".into());
-        }
         let id = self
             .scene
             .audio_clips
@@ -2750,10 +2747,6 @@ impl Editor {
             return;
         }
         let existing = self.selected_audio_index();
-        if existing.is_none() && self.scene.audio_emitters.len() >= gana_core::MAX_AUDIO_EMITTERS {
-            self.status = "Audio emitter limit reached".into();
-            return;
-        }
         let current = existing.and_then(|i| {
             clips
                 .iter()
@@ -5767,10 +5760,6 @@ impl Editor {
                 })
             })
             .collect();
-        if self.scene.audio_emitters.len() + audio.len() > gana_core::MAX_AUDIO_EMITTERS {
-            self.status = "Audio emitter limit reached".into();
-            return;
-        }
         if self.scene.box_colliders.len() + colliders.len() > 4096 {
             self.status = "Box collider limit reached".into();
             return;

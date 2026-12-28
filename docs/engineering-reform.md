@@ -35,6 +35,8 @@ The [registry fanout evidence](engineering-evidence/registry-fanout.md) covers
 large dependency sets in the editable registry and disk index.
 The [glTF buffer evidence](engineering-evidence/gltf-buffer-scale.md) records
 the expanded buffer path and remaining residency and format constraints.
+The [audio scale evidence](engineering-evidence/audio-scene-scale.md) covers
+authored scene limits and runtime voice pool growth.
 
 ## Integration starts during construction
 
