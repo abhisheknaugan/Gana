@@ -1,5 +1,29 @@
 # Asset import
 
+## Dependency snapshots
+
+Export dependency snapshot in the editor's Tools menu to save the current
+project registry as a read-only `.gana-dependencies` file. Select a content
+source and choose Inspect dependency snapshot in Details to query it. The
+snapshot includes the source and its transitive dependents. Re-export after
+changing the registry. The editor displays up to 50 affected paths.
+
+The command-line tool supports the same format.
+
+```powershell
+cargo run --release -p gana_assets --bin gana_dependency_index -- build REGISTRY INDEX
+cargo run --release -p gana_assets --bin gana_dependency_index -- find INDEX textures/rock.png
+cargo run --release -p gana_assets --bin gana_dependency_index -- affected INDEX 12
+cargo run --release -p gana_assets --bin gana_dependency_index -- source INDEX 12
+```
+
+The snapshot keeps paths, forward edges, reverse edges and lookup tables on
+disk. The reader caches up to 32 pages of 64 ID rows. Opening validates the
+row table in a sequential pass. The affected result set occupies memory
+proportional to the reachable graph. Export currently starts from the editable
+in-memory registry. Snapshot inspection and export run synchronously in the
+editor. The snapshot does not replace the editable registry or update itself.
+
 ## Disk-backed source catalogs
 
 Build a read-only metadata index and query it without loading all source paths.

@@ -1974,6 +1974,75 @@ fn inspect_project_impact(hwnd: Handle, e: &mut Editor) {
     }
 }
 
+fn save_dependency_index(hwnd: Handle, e: &mut Editor) {
+    let Some(path) = choose_dialog(
+        hwnd, true,
+        wide("Gana dependency snapshot (*.gana-dependencies)\0*.gana-dependencies\0All files (*.*)\0*.*\0"),
+        wide("Export dependency snapshot"), "gana-dependencies",
+    ) else { return; };
+    match e.project_registry.save_dependency_index(&path) {
+        Ok(()) => e.status = "Dependency snapshot exported".into(),
+        Err(error) => {
+            e.status = "Dependency snapshot export failed".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn inspect_disk_dependency_impact(hwnd: Handle, e: &mut Editor) {
+    let source = if let Some(index) = e.content_focus {
+        e.content_catalog
+            .as_ref()
+            .and_then(|c| c.assets.get(index))
+            .map(|a| a.relative_path.to_string_lossy().replace('\\', "/"))
+    } else if e.details.project_mode {
+        e.project_registry.focused().map(str::to_owned)
+    } else {
+        None
+    };
+    let Some(source) = source else {
+        e.status = "Select a project model or content source first".into();
+        return;
+    };
+    let Some(path) = choose_dialog(
+        hwnd, false,
+        wide("Gana dependency snapshot (*.gana-dependencies)\0*.gana-dependencies\0All files (*.*)\0*.*\0"),
+        wide("Open dependency snapshot"), "gana-dependencies",
+    ) else { return; };
+    let result = (|| {
+        let mut index = gana_assets::DiskDependencyIndex::open(&path)?;
+        let id = index
+            .find(&source)?
+            .ok_or("Source is absent from this snapshot")?;
+        let affected = index.affected_by_many([id])?;
+        let mut report = format!("Source: {source}\nAffected assets ({})", affected.len());
+        for id in affected.iter().take(50) {
+            report.push_str(&format!("\n{}", index.source(*id)?));
+        }
+        if affected.len() > 50 {
+            report.push_str("\nAdditional entries omitted.");
+        }
+        Ok::<_, String>(report)
+    })();
+    match result {
+        Ok(report) => {
+            unsafe {
+                MessageBoxW(
+                    hwnd,
+                    wide(&report).as_ptr(),
+                    wide("Dependency snapshot impact").as_ptr(),
+                    0x40,
+                );
+            }
+            e.status = "Dependency snapshot impact shown".into();
+        }
+        Err(error) => {
+            e.status = "Dependency snapshot unavailable".into();
+            alert(hwnd, &error);
+        }
+    }
+}
+
 fn inspect_file_impact(hwnd: Handle, e: &mut Editor) {
     let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
         e.status = "Open an asset folder first".into();
@@ -3844,6 +3913,8 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::IndexProjectModel => index_project_model(hwnd, e),
         Command::InspectProjectImpact => inspect_project_impact(hwnd, e),
         Command::InspectDependencyImpact => inspect_file_impact(hwnd, e),
+        Command::SaveDependencyIndex => save_dependency_index(hwnd, e),
+        Command::InspectDiskDependencyImpact => inspect_disk_dependency_impact(hwnd, e),
         Command::SaveProjectRegistry => {
             save_project_registry(hwnd, e, false);
         }
@@ -4010,6 +4081,7 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
         Hit::Row(Row::Section(section, ..)) => e.details.toggle(section),
         Hit::Row(Row::Property(_, _, field)) => e.begin_edit(field),
         Hit::Row(Row::Action(_, action)) => match action {
+            Action::InspectDiskImpact => execute(hwnd, e, Command::InspectDiskDependencyImpact),
             Action::ImportModel => {
                 let path = e.project_catalog.as_ref().and_then(|catalog| {
                     let asset = catalog.assets.iter().find(|a| {

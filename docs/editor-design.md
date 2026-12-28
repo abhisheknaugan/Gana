@@ -368,3 +368,8 @@ The Takes panel supports Up and Down to focus rows, Page Up and Page Down to mov
 ## Disk-backed content browsing
 
 Open disk-backed asset catalog in the File menu to select a catalog and its source folder. The Content browser pages records on demand. Selecting a source opens its existing Details controls. Search runs on a cancellable worker and retains matching record positions. Rebuild the catalog after source changes. Index all project models reads records in the background.
+
+Tools > Export dependency snapshot saves the current registry for read-only
+impact queries. Select a model or media source and use Inspect dependency
+snapshot in Details to choose a snapshot. Export again after registry changes.
+Snapshot export and inspection currently run on the editor thread.

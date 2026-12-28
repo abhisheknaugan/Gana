@@ -4,6 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
+#[path = "registry_disk.rs"]
+mod disk;
+pub use disk::DiskDependencyIndex;
+
 const MAX_DEPENDENCIES: usize = 4_096;
 // One ID, hex-encoded portable path, and at most MAX_DEPENDENCIES u64 IDs.
 const MAX_RECORD_BYTES: usize = 2048 + MAX_DEPENDENCIES * 21 + 24;
@@ -13,6 +17,13 @@ const HEADER: &str = "gana-asset-registry 1";
 pub struct AssetId(u64);
 
 impl AssetId {
+    pub fn from_value(value: u64) -> Result<Self, String> {
+        if value == 0 {
+            return Err("Asset ID cannot be zero".into());
+        }
+        Ok(Self(value))
+    }
+
     pub fn value(self) -> u64 {
         self.0
     }
@@ -67,6 +78,11 @@ fn path_key(path: &str) -> Result<String, String> {
 }
 
 impl AssetRegistry {
+    /// Export a read-only, independently queryable dependency snapshot.
+    pub fn save_dependency_index(&self, path: &Path) -> Result<(), String> {
+        disk::save(self, path)
+    }
+
     pub fn assets(&self) -> &BTreeMap<AssetId, RegistryAsset> {
         &self.assets
     }

@@ -2938,8 +2938,13 @@ only that source in the existing inspector and import paths. Search runs on a
 cancellable worker with a separate catalog reader and retains matching record
 positions. The index must be rebuilt after source changes. Bulk indexing
 streams records on the registry worker and skips nonmodel entries. A catalog
-read failure discards the staged registry. Dependency metadata remains in memory.
+read failure discards the staged registry. The live editable dependency graph remains in memory.
 See [asset import](asset-import.md) for usage.
+Read-only dependency snapshots store the ID table, path lookup, paths and both
+edge directions on disk. Queries use a bounded row cache and retain only the
+reachable result set. Export streams from the editable registry, which still
+resides in memory. The editor can export and inspect snapshots independently
+of its live dependency queries.
 The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized
 on demand. Scene assets are checked separately so edits remain visible. The

@@ -131,7 +131,9 @@ pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentFolderScan,
     ContentKind, ProjectAsset, ProjectCatalog,
 };
-pub use registry::{AssetId, AssetRegistry, RegistryAsset, RegistryInspection};
+pub use registry::{
+    AssetId, AssetRegistry, DiskDependencyIndex, RegistryAsset, RegistryInspection,
+};
 pub use rig::{import_gltf_rig, ImportedRig};
 pub use sections::{
     import_gltf_sections, import_gltf_sections_snapshot, import_model_sections,

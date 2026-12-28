@@ -435,6 +435,11 @@ pub const MENUS: &[(&str, &[Item])] = &[
                 label: "Terrain tools",
                 action: Action::Workspace(Workspace::Terrain),
             },
+            command("Export dependency snapshot", Command::SaveDependencyIndex),
+            command(
+                "Inspect dependency snapshot",
+                Command::InspectDiskDependencyImpact,
+            ),
             Item {
                 label: "All commands",
                 action: Action::Commands,

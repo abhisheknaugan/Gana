@@ -70,6 +70,7 @@ impl Details {
 pub enum Action {
     PlaceAsset,
     ImportModel,
+    InspectDiskImpact,
     PreviewContentAudio,
     AttachContentAudio,
     UseContentDecal,
@@ -223,6 +224,10 @@ pub fn rows(e: &Editor) -> Vec<Row> {
                 }
                 gana_assets::ContentKind::Model => {}
             }
+            rows.push(Row::Action(
+                "Inspect dependency snapshot",
+                Action::InspectDiskImpact,
+            ));
             if !query.is_empty() {
                 rows.retain(|row| match row {
                     Row::ReadOnly(name, _) | Row::Action(name, _) => {
@@ -251,6 +256,7 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             Row::ReadOnly("Path", asset.relative_path.to_string_lossy().into_owned()),
             Row::ReadOnly("Source bytes", asset.bytes.to_string()),
             Row::Action("Import or place model", Action::ImportModel),
+            Row::Action("Inspect dependency snapshot", Action::InspectDiskImpact),
         ];
         let collapsed = query.is_empty() && e.details.collapsed(Section::Asset);
         let mut rows = vec![Row::Section(Section::Asset, "Project model", collapsed)];

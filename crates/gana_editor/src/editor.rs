@@ -348,6 +348,8 @@ pub enum Command {
     IndexProjectModel,
     InspectProjectImpact,
     InspectDependencyImpact,
+    SaveDependencyIndex,
+    InspectDiskDependencyImpact,
     SaveProjectRegistry,
     SaveProjectRegistryAs,
     LoadProjectRegistry,
@@ -392,7 +394,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 423] = [
+pub static COMMANDS: [(Command, &str, &str); 425] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1304,6 +1306,16 @@ pub static COMMANDS: [(Command, &str, &str); 423] = [
     (
         Command::InspectDependencyImpact,
         "Inspect file dependency impact",
+        "",
+    ),
+    (
+        Command::SaveDependencyIndex,
+        "Export dependency snapshot",
+        "",
+    ),
+    (
+        Command::InspectDiskDependencyImpact,
+        "Inspect selected source in dependency snapshot",
         "",
     ),
     (

@@ -78,6 +78,13 @@ pub struct ProjectRegistry {
 }
 
 impl ProjectRegistry {
+    pub fn save_dependency_index(&self, path: &Path) -> Result<(), String> {
+        if self.indexing() {
+            return Err("Wait for project indexing or cancel it first".into());
+        }
+        self.registry.save_dependency_index(path)
+    }
+
     /// Resolve only changes observed since the last automatic reimport attempt.
     pub fn pending_affected_paths(&self) -> Result<Vec<String>, String> {
         let affected = self
