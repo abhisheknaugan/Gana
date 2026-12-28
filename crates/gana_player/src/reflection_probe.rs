@@ -68,9 +68,12 @@ unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
 #[derive(Default)]
 pub struct PlayerReflectionProbe {
     attempted: Option<SceneReflectionProbe>,
+    installed: Option<SceneReflectionProbe>,
     stream_schedule: StreamProbeSchedule,
     stream_residency: Option<(SceneReflectionProbe, u64, usize, Vec<gana_core::CellCoord>)>,
     vegetation: Option<ProbeVegetation>,
+    motion: MotionProbeSchedule,
+    capture_serial: u64,
 }
 
 struct ProbeVegetation {
@@ -80,6 +83,123 @@ struct ProbeVegetation {
     controller: SceneVegetation,
     collision: TerrainCollision,
     observers: [[f64; 2]; 1],
+    draw: Option<GlVegetationRenderer>,
+}
+
+type MotionSnapshot = Vec<(u64, [f32; 3])>;
+
+#[derive(Default)]
+struct CaptureSnapshot {
+    positions: MotionSnapshot,
+    hidden: Vec<u64>,
+}
+
+#[derive(Default)]
+struct MotionProbeSchedule {
+    baseline: Option<CaptureSnapshot>,
+    last_capture: Option<Instant>,
+    last_check: Option<Instant>,
+    pending: bool,
+}
+
+impl MotionProbeSchedule {
+    fn observe(&mut self, now: Instant, snapshot: impl FnOnce() -> CaptureSnapshot) -> bool {
+        if self.pending
+            || self.baseline.is_none()
+            || self
+                .last_check
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(250))
+        {
+            return false;
+        }
+        self.last_check = Some(now);
+        let current = snapshot();
+        let baseline = self.baseline.as_ref().expect("baseline checked");
+        let moved = baseline.hidden != current.hidden
+            || baseline.positions.len() != current.positions.len()
+            || baseline
+                .positions
+                .iter()
+                .zip(&current.positions)
+                .any(|((a, p), (b, q))| {
+                    a != b || (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>() >= 0.25
+                });
+        if moved
+            && self
+                .last_capture
+                .is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(1))
+        {
+            self.pending = true;
+            return true;
+        }
+        false
+    }
+
+    fn captured(&mut self, now: Instant, snapshot: CaptureSnapshot) {
+        self.baseline = Some(snapshot);
+        self.last_capture = Some(now);
+        self.last_check = Some(now);
+        self.pending = false;
+    }
+}
+
+fn moving_snapshot(
+    session: &gana_runtime::PlaySession,
+    probe: SceneReflectionProbe,
+) -> MotionSnapshot {
+    let scene = session.scene();
+    let mut snapshot = Vec::new();
+    for object in session.moving_render_objects() {
+        // A rotation-independent sphere also covers meshes offset from their origin.
+        let bounds = object
+            .mesh
+            .and_then(|id| scene.asset(id))
+            .map(|a| a.mesh.bounds());
+        let radius = match bounds {
+            Some([lo, hi]) => (0..3)
+                .map(|i| (lo[i].abs().max(hi[i].abs()) * object.transform.scale[i].abs()).powi(2))
+                .sum::<f32>()
+                .sqrt(),
+            None if object.mesh.is_none() => object
+                .transform
+                .scale
+                .iter()
+                .map(|v| v * v)
+                .sum::<f32>()
+                .sqrt(),
+            None => f32::INFINITY,
+        };
+        let position = object.transform.position;
+        let distance = (0..3)
+            .map(|i| (position[i] - probe.center[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        if distance <= probe.clip[1] + radius {
+            snapshot.push((object.id, position));
+        }
+    }
+    snapshot.sort_unstable_by_key(|(id, _)| *id);
+    snapshot
+}
+
+fn capture_snapshot(
+    session: &gana_runtime::PlaySession,
+    probe: SceneReflectionProbe,
+) -> CaptureSnapshot {
+    let hidden = session
+        .graph_state()
+        .map(|state| {
+            state
+                .object_visibility()
+                .iter()
+                .filter_map(|(&id, &visible)| (!visible).then_some(id))
+                .collect()
+        })
+        .unwrap_or_default();
+    CaptureSnapshot {
+        positions: moving_snapshot(session, probe),
+        hidden,
+    }
 }
 
 #[derive(Default)]
@@ -121,7 +241,7 @@ impl StreamProbeSchedule {
     }
 
     fn begin_capture(&mut self) {
-        // The old atlas is unbound while a new capture is being prepared.
+        // The matching old atlas can remain bound while the replacement prepares.
         self.completed = None;
     }
 }
@@ -134,12 +254,20 @@ pub struct StreamedProbeView<'a> {
 pub struct GameProbeView<'a> {
     pub game: &'a gana_player::world::StreamedGame,
     pub scene: &'a Scene,
+    pub session: Option<&'a gana_runtime::PlaySession>,
+    pub output: [u32; 2],
+}
+
+pub struct SessionProbeView<'a> {
+    pub session: &'a gana_runtime::PlaySession,
+    pub game: Option<&'a gana_player::world::StreamedGame>,
     pub output: [u32; 2],
 }
 
 struct ResidentProbeView<'a> {
     world: &'a gana_player::world::WorldPreview,
     scene: &'a Scene,
+    session: Option<&'a gana_runtime::PlaySession>,
     generation: u64,
     output: [u32; 2],
     origin: [f64; 3],
@@ -147,6 +275,7 @@ struct ResidentProbeView<'a> {
 
 struct CaptureScene<'a> {
     scene: &'a Scene,
+    session: Option<&'a gana_runtime::PlaySession>,
     output: [u32; 2],
     origin: [f64; 3],
     cells: Option<&'a [gana_core::CellCoord]>,
@@ -182,6 +311,7 @@ impl PlayerReflectionProbe {
                 controller,
                 collision: TerrainCollision::new(scene)?,
                 observers: [[f64::from(settings.center[0]), f64::from(settings.center[2])]],
+                draw: None,
             });
         }
         let vegetation = self.vegetation.as_mut().expect("vegetation initialized");
@@ -216,6 +346,7 @@ impl PlayerReflectionProbe {
                 ResidentProbeView {
                     world: view.world,
                     scene: view.world.scene(),
+                    session: None,
                     generation: view.world.residency_generation(),
                     output: view.output,
                     origin: [0.; 3],
@@ -245,6 +376,7 @@ impl PlayerReflectionProbe {
                 ResidentProbeView {
                     world: view.game.reflection_probe_world(),
                     scene: view.scene,
+                    session: view.session,
                     generation: view.game.scene_generation(),
                     output: view.output,
                     origin: view.game.origin().position(),
@@ -255,6 +387,73 @@ impl PlayerReflectionProbe {
                 textures,
             )
         }
+    }
+
+    /// Refresh captures for moving session objects at a bounded rate.
+    ///
+    /// # Safety
+    /// The player GL context must remain current through capture and cleanup.
+    pub unsafe fn update_session(
+        &mut self,
+        view: SessionProbeView<'_>,
+        api: GlMaterialApi,
+        program: &GlMaterialProgram,
+        renderer: &mut GlSceneRenderer,
+        textures: &mut GlTextureDevice,
+    ) -> Result<(), String> {
+        let scene = view.session.scene();
+        if let Some(probe) = scene.reflection_probe {
+            if self.attempted == Some(probe)
+                && self
+                    .motion
+                    .observe(Instant::now(), || capture_snapshot(view.session, probe))
+            {
+                self.attempted = None;
+                self.stream_schedule = StreamProbeSchedule::default();
+            }
+        } else {
+            self.motion = MotionProbeSchedule::default();
+        }
+        let serial = self.capture_serial;
+        if let Some(game) = view.game {
+            unsafe {
+                self.update_game_streamed(
+                    GameProbeView {
+                        game,
+                        scene,
+                        session: Some(view.session),
+                        output: view.output,
+                    },
+                    api,
+                    program,
+                    renderer,
+                    textures,
+                )
+            }?;
+        } else {
+            unsafe {
+                self.update_in_frame(
+                    CaptureScene {
+                        scene,
+                        session: Some(view.session),
+                        output: view.output,
+                        origin: [0.; 3],
+                        cells: None,
+                    },
+                    api,
+                    program,
+                    renderer,
+                    textures,
+                )
+            }?;
+        }
+        if serial != self.capture_serial && self.installed.is_some() {
+            if let Some(probe) = scene.reflection_probe {
+                self.motion
+                    .captured(Instant::now(), capture_snapshot(view.session, probe));
+            }
+        }
+        Ok(())
     }
 
     unsafe fn update_resident(
@@ -271,10 +470,12 @@ impl PlayerReflectionProbe {
         ) else {
             self.stream_schedule = StreamProbeSchedule::default();
             self.stream_residency = None;
+            self.motion = MotionProbeSchedule::default();
             return unsafe {
                 self.update_in_frame(
                     CaptureScene {
                         scene: view.scene,
+                        session: view.session,
                         output: view.output,
                         origin: view.origin,
                         cells: None,
@@ -287,6 +488,10 @@ impl PlayerReflectionProbe {
             };
         };
         let generation = view.generation;
+        if self.installed.is_some_and(|installed| installed != probe) {
+            program.set_reflection_probe(None)?;
+            self.installed = None;
+        }
         if !self
             .stream_residency
             .as_ref()
@@ -301,6 +506,7 @@ impl PlayerReflectionProbe {
             self.vegetation = None;
             self.attempted = None;
             program.set_reflection_probe(None)?;
+            self.installed = None;
             return Ok(());
         }
         if !self
@@ -316,6 +522,7 @@ impl PlayerReflectionProbe {
             self.update_in_frame(
                 CaptureScene {
                     scene: view.scene,
+                    session: view.session,
                     output: view.output,
                     origin: view.origin,
                     cells: Some(&resident),
@@ -337,6 +544,7 @@ impl PlayerReflectionProbe {
     ///
     /// # Safety
     /// The player GL context must remain current through capture and cleanup.
+    #[cfg(test)]
     pub unsafe fn update(
         &mut self,
         scene: &Scene,
@@ -350,6 +558,7 @@ impl PlayerReflectionProbe {
             self.update_in_frame(
                 CaptureScene {
                     scene,
+                    session: None,
                     output,
                     origin: [0.; 3],
                     cells: None,
@@ -372,24 +581,32 @@ impl PlayerReflectionProbe {
     ) -> Result<(), String> {
         let CaptureScene {
             scene,
+            session,
             output,
             origin,
             cells,
         } = view;
         let Some(settings) = scene.reflection_probe else {
-            if self.attempted.is_none() && self.vegetation.is_none() {
+            if self.attempted.is_none() && self.vegetation.is_none() && self.installed.is_none() {
                 return Ok(());
             }
             self.vegetation = None;
             self.attempted = None;
             program.set_reflection_probe(None)?;
+            self.installed = None;
             return Ok(());
         };
         if self.attempted == scene.reflection_probe {
             return Ok(());
         }
+        if self
+            .installed
+            .is_some_and(|installed| installed != settings)
+        {
+            program.set_reflection_probe(None)?;
+            self.installed = None;
+        }
         self.attempted = None;
-        program.set_reflection_probe(None)?;
         let use_vegetation = match self.prepare_vegetation(scene, settings, origin, cells) {
             Ok(false) => return Ok(()),
             Ok(true) => self.vegetation.is_some(),
@@ -400,7 +617,7 @@ impl PlayerReflectionProbe {
             }
         };
         self.attempted = Some(settings);
-        let prepared_vegetation = self.vegetation.take().filter(|_| use_vegetation);
+        self.capture_serial = self.capture_serial.wrapping_add(1);
         let result: Result<(), String> = (|| {
             settings.validate()?;
             let mut max_side = 0;
@@ -414,15 +631,20 @@ impl PlayerReflectionProbe {
             let capture_program = unsafe { GlMaterialProgram::new(api)? };
             let mut sky = None;
             let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
-            let mut vegetation = if let Some(prepared) = prepared_vegetation {
-                let (buffers, draws, _) = unsafe { crate::gl::draw_apis()? };
-                let draw = unsafe {
-                    GlVegetationRenderer::new(buffers, draws, 64 * 1024 * 1024, 64 * 1024 * 1024)?
-                };
-                Some((prepared, draw))
-            } else {
-                None
-            };
+            let mut vegetation = self.vegetation.as_mut().filter(|_| use_vegetation);
+            if let Some(prepared) = vegetation.as_mut() {
+                if prepared.draw.is_none() {
+                    let (buffers, draws, _) = unsafe { crate::gl::draw_apis()? };
+                    prepared.draw = Some(unsafe {
+                        GlVegetationRenderer::new(
+                            buffers,
+                            draws,
+                            64 * 1024 * 1024,
+                            64 * 1024 * 1024,
+                        )?
+                    });
+                }
+            }
             let mut lights = MaterialLightSelector::default();
             probe.capture(
                 output,
@@ -459,15 +681,29 @@ impl PlayerReflectionProbe {
                     }
                     let frame = camera.scene_material_frame(scene, &mut lights)?;
                     let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
-                    renderer.render_world(
-                        scene,
-                        &mut terrain,
-                        view,
-                        textures,
-                        &capture_program,
-                        &frame,
-                    )?;
-                    if let Some((prepared, draw)) = &mut vegetation {
+                    if let Some(session) = session {
+                        renderer.render_world_filtered(
+                            scene,
+                            &mut terrain,
+                            gana_runtime::GlWorldView {
+                                terrain: view,
+                                material: &frame,
+                            },
+                            textures,
+                            &capture_program,
+                            |id| session.object_visible(id),
+                        )?;
+                    } else {
+                        renderer.render_world(
+                            scene,
+                            &mut terrain,
+                            view,
+                            textures,
+                            &capture_program,
+                            &frame,
+                        )?;
+                    }
+                    if let Some(prepared) = &mut vegetation {
                         let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
                         let batches = prepared.controller.update_batches_in_frustum(
                             scene,
@@ -476,21 +712,28 @@ impl PlayerReflectionProbe {
                             |_, _| 1.,
                             &frustum,
                         )?;
-                        draw.render_prepared_lit(
-                            scene,
-                            batches,
-                            textures,
-                            &capture_program,
-                            &frame,
-                        )?;
+                        prepared
+                            .draw
+                            .as_mut()
+                            .expect("vegetation renderer initialized")
+                            .render_prepared_lit(
+                                scene,
+                                batches,
+                                textures,
+                                &capture_program,
+                                &frame,
+                            )?;
                     }
                     Ok(())
                 },
             )?;
             program.set_reflection_probe(Some(probe))?;
+            self.installed = Some(settings);
             Ok(())
         })();
         if let Err(error) = result {
+            program.set_reflection_probe(None)?;
+            self.installed = None;
             eprintln!("Reflection probe capture unavailable: {error}");
         }
         Ok(())
@@ -500,6 +743,144 @@ impl PlayerReflectionProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_refresh_uses_capture_baseline_and_bounds_frequency() {
+        let now = Instant::now();
+        let mut schedule = MotionProbeSchedule::default();
+        let positions = |x| CaptureSnapshot {
+            positions: vec![(1, [x, 0., 0.])],
+            ..Default::default()
+        };
+        schedule.captured(now, positions(0.));
+        assert!(
+            !schedule.observe(now + Duration::from_millis(100), || panic!(
+                "sampled too early"
+            ))
+        );
+        assert!(!schedule.observe(now + Duration::from_millis(250), || positions(0.3)));
+        assert!(!schedule.observe(now + Duration::from_millis(500), || positions(0.6)));
+        assert!(schedule.observe(now + Duration::from_secs(1), || positions(0.6)));
+        assert!(!schedule.observe(now + Duration::from_secs(2), || panic!("capture pending")));
+        schedule.captured(now + Duration::from_secs(2), positions(0.6));
+        assert!(!schedule.observe(now + Duration::from_secs(3), || positions(0.6)));
+        assert!(
+            schedule.observe(now + Duration::from_millis(3250), || CaptureSnapshot {
+                hidden: vec![1],
+                ..positions(0.6)
+            })
+        );
+    }
+
+    #[test]
+    fn moving_snapshot_tracks_only_objects_in_capture_range() {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 2.), (2, 1000.)] {
+            scene.objects.push(gana_core::SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: gana_core::Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        let mut session = gana_runtime::PlaySession::new(&scene, [0., 10., 0.]).unwrap();
+        session
+            .set_kinematic_positions(&[(1, [2., 0., 0.]), (2, [1000., 0., 0.])])
+            .unwrap();
+        let probe = SceneReflectionProbe {
+            center: [0.; 3],
+            clip: [0.1, 10.],
+            ..Default::default()
+        };
+        assert_eq!(moving_snapshot(&session, probe), vec![(1, [2., 0., 0.])]);
+        session
+            .set_kinematic_positions(&[(1, [30., 0., 0.]), (2, [3., 0., 0.])])
+            .unwrap();
+        assert_eq!(moving_snapshot(&session, probe), vec![(2, [3., 0., 0.])]);
+    }
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn moving_object_refreshes_reflection_atlas() {
+        #[link(name = "opengl32")]
+        extern "system" {
+            fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
+        }
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let api = crate::gl::material_api().unwrap();
+            let (buffers, draws, texture_api) = crate::gl::draw_apis().unwrap();
+            let program = GlMaterialProgram::new(api).unwrap();
+            let mut renderer = GlSceneRenderer::new(buffers, draws, 8_000_000, 8_000_000).unwrap();
+            let mut textures = GlTextureDevice::new(texture_api, 8_000_000);
+            let mut scene = Scene {
+                reflection_probe: Some(SceneReflectionProbe {
+                    center: [0., 1., 0.],
+                    face_size: 32,
+                    clip: [0.1, 20.],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            scene.objects.push(gana_core::SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Moving cube".into(),
+                transform: Default::default(),
+            });
+            let mut session = gana_runtime::PlaySession::new(&scene, [0., 10., 0.]).unwrap();
+            session
+                .set_kinematic_positions(&[(1, [0., 1., 4.])])
+                .unwrap();
+            let mut player = PlayerReflectionProbe::default();
+            let read = |player: &mut PlayerReflectionProbe,
+                        session: &gana_runtime::PlaySession,
+                        renderer: &mut GlSceneRenderer,
+                        textures: &mut GlTextureDevice| {
+                player
+                    .update_session(
+                        SessionProbeView {
+                            session,
+                            game: None,
+                            output: [128; 2],
+                        },
+                        api,
+                        &program,
+                        renderer,
+                        textures,
+                    )
+                    .unwrap();
+                let probe = program
+                    .set_reflection_probe(None)
+                    .unwrap()
+                    .expect("captured probe");
+                let mut pixels = vec![0f32; 32 * 3 * 32 * 2 * 4];
+                gl::glBindTexture(0x0de1, probe.texture().unwrap());
+                glGetTexImage(0x0de1, 0, 0x1908, 0x1406, pixels.as_mut_ptr().cast());
+                gl::glBindTexture(0x0de1, 0);
+                program.set_reflection_probe(Some(probe)).unwrap();
+                pixels
+            };
+            let before = read(&mut player, &session, &mut renderer, &mut textures);
+            assert_eq!(player.capture_serial, 1);
+            session
+                .set_kinematic_positions(&[(1, [4., 1., 0.])])
+                .unwrap();
+            let past = Instant::now() - Duration::from_secs(2);
+            player.motion.last_capture = Some(past);
+            player.motion.last_check = Some(past);
+            let after = read(&mut player, &session, &mut renderer, &mut textures);
+            assert_eq!(player.capture_serial, 2);
+            assert!(before.iter().zip(after).any(|(a, b)| (a - b).abs() > 0.01));
+        }
+    }
 
     #[test]
     #[ignore = "Requires a Windows OpenGL driver and desktop session"]
@@ -787,6 +1168,7 @@ mod tests {
                         GameProbeView {
                             game: &game,
                             scene: session.scene(),
+                            session: Some(&session),
                             output: [128; 2],
                         },
                         api,

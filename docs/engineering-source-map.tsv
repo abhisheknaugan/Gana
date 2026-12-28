@@ -67,6 +67,7 @@ crates/gana_core/src/animation.rs	animation
 crates/gana_core/src/animation_document.rs	animation
 crates/gana_core/src/animation_events.rs	animation
 crates/gana_core/src/audio.rs	audio
+crates/gana_core/src/builtin_cube.rs	core
 crates/gana_core/src/character_take.rs	animation
 crates/gana_core/src/collider.rs	physics
 crates/gana_core/src/decal.rs	render

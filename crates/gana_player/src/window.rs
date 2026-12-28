@@ -719,28 +719,17 @@ fn run_inner(
                 streamed.update(session.scene(), &mut virtual_textures, profile.is_some())?;
             }
             let hour = 12. + weather_start.elapsed().as_secs_f64() / 60.;
-            if let Some(game) = &game {
-                reflection_probe.update_game_streamed(
-                    crate::reflection_probe::GameProbeView {
-                        game,
-                        scene: session.scene(),
-                        output: [width as u32, height as u32],
-                    },
-                    material_api,
-                    &program,
-                    &mut renderer,
-                    &mut textures,
-                )?;
-            } else {
-                reflection_probe.update(
-                    session.scene(),
-                    [width as u32, height as u32],
-                    material_api,
-                    &program,
-                    &mut renderer,
-                    &mut textures,
-                )?;
-            }
+            reflection_probe.update_session(
+                crate::reflection_probe::SessionProbeView {
+                    session: &session,
+                    game: game.as_ref(),
+                    output: [width as u32, height as u32],
+                },
+                material_api,
+                &program,
+                &mut renderer,
+                &mut textures,
+            )?;
             let frame = lights.frame(camera, session.scene(), &mut program, hour)?;
             if smoke && frames == 0 {
                 println!("Player lighting: {}", lights.description());

@@ -429,7 +429,13 @@ impl RenderBatcher {
             let Some(mesh) = self.lod.select(scene, object, world, camera) else {
                 continue;
             };
-            let asset = scene.asset(mesh).ok_or("Missing render batch mesh")?;
+            let asset = scene
+                .asset(mesh)
+                .or_else(|| {
+                    let cube = gana_core::builtin_cube_asset();
+                    (cube.id == mesh).then_some(cube)
+                })
+                .ok_or("Missing render batch mesh")?;
             if !bounds_visible(&asset.mesh, world) {
                 continue;
             }

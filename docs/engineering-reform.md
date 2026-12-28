@@ -91,3 +91,11 @@ rustc --edition 2021 tools/engineering_map.rs -o engineering-map.exe
 On Unix use an executable path without the Windows extension. Stage newly added source files before regenerating because the source map uses Git's tracked file list. Domain matching uses the first matching rule and is a navigation aid. Review unclassified paths and adjust rules as the architecture evolves. The limit map routes named constants from the existing inventory. Review each limit for purpose and actual reach before changing it. A constant may be a test bound, device constraint or safety guard.
 
 The old [V1 scope](v1-scope.md), [roadmap](roadmap.md) and [progress workflow](progress-workflows.md) retain historical context. The active selection of work follows this program and its evidence.
+
+Windows gameplay now refreshes local reflections for moving session objects
+and graph visibility changes. Movement is sampled at 250 ms intervals and
+movement-triggered captures are limited to one per second. Existing vegetation resources are
+reused. Implicit cubes use shared geometry across editor and runtime rendering.
+Native atlas readback and runtime visibility tests cover these paths.
+Six-face capture remains synchronous. Multiple probes and representative GPU
+timing remain unqualified under R03.

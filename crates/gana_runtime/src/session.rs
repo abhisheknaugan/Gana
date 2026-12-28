@@ -165,6 +165,7 @@ pub struct PlaySession {
     streamed_timeline: Option<Arc<crate::CinematicTimeline>>,
     streamed_timeline_text: Option<String>,
     body_objects: Vec<(usize, u64)>,
+    kinematic_objects: HashSet<usize>,
     box_objects: HashSet<u64>,
     mesh_objects: HashSet<u64>,
     trigger_overlaps: HashSet<(u64, u64)>,
@@ -518,6 +519,7 @@ impl PlaySession {
             streamed_timeline: self.streamed_timeline.clone(),
             streamed_timeline_text: self.streamed_timeline_text.clone(),
             body_objects: self.body_objects.clone(),
+            kinematic_objects: self.kinematic_objects.clone(),
             box_objects: self.box_objects.clone(),
             mesh_objects: self.mesh_objects.clone(),
             trigger_overlaps: self.trigger_overlaps.clone(),
@@ -1286,6 +1288,7 @@ impl PlaySession {
             streamed_timeline: None,
             streamed_timeline_text: None,
             body_objects: Vec::new(),
+            kinematic_objects: HashSet::new(),
             box_objects: HashSet::new(),
             mesh_objects: HashSet::new(),
             trigger_overlaps: HashSet::new(),
@@ -1834,6 +1837,7 @@ impl PlaySession {
         self.streamed_bodies = archived;
         self.streamed_initial = initial;
         self.body_objects = candidate.body_objects;
+        self.kinematic_objects.clear();
         if let Some(intensity) = self.graph_state().and_then(GraphState::sun_intensity) {
             self.scene.lighting.intensity = intensity;
         }
@@ -1992,6 +1996,15 @@ impl PlaySession {
         &self.scene
     }
 
+    /// Objects whose transforms can change through the session's movement APIs.
+    pub fn moving_render_objects(&self) -> impl Iterator<Item = &gana_core::SceneObject> {
+        self.body_objects
+            .iter()
+            .map(|(index, _)| *index)
+            .chain(self.kinematic_objects.iter().copied())
+            .map(|index| &self.scene.objects[index])
+    }
+
     /// Move visual-only root leaf objects in the play snapshot as one validated batch.
     /// Objects with collision, terrain or water require their own simulation path.
     pub fn set_kinematic_positions(&mut self, positions: &[(u64, [f32; 3])]) -> Result<(), String> {
@@ -2030,6 +2043,7 @@ impl PlaySession {
         }
         for (index, position) in updates {
             self.scene.objects[index].transform.position = position;
+            self.kinematic_objects.insert(index);
         }
         Ok(())
     }
@@ -8401,8 +8415,13 @@ mod kinematic_tests {
         assert!(play
             .set_kinematic_positions(&[(1, [f32::NAN, 0., 0.])])
             .is_err());
+        assert_eq!(play.moving_render_objects().count(), 0);
         play.set_kinematic_positions(&[(1, [1.; 3]), (3, [3.; 3])])
             .unwrap();
         assert_eq!(play.scene().objects[2].transform.position, [3.; 3]);
+        play.set_kinematic_positions(&[(1, [4.; 3])]).unwrap();
+        let mut moving: Vec<_> = play.moving_render_objects().map(|o| o.id).collect();
+        moving.sort_unstable();
+        assert_eq!(moving, [1, 3]);
     }
 }

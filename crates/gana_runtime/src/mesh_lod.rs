@@ -32,7 +32,9 @@ impl MeshLodSelector {
         world: Affine,
         camera: [f32; 3],
     ) -> Option<u64> {
-        let base = object.mesh?;
+        let Some(base) = object.mesh else {
+            return Some(gana_core::builtin_cube_asset().id);
+        };
         let previous = self
             .history
             .get(&object.id)

@@ -99,6 +99,10 @@ impl<D: MeshBufferDevice> SceneMeshCache<D> {
                 return Err("Duplicate scene mesh ID".into());
             }
         }
+        let cube = gana_core::builtin_cube_asset();
+        if ids.contains(&cube.id) {
+            assets.entry(cube.id).or_insert(&cube.mesh);
+        }
         let mut sources = Vec::with_capacity(ids.len());
         for &id in ids {
             let mesh = *assets.get(&id).ok_or("Missing scene mesh")?;

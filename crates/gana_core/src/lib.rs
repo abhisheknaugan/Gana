@@ -5,6 +5,7 @@ mod animation;
 mod animation_document;
 mod animation_events;
 mod audio;
+mod builtin_cube;
 mod character_take;
 mod collider;
 mod decal;
@@ -54,6 +55,7 @@ pub use animation_events::AnimationEventDocument;
 pub use audio::{
     AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
 };
+pub use builtin_cube::builtin_cube_asset;
 pub use character_take::{CharacterTake, CharacterTakePose};
 pub use collider::{BoxBody, BoxCollider, BoxCollisionFilter, BoxDistanceLimit, Buoyancy};
 pub use decal::{

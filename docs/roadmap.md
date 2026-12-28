@@ -1415,9 +1415,14 @@ traversal and GPU qualification remain open under V1-04 and V1-11.
 
 Streamed gameplay now refreshes local reflection captures after relevant cells
 settle, including after an origin shift. Reflection captures include
-frustum-culled vegetation after incremental preparation. Dynamic refresh
+frustum-culled vegetation after incremental preparation. Multiple probes
 and representative GPU timing remain open.
 
 The Windows editor now previews authored reflection probes in the viewport.
 Scene edits invalidate the atlas, and capture waits for edits to settle.
 Camera movement reuses the capture.
+
+Windows gameplay refreshes local reflections for moving bodies, kinematic
+objects and graph visibility changes. Sampling and capture frequency are
+bounded. Runtime rendering now resolves implicit cubes consistently with the
+editor. Multiple probes and representative GPU timing remain open.

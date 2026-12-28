@@ -47,7 +47,7 @@ geometry. The installed scene can contain only a subset of the capture range.
 Vegetation uses an independent controller anchored to the world grid. It
 generates up to two chunks per update until the selected residency is ready,
 then culls and draws each face with the normal vegetation material path.
-The previous atlas is unbound during preparation. Generation follows the
+The previous atlas is retained during preparation when settings match. Generation follows the
 vegetation profile's distance and residency selection, so distant foliage
 outside that selection may be absent. Terrain collision setup and the six
 capture renders remain synchronous.
@@ -81,9 +81,17 @@ The vegetation atlas comparison can be checked with
 The editor shader and capture path can be checked with
 `cargo run -p gana_editor --offline -- --smoke-test --reflection-probe-smoke-test`.
 
+The moving-object atlas comparison can be checked with
+`cargo test -p gana_player moving_object_refreshes_reflection_atlas --offline -- --ignored --nocapture`.
+The test moves a built-in cube and compares the captured pixels. Unit tests
+cover movement thresholds, capture rate, visibility invalidation and cube
+visibility refits. Gameplay capture respects graph visibility overrides.
+Movement sampling occurs at most every 250 ms and movement-triggered captures
+occur at most once per second. This scheduling bound does not establish a frame-time budget.
+
 ## Remaining work
 
-Runtime dynamic refresh, multiple
+Multiple
 overlapping probes, authored HDR environments,
 prefiltered roughness levels, cross-backend parity and representative GPU
 timing remain open.

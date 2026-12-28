@@ -326,6 +326,10 @@ impl GraphState {
     pub fn object_visible(&self, id: u64) -> bool {
         self.visibility.get(&id).copied().unwrap_or(true)
     }
+    /// Explicit object visibility overrides for render invalidation.
+    pub fn object_visibility(&self) -> &BTreeMap<u64, bool> {
+        &self.visibility
+    }
     pub fn sun_intensity(&self) -> Option<f32> {
         self.sun_intensity
     }

@@ -78,10 +78,16 @@ impl Tree {
         let mut entries = Vec::new();
         let mut local_bounds = vec![None; scene.objects.len()];
         for (index, (object, &world)) in scene.objects.iter().zip(transforms).enumerate() {
-            let Some(mesh) = object.mesh.filter(|mesh| !terrain_meshes.contains(mesh)) else {
+            if object
+                .mesh
+                .is_some_and(|mesh| terrain_meshes.contains(&mesh))
+            {
                 continue;
+            }
+            let local = match object.mesh {
+                Some(mesh) => *assets.get(&mesh)?,
+                None => gana_core::builtin_cube_asset().mesh.bounds(),
             };
-            let local = *assets.get(&mesh)?;
             entries.push((index, world_bounds(local, world)?));
             local_bounds[index] = Some(local);
         }
@@ -338,7 +344,7 @@ impl RuntimeVisibility {
             .filter_map(|(index, object)| {
                 object
                     .mesh
-                    .is_some_and(|mesh| !terrain_meshes.contains(&mesh))
+                    .is_none_or(|mesh| !terrain_meshes.contains(&mesh))
                     .then_some(index)
             })
             .collect()
@@ -367,6 +373,38 @@ mod tests {
             vec![[0, 1, 2]],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn implicit_cubes_are_indexed_and_refitted() {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 0.), (2, 4.)] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: id.to_string(),
+                transform: Transform {
+                    position: [x, 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        let mut visibility = RuntimeVisibility::default();
+        let view = frustum();
+        let (first, count) =
+            visibility.candidates(&scene, &scene.world_transforms().unwrap(), &view);
+        assert_eq!((first.as_ref(), count), (&[0][..], 2));
+        scene.objects[1].transform.position[0] = 0.5;
+        let (moved, _) = visibility.candidates(&scene, &scene.world_transforms().unwrap(), &view);
+        assert_eq!(moved.as_ref(), &[0, 1]);
+        let batches = crate::RenderBatcher::default()
+            .build_in_frustum(&scene, [0.; 3], &view, 8)
+            .unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].mesh, gana_core::builtin_cube_asset().id);
+        assert_eq!(batches[0].instances.len(), 2);
     }
 
     #[test]

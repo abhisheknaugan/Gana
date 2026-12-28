@@ -228,7 +228,14 @@ fn prepare_scene_textures_with<'a>(
         scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
     let mut images = Vec::new();
     for id in ids {
-        let mesh = assets.get(&id).ok_or("Missing scene mesh source")?;
+        let mesh = assets
+            .get(&id)
+            .copied()
+            .or_else(|| {
+                let cube = gana_core::builtin_cube_asset();
+                (cube.id == id).then_some(&cube.mesh)
+            })
+            .ok_or("Missing scene mesh source")?;
         for &slot in mesh.used_material_slots() {
             let surface = filter(
                 id,

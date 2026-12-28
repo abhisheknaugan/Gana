@@ -9,8 +9,9 @@ visible detail. Rough surfaces fade to the broad sky and ground approximation.
 Environment specular strength is independent of diffuse ambient intensity.
 The procedural path reflects the sky. An optional OpenGL scene probe captures
 six HDR views of static meshes and supplies box-projected local reflections.
-The editor can author one scene probe and the Windows player captures it on
-load. Authored HDR environments and editor viewport preview remain open.
+The editor can author one scene probe and preview its capture. The Windows
+player captures it on load and refreshes it for relevant runtime changes.
+Authored HDR environments remain open.
 
 The optional OpenGL probe owns its HDR target and captures on request.
 Its six camera orientations match the shader's atlas projection. The
@@ -3755,10 +3756,22 @@ Streamed gameplay captures reflection probes from the installed local scene
 using world-coordinate cell residency. Origin shifts also shift probe centers.
 Captures refresh after relevant cells settle. An independent, world-anchored
 vegetation controller prepares foliage incrementally before the six faces
-are rendered. Moving objects do not trigger a capture when their poses change.
+are rendered. Moving objects now trigger bounded refreshes as described below.
 
 The editor viewport captures the same box-projected atlas with the runtime
 world renderer and samples it in its compatibility material shader. Capture
 waits for scene edits to settle and uses separate vegetation residency.
 Viewport camera movement reuses the atlas. Built-in editor cubes are resolved
 to their shared mesh for capture.
+
+The Windows player tracks physics bodies and visual-only kinematic objects
+within the probe capture range. It samples movement at most every 250 ms,
+refreshes after 0.5 units of displacement from the last capture, and limits
+movement-triggered capture attempts to one per second. Graph visibility changes also invalidate
+the capture. The previous atlas stays available during preparation when its
+settings still match. Vegetation residency and GPU buffers are reused across
+refreshes. Capture still renders six faces synchronously.
+
+Implicit cubes share the editor's rounded cube mesh. Runtime visibility,
+batching, mesh uploads and world render snapshots resolve this geometry
+without changing the authored scene or cloning it per frame.

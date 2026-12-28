@@ -107,24 +107,7 @@ impl Candidate {
         settings: SceneReflectionProbe,
         output: [u32; 2],
     ) -> Result<Rc<GlReflectionProbe>, String> {
-        // The editor represents its built-in cube with an absent mesh ID.
-        // Give the runtime capture renderer the same geometry explicitly.
-        let mut capture_scene = self.scene.clone();
-        if capture_scene
-            .objects
-            .iter()
-            .any(|object| object.mesh.is_none())
-        {
-            let cube = crate::render::cube_asset();
-            if capture_scene.asset(cube.id).is_none() {
-                capture_scene.assets.push(cube.clone());
-            }
-            for object in &mut capture_scene.objects {
-                if object.mesh.is_none() {
-                    object.mesh = Some(cube.id);
-                }
-            }
-        }
+        let capture_scene = self.scene.with_builtin_cube_meshes();
         let probe = Rc::new(unsafe {
             GlReflectionProbe::new(resources.target, settings.into(), 512 << 20)?
         });

@@ -856,6 +856,10 @@ impl SceneTerrain {
         } else {
             scene.clone()
         };
+        let cube = gana_core::builtin_cube_asset();
+        if batches.iter().any(|batch| batch.mesh == cube.id) && output.asset(cube.id).is_none() {
+            output.assets.push(cube.clone());
+        }
         let mut ids: HashMap<_, _> = output
             .assets
             .iter()
