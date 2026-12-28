@@ -8,5 +8,9 @@ publish = false
 
 [dependencies]
 gana_core = { path = "../../crates/gana_core" }
+gana_runtime = { path = "../../crates/gana_runtime" }
 pollster = "1.0"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "wgsl"] }
+
+[target.'cfg(windows)'.dependencies]
+gana_win32 = { path = "../../crates/gana_win32" }

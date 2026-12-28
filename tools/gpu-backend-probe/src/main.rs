@@ -1,24 +1,15 @@
 //! Offscreen backend qualification using Gana mesh data.
-use gana_core::{Material, Mesh};
+use gana_core::{Material, Mesh, SceneLighting};
+use gana_runtime::{CameraPose, MaterialFrame, RenderCamera};
 use std::{error::Error, sync::mpsc, time::Instant};
 use wgpu::util::DeviceExt;
 
+#[cfg(windows)]
+mod opengl;
+
 const SIZE: u32 = 64;
-const SHADER: &str = r#"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) color: vec3<f32>,
-}
-@vertex fn vs(@location(0) position: vec3<f32>, @location(1) color: vec3<f32>) -> VertexOutput {
-    var out: VertexOutput;
-    out.position = vec4<f32>(position.xy, position.z * 0.5 + 0.5, 1.0);
-    out.color = color;
-    return out;
-}
-@fragment fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color, 1.0);
-}
-"#;
+const SHADER: &str = include_str!("material.wgsl");
+const VERTEX_STRIDE: u64 = 48;
 
 fn scene_mesh() -> Result<Mesh, String> {
     Mesh::new(
@@ -29,9 +20,9 @@ fn scene_mesh() -> Result<Mesh, String> {
             [0.1, -0.8, 0.],
             [0.9, -0.8, 0.],
             [0.5, 0.8, 0.],
-            [-0.9, -0.8, 0.5],
-            [-0.1, -0.8, 0.5],
-            [-0.5, 0.8, 0.5],
+            [-0.9, -0.8, -0.5],
+            [-0.1, -0.8, -0.5],
+            [-0.5, 0.8, -0.5],
         ],
         vec![[0, 1, 2], [3, 4, 5], [6, 7, 8]],
     )?
@@ -39,10 +30,14 @@ fn scene_mesh() -> Result<Mesh, String> {
         vec![
             Material {
                 base_color: [0.8, 0.1, 0.05, 1.],
+                roughness: 0.25,
+                metallic: 0.1,
                 ..Default::default()
             },
             Material {
                 base_color: [0.05, 0.7, 0.1, 1.],
+                roughness: 0.65,
+                metallic: 0.8,
                 ..Default::default()
             },
             Material {
@@ -56,15 +51,108 @@ fn scene_mesh() -> Result<Mesh, String> {
 
 fn vertices(mesh: &Mesh) -> Vec<u8> {
     let mut bytes = Vec::new();
+    let normals = mesh.smooth_normals();
     for (triangle, &slot) in mesh.triangles().iter().zip(mesh.triangle_materials()) {
-        let color = mesh.materials()[slot as usize].base_color;
+        let material = mesh.materials()[slot as usize];
         for &index in triangle {
-            for value in mesh.vertices()[index as usize].iter().chain(&color[..3]) {
+            let index = index as usize;
+            for value in mesh.vertices()[index]
+                .iter()
+                .chain(&normals[index])
+                .chain(&material.base_color)
+                .chain(&[material.roughness, material.metallic])
+            {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         }
     }
     bytes
+}
+
+fn frame_bytes(frame: &MaterialFrame) -> Vec<u8> {
+    let mut values = frame.view_projection.to_vec();
+    for vector in [
+        frame.eye,
+        frame.light_direction,
+        frame.light_color,
+        frame.ambient_color,
+        frame.sky_color,
+        frame.ground_color,
+        [frame.environment_reflection, 0., 0.],
+    ] {
+        values.extend_from_slice(&vector);
+        values.push(0.);
+    }
+    values.into_iter().flat_map(f32::to_le_bytes).collect()
+}
+
+#[cfg(windows)]
+fn compare_images(actual: &[u8], expected: &[u8]) -> (usize, f64, u8) {
+    assert_eq!(actual.len(), expected.len());
+    let mut different = 0;
+    let mut total = 0u64;
+    let mut maximum = 0;
+    for (a, b) in actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0.iter())
+    {
+        let mut pixel_diff = 0;
+        for (&a, &b) in a.iter().zip(b) {
+            let diff = a.abs_diff(b);
+            total += u64::from(diff);
+            maximum = maximum.max(diff);
+            pixel_diff = pixel_diff.max(diff);
+        }
+        different += usize::from(pixel_diff > 3);
+    }
+    (different, total as f64 / actual.len() as f64, maximum)
+}
+
+// CPU reference for the texture-free, directional and environment terms in
+// instanced_material.frag. This intentionally excludes fog and local lights.
+fn reference(frame: &MaterialFrame, position: [f32; 3], material: Material) -> [u8; 4] {
+    let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+    let normalize = |a: [f32; 3]| {
+        let len = dot(a, a).sqrt();
+        a.map(|v| v / len)
+    };
+    let n = [0., 0., 1.];
+    let v = normalize(std::array::from_fn(|i| frame.eye[i] - position[i]));
+    let l = normalize(frame.light_direction);
+    let h = normalize(std::array::from_fn(|i| v[i] + l[i]));
+    let nl = dot(n, l).max(0.);
+    let nv = dot(n, v).max(0.0001);
+    let nh = dot(n, h).max(0.);
+    let vh = dot(v, h).max(0.);
+    let r = material.roughness.clamp(0.045, 1.);
+    let m = material.metallic;
+    let a2 = r.powi(4);
+    let d = nh * nh * (a2 - 1.) + 1.;
+    let distribution = a2 / (std::f32::consts::PI * d * d).max(0.000001);
+    let k = (r + 1.).powi(2) / 8.;
+    let geometry = (nv / (nv * (1. - k) + k)) * (nl / (nl * (1. - k) + k));
+    let reflected_y = -v[1];
+    let mut rgba = [0u8; 4];
+    for (i, channel) in rgba[..3].iter_mut().enumerate() {
+        let base = material.base_color[i];
+        let f0 = 0.04 * (1. - m) + base * m;
+        let fresnel = f0 + (1. - f0) * (1. - vh).powi(5);
+        let specular = distribution * geometry * fresnel / (4. * nv * nl).max(0.0001);
+        let diffuse = (1. - fresnel) * (1. - m) * base / std::f32::consts::PI;
+        let direct = (diffuse + specular) * frame.light_color[i] * nl;
+        let view_fresnel = f0 + (1. - f0) * (1. - nv).powi(5);
+        let hemi = (frame.ground_color[i] + frame.sky_color[i]) * 0.5;
+        let t = (reflected_y * 0.5 + 0.5).clamp(0., 1.);
+        let env = (frame.ground_color[i] * (1. - t) + frame.sky_color[i] * t) * (1. - r * r)
+            + hemi * r * r;
+        let indirect = frame.ambient_color[i]
+            * (hemi * base * (1. - m) + env * view_fresnel * frame.environment_reflection);
+        *channel = ((direct + indirect) * 255.).round().clamp(0., 255.) as u8;
+    }
+    rgba[3] = (material.base_color[3] * 255.).round() as u8;
+    rgba
 }
 
 async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
@@ -88,7 +176,37 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor::default())
         .await?;
+    let camera = RenderCamera::from_pose(
+        CameraPose {
+            position: [0., 0., 3.],
+            forward: [0., 0., -1.],
+        },
+        0.6,
+        [SIZE, SIZE],
+        [0.1, 100.],
+    )?;
+    let daylight = SceneLighting {
+        direction: [0.4, 0.7, 1.],
+        intensity: 0.8,
+        ambient: 0.3,
+        ..Default::default()
+    };
+    let sunset = SceneLighting {
+        direction: [-0.8, 0.3, 0.6],
+        intensity: 0.55,
+        ambient: 0.25,
+        environment: gana_core::EnvironmentLighting::sunset(),
+        ..daylight
+    };
+    let initial_frame = camera.material_frame(daylight)?;
+    let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Gana camera and lighting"),
+        contents: &frame_bytes(&initial_frame),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
     let mesh = scene_mesh()?;
+    #[cfg(windows)]
+    let mut gl_reference = opengl::Renderer::new()?;
     let vertex_bytes = vertices(&mesh);
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Gana mesh vertices"),
@@ -99,7 +217,8 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         label: Some("Gana probe shader"),
         source: wgpu::ShaderSource::Wgsl(SHADER.into()),
     });
-    let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+    let attributes =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Gana probe pipeline"),
         layout: None,
@@ -108,7 +227,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             entry_point: Some("vs"),
             compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: 24,
+                array_stride: VERTEX_STRIDE,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &attributes,
             })],
@@ -134,6 +253,14 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         }),
         multiview_mask: None,
         cache: None,
+    });
+    let frame_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Gana frame bindings"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: frame_buffer.as_entire_binding(),
+        }],
     });
     let extent = wgpu::Extent3d {
         width: SIZE,
@@ -170,71 +297,117 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Gana probe pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&pipeline);
-        pass.set_vertex_buffer(0, buffer.slice(..));
-        pass.draw(0..(vertex_bytes.len() / 24) as u32, 0..1);
-    }
-    encoder.copy_texture_to_buffer(
-        image.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(SIZE * 4),
-                rows_per_image: Some(SIZE),
-            },
+    let moved_camera = RenderCamera::from_pose(
+        CameraPose {
+            position: [0.08, 0.03, 3.],
+            forward: [-0.02, -0.01, -1.],
         },
-        extent,
-    );
-    queue.submit([encoder.finish()]);
-    let (send, receive) = mpsc::channel();
-    readback
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            let _ = send.send(result);
-        });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    receive.recv()??;
-    let data = readback.slice(..).get_mapped_range()?;
-    let pixel = |x: u32, y: u32| -> [u8; 4] {
-        let offset = ((y * SIZE + x) * 4) as usize;
-        data[offset..offset + 4].try_into().unwrap()
-    };
-    let (left, right, background) = (pixel(16, 32), pixel(48, 32), pixel(32, 4));
+        0.6,
+        [SIZE, SIZE],
+        [0.1, 100.],
+    )?;
+    for (name, camera, lighting) in [
+        ("daylight", camera, daylight),
+        ("sunset", moved_camera, sunset),
+    ] {
+        let frame = camera.material_frame(lighting)?;
+        queue.write_buffer(&frame_buffer, 0, &frame_bytes(&frame));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Gana probe pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &frame_bindings, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..(vertex_bytes.len() as u64 / VERTEX_STRIDE) as u32, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            image.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(SIZE * 4),
+                    rows_per_image: Some(SIZE),
+                },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        let (send, receive) = mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = send.send(result);
+            });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        receive.recv()??;
+        let data = readback.slice(..).get_mapped_range()?;
+        let pixel = |x: u32, y: u32| -> [u8; 4] {
+            let offset = ((y * SIZE + x) * 4) as usize;
+            data[offset..offset + 4].try_into().unwrap()
+        };
+        let (left, right, background) = (pixel(16, 32), pixel(48, 32), pixel(32, 4));
+        #[cfg(windows)]
+        let gl_image = gl_reference.render(&mesh, &frame, SIZE)?;
+        #[cfg(windows)]
+        {
+            let (different, mean, maximum) = compare_images(&data, &gl_image);
+            println!("{name} OpenGL comparison: {different}/{} pixels over 3, mean channel error {mean:.3}, max {maximum}", SIZE * SIZE);
+            if different > (SIZE * SIZE / 100) as usize {
+                return Err(
+                    format!("{name} image differs from OpenGL beyond the 1% tolerance").into(),
+                );
+            }
+        }
+        for (x, actual, material) in [
+            (16, left, mesh.materials()[0]),
+            (48, right, mesh.materials()[1]),
+        ] {
+            let ndc = [
+                2. * (x as f32 + 0.5) / SIZE as f32 - 1.,
+                1. - 2. * 32.5 / SIZE as f32,
+            ];
+            let ray = camera.ray_at_ndc(ndc).ok_or("Invalid camera ray")?;
+            let distance = -frame.eye[2] / ray[2];
+            let position = std::array::from_fn(|i| frame.eye[i] + ray[i] * distance);
+            let expected = reference(&frame, position, material);
+            println!("{name} pixel {x},32 actual {actual:?}, reference {expected:?}");
+            if actual.iter().zip(expected).any(|(&a, b)| a.abs_diff(b) > 3) {
+                return Err("GPU material differs from the CPU reference".into());
+            }
+        }
+        if background != [0, 0, 0, 255] {
+            return Err("GPU background differs from the clear color".into());
+        }
+        drop(data);
+        readback.unmap();
+    }
     println!(
-        "Pixels left {left:?}, right {right:?}, background {background:?}; elapsed {:?}",
+        "Probe initialization and readback elapsed {:?}",
         start.elapsed()
     );
-    if left[0] < 190 || right[1] < 165 || background != [0, 0, 0, 255] {
-        return Err("GPU readback differs from expected Gana material colors".into());
-    }
-    drop(data);
-    readback.unmap();
     Ok(())
 }
 
@@ -257,14 +430,27 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn image_comparison_counts_pixels_above_tolerance() {
+        let (count, mean, max) =
+            compare_images(&[0, 3, 0, 255, 0, 0, 9, 255], &[0, 0, 0, 255, 0, 0, 0, 255]);
+        assert_eq!(count, 1);
+        assert_eq!(max, 9);
+        assert_eq!(mean, 1.5);
+    }
+
     #[test]
     fn mesh_upload_contains_each_triangle_material() {
         let mesh = scene_mesh().unwrap();
         let bytes = vertices(&mesh);
-        assert_eq!(bytes.len(), mesh.triangles().len() * 3 * 24);
-        let first_color = f32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        assert_eq!(
+            bytes.len(),
+            mesh.triangles().len() * 3 * VERTEX_STRIDE as usize
+        );
+        let first_color = f32::from_le_bytes(bytes[24..28].try_into().unwrap());
         let back_color =
-            f32::from_le_bytes(bytes[2 * 3 * 24 + 12..2 * 3 * 24 + 16].try_into().unwrap());
+            f32::from_le_bytes(bytes[2 * 3 * 48 + 24..2 * 3 * 48 + 28].try_into().unwrap());
         assert_eq!(first_color, mesh.materials()[0].base_color[0]);
         assert_eq!(back_color, mesh.materials()[2].base_color[0]);
     }

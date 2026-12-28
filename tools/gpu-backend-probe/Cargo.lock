@@ -191,6 +191,8 @@ name = "gana-gpu-backend-probe"
 version = "0.1.0"
 dependencies = [
  "gana_core",
+ "gana_runtime",
+ "gana_win32",
  "pollster",
  "wgpu",
 ]
@@ -200,6 +202,22 @@ name = "gana_core"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide",
+]
+
+[[package]]
+name = "gana_runtime"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+ "json",
+]
+
+[[package]]
+name = "gana_win32"
+version = "0.1.0"
+dependencies = [
+ "gana_core",
+ "gana_runtime",
 ]
 
 [[package]]
@@ -269,6 +287,10 @@ dependencies = [
  "tokio",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "json"
+version = "0.12.4"
 
 [[package]]
 name = "libc"

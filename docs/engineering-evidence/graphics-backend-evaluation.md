@@ -19,6 +19,8 @@ The native APIs expose different capabilities. Record adapter features, limits a
 
 The standalone [GPU backend probe](../../tools/gpu-backend-probe/README.md) rendered Gana mesh data with color and depth through wgpu on Vulkan and Direct3D 12. Both passed pixel readback on an NVIDIA GeForce RTX 4070. The reported maximum 2D texture dimensions were 32768 for Vulkan and 16384 for Direct3D 12 on that adapter. These are adapter limits, and the device uses wgpu's requested default limits.
 
-The probe uses a small WGSL shader and offscreen targets. It does not exercise the production material shader, shadows, texture streaming, presentation or editor integration. Its cold elapsed time includes initialization and readback. Performance and other adapters remain unqualified.
+The probe now uses Gana's camera and material frame with a texture-free WGSL implementation of the directional and environment lighting terms. On Windows it renders the same mesh through the production OpenGL material program and compares the complete 64 by 64 images. Daylight and sunset with a moved camera each produced 0 of 4096 pixels above the error threshold of 3 on both Vulkan and DX12 on the RTX 4070. A CPU reference also checks two pixels per image.
 
-The production renderer remains OpenGL. Its GL-specific shaders and resource management still need migration. The next useful comparison is a shared material and camera scene rendered through both paths, with repeated GPU timings and image differences.
+The comparison covers flat mesh materials, metallic and roughness factors, directional light, environment lighting and depth. It does not exercise texture sampling, shadows, local lights, fog, streaming, presentation or editor integration. The probe's cold elapsed time includes initialization and readback. Performance and other adapters remain unqualified.
+
+The production renderer remains OpenGL. Its GL-specific shaders and resource management still need migration. The next comparisons should add textured materials and shadow maps, then measure repeated GPU timings and image differences on representative scenes.
