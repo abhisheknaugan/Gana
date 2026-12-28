@@ -1996,6 +1996,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     }
     let _mesh_pixel = unsafe { mesh_to_hdr_smoke(&target, &mapper, material_api, width, height)? };
     unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
+    unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
         "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",

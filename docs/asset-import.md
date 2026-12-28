@@ -38,7 +38,9 @@ project-relative virtual texture bindings. The asset resolver checks manifest
 usage against the channel. To assign a product, open its containing asset folder,
 inspect a mesh asset and choose Edit material slot. Select the channel's manifest
 inside the asset folder. The opt-in scene renderer supports virtual channels
-through caller-owned atlas bindings. Application viewport integration remains open.
+through caller-owned atlas bindings. The editor viewport displays a background
+preview mip up to 1024 pixels per side. Full virtual page streaming in the
+viewport and player integration remain open.
 Bundles preserve references without copying the product directories.
 
 The runtime `VirtualTextureStreamer` accepts this source and returns page

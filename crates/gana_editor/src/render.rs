@@ -45,6 +45,7 @@ thread_local! {
     static HLOD: RefCell<crate::hlod_preview::HlodPreview> = RefCell::new(Default::default());
     static HLOD_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
+    static VIRTUAL_PREVIEW: RefCell<crate::virtual_texture_preview::VirtualTexturePreview> = Default::default();
 }
 
 pub fn vegetation_pending() -> bool {
@@ -141,6 +142,95 @@ fn texture_id(
 ) -> Option<u32> {
     let texture = slot.and_then(|i| asset.mesh.textures().get(i))?;
     texture_resource_id(texture, usage)
+}
+
+fn virtual_texture_id(
+    mesh: u64,
+    slot: Option<u32>,
+    channel: gana_core::MaterialTextureChannel,
+) -> Option<u32> {
+    let (texture, pending) =
+        VIRTUAL_PREVIEW.with(|preview| preview.borrow_mut().request(mesh, slot, channel));
+    if pending {
+        UPLOAD.with(|budget| budget.borrow_mut().deferred = true);
+    }
+    texture.and_then(|texture| texture_resource_id(&texture, channel.usage()))
+}
+
+/// Verify the editor preview's file, worker and GPU upload path on a live GL context.
+pub unsafe fn virtual_texture_smoke() -> Result<(), String> {
+    #[link(name = "opengl32")]
+    unsafe extern "system" {
+        fn glGetTexImage(
+            target: u32,
+            level: i32,
+            format: u32,
+            kind: u32,
+            pixels: *mut std::ffi::c_void,
+        );
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("gana-preview-smoke-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let image = gana_core::Texture::new(2, 2, [30, 60, 90, 255].repeat(4))?;
+        let input = root.join("source.png");
+        std::fs::write(&input, gana_assets::encode_png_texture(&image))
+            .map_err(|e| e.to_string())?;
+        gana_assets::build_virtual_texture(&input, &root.join("product"), 32, TextureUsage::Color)?;
+        let mesh =
+            gana_core::Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])?
+                .with_materials(vec![Material::default()], vec![0])?;
+        let mut scene = gana_core::Scene::default();
+        let id = scene.add_asset(gana_core::MeshAsset::new("Preview".into(), mesh)?)?;
+        scene.set_virtual_texture_binding(gana_core::VirtualTextureBinding {
+            mesh: id,
+            material: 0,
+            channel: gana_core::MaterialTextureChannel::BaseColor,
+            manifest: "product/pages.gvt".into(),
+        })?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut previous = 0;
+        unsafe {
+            glGetIntegerv(0x8069, &mut previous);
+        }
+        let texture = loop {
+            VIRTUAL_PREVIEW.with(|preview| preview.borrow_mut().begin_frame(&scene, Some(&root)));
+            UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
+            if let Some(texture) =
+                virtual_texture_id(id, Some(0), gana_core::MaterialTextureChannel::BaseColor)
+            {
+                break texture;
+            }
+            if let Some(error) = VIRTUAL_PREVIEW.with(|preview| preview.borrow().warning()) {
+                return Err(error);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Virtual texture preview timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        let mut pixels = [0u8; 16];
+        unsafe {
+            glBindTexture(TEXTURE_2D, texture);
+            glGetTexImage(TEXTURE_2D, 0, 0x1908, 0x1401, pixels.as_mut_ptr().cast());
+            glBindTexture(TEXTURE_2D, previous as u32);
+        }
+        let error = unsafe { glGetError() };
+        if error != 0 || pixels != [30, 60, 90, 255].repeat(4).as_slice() {
+            return Err(format!(
+                "Virtual preview GPU readback failed with GL {error}: {pixels:?}"
+            ));
+        }
+        Ok(())
+    })();
+    VIRTUAL_PREVIEW.with(|preview| *preview.borrow_mut() = Default::default());
+    let _ = std::fs::remove_dir_all(root);
+    result
 }
 
 fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Option<u32> {
@@ -316,6 +406,7 @@ pub fn shutdown() {
     VEGETATION_ERROR.with(|error| *error.borrow_mut() = None);
     HLOD.with(|hlod| hlod.borrow_mut().clear());
     LIGHT_HISTORY.with(|history| *history.borrow_mut() = Default::default());
+    VIRTUAL_PREVIEW.with(|preview| *preview.borrow_mut() = Default::default());
     TEXTURES.with(|cache| {
         for (_, gpu) in cache.borrow_mut().drain() {
             unsafe {
@@ -1000,7 +1091,8 @@ fn vegetation_depth_material(
     instanced: bool,
 ) -> bool {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material);
-    let base = texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color);
+    let base = virtual_texture_id(asset.id, slot, gana_core::MaterialTextureChannel::BaseColor)
+        .or_else(|| texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color));
     bind_texture(base);
     let enabled = if instanced {
         normal_preview::enable_depth_instances()
@@ -1257,21 +1349,32 @@ fn bind_mesh_material(
     cutout: bool,
 ) -> (Material, bool) {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material_override);
-    let base_id = texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color);
-    let normal_id = surface
-        .normal
-        .and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal));
-    let metallic_roughness_id = surface
-        .metallic_roughness
-        .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Data));
-    let emissive_id = surface
-        .extra
-        .emissive
-        .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Color));
-    let occlusion_id = surface
-        .extra
-        .occlusion
-        .and_then(|o| texture_id(asset, Some(o.texture as usize), TextureUsage::Data));
+    use gana_core::MaterialTextureChannel as Channel;
+    let base_id = virtual_texture_id(asset.id, slot, Channel::BaseColor)
+        .or_else(|| texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color));
+    let normal_id = virtual_texture_id(asset.id, slot, Channel::Normal).or_else(|| {
+        surface
+            .normal
+            .and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal))
+    });
+    let metallic_roughness_id = virtual_texture_id(asset.id, slot, Channel::MetallicRoughness)
+        .or_else(|| {
+            surface
+                .metallic_roughness
+                .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Data))
+        });
+    let emissive_id = virtual_texture_id(asset.id, slot, Channel::Emissive).or_else(|| {
+        surface
+            .extra
+            .emissive
+            .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Color))
+    });
+    let occlusion_id = virtual_texture_id(asset.id, slot, Channel::Occlusion).or_else(|| {
+        surface
+            .extra
+            .occlusion
+            .and_then(|o| texture_id(asset, Some(o.texture as usize), TextureUsage::Data))
+    });
     bind_texture(base_id);
     let shader = normal_preview::enable_mode(
         normal_preview::PreviewTextures {
@@ -2717,6 +2820,7 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
                 .iter()
                 .map(|texture| texture.content_id())
         })
+        .chain(VIRTUAL_PREVIEW.with(|preview| preview.borrow().texture_ids().collect::<Vec<_>>()))
         .collect();
     MIPS.with(|worker| {
         if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
@@ -2794,6 +2898,14 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         crate::gpu_timing::begin();
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
+    if VIRTUAL_PREVIEW.with(|preview| {
+        preview.borrow_mut().begin_frame(
+            e.render_scene(),
+            e.project_catalog.as_ref().map(|c| c.root.as_path()),
+        )
+    }) {
+        shadows::invalidate();
+    }
     MIPS.with(|worker| {
         if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
             worker.poll();
@@ -3122,6 +3234,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             target.3,
         );
         label(base, vx as f32 + 14., TOP as f32 + 25., &label_text, 0.75);
+    }
+    if let Some(warning) = VIRTUAL_PREVIEW.with(|preview| preview.borrow().warning()) {
+        let warning: String = warning.chars().take(100).collect();
+        label(base, vx as f32 + 14., TOP as f32 + 50., &warning, 0.85);
     }
     let x = geometry.panel_x.or(geometry.inspector_x).unwrap_or(0) as f32;
     let bottom = (h - BOTTOM - geometry.bottom_height) as f32;

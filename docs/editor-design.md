@@ -6,8 +6,12 @@ the page pyramid in the background and reports the manifest path on completion.
 Existing folders are preserved. Open the asset folder containing the product,
 inspect a mesh asset and choose Edit material slot. Each channel can assign a
 project-relative manifest or remove its existing virtual texture. Assignments
-validate channel usage and support undo and redo. The runtime supports opt-in
-virtual scene drawing. Viewport integration remains open.
+validate channel usage and support undo and redo. The viewport assembles a
+checked preview mip in the background and displays it through the existing
+material shaders. Preview images are up to 1024 pixels per side. The viewport
+reports missing project folders, failed reads and preview cache pressure.
+The runtime also supports opt-in virtual scene drawing. Full viewport page
+streaming and player integration remain open.
 
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or

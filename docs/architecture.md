@@ -44,8 +44,10 @@ material maps with undo. Product copying remains open.
 The runtime scene registry assigns shared IDs to manifests, validates channel
 usage and schedules asynchronous page reads. Opt-in scene rendering binds
 registered channels per material range, including base color in depth passes.
-The caller installs GPU tables and binds the matching atlas. Application
-viewport and player integration remain open.
+The caller installs GPU tables and binds the matching atlas. The editor
+assembles bounded preview mips on a background worker and uploads them through
+its existing material texture cache. Full viewport page streaming and player
+integration remain open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
