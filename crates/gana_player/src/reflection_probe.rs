@@ -65,6 +65,14 @@ unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
     })
 }
 
+unsafe fn mipmap_api() -> Result<unsafe extern "system" fn(u32), String> {
+    let pointer = unsafe { gl::wglGetProcAddress(c"glGenerateMipmap".as_ptr().cast()) };
+    if pointer.is_null() || pointer as usize <= 3 || pointer as usize == usize::MAX {
+        return Err("Missing OpenGL mip generation entry point".into());
+    }
+    Ok(unsafe { std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32)>(pointer) })
+}
+
 #[derive(Default)]
 pub struct PlayerReflectionProbe {
     attempted: Option<SceneReflectionProbe>,
@@ -626,7 +634,12 @@ impl PlayerReflectionProbe {
                 return Err("Reflection atlas exceeds the device texture size".into());
             }
             let probe = Rc::new(unsafe {
-                GlReflectionProbe::new(target_api()?, settings.into(), 512 * 1024 * 1024)?
+                GlReflectionProbe::new(
+                    target_api()?,
+                    settings.into(),
+                    512 * 1024 * 1024,
+                    mipmap_api()?,
+                )?
             });
             let capture_program = unsafe { GlMaterialProgram::new(api)? };
             let mut sky = None;
@@ -743,6 +756,80 @@ impl PlayerReflectionProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn reflection_mips_keep_faces_separate() {
+        #[link(name = "opengl32")]
+        extern "system" {
+            fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
+        }
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let settings = gana_runtime::ReflectionProbeSettings {
+                center: [0.; 3],
+                half_extents: [1.; 3],
+                face_size: 32,
+                clip: [0.1, 10.],
+            };
+            assert!(GlReflectionProbe::new(
+                target_api().unwrap(),
+                settings,
+                32 * 32 * 6 * 12,
+                mipmap_api().unwrap()
+            )
+            .is_err());
+            let non_power = GlReflectionProbe::new(
+                target_api().unwrap(),
+                gana_runtime::ReflectionProbeSettings {
+                    face_size: 33,
+                    ..settings
+                },
+                33 * 33 * 6 * 12,
+                mipmap_api().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(non_power.bytes(), 33 * 33 * 6 * 12);
+            drop(non_power);
+            let probe = GlReflectionProbe::new(
+                target_api().unwrap(),
+                settings,
+                1 << 20,
+                mipmap_api().unwrap(),
+            )
+            .unwrap();
+            assert!(probe.bytes() > 32 * 32 * 6 * 12);
+            probe
+                .capture(
+                    [128; 2],
+                    || {
+                        gl::glDisable(0x0c11);
+                        gl::glClear(0x4100);
+                        Ok(())
+                    },
+                    |face, _| {
+                        gl::glEnable(0x0c11);
+                        gl::glScissor((face as i32 % 3) * 32, (face as i32 / 3) * 32, 32, 32);
+                        gl::glClearColor(face as f32 + 1., 0., 0., 1.);
+                        gl::glClear(0x4000);
+                        gl::glDisable(0x0c11);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            gl::glBindTexture(0x0de1, probe.texture().unwrap());
+            let mut last = [0f32; 3 * 2 * 4];
+            glGetTexImage(0x0de1, 5, 0x1908, 0x1406, last.as_mut_ptr().cast());
+            gl::glBindTexture(0x0de1, 0);
+            assert_eq!(gl::glGetError(), 0);
+            for (face, pixel) in last.as_chunks::<4>().0.iter().enumerate() {
+                assert!(
+                    (pixel[0] - (face as f32 + 1.)).abs() < 0.01,
+                    "face {face}: {pixel:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn motion_refresh_uses_capture_baseline_and_bounds_frequency() {

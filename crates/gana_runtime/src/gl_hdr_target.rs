@@ -69,6 +69,28 @@ impl GlHdrTarget {
         self.size[0] as usize * self.size[1] as usize * 12
     }
 
+    /// Build a bounded mip chain for the color attachment. The caller chooses
+    /// a level at which atlas tiles still occupy whole texels.
+    pub fn generate_color_mips(
+        &self,
+        max_level: u32,
+        generate: unsafe extern "system" fn(u32),
+    ) -> Result<(), String> {
+        let color = self.color_texture().ok_or("HDR target is not allocated")?;
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, color);
+            (self.api.tex_parameter_i)(TEXTURE_2D, 0x813d, max_level as i32);
+            (self.api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2703);
+            generate(TEXTURE_2D);
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("HDR mip generation error 0x{error:04x}"));
+        }
+        Ok(())
+    }
+
     fn delete(&self, names: Names) {
         unsafe {
             if names.framebuffer != 0 {

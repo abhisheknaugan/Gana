@@ -99,3 +99,9 @@ reused. Implicit cubes use shared geometry across editor and runtime rendering.
 Native atlas readback and runtime visibility tests cover these paths.
 Six-face capture remains synchronous. Multiple probes and representative GPU
 timing remain unqualified under R03.
+
+Power-of-two reflection atlases now generate bounded GPU mip levels and use
+roughness-based trilinear sampling. Native readback checks face isolation
+and rough versus smooth material response. Non-power-of-two captures retain
+the previous filter. GGX convolution, cross-face filtering and representative
+GPU timings remain open under R03.

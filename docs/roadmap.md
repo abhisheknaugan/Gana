@@ -1426,3 +1426,7 @@ Windows gameplay refreshes local reflections for moving bodies, kinematic
 objects and graph visibility changes. Sampling and capture frequency are
 bounded. Runtime rendering now resolves implicit cubes consistently with the
 editor. Multiple probes and representative GPU timing remain open.
+
+Local reflection captures now use GPU-generated, face-bounded mip levels for
+power-of-two resolutions. Other resolutions retain the five-tap filter.
+GGX prefiltering and seam-aware convolution remain open.

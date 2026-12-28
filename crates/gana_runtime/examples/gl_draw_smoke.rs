@@ -1270,6 +1270,7 @@ mod windows {
         let metal = gana_runtime::RenderSurface {
             material: Material {
                 metallic: 1.,
+                roughness: 0.05,
                 ..plain.material
             },
             ..plain
@@ -1339,6 +1340,7 @@ mod windows {
             viewport: glViewport,
             get_error: glGetError,
         };
+        let generate_mipmap = proc!("glGenerateMipmap", unsafe extern "system" fn(u32));
         let probe = std::rc::Rc::new(unsafe {
             gana_runtime::GlReflectionProbe::new(
                 hdr_api,
@@ -1348,7 +1350,8 @@ mod windows {
                     face_size: 64,
                     clip: [0.1, 100.],
                 },
-                64 * 64 * 6 * 12,
+                64 * 64 * 6 * 20,
+                generate_mipmap,
             )?
         });
         probe.capture(
@@ -1407,6 +1410,29 @@ mod windows {
         if reflected[0] < 100 || reflected[2] > 30 {
             return Err(format!(
                 "Scene reflection probe readback failed: {reflected:?}"
+            ));
+        }
+        let rough_metal = gana_runtime::RenderSurface {
+            material: Material {
+                roughness: 1.,
+                ..metal.material
+            },
+            ..metal
+        };
+        unsafe {
+            glClear(0x4100);
+        }
+        draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+            let keys = textures.bind_surface(&textured, rough_metal)?;
+            material_program.bind_surface(rough_metal, keys)
+        })?;
+        let mut blurred = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, blurred.as_mut_ptr().cast());
+        }
+        if blurred[0] >= reflected[0] || blurred[2] > 30 {
+            return Err(format!(
+                "Rough reflection did not filter the face: {reflected:?}, {blurred:?}"
             ));
         }
         // Capture a real scene through the same renderer used by the player.

@@ -93,5 +93,16 @@ occur at most once per second. This scheduling bound does not establish a frame-
 
 Multiple
 overlapping probes, authored HDR environments,
-prefiltered roughness levels, cross-backend parity and representative GPU
+GGX prefiltering, cross-face convolution, cross-backend parity and representative GPU
 timing remain open.
+
+Power-of-two faces generate mip levels through the 3 by 2 atlas level.
+The shader clamps each sample to the coarser level's face bounds.
+The GPU downsample is a box-filter approximation and does not convolve
+across faces. Non-power-of-two faces use the original five-tap shader.
+The probe budget includes the additional color mip payload.
+
+Run `cargo test -p gana_player reflection_mips_keep_faces_separate --offline -- --ignored --nocapture`
+for native mip isolation and budget checks. Run
+`cargo run -p gana_runtime --example gl_draw_smoke --offline`
+for smooth and rough material readback.

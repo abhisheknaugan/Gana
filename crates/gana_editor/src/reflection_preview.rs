@@ -109,7 +109,12 @@ impl Candidate {
     ) -> Result<Rc<GlReflectionProbe>, String> {
         let capture_scene = self.scene.with_builtin_cube_meshes();
         let probe = Rc::new(unsafe {
-            GlReflectionProbe::new(resources.target, settings.into(), 512 << 20)?
+            GlReflectionProbe::new(
+                resources.target,
+                settings.into(),
+                512 << 20,
+                crate::gl_api::load::<unsafe extern "system" fn(u32)>(b"glGenerateMipmap\0")?,
+            )?
         });
         let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
         let mut lights = MaterialLightSelector::default();

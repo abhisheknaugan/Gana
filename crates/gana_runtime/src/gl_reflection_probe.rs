@@ -67,6 +67,7 @@ pub struct GlReflectionProbe {
     target: GlHdrTarget,
     settings: ReflectionProbeSettings,
     ready: Cell<bool>,
+    generate_mipmap: unsafe extern "system" fn(u32),
 }
 
 /// Resources for capturing the static mesh portion of a scene.
@@ -85,14 +86,30 @@ impl GlReflectionProbe {
         api: GlHdrTargetApi,
         settings: ReflectionProbeSettings,
         byte_budget: usize,
+        generate_mipmap: unsafe extern "system" fn(u32),
     ) -> Result<Self, String> {
         settings.validate()?;
-        let mut target = unsafe { GlHdrTarget::new(api, byte_budget) };
+        let levels = if settings.face_size.is_power_of_two() {
+            settings.face_size.ilog2()
+        } else {
+            0
+        };
+        let mip_bytes: usize = (1..=levels)
+            .map(|level| {
+                let side = (settings.face_size >> level) as usize;
+                side * side * 6 * 8
+            })
+            .sum();
+        let target_budget = byte_budget
+            .checked_sub(mip_bytes)
+            .ok_or("Reflection mip budget exceeded")?;
+        let mut target = unsafe { GlHdrTarget::new(api, target_budget) };
         target.resize(settings.face_size * 3, settings.face_size * 2)?;
         Ok(Self {
             target,
             settings,
             ready: Cell::new(false),
+            generate_mipmap,
         })
     }
 
@@ -100,7 +117,18 @@ impl GlReflectionProbe {
         self.settings
     }
     pub fn bytes(&self) -> usize {
+        let levels = if self.settings.face_size.is_power_of_two() {
+            self.settings.face_size.ilog2()
+        } else {
+            0
+        };
         self.target.bytes()
+            + (1..=levels)
+                .map(|level| {
+                    let side = (self.settings.face_size >> level) as usize;
+                    side * side * 6 * 8
+                })
+                .sum::<usize>()
     }
     pub fn texture(&self) -> Option<u32> {
         self.ready
@@ -137,6 +165,10 @@ impl GlReflectionProbe {
         })();
         let restore = self.target.end(output);
         capture.and(restore)?;
+        if self.settings.face_size.is_power_of_two() {
+            self.target
+                .generate_color_mips(self.settings.face_size.ilog2(), self.generate_mipmap)?;
+        }
         self.ready.set(true);
         Ok(())
     }

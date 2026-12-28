@@ -223,6 +223,15 @@ vec3 probe_sample(vec3 direction, float roughness) {
     vec2 uv = p * 0.5 + 0.5;
     vec2 tile = vec2(float(face % 3), float(face / 3));
     float inset = 0.5 / reflection_probe_size;
+    // Power-of-two faces retain whole tiles through the last 3 by 2 level.
+    // Clamp for the coarser of the two sampled levels to avoid adjacent faces.
+    float max_lod = floor(log2(reflection_probe_size));
+    if (exp2(max_lod) == reflection_probe_size) {
+        float lod = clamp(roughness * roughness * max_lod, 0.0, max_lod);
+        float mip_inset = 0.5 * exp2(ceil(lod)) / reflection_probe_size;
+        vec2 local = clamp(uv, vec2(mip_inset), vec2(1.0 - mip_inset));
+        return textureLod(reflection_probe_atlas, (tile + local) / vec2(3.0, 2.0), lod).rgb;
+    }
     float radius = roughness * roughness * 0.08;
     if (radius < inset) {
         vec2 local = clamp(uv, vec2(inset), vec2(1.0 - inset));

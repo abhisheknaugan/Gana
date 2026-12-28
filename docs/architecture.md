@@ -3775,3 +3775,11 @@ refreshes. Capture still renders six faces synchronously.
 Implicit cubes share the editor's rounded cube mesh. Runtime visibility,
 batching, mesh uploads and world render snapshots resolve this geometry
 without changing the authored scene or cloning it per frame.
+
+Power-of-two reflection faces now generate a bounded mip chain after capture.
+The last level is a 3 by 2 atlas with one texel per face. The material shader
+selects a level from roughness and clamps sampling to the face at both
+interpolated levels. Non-power-of-two faces retain the five-tap filter.
+The mip chain uses ordinary GPU downsampling. It does not implement GGX
+importance sampling or cross-face convolution. Its color payload is included
+in the probe budget and reported byte count.
