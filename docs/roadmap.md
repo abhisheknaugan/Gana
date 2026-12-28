@@ -54,6 +54,10 @@ Model and media catalogs now share ownership by moving entries into separate lis
 Prioritize asset storage, coordinated residency and representative measurements
 alongside the V1 gates. The [named limit inventory](engine-limit-inventory.tsv)
 is checked in CI and requires review when Rust limits change.
+The player profiles complete-chain texture residency and pressure. The
+OpenGL cache uses an ordered usage index for eviction across shared passes.
+Mock traversal covers returning to a previously evicted area. Hardware
+qualification of sustained traversal remains open under R04 and R11.
 
 The [progress dashboard](https://abhisheknaugan.github.io/Gana/progress.html) tracks named checks within features. Update `docs/progress.json` when feature behavior changes, and add an evidence path and symbol for each verified check, then run `python tools/build_progress.py` and commit the generated files in `site` and the status SVGs in `docs`. Run `python tools/build_progress.py --check` to check for stale output. The Pages workflow validates and publishes the dashboard on pushes to main.
 

@@ -103,7 +103,8 @@ crates/gana_runtime/src/gl_scene_renderer.rs	unsafe	4
 crates/gana_runtime/src/gl_scene_state.rs	unsafe	27
 crates/gana_runtime/src/gl_scene_virtual_textures.rs	unsafe	8
 crates/gana_runtime/src/gl_surface_mip_stream.rs	unsafe	2
-crates/gana_runtime/src/gl_texture_device.rs	unsafe	36
+crates/gana_runtime/src/gl_texture_device.rs	ignored	1
+crates/gana_runtime/src/gl_texture_device.rs	unsafe	38
 crates/gana_runtime/src/gl_tone_mapper.rs	unsafe	21
 crates/gana_runtime/src/gl_vegetation_renderer.rs	unsafe	4
 crates/gana_runtime/src/gl_virtual_atlas.rs	unsafe	23

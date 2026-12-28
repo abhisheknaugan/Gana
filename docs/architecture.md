@@ -520,6 +520,14 @@ Large texture mip chains are generated on a bounded background worker. The viewp
 
 The preview tracks uploaded mip pixel bytes against a 256 MiB limit. It evicts least recently used textures outside the current frame before allocating more. When the visible working set cannot fit, refinement stops until the view changes. Driver overhead is excluded.
 
+The complete-chain OpenGL device tracks usage in an ordered index. Pressure
+walks oldest entries until enough bytes can be reclaimed, skipping textures
+used by any pass in the current frame and keys protected by the current
+surface. An impossible eviction plan leaves the cache intact. Repeated use
+within one frame does not update the index again. Player profiles report
+resident payload, budget, texture count, cumulative evictions and pressure
+failures. Payload estimates exclude driver overhead.
+
 ## Navigation mesh queries
 
 The runtime validates convex polygon topology and finds paths through shared portals with A*. Queries project endpoints onto walkable surfaces and can exclude blocked polygons.

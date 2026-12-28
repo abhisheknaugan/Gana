@@ -5,7 +5,7 @@ use crate::{
 };
 use gana_core::{Mesh, Scene, Texture, TextureUsage};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::c_void,
     marker::PhantomData,
     rc::Rc,
@@ -45,6 +45,7 @@ struct Entry {
     source: Texture,
     frame: Option<u64>,
     last_use: u64,
+    usage_slot: usize,
 }
 
 /// Payload accounting for the complete-chain texture cache.
@@ -61,6 +62,12 @@ pub struct GlTextureMemory {
 pub struct GlTextureDevice {
     api: GlTextureApi,
     entries: BTreeMap<SurfaceTextureKey, Entry>,
+    /// Oldest first. Superseded stamps are discarded during compaction.
+    usage_order: VecDeque<(u64, SurfaceTextureKey, usize)>,
+    /// Stable slots make stale-record checks constant time, including after
+    /// a texture is removed and its slot is reused.
+    usage_slots: Vec<u64>,
+    free_usage_slots: Vec<usize>,
     bytes: usize,
     budget: usize,
     frame: Option<u64>,
@@ -79,6 +86,9 @@ impl GlTextureDevice {
         Self {
             api,
             entries: BTreeMap::new(),
+            usage_order: VecDeque::new(),
+            usage_slots: Vec::new(),
+            free_usage_slots: Vec::new(),
             bytes: 0,
             budget,
             frame: None,
@@ -119,6 +129,88 @@ impl GlTextureDevice {
         self.entries.get(&key).map(|e| e.name)
     }
 
+    fn next_use(&mut self) -> u64 {
+        if self.clock == u64::MAX {
+            let previous = std::mem::take(&mut self.usage_order);
+            for (old, key, slot) in previous {
+                if self.usage_slots[slot] != old {
+                    continue;
+                }
+                let Some(entry) = self.entries.get_mut(&key) else {
+                    continue;
+                };
+                if entry.last_use != old {
+                    continue;
+                }
+                let stamp = self.usage_order.len() as u64 + 1;
+                entry.last_use = stamp;
+                self.usage_slots[slot] = stamp;
+                self.usage_order.push_back((stamp, key, slot));
+            }
+            self.clock = self.entries.len() as u64;
+        }
+        self.clock += 1;
+        self.clock
+    }
+
+    fn touch(&mut self, key: SurfaceTextureKey) {
+        let entry = &self.entries[&key];
+        if self.frame.is_some() && entry.frame == self.frame {
+            return;
+        }
+        let stamp = self.next_use();
+        let entry = self.entries.get_mut(&key).expect("cached texture");
+        entry.frame = self.frame;
+        entry.last_use = stamp;
+        self.usage_slots[entry.usage_slot] = stamp;
+        self.usage_order.push_back((stamp, key, entry.usage_slot));
+        self.compact_order();
+    }
+
+    fn compact_order(&mut self) {
+        if self.usage_order.len() > self.entries.len().saturating_mul(2).saturating_add(64) {
+            let slots = &self.usage_slots;
+            self.usage_order
+                .retain(|(stamp, _, slot)| slots[*slot] == *stamp);
+        }
+    }
+
+    fn eviction_plan(
+        &mut self,
+        bytes_needed: usize,
+        protected: &BTreeSet<SurfaceTextureKey>,
+    ) -> Option<Vec<SurfaceTextureKey>> {
+        while self
+            .usage_order
+            .front()
+            .is_some_and(|(stamp, _, slot)| self.usage_slots[*slot] != *stamp)
+        {
+            self.usage_order.pop_front();
+        }
+        let mut freed = 0usize;
+        let mut remove = Vec::new();
+        for (stamp, key, slot) in &self.usage_order {
+            if self.usage_slots[*slot] != *stamp {
+                continue;
+            }
+            let Some(entry) = self.entries.get(key) else {
+                continue;
+            };
+            if entry.last_use != *stamp {
+                continue;
+            }
+            if self.frame.is_none() || entry.frame == self.frame || protected.contains(key) {
+                continue;
+            }
+            freed = freed.saturating_add(entry.bytes);
+            remove.push(*key);
+            if freed >= bytes_needed {
+                return Some(remove);
+            }
+        }
+        None
+    }
+
     pub fn ensure(&mut self, key: SurfaceTextureKey, source: &Texture) -> Result<bool, String> {
         self.ensure_protected(key, source, &BTreeSet::new())
     }
@@ -132,13 +224,11 @@ impl GlTextureDevice {
         if source.content_id() != key.content {
             return Err("Texture content key mismatch".into());
         }
-        self.clock = self.clock.saturating_add(1);
-        if let Some(entry) = self.entries.get_mut(&key) {
+        if let Some(entry) = self.entries.get(&key) {
             if entry.source != *source {
                 return Err("Texture content ID collision".into());
             }
-            entry.frame = self.frame;
-            entry.last_use = self.clock;
+            self.touch(key);
             return Ok(false);
         }
         let error = unsafe { (self.api.get_error)() };
@@ -162,28 +252,11 @@ impl GlTextureDevice {
             return Err("Texture exceeds device budget".into());
         }
         if self.bytes > self.budget - bytes {
-            let mut candidates: Vec<_> = self
-                .entries
-                .iter()
-                .filter(|(key, entry)| {
-                    self.frame.is_some() && entry.frame != self.frame && !protected.contains(key)
-                })
-                .map(|(&key, entry)| (entry.last_use, key, entry.bytes))
-                .collect();
-            candidates.sort_unstable();
-            let mut remaining = self.bytes;
-            let mut remove = Vec::new();
-            for (_, key, size) in candidates {
-                if remaining <= self.budget - bytes {
-                    break;
-                }
-                remaining -= size;
-                remove.push(key);
-            }
-            if remaining > self.budget - bytes {
+            let needed = self.bytes - (self.budget - bytes);
+            let Some(remove) = self.eviction_plan(needed, protected) else {
                 self.pressure_failures = self.pressure_failures.saturating_add(1);
                 return Err("Texture device budget exceeded by current frame".into());
-            }
+            };
             for key in remove {
                 self.remove(key);
                 self.evictions = self.evictions.saturating_add(1);
@@ -231,6 +304,17 @@ impl GlTextureDevice {
             }
             return Err(format!("OpenGL texture upload error 0x{error:04x}"));
         }
+        let last_use = self.next_use();
+        let usage_slot = match self.free_usage_slots.pop() {
+            Some(slot) => {
+                self.usage_slots[slot] = last_use;
+                slot
+            }
+            None => {
+                self.usage_slots.push(last_use);
+                self.usage_slots.len() - 1
+            }
+        };
         self.entries.insert(
             key,
             Entry {
@@ -238,9 +322,12 @@ impl GlTextureDevice {
                 bytes,
                 source: source.clone(),
                 frame: self.frame,
-                last_use: self.clock,
+                last_use,
+                usage_slot,
             },
         );
+        self.usage_order.push_back((last_use, key, usage_slot));
+        self.compact_order();
         self.bytes = total;
         Ok(true)
     }
@@ -340,6 +427,9 @@ impl GlTextureDevice {
 
     pub fn remove(&mut self, key: SurfaceTextureKey) {
         if let Some(entry) = self.entries.remove(&key) {
+            self.usage_slots[entry.usage_slot] = 0;
+            self.free_usage_slots.push(entry.usage_slot);
+            self.compact_order();
             unsafe {
                 (self.api.delete_textures)(1, &entry.name);
             }
@@ -787,6 +877,191 @@ mod tests {
         assert_eq!(device.memory().resident_bytes, 40);
         assert_eq!(device.memory().evictions, 2);
         GL.with(|s| assert_eq!(s.borrow().live.len(), 2));
+    }
+
+    fn synthetic_cache(count: u64) -> GlTextureDevice {
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, count as usize * 4) };
+        let source = Texture::new(1, 1, vec![0; 4]).unwrap();
+        for i in 0..count {
+            let key = SurfaceTextureKey {
+                content: i,
+                usage: TextureUsage::Color,
+            };
+            device.entries.insert(
+                key,
+                Entry {
+                    name: 0,
+                    bytes: 4,
+                    source: source.clone(),
+                    frame: if i % 7 == 0 { Some(1) } else { None },
+                    last_use: i + 1,
+                    usage_slot: i as usize,
+                },
+            );
+            device.usage_slots.push(i + 1);
+            device.usage_order.push_back((i + 1, key, i as usize));
+        }
+        device.frame = Some(1);
+        device.clock = count;
+        device.bytes = count as usize * 4;
+        device
+    }
+
+    fn reference_eviction(
+        device: &GlTextureDevice,
+        needed: usize,
+        protected: &BTreeSet<SurfaceTextureKey>,
+    ) -> Option<Vec<SurfaceTextureKey>> {
+        let mut candidates: Vec<_> = device
+            .entries
+            .iter()
+            .filter(|(key, entry)| {
+                device.frame.is_some() && entry.frame != device.frame && !protected.contains(key)
+            })
+            .map(|(&key, entry)| (entry.last_use, key, entry.bytes))
+            .collect();
+        candidates.sort_unstable();
+        let mut freed = 0;
+        let mut result = Vec::new();
+        for (_, key, bytes) in candidates {
+            freed += bytes;
+            result.push(key);
+            if freed >= needed {
+                return Some(result);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn indexed_eviction_matches_reference_after_touch_remove_and_rollover() {
+        let mut device = synthetic_cache(128);
+        let key = |content| SurfaceTextureKey {
+            content,
+            usage: TextureUsage::Color,
+        };
+        let protected = BTreeSet::from([key(1), key(3), key(11)]);
+        for needed in [1, 4, 5, 128, 400, 512] {
+            assert_eq!(
+                device.eviction_plan(needed, &protected),
+                reference_eviction(&device, needed, &protected)
+            );
+        }
+        device.remove(key(2));
+        device.clock = u64::MAX;
+        device.touch(key(4));
+        assert_eq!(
+            device
+                .usage_order
+                .iter()
+                .filter(|(stamp, _, slot)| device.usage_slots[*slot] == *stamp)
+                .count(),
+            device.entries.len()
+        );
+        assert_eq!(device.entries[&key(4)].frame, Some(1));
+        for needed in [1, 4, 5, 128, 400, 512] {
+            assert_eq!(
+                device.eviction_plan(needed, &protected),
+                reference_eviction(&device, needed, &protected)
+            );
+        }
+        device.frame = None;
+        assert!(device.eviction_plan(4, &protected).is_none());
+    }
+
+    #[test]
+    fn disjoint_frame_traversal_reloads_without_evicting_shared_passes() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 12) };
+        let images: Vec<_> = (0..6)
+            .map(|n| Texture::new(1, 1, vec![n; 4]).unwrap())
+            .collect();
+        let keys: Vec<_> = images
+            .iter()
+            .map(|image| SurfaceTextureKey {
+                content: image.content_id(),
+                usage: TextureUsage::Color,
+            })
+            .collect();
+        for start in [0, 3, 0] {
+            device.begin_frame();
+            // Shadow and main passes share the same device and frame.
+            device.ensure(keys[start], &images[start]).unwrap();
+            for i in start..start + 3 {
+                device.ensure(keys[i], &images[i]).unwrap();
+            }
+            for key in &keys[start..start + 3] {
+                assert!(device.name(*key).is_some());
+            }
+            assert_eq!(device.memory().resident_bytes, 12);
+        }
+        assert_eq!(device.memory().evictions, 6);
+        assert_eq!(device.memory().pressure_failures, 0);
+        GL.with(|s| assert_eq!(s.borrow().live.len(), 3));
+    }
+
+    #[test]
+    #[ignore = "Synthetic CPU eviction planner benchmark"]
+    fn indexed_texture_eviction_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let mut device = synthetic_cache(50_000);
+        let protected = BTreeSet::new();
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(reference_eviction(&device, 16, &protected));
+        }
+        let reference = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(device.eviction_plan(16, &protected));
+        }
+        eprintln!(
+            "50k textures, 100 four-entry plans: full scan {reference:?}, indexed {:?}",
+            start.elapsed()
+        );
+        let mut indexed = synthetic_cache(50_000);
+        let mut baseline = synthetic_cache(50_000);
+        let keys: Vec<_> = indexed.entries.keys().copied().collect();
+        let start = Instant::now();
+        for _ in 0..5 {
+            baseline.begin_frame();
+            for key in &keys {
+                baseline.clock += 1;
+                let entry = baseline.entries.get_mut(key).unwrap();
+                entry.frame = baseline.frame;
+                entry.last_use = baseline.clock;
+            }
+        }
+        let reference = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..5 {
+            indexed.begin_frame();
+            for &key in &keys {
+                indexed.touch(key);
+            }
+        }
+        eprintln!(
+            "50k touches over 5 frames: map only {reference:?}, indexed {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

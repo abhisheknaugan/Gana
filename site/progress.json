@@ -5614,6 +5614,16 @@
             "evidence": "crates/gana_editor/src/texture_upload.rs#eviction_keeps_current_frame_textures_and_is_deterministic"
           },
           {
+            "name": "Preserve shared frame textures across eviction and return travel",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#disjoint_frame_traversal_reloads_without_evicting_shared_passes"
+          },
+          {
+            "name": "Validate indexed texture eviction against a full scan",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_texture_device.rs#indexed_eviction_matches_reference_after_touch_remove_and_rollover"
+          },
+          {
             "name": "Generate large texture mip chains on a worker",
             "status": "done",
             "evidence": "crates/gana_editor/src/texture_upload.rs#mip_worker_returns_and_releases_shared_results"

@@ -132,6 +132,15 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   runs. GPU query intervals cover the whole frame. Run
   `cargo test --release -p gana_player --test virtual_texture_profile moving_virtual_texture_profile_gpu -- --ignored --nocapture`.
   Broader hardware, visual quality and sustained production GPU qualification remain open.
+
+  Complete-chain texture eviction now uses an ordered usage index. A Windows
+  release CPU fixture with 50,000 entries measured 46.9 ms for 100 four-entry
+  plans using a full scan and sort, and 21.2 µs using the index. Five frames of
+  50,000 touches took 8.1 ms with map-only bookkeeping and 13.5 ms with the
+  index. This synthetic measurement excludes GPU work and source validation. Run
+  `cargo test --release -p gana_runtime --lib indexed_texture_eviction_benchmark -- --ignored --nocapture`.
+  Mock traversal checks shared shadow and main usage across disjoint areas and
+  return travel. Target GPU traversal remains open under R04.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

@@ -959,6 +959,9 @@ fn run_inner(
             if let (Some(profile), Some(textures)) = (&mut profile, &virtual_textures) {
                 profile.record_virtual_textures(virtual_frame, textures.memory());
             }
+            if let Some(profile) = &mut profile {
+                profile.record_texture_memory(textures.memory());
+            }
             if let Some(virtual_textures) = &virtual_textures {
                 let errors = virtual_textures.errors();
                 reported_virtual_errors.retain(|page| errors.contains_key(page));

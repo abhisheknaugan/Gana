@@ -207,6 +207,9 @@ pub fn run(
                     &frame,
                 )?;
             }
+            if let Some(profile) = &mut profile {
+                profile.record_texture_memory(textures.memory());
+            }
             if smoke
                 && diagnostics.resident_cells > 0
                 && terrain.surface_deferred_objects() == 0

@@ -405,6 +405,10 @@ submission without waiting for GPU completion. The counts exclude initial root
 and table installation. A blank preparation time means no virtual texture pass
 was recorded. The total GPU interval still includes rendering and any idle time
 inside the command interval.
+
+Profiles also report complete-chain texture resident bytes, budget, count,
+cumulative evictions and pressure failures. These are estimated payload bytes
+shared across the main and shadow passes and exclude driver overhead.
 The coarsened texture count and maximum global mip bias expose the detail
 trade-off made when combined visible UV patches exceed their atlas share.
 The bias is additional to each mesh's screen-footprint and local budget choice.
