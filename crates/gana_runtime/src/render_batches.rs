@@ -1,5 +1,7 @@
 use crate::MeshLodSelector;
-use gana_core::{Affine, Material, Mesh, Scene, Transform, VegetationInstance};
+use gana_core::{
+    Affine, Material, Mesh, Scene, Transform, VegetationInstance, WorldTransformCache,
+};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -177,12 +179,14 @@ impl InstanceUploadTracker {
 pub struct RenderBatcher {
     lod: MeshLodSelector,
     visibility: crate::runtime_visibility::RuntimeVisibility,
+    transforms: WorldTransformCache,
 }
 
 impl RenderBatcher {
     pub fn clear(&mut self) {
         self.lod.clear();
         self.visibility = crate::runtime_visibility::RuntimeVisibility::default();
+        self.transforms.clear();
     }
 
     /// Build instanced batches for visible vegetation. Site IDs are render-only
@@ -359,7 +363,7 @@ impl RenderBatcher {
         if max_instances == 0 || !camera.iter().all(|value| value.is_finite()) {
             return Err("Invalid render batch settings".into());
         }
-        let world = scene.world_transforms()?;
+        let world = self.transforms.resolve(scene)?;
         let (candidates, indexed_objects) = self.visibility.candidates(scene, &world, frustum);
         stats.broadphase_candidates = candidates.len();
         stats.broadphase_rejected = indexed_objects.saturating_sub(candidates.len());
@@ -394,7 +398,7 @@ impl RenderBatcher {
         if max_instances == 0 || !camera.iter().all(|v| v.is_finite()) {
             return Err("Invalid render batch settings".into());
         }
-        let world = scene.world_transforms()?;
+        let world = self.transforms.resolve(scene)?;
         self.build_filtered_with_world(
             scene,
             camera,
@@ -482,6 +486,68 @@ impl RenderBatcher {
 mod tests {
     use super::*;
     use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+
+    #[test]
+    fn render_transform_cache_tracks_edits_and_clears() {
+        use gana_core::WorldTransformUpdate;
+        let mut scene = Scene::default();
+        let cube = gana_core::builtin_cube_asset().id;
+        for (id, parent) in [(1, None), (2, Some(1))] {
+            scene.objects.push(SceneObject {
+                id,
+                parent,
+                mesh: Some(cube),
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform::default(),
+            });
+        }
+        let mut batcher = RenderBatcher::default();
+        let collect = |batches: Vec<RenderBatch>| {
+            batches
+                .into_iter()
+                .flat_map(|b| b.instances)
+                .collect::<Vec<_>>()
+        };
+        batcher.build(&scene, [0.; 3], |_| true, 10).unwrap();
+        assert_eq!(
+            batcher.transforms.last_update(),
+            WorldTransformUpdate::Rebuilt { objects: 2 }
+        );
+        scene.objects[0].name = "Renamed".into();
+        batcher.build(&scene, [0.; 3], |_| true, 10).unwrap();
+        assert_eq!(
+            batcher.transforms.last_update(),
+            WorldTransformUpdate::Cached
+        );
+        scene.objects[0].transform.position[0] = 5.;
+        let instances = collect(batcher.build(&scene, [0.; 3], |_| true, 10).unwrap());
+        assert_eq!(
+            batcher.transforms.last_update(),
+            WorldTransformUpdate::Incremental { recomposed: 2 }
+        );
+        assert!(instances
+            .iter()
+            .all(|instance| instance.world.translation[0] == 5.));
+        let view = crate::ViewFrustum::from_view_projection([
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ])
+        .unwrap();
+        assert!(batcher
+            .build_in_frustum(&scene, [0.; 3], &view, 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            batcher.transforms.last_update(),
+            WorldTransformUpdate::Cached
+        );
+        batcher.clear();
+        batcher.build(&scene, [0.; 3], |_| true, 10).unwrap();
+        assert_eq!(
+            batcher.transforms.last_update(),
+            WorldTransformUpdate::Rebuilt { objects: 2 }
+        );
+    }
 
     #[test]
     fn vegetation_sphere_rejection_matches_transformed_bounds() {

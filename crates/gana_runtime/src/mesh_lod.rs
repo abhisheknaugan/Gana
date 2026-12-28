@@ -35,6 +35,14 @@ impl MeshLodSelector {
         let Some(base) = object.mesh else {
             return Some(gana_core::builtin_cube_asset().id);
         };
+        // Static scenes without LOD chains need no distance calculation or
+        // per-object history. Drop old entries if chains were removed.
+        if scene.lod_chains.is_empty() {
+            if !self.history.is_empty() {
+                self.history.remove(&object.id);
+            }
+            return Some(base);
+        }
         let previous = self
             .history
             .get(&object.id)
@@ -121,6 +129,14 @@ mod tests {
         );
         assert_eq!(
             selector.select(&scene, &b, world, [11.5, 0.5, 0.]),
+            Some(base)
+        );
+        let chains = std::mem::take(&mut scene.lod_chains);
+        assert_eq!(selector.select(&scene, &a, world, [0.; 3]), Some(base));
+        scene.lod_chains = chains;
+        // A removed chain must not preserve the old low-detail hysteresis.
+        assert_eq!(
+            selector.select(&scene, &a, world, [11.5, 0.5, 0.]),
             Some(base)
         );
         for _ in 0..240 {

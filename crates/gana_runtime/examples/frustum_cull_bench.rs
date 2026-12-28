@@ -1,5 +1,5 @@
 //! Synthetic CPU benchmark for runtime static-mesh frustum batching.
-use gana_core::{Mesh, MeshAsset, Scene, SceneObject, Transform};
+use gana_core::{Mesh, MeshAsset, Scene, SceneObject, Transform, WorldTransformCache};
 use gana_runtime::{RenderBatcher, ViewFrustum};
 use std::{
     collections::HashSet,
@@ -59,8 +59,12 @@ fn view_at(x: f32) -> Result<ViewFrustum, String> {
     ])
 }
 
-fn linear_visible(scene: &Scene, view: &ViewFrustum) -> Result<HashSet<u64>, String> {
-    let transforms = scene.world_transforms()?;
+fn linear_visible(
+    scene: &Scene,
+    view: &ViewFrustum,
+    cache: &mut WorldTransformCache,
+) -> Result<HashSet<u64>, String> {
+    let transforms = cache.resolve(scene)?;
     let bounds = scene
         .assets
         .first()
@@ -70,7 +74,7 @@ fn linear_visible(scene: &Scene, view: &ViewFrustum) -> Result<HashSet<u64>, Str
     Ok(scene
         .objects
         .iter()
-        .zip(transforms)
+        .zip(transforms.iter().copied())
         .filter_map(|(object, world)| view.intersects_bounds(bounds, world).then_some(object.id))
         .collect())
 }
@@ -113,6 +117,7 @@ fn run() -> Result<(), String> {
     let mut plain_batcher = RenderBatcher::default();
     let mut culled_batcher = RenderBatcher::default();
     let mut linear_batcher = RenderBatcher::default();
+    let mut linear_transforms = WorldTransformCache::default();
     let mut expected = Vec::with_capacity(views.len());
     let mut cold_indexed = Duration::ZERO;
     for &(x, frustum) in &views {
@@ -151,13 +156,27 @@ fn run() -> Result<(), String> {
     let mut plain_samples = Vec::with_capacity(samples);
     let mut culled_samples = Vec::with_capacity(samples);
     let mut linear_samples = Vec::with_capacity(samples);
+    let mut full_transform_samples = Vec::with_capacity(samples);
+    let mut cached_transform_samples = Vec::with_capacity(samples);
+    let mut transform_cache = WorldTransformCache::default();
+    transform_cache.resolve(&scene)?;
     for index in 0..samples {
         let view_index = index % views.len();
         let (x, frustum) = views[view_index];
         let camera = [x, 0., 0.];
         let stats = expected[view_index];
         let start = Instant::now();
-        let ids = linear_visible(&scene, &frustum)?;
+        let full_world = scene.world_transforms()?;
+        full_transform_samples.push(start.elapsed());
+        let start = Instant::now();
+        let cached_world = transform_cache.resolve(&scene)?;
+        cached_transform_samples.push(start.elapsed());
+        if full_world.as_slice() != cached_world.as_ref() {
+            return Err("Cached and full world transforms disagree".into());
+        }
+        drop(full_world);
+        let start = Instant::now();
+        let ids = linear_visible(&scene, &frustum, &mut linear_transforms)?;
         let linear = linear_batcher.build(&scene, camera, |id| ids.contains(&id), 1024)?;
         linear_samples.push(start.elapsed());
         let linear_ids: HashSet<_> = linear
@@ -200,6 +219,11 @@ fn run() -> Result<(), String> {
             return Err("Frustum benchmark workload changed between samples".into());
         }
     }
+    println!(
+        "World transform CPU full p50 {:.3} ms, cached p50 {:.3} ms",
+        median(&mut full_transform_samples).as_secs_f64() * 1000.,
+        median(&mut cached_transform_samples).as_secs_f64() * 1000.
+    );
     let plain_p50 = median(&mut plain_samples);
     let plain_p95 = percentile(&mut plain_samples, 95);
     let culled_p50 = median(&mut culled_samples);

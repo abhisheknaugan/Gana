@@ -1445,3 +1445,5 @@ Gameplay reflection captures now retain a scene snapshot and visibility mask acr
 Runtime visibility now refits dense changes bottom-up and tracks a surface-area cost for the bounding hierarchy. It rebuilds when normalized cost exceeds 1.5 times the original build cost. This is a heuristic, and representative frame-time qualification remains open under R01.
 
 Visibility traversal now accepts fully enclosed BVH subtrees without testing every leaf bound. Invalid bounds remain conservative. Focused classification tests cover inside, intersecting, outside and invalid bounds. Representative R01 timing qualification remains open.
+
+Runtime render batches now reuse the scene world-transform cache across frames. Pose edits recompose affected descendants and layout changes rebuild the cache. Scenes without LOD chains bypass per-object distance selection and LOD history.
