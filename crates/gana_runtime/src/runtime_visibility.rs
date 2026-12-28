@@ -253,8 +253,13 @@ impl Tree {
         let mut stack = vec![0];
         while let Some(index) = stack.pop() {
             let node = &self.nodes[index];
-            if !frustum.intersects_bounds(node.bounds, Affine::default()) {
-                continue;
+            match frustum.classify_world_bounds(node.bounds) {
+                crate::view_frustum::BoundsVisibility::Outside => continue,
+                crate::view_frustum::BoundsVisibility::Inside => {
+                    result.extend(self.entries[node.range.clone()].iter().map(|entry| entry.0));
+                    continue;
+                }
+                crate::view_frustum::BoundsVisibility::Intersecting => {}
             }
             if let Some((left, right)) = node.children {
                 stack.push(right);

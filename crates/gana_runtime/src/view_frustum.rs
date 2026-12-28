@@ -8,7 +8,43 @@ pub struct ViewFrustum {
     planes: [[f32; 4]; 6],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundsVisibility {
+    Outside,
+    Intersecting,
+    Inside,
+}
+
 impl ViewFrustum {
+    /// Classify a world-space AABB for hierarchical traversal. Invalid
+    /// arithmetic stays intersecting so it cannot cull a subtree.
+    pub(crate) fn classify_world_bounds(&self, bounds: [[f32; 3]; 2]) -> BoundsVisibility {
+        if !bounds.iter().flatten().all(|v| v.is_finite())
+            || (0..3).any(|i| bounds[0][i] > bounds[1][i])
+        {
+            return BoundsVisibility::Intersecting;
+        }
+        let center = std::array::from_fn(|i| (bounds[0][i] + bounds[1][i]) * 0.5);
+        let extent: [f32; 3] = std::array::from_fn(|i| (bounds[1][i] - bounds[0][i]) * 0.5);
+        let mut inside = true;
+        for plane in &self.planes {
+            let normal = [plane[0], plane[1], plane[2]];
+            let distance = dot(normal, center) + plane[3];
+            let radius = dot(normal.map(f32::abs), extent);
+            if !distance.is_finite() || !radius.is_finite() {
+                return BoundsVisibility::Intersecting;
+            }
+            if distance + radius < 0. {
+                return BoundsVisibility::Outside;
+            }
+            inside &= distance - radius >= 0.;
+        }
+        if inside {
+            BoundsVisibility::Inside
+        } else {
+            BoundsVisibility::Intersecting
+        }
+    }
     /// Test a world-space sphere conservatively. Invalid inputs remain visible.
     pub fn intersects_sphere(&self, center: [f32; 3], radius: f32) -> bool {
         if !center.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius < 0. {
@@ -126,6 +162,27 @@ mod tests {
         assert!(!frustum.intersects_sphere([1.6, 0., 0.], 0.5));
         assert!(frustum.intersects_sphere([f32::NAN, 0., 0.], 1.));
         assert!(frustum.intersects_sphere([2., 0., 0.], -1.));
+    }
+
+    #[test]
+    fn world_bounds_classification_is_conservative() {
+        let frustum = identity_frustum();
+        assert_eq!(
+            frustum.classify_world_bounds([[-0.5; 3], [0.5; 3]]),
+            BoundsVisibility::Inside
+        );
+        assert_eq!(
+            frustum.classify_world_bounds([[0.9, 0., 0.], [1.1, 0.1, 0.1]]),
+            BoundsVisibility::Intersecting
+        );
+        assert_eq!(
+            frustum.classify_world_bounds([[1.1, 0., 0.], [1.2, 0.1, 0.1]]),
+            BoundsVisibility::Outside
+        );
+        assert_eq!(
+            frustum.classify_world_bounds([[f32::NAN; 3], [1.; 3]]),
+            BoundsVisibility::Intersecting
+        );
     }
 
     #[test]

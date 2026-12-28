@@ -120,3 +120,5 @@ Windows reflection captures also snapshot point and spot lights. Changes trigger
 Gameplay reflection captures now retain a scene snapshot and visibility mask across faces. Motion tracking uses the capture-start baseline so changes during capture can trigger a later refresh. Scene snapshots retain shared mesh and terrain storage, with additional scene metadata and object storage during capture.
 
 Runtime visibility now refits dense changes bottom-up and tracks a surface-area cost for the bounding hierarchy. It rebuilds when normalized cost exceeds 1.5 times the original build cost. This is a heuristic, and representative frame-time qualification remains open under R01.
+
+Visibility traversal now accepts fully enclosed BVH subtrees without testing every leaf bound. Invalid bounds remain conservative. Focused classification tests cover inside, intersecting, outside and invalid bounds. Representative R01 timing qualification remains open.
