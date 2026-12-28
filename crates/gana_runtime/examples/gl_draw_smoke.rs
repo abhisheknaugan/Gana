@@ -131,6 +131,7 @@ mod windows {
         );
         fn glTexParameteri(target: u32, parameter: u32, value: i32);
         fn glViewport(x: i32, y: i32, w: i32, h: i32);
+        fn glScissor(x: i32, y: i32, w: i32, h: i32);
         fn glGetIntegerv(name: u32, value: *mut i32);
         fn glGetBooleanv(name: u32, value: *mut u8);
         fn glIsEnabled(cap: u32) -> u8;
@@ -1772,6 +1773,7 @@ mod windows {
             disable: glDisable,
             depth_mask: glDepthMask,
             viewport: glViewport,
+            scissor: glScissor,
             clear: glClear,
         };
         let shadow_target =
@@ -1946,6 +1948,80 @@ mod windows {
         let shadowed = cascade_samples[0][1][1];
         if blended <= shadowed + 3 || blended >= cascade_samples[0][0][1].saturating_sub(3) {
             return Err(format!("Shadow cascade blend failed: {cascade_samples:?}"));
+        }
+        // Clearing one tile must preserve the other tiles and restore scissor state.
+        unsafe {
+            glScissor(2, 3, 7, 9);
+            glEnable(0x0c11);
+        }
+        atlas.render_selected_tiles(Some(&[true, false, false]), |tile| {
+            if tile != 0 {
+                return Err("Unexpected shadow tile".into());
+            }
+            Ok(())
+        })?;
+        if atlas
+            .render_selected_tiles(Some(&[true, false, false]), |_| {
+                Err("test draw failure".into())
+            })
+            .is_ok()
+        {
+            return Err("Shadow draw failure was swallowed".into());
+        }
+        let mut scissor = [0; 4];
+        unsafe {
+            glGetIntegerv(0x0c10, scissor.as_mut_ptr());
+        }
+        if scissor != [2, 3, 7, 9] || unsafe { glIsEnabled(0x0c11) } == 0 {
+            return Err(format!(
+                "Shadow scissor state was not restored: {scissor:?}"
+            ));
+        }
+        unsafe {
+            glDisable(0x0c11);
+        }
+        atlas.bind_sampling();
+        let mut retained = [[0u8; 4]; 2];
+        for (i, distance) in [3., 10.].into_iter().enumerate() {
+            material_program.set_directional_shadow(Some(cascades));
+            material_program.bind_frame(&MaterialFrame {
+                eye: [0., 0., distance],
+                ..frame
+            })?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &textured_batches,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    material_program
+                        .bind_surface(surface, textures.bind_surface(&textured, surface)?)
+                },
+            )?;
+            unsafe {
+                glReadPixels(
+                    64,
+                    64,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    retained[i].as_mut_ptr().cast(),
+                );
+            }
+        }
+        if retained[0][1] < retained[1][1].saturating_add(30) {
+            return Err(format!("Partial shadow clear failed: {retained:?}"));
+        }
+        if atlas
+            .render_selected_tiles(Some(&[true]), |_| Ok(()))
+            .is_ok()
+        {
+            return Err("Invalid shadow tile selection was accepted".into());
         }
         if std::env::args().any(|arg| arg == "--shadow-benchmark") {
             // Fixed synthetic geometry and identical projections isolate submission

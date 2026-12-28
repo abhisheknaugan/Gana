@@ -1,6 +1,6 @@
 # Gana architecture
 
-The Windows player uses a three-tile directional shadow atlas with distance blending and a single-map allocation fallback. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) records cache behavior and remaining qualification.
+The Windows player uses a three-tile directional shadow atlas with independently refreshed tiles, distance blending and a single-map allocation fallback. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) records cache behavior and remaining qualification.
 
 The current engineering direction and cross-system boundaries are recorded in the [engineering reform](engineering-reform.md) and [integration contracts](engineering-contracts.tsv). The implementation notes below describe the existing foundation.
 

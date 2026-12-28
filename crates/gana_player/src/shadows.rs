@@ -4,6 +4,7 @@ use gana_runtime::{
     DirectionalShadow, GlDirectionalShadow, GlDrawApi, GlInstanceApi, GlMaterialApi,
     GlMaterialProgram, GlSceneRenderer, GlShadowApi, GlTextureApi, GlTextureDevice,
     GlVegetationRenderer, GlWorldView, MaterialFrame, PlaySession, RenderCamera, SceneTerrain,
+    DIRECTIONAL_SHADOW_SPLITS,
 };
 use std::sync::Arc;
 
@@ -120,9 +121,9 @@ impl CasterSnapshot {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct ShadowViewKey {
-    shadow: DirectionalShadow,
+    clip: [f32; 16],
     eye: [f32; 3],
     vertical_fov: f32,
     viewport_height: u32,
@@ -135,14 +136,27 @@ struct ShadowViewKey {
 /// close to its local shadow region. The returned projection is also used for
 /// sampling, so cached depth always matches its transform.
 fn stable_shadow_eye(eye: [f32; 3], resolution: u32) -> [f32; 3] {
+    stable_cascade_eye(eye, resolution, DIRECTIONAL_SHADOW_SPLITS[0])
+}
+
+fn stable_cascade_eye(eye: [f32; 3], resolution: u32, split: f32) -> [f32; 3] {
     let texels_per_step = 32.;
-    let step = 28.8 * texels_per_step / f64::from(resolution);
+    let step = f64::from(split) * 2.4 * texels_per_step / f64::from(resolution);
     eye.map(|v| ((f64::from(v) / step).round() * step) as f32)
 }
 
 struct CachedShadow {
-    view: ShadowViewKey,
+    views: [Option<ShadowViewKey>; 3],
+    tile_count: usize,
     casters: CasterSnapshot,
+}
+
+fn dirty_shadow_tiles(
+    views: &[Option<ShadowViewKey>; 3],
+    keys: &[ShadowViewKey; 3],
+    tile_count: usize,
+) -> [bool; 3] {
+    std::array::from_fn(|tile| tile < tile_count && views[tile].as_ref() != Some(&keys[tile]))
 }
 
 pub struct PlayerShadows {
@@ -158,6 +172,8 @@ pub struct PlayerShadows {
     cached: Option<CachedShadow>,
     reuse_count: u64,
     refresh_count: u64,
+    #[cfg(test)]
+    tile_refreshes: [u64; 3],
 }
 
 /// Estimated GPU payloads owned by the player presentation paths. Driver
@@ -246,11 +262,18 @@ impl PlayerShadows {
             cached: None,
             reuse_count: 0,
             refresh_count: 0,
+            #[cfg(test)]
+            tile_refreshes: [0; 3],
         })
     }
 
     pub(crate) fn cache_status(&self) -> (bool, u64) {
-        (self.cached.is_some(), self.reuse_count)
+        (
+            self.cached
+                .as_ref()
+                .is_some_and(|cache| cache.views[..cache.tile_count].iter().all(Option::is_some)),
+            self.reuse_count,
+        )
     }
 
     pub(crate) fn cache_counts(&self) -> (u64, u64) {
@@ -292,48 +315,72 @@ impl PlayerShadows {
                 },
             );
         }
-        let shadow_eye = stable_shadow_eye(frame.eye, resolution);
         let target = self.target.as_ref().unwrap();
-        let shadow = if target.is_cascaded() {
-            DirectionalShadow::camera_cascaded(shadow_eye, lighting.direction, resolution)?
+        let tile_count = if target.is_cascaded() { 3 } else { 1 };
+        let eyes = if target.is_cascaded() {
+            DIRECTIONAL_SHADOW_SPLITS.map(|split| stable_cascade_eye(frame.eye, resolution, split))
         } else {
-            let center = std::array::from_fn(|i| shadow_eye[i] + camera.forward()[i] * 20.);
+            [stable_shadow_eye(frame.eye, resolution); 3]
+        };
+        let shadow = if target.is_cascaded() {
+            DirectionalShadow::camera_cascaded_at(eyes, lighting.direction, resolution)?
+        } else {
+            let center = std::array::from_fn(|i| eyes[0][i] + camera.forward()[i] * 20.);
             DirectionalShadow::camera_local(center, lighting.direction, 80., 200., resolution)?
         };
         let mut view = camera.terrain_view(110., 2., 16, 65536)?;
-        view.camera = shadow_eye;
-        view.view_projection = shadow.clip;
-        let key = ShadowViewKey {
-            shadow,
-            eye: view.camera,
+        let keys: [ShadowViewKey; 3] = std::array::from_fn(|tile| ShadowViewKey {
+            clip: shadow.cascades.map_or(shadow.clip, |c| c.clips[tile]),
+            eye: eyes[tile],
             vertical_fov: view.lod.vertical_fov,
-            viewport_height: view.lod.viewport_height,
+            viewport_height: if target.is_cascaded() {
+                resolution
+            } else {
+                view.lod.viewport_height
+            },
             session: source.session_frame(),
             virtual_revision: virtual_textures
                 .as_ref()
                 .map(|textures| textures.revision()),
-        };
-        if self.cached.as_ref().is_some_and(|cache| {
-            cache.view == key
-                && cache
-                    .casters
-                    .matches(source.scene(), |id| source.visible(id))
-        }) {
+        });
+        // One caster snapshot serves all tiles. A scene change invalidates every
+        // tile, while camera movement only invalidates the affected projections.
+        let mut cache = self
+            .cached
+            .take()
+            .filter(|cache| {
+                cache.tile_count == tile_count
+                    && cache
+                        .casters
+                        .matches(source.scene(), |id| source.visible(id))
+            })
+            .unwrap_or_else(|| CachedShadow {
+                views: std::array::from_fn(|_| None),
+                tile_count,
+                casters: CasterSnapshot::capture(source.scene(), |id| source.visible(id)),
+            });
+        let dirty = dirty_shadow_tiles(&cache.views, &keys, tile_count);
+        if !dirty.iter().any(|v| *v) {
             self.reuse_count = self.reuse_count.saturating_add(1);
+            self.cached = Some(cache);
             target.bind_sampling();
             return Ok(Some(shadow));
         }
-        // A failed or partial submission must never leave an old key attached
-        // to the newly cleared texture.
-        self.cached = None;
-        let mut settled = true;
-        target.render_tiles(|tile| {
-            let clip = shadow.cascades.map_or(shadow.clip, |c| c.clips[tile]);
+        // The cache is absent from self until all submissions succeed.
+        target.render_selected_tiles(Some(&dirty[..tile_count]), |tile| {
+            #[cfg(test)]
+            {
+                self.tile_refreshes[tile] += 1;
+            }
+            cache.views[tile] = None;
+            let clip = keys[tile].clip;
+            let shadow_eye = eyes[tile];
             let depth_frame = MaterialFrame {
                 eye: shadow_eye,
                 view_projection: clip,
                 ..*frame
             };
+            view.camera = shadow_eye;
             view.view_projection = clip;
             if let Some(cascades) = shadow.cascades {
                 view.radius = cascades.splits[tile] * 1.2;
@@ -425,19 +472,17 @@ impl PlayerShadows {
                     }
                 }
             }
-            settled &= terrain.loaded_chunks == 0
+            let settled = terrain.loaded_chunks == 0
                 && terrain.rebuilt_chunks == 0
                 && terrain.removed_chunks == 0
                 && vegetation_settled;
+            if settled {
+                cache.views[tile] = Some(keys[tile].clone());
+            }
             Ok(())
         })?;
         self.refresh_count = self.refresh_count.saturating_add(1);
-        if settled {
-            self.cached = Some(CachedShadow {
-                view: key,
-                casters: CasterSnapshot::capture(source.scene(), |id| source.visible(id)),
-            });
-        }
+        self.cached = Some(cache);
         target.bind_sampling();
         Ok(Some(shadow))
     }
@@ -506,6 +551,125 @@ mod tests {
         };
         assert_eq!(project(stable), project(nearby));
         assert_ne!(project(stable), project(moved));
+    }
+
+    #[test]
+    fn cascade_updates_follow_independent_grids_and_resource_revisions() {
+        let keys = |eye, revision| {
+            let eyes = DIRECTIONAL_SHADOW_SPLITS.map(|split| stable_cascade_eye(eye, 1024, split));
+            let shadow = DirectionalShadow::camera_cascaded_at(eyes, [0.2, -1., 0.3], 1024)
+                .unwrap()
+                .cascades
+                .unwrap();
+            std::array::from_fn(|tile| ShadowViewKey {
+                clip: shadow.clips[tile],
+                eye: eyes[tile],
+                vertical_fov: 1.,
+                viewport_height: 1024,
+                session: None,
+                virtual_revision: Some(revision),
+            })
+        };
+        let initial = keys([0.; 3], 0);
+        let cached = initial.clone().map(Some);
+        assert_eq!(dirty_shadow_tiles(&cached, &initial, 3), [false; 3]);
+        let moved = keys([0.7, 0., 0.], 0);
+        assert_eq!(dirty_shadow_tiles(&cached, &moved, 3), [true, false, false]);
+        assert_eq!(
+            dirty_shadow_tiles(&cached, &keys([0.7, 0., 0.], 1), 3),
+            [true; 3]
+        );
+        let mut pending = cached;
+        pending[1] = None;
+        assert_eq!(
+            dirty_shadow_tiles(&pending, &initial, 3),
+            [false, true, false]
+        );
+        assert_eq!(dirty_shadow_tiles(&pending, &initial, 1), [false; 3]);
+    }
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn player_refreshes_only_changed_shadow_tiles() {
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let (buffers, draws, texture_api) = crate::gl::draw_apis().unwrap();
+            let mut textures = GlTextureDevice::new(texture_api, 128 << 20);
+            let mut shadows = PlayerShadows::new(
+                crate::gl::shadow_api().unwrap(),
+                texture_api,
+                buffers,
+                draws,
+                crate::gl::material_api().unwrap(),
+            )
+            .unwrap();
+            let mut scene = scene();
+            scene.lighting.shadow_quality = gana_core::ShadowQuality::Low;
+            let mut render = |shadows: &mut PlayerShadows, scene: &Scene, eye| {
+                let camera = RenderCamera::perspective(
+                    eye,
+                    [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                    1.,
+                    [128, 128],
+                    [0.1, 1000.],
+                )
+                .unwrap();
+                let frame = MaterialFrame::from_scene_lighting(
+                    camera.view_projection(),
+                    eye,
+                    scene.lighting,
+                )
+                .unwrap();
+                shadows
+                    .render_with_virtual(
+                        ShadowSource::Scene(scene),
+                        camera,
+                        &frame,
+                        &mut textures,
+                        None,
+                    )
+                    .unwrap();
+            };
+            for _ in 0..32 {
+                render(&mut shadows, &scene, [0.; 3]);
+                if shadows.cache_status().0 {
+                    break;
+                }
+            }
+            assert!(shadows.cache_status().0);
+            assert!(shadows.target.as_ref().unwrap().is_cascaded());
+            let before = shadows.tile_refreshes;
+            render(&mut shadows, &scene, [1.1, 0., 0.]);
+            assert_eq!(shadows.tile_refreshes[0], before[0] + 1);
+            assert_eq!(shadows.tile_refreshes[1..], before[1..]);
+            scene.objects[0].transform.position[0] += 1.;
+            render(&mut shadows, &scene, [1.1, 0., 0.]);
+            for tile in 0..3 {
+                assert_eq!(
+                    shadows.tile_refreshes[tile],
+                    before[tile] + if tile == 0 { 2 } else { 1 }
+                );
+            }
+            #[link(name = "opengl32")]
+            extern "system" {
+                fn glFinish();
+            }
+            let before = shadows.tile_refreshes;
+            let refreshes = shadows.refresh_count;
+            glFinish();
+            let start = std::time::Instant::now();
+            for frame in 1..=120 {
+                render(&mut shadows, &scene, [1.1 + frame as f32 * 0.1, 0., 0.]);
+            }
+            glFinish();
+            let draws: [u64; 3] = std::array::from_fn(|i| shadows.tile_refreshes[i] - before[i]);
+            let whole_atlas_draws = (shadows.refresh_count - refreshes) * 3;
+            println!(
+                "Synthetic player shadow motion: tile draws {draws:?}, whole atlas equivalent {whole_atlas_draws}, synchronized elapsed {:.3} ms",
+                start.elapsed().as_secs_f64() * 1000.
+            );
+            assert!(draws.iter().sum::<u64>() < whole_atlas_draws);
+        }
     }
 
     #[test]

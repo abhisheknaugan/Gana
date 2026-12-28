@@ -5,6 +5,7 @@ use std::{ffi::c_void, marker::PhantomData, rc::Rc};
 const FRAMEBUFFER: u32 = 0x8d40;
 const TEXTURE_2D: u32 = 0x0de1;
 pub const SHADOW_TEXTURE_UNIT: u32 = 9;
+pub const DIRECTIONAL_SHADOW_SPLITS: [f32; 3] = [12., 45., 180.];
 
 #[derive(Clone, Copy)]
 pub struct GlShadowApi {
@@ -22,6 +23,7 @@ pub struct GlShadowApi {
     pub disable: unsafe extern "system" fn(u32),
     pub depth_mask: unsafe extern "system" fn(u8),
     pub viewport: unsafe extern "system" fn(i32, i32, i32, i32),
+    pub scissor: unsafe extern "system" fn(i32, i32, i32, i32),
     pub clear: unsafe extern "system" fn(u32),
 }
 
@@ -120,11 +122,20 @@ impl DirectionalShadow {
         direction: [f32; 3],
         resolution: u32,
     ) -> Result<Self, String> {
-        let splits = [12., 45., 180.];
+        Self::camera_cascaded_at([center; 3], direction, resolution)
+    }
+
+    /// Each cascade may have an independently snapped world-space center.
+    pub fn camera_cascaded_at(
+        centers: [[f32; 3]; 3],
+        direction: [f32; 3],
+        resolution: u32,
+    ) -> Result<Self, String> {
+        let splits = DIRECTIONAL_SHADOW_SPLITS;
         let mut clips = [[0.; 16]; 3];
         for (i, split) in splits.into_iter().enumerate() {
             clips[i] = Self::camera_local(
-                center,
+                centers[i],
                 direction,
                 split * 1.2,
                 (split * 2.).max(200.),
@@ -279,16 +290,31 @@ impl GlDirectionalShadow {
     /// Clear the atlas once, then draw each tile with its own viewport.
     pub fn render_tiles(
         &self,
+        draw: impl FnMut(usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.render_selected_tiles(None, draw)
+    }
+
+    /// Clear and redraw only selected tiles, retaining the depth in all others.
+    /// A failed draw leaves that tile undefined until it is rendered again.
+    pub fn render_selected_tiles(
+        &self,
+        selected: Option<&[bool]>,
         mut draw: impl FnMut(usize) -> Result<(), String>,
     ) -> Result<(), String> {
+        if selected.is_some_and(|s| s.len() != self.tiles as usize) {
+            return Err("Shadow tile selection length does not match atlas".into());
+        }
         let mut framebuffer = 0;
         let mut viewport = [0; 4];
+        let mut scissor_box = [0; 4];
         let mut depth_mask = 0;
         let depth_enabled;
         let scissor_enabled;
         unsafe {
             (self.api.get_integer)(0x8ca6, &mut framebuffer);
             (self.api.get_integer)(0x0ba2, viewport.as_mut_ptr());
+            (self.api.get_integer)(0x0c10, scissor_box.as_mut_ptr());
             (self.api.get_boolean)(0x0b72, &mut depth_mask);
             depth_enabled = (self.api.is_enabled)(0x0b71) != 0;
             scissor_enabled = (self.api.is_enabled)(0x0c11) != 0;
@@ -302,11 +328,27 @@ impl GlDirectionalShadow {
             (self.textures.active_texture)(0x84c0);
             (self.api.bind_framebuffer)(FRAMEBUFFER, self.framebuffer);
             (self.api.viewport)(0, 0, self.resolution as i32, self.resolution as i32);
-            (self.api.clear)(0x0100);
+            if selected.is_none() {
+                (self.api.clear)(0x0100);
+            } else {
+                (self.api.enable)(0x0c11);
+            }
         }
         let result = (|| {
             for tile in 0..self.tiles {
+                if selected.is_some_and(|s| !s[tile as usize]) {
+                    continue;
+                }
                 unsafe {
+                    if selected.is_some() {
+                        (self.api.scissor)(
+                            (tile * self.resolution) as i32,
+                            0,
+                            self.resolution as i32,
+                            self.resolution as i32,
+                        );
+                        (self.api.clear)(0x0100);
+                    }
                     (self.api.viewport)(
                         (tile * self.resolution) as i32,
                         0,
@@ -325,8 +367,16 @@ impl GlDirectionalShadow {
             if !depth_enabled {
                 (self.api.disable)(0x0b71);
             }
+            (self.api.scissor)(
+                scissor_box[0],
+                scissor_box[1],
+                scissor_box[2],
+                scissor_box[3],
+            );
             if scissor_enabled {
                 (self.api.enable)(0x0c11);
+            } else {
+                (self.api.disable)(0x0c11);
             }
         }
         result

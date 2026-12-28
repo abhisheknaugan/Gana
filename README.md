@@ -27,7 +27,7 @@ Generate the optional alpine landscape showcase using the [reference world guide
 
 Scene environment lighting includes editable height fog. See [editor design](docs/editor-design.md) for its controls and current runtime coverage.
 
-The Windows player uses distance-cascaded directional shadows. See the [shadow evidence](docs/engineering-evidence/runtime-shadow-cascades.md) for coverage and measured costs.
+The Windows player uses distance-cascaded directional shadows with independent tile refresh. See the [shadow evidence](docs/engineering-evidence/runtime-shadow-cascades.md) for coverage and measured costs.
 
 The [scene reflection probe](docs/engineering-evidence/local-reflection-probes.md) can be configured in Environment Details and captured by the Windows player. Editor viewport preview remains in development.
 

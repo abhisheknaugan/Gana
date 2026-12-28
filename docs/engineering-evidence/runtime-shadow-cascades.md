@@ -9,14 +9,17 @@ blends across the last 10 percent of each range and fades the last range to
 unshadowed lighting. Selection uses distance from the eye, so turning the
 camera does not itself move the shadow anchor.
 
-The player snaps the anchor to a grid derived from the near projection.
-An unchanged anchor, lighting, scene revision and terrain state can reuse
-the atlas. Each cascade has its own terrain preparation cache and uses its
-own projection and radius. A refresh submits the scene once per cascade.
-The atlas is cleared once before the three tile draws. Framebuffer, viewport,
-depth and scissor enable state are restored after submission, including on
-an error.
+Each cascade snaps its anchor to a grid derived from its own projection.
+A small camera move can refresh the near tile while retaining the middle
+and far tiles. A shared caster snapshot invalidates all tiles when scene
+geometry, visibility or relevant resources change. Each cascade has its own
+terrain preparation cache and uses its own projection and radius.
 
+The player clears only dirty tiles using the scissor rectangle. The full
+atlas clear remains available for callers that redraw every tile. Framebuffer,
+viewport, depth and scissor state are restored after submission, including
+on an error. A failed submission discards the player cache, so the next
+frame redraws the tiles.
 The shared shader uses a 3 by 3 depth comparison filter. Receiver-plane
 correction uses world-position derivatives transformed by the selected
 orthographic projection. Bias scales with the projection's depth per texel.
@@ -30,12 +33,10 @@ allocation, scene buffers and terrain caches. The atlas is three tiles wide,
 which can exceed a device's maximum texture dimension. Allocation failure
 falls back to one map at the requested resolution.
 
-The current cache invalidates the whole atlas on a relevant change. Geometry
-is submitted for all three cascades during a refresh. Independent cascade
-invalidation, caster bounds and GPU timing on representative worlds remain
-open. The 180 unit limit is the shadow coverage distance, not a world or
-asset size limit. Distant shadows currently fade out.
-
+Scene and resource changes still invalidate every tile. Independent caster
+bounds and GPU timing on representative worlds remain open. The 180 unit
+limit is the shadow coverage distance, not a world or asset size limit.
+Distant shadows currently fade out.
 The editor has a separate shadow implementation. Matching editor and player
 images under motion and qualification of thin geometry, grazing light and
 large terrain scenes remain open. No claim of production frame time or
@@ -76,3 +77,13 @@ positions. Projection construction took 14.105 ms with snapping and
 and equality checks, not the runtime cost of refreshing a shadow map.
 Run `cargo test -p gana_player --release shadow_grid_reuse_benchmark -- --ignored --nocapture`
 to repeat the fixture.
+
+The Windows player integration test
+`cargo test -p gana_player --release player_refreshes_only_changed_shadow_tiles -- --ignored --nocapture`
+verified selective redraw and full invalidation after a caster edit. On a
+120-frame synthetic camera path, it drew 7 near tiles, 3 middle tiles and
+no far tiles. Refreshing the full atlas on the same dirty frames would
+submit 30 tiles. The synchronized run took 0.596 ms on the local RTX 4070.
+The fixture uses a small terrain scene and does not establish a production
+speedup. The GPU smoke also checks retained tiles, scissor restoration and
+failed submissions.

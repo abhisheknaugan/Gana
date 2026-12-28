@@ -133,6 +133,7 @@ pub unsafe fn shadow_api() -> Result<gana_runtime::GlShadowApi, String> {
         disable: native::glDisable,
         depth_mask: native::glDepthMask,
         viewport: native::glViewport,
+        scissor: native::glScissor,
         clear: native::glClear,
     })
 }
