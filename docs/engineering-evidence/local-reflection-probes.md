@@ -31,6 +31,14 @@ assets, terrain prepared within the capture budgets and the procedural sky
 when enabled. Vegetation and dynamic objects are not included. Terrain
 preparation can defer work when the capture budgets are exhausted.
 
+The streamed-world preview also captures resident cells near the probe.
+It compares their stable cell identities after residency changes and waits
+250 ms for the relevant set to settle before refreshing. Unrelated cell
+changes do not trigger a capture. A partial capture is possible when the
+streaming budget cannot hold every cell in range. When no relevant cells are
+resident, the preview uses the procedural fallback. Virtual texture detail
+and vegetation are not captured by this path.
+
 In the editor, select Environment in the scene outline and choose Add
 reflection probe in Details. Edit the position, half extents, clip distances
 and face resolution there. Remove and edit operations support undo. Save the
@@ -49,10 +57,12 @@ are also part of the change checks.
 The Windows player capture lifecycle can be checked with
 `cargo test -p gana_player authored_probe_is_captured_once_and_removed --offline -- --ignored --nocapture`.
 Scene serialization, world partitioning and inspector undo have focused tests.
+The streamed capture lifecycle can be checked with
+`cargo test -p gana_player streamed_probe_captures_after_cell_load --offline -- --ignored --nocapture`.
 
 ## Remaining work
 
-Editor viewport preview, streamed-world capture, dynamic refresh, multiple
+Editor viewport preview, streamed gameplay capture, dynamic refresh, multiple
 overlapping probes, authored HDR environments, vegetation capture,
 prefiltered roughness levels, cross-backend parity and representative GPU
 timing remain open.

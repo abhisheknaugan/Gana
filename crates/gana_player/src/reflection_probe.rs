@@ -5,7 +5,11 @@ use gana_runtime::{
     GlSkyProgram, GlTextureDevice, MaterialLightSelector, SceneTerrain,
 };
 use gana_win32 as gl;
-use std::{ffi::c_void, rc::Rc};
+use std::{
+    ffi::c_void,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
     unsafe fn load<T: Copy>(name: &'static [u8]) -> Result<T, String> {
@@ -63,9 +67,121 @@ unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
 #[derive(Default)]
 pub struct PlayerReflectionProbe {
     attempted: Option<SceneReflectionProbe>,
+    stream_schedule: StreamProbeSchedule,
+    stream_residency: Option<(SceneReflectionProbe, u64, usize, Vec<gana_core::CellCoord>)>,
+}
+
+#[derive(Default)]
+struct StreamProbeSchedule {
+    candidate: Option<(SceneReflectionProbe, Vec<gana_core::CellCoord>, Instant)>,
+    completed: Option<(SceneReflectionProbe, Vec<gana_core::CellCoord>)>,
+}
+
+impl StreamProbeSchedule {
+    fn observe(
+        &mut self,
+        probe: SceneReflectionProbe,
+        cells: &[gana_core::CellCoord],
+        now: Instant,
+    ) -> bool {
+        if self
+            .completed
+            .as_ref()
+            .is_some_and(|(p, c)| *p == probe && c == cells)
+        {
+            self.candidate = None;
+            return false;
+        }
+        if !self
+            .candidate
+            .as_ref()
+            .is_some_and(|(p, c, _)| *p == probe && c == cells)
+        {
+            self.candidate = Some((probe, cells.to_vec(), now));
+            return false;
+        }
+        let (_, _, since) = self.candidate.as_ref().expect("candidate checked");
+        now.saturating_duration_since(*since) >= Duration::from_millis(250)
+    }
+
+    fn complete(&mut self, probe: SceneReflectionProbe, cells: &[gana_core::CellCoord]) {
+        self.completed = Some((probe, cells.to_vec()));
+        self.candidate = None;
+    }
+}
+
+pub struct StreamedProbeView<'a> {
+    pub world: &'a gana_player::world::WorldPreview,
+    pub output: [u32; 2],
 }
 
 impl PlayerReflectionProbe {
+    /// Refresh after relevant resident cells settle. The capture may contain
+    /// a subset of catalog cells when the streaming budget cannot hold all
+    /// of them. Unrelated residency changes do not trigger a capture.
+    ///
+    /// # Safety
+    /// The player GL context must remain current through capture and cleanup.
+    pub unsafe fn update_streamed(
+        &mut self,
+        view: StreamedProbeView<'_>,
+        api: GlMaterialApi,
+        program: &GlMaterialProgram,
+        renderer: &mut GlSceneRenderer,
+        textures: &mut GlTextureDevice,
+    ) -> Result<(), String> {
+        let Some(probe) = view.world.scene().reflection_probe else {
+            self.stream_schedule = StreamProbeSchedule::default();
+            self.stream_residency = None;
+            return unsafe {
+                self.update(
+                    view.world.scene(),
+                    view.output,
+                    api,
+                    program,
+                    renderer,
+                    textures,
+                )
+            };
+        };
+        let generation = view.world.residency_generation();
+        if !self
+            .stream_residency
+            .as_ref()
+            .is_some_and(|(p, g, _, _)| *p == probe && *g == generation)
+        {
+            let (required, resident) = view.world.reflection_probe_residency(probe)?;
+            self.stream_residency = Some((probe, generation, required, resident));
+        }
+        let (_, _, required, resident) = self.stream_residency.as_ref().expect("residency checked");
+        if *required > 0 && resident.is_empty() {
+            self.stream_schedule = StreamProbeSchedule::default();
+            self.attempted = None;
+            program.set_reflection_probe(None)?;
+            return Ok(());
+        }
+        if !self
+            .stream_schedule
+            .observe(probe, resident, Instant::now())
+        {
+            return Ok(());
+        }
+        let resident = resident.clone();
+        self.attempted = None;
+        unsafe {
+            self.update(
+                view.world.scene(),
+                view.output,
+                api,
+                program,
+                renderer,
+                textures,
+            )
+        }?;
+        self.stream_schedule.complete(probe, &resident);
+        Ok(())
+    }
+
     /// Capture once when authored settings change. Failure leaves the regular
     /// environment active and is reported once until settings change.
     ///
@@ -161,6 +277,140 @@ impl PlayerReflectionProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_capture_waits_for_stable_relevant_cells() {
+        let mut schedule = StreamProbeSchedule::default();
+        let probe = SceneReflectionProbe::default();
+        let a = [gana_core::CellCoord { x: 0, z: 0 }];
+        let b = [a[0], gana_core::CellCoord { x: 1, z: 0 }];
+        let now = Instant::now();
+        assert!(!schedule.observe(probe, &a, now));
+        assert!(!schedule.observe(probe, &b, now + Duration::from_millis(200)));
+        assert!(!schedule.observe(probe, &b, now + Duration::from_millis(449)));
+        assert!(schedule.observe(probe, &b, now + Duration::from_millis(450)));
+        schedule.complete(probe, &b);
+        assert!(!schedule.observe(probe, &a, now + Duration::from_millis(500)));
+        assert!(!schedule.observe(probe, &b, now + Duration::from_millis(800)));
+        assert!(!schedule.observe(probe, &a, now + Duration::from_millis(900)));
+        assert!(schedule.observe(probe, &a, now + Duration::from_millis(1150)));
+    }
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn streamed_probe_captures_after_cell_load() {
+        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        use gana_player::world::WorldPreview;
+        use gana_runtime::WorldBundle;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let parent = std::env::temp_dir();
+                if self.0.parent() == Some(parent.as_path())
+                    && self
+                        .0
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("gana-probe-test-"))
+                {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
+        }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-probe-test-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let scratch = Scratch(root);
+        let bundle = scratch.0.join("world");
+        let mut scene = Scene {
+            reflection_probe: Some(SceneReflectionProbe::default()),
+            ..Default::default()
+        };
+        let mesh = Mesh::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Triangle".into(),
+            transform: Transform::default(),
+        });
+        WorldBundle::export_new(&bundle, &scene, 100.).unwrap();
+        let mut world = WorldPreview::open(&bundle).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while world
+            .reflection_probe_residency(scene.reflection_probe.unwrap())
+            .unwrap()
+            .1
+            .is_empty()
+        {
+            world.update([0., 0.]).unwrap();
+            assert!(Instant::now() < deadline, "probe cell did not load");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let api = crate::gl::material_api().unwrap();
+            let (buffers, draws, textures) = crate::gl::draw_apis().unwrap();
+            let program = GlMaterialProgram::new(api).unwrap();
+            let mut renderer = GlSceneRenderer::new(buffers, draws, 1_000_000, 1_000_000).unwrap();
+            let mut textures = GlTextureDevice::new(textures, 1_000_000);
+            let mut player = PlayerReflectionProbe::default();
+            loop {
+                player
+                    .update_streamed(
+                        StreamedProbeView {
+                            world: &world,
+                            output: [128; 2],
+                        },
+                        api,
+                        &program,
+                        &mut renderer,
+                        &mut textures,
+                    )
+                    .unwrap();
+                if player.stream_schedule.completed.is_some() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "probe capture did not settle");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let probe = program
+                .set_reflection_probe(None)
+                .unwrap()
+                .expect("captured streamed probe");
+            assert!(probe.texture().is_some());
+            program.set_reflection_probe(Some(probe.clone())).unwrap();
+            player
+                .update_streamed(
+                    StreamedProbeView {
+                        world: &world,
+                        output: [128; 2],
+                    },
+                    api,
+                    &program,
+                    &mut renderer,
+                    &mut textures,
+                )
+                .unwrap();
+            assert!(Rc::ptr_eq(
+                &probe,
+                &program.set_reflection_probe(None).unwrap().unwrap()
+            ));
+        }
+    }
 
     #[test]
     #[ignore = "Requires a Windows OpenGL driver and desktop session"]

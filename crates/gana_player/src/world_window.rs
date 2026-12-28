@@ -43,6 +43,7 @@ pub fn run(
         let mut virtual_textures = None;
         let material_api = gl::material_api()?;
         let mut program = GlMaterialProgram::new(material_api)?;
+        let mut reflection_probe = crate::reflection_probe::PlayerReflectionProbe::default();
         let mut sky_program = None;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
@@ -146,6 +147,16 @@ pub fn run(
                 }
             }
             let hour = 12. + start.elapsed().as_secs_f64() / 60.;
+            reflection_probe.update_streamed(
+                crate::reflection_probe::StreamedProbeView {
+                    world: &world,
+                    output: [width as u32, height as u32],
+                },
+                material_api,
+                &program,
+                &mut renderer,
+                &mut textures,
+            )?;
             let frame = lights.frame(camera, world.scene(), &mut program, hour)?;
             streamed_virtual.update(world.scene(), &mut virtual_textures, profile.is_some())?;
             textures.begin_frame();

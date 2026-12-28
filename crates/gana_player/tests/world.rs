@@ -10,6 +10,51 @@ use std::{
 
 static SCRATCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[test]
+fn reflection_probe_tracks_only_resident_cells_in_capture_range() {
+    let probe = gana_core::SceneReflectionProbe {
+        center: [0., 2., 100.],
+        clip: [0.1, 50.],
+        ..Default::default()
+    };
+    let mut scene = hlod_world_scene();
+    scene.reflection_probe = Some(probe);
+    let scratch = Scratch::scene(&scene, 100.);
+    let mut preview = WorldPreview::open(&scratch.0).unwrap();
+    let (required, resident) = preview.reflection_probe_residency(probe).unwrap();
+    assert_eq!(required, 1);
+    assert!(resident.is_empty());
+    let initial = preview.residency_generation();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        preview.update([0., 100.]).unwrap();
+        if !preview
+            .reflection_probe_residency(probe)
+            .unwrap()
+            .1
+            .is_empty()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "probe cell did not load");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(preview.residency_generation() > initial);
+    loop {
+        preview.update([600., 0.]).unwrap();
+        if preview
+            .reflection_probe_residency(probe)
+            .unwrap()
+            .1
+            .is_empty()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "probe cell did not unload");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn hlod_world_scene() -> Scene {
     let mut scene = Scene {
         player_start: Some(PlayerStart {

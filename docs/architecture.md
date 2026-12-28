@@ -18,6 +18,8 @@ static scene capture path uses the existing renderer and disables the
 installed probe during capture. See the
 [probe evidence](engineering-evidence/local-reflection-probes.md) for
 resource costs, integration boundaries and remaining work.
+The streamed preview tracks the relevant resident cell identities and refreshes
+after they settle. It can capture a partial set under residency pressure.
 
 Weather schedules belong to core scene data and use validated cyclic keys.
 The Windows player samples them at noon plus one game hour per real minute.

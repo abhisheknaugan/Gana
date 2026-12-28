@@ -31,6 +31,7 @@ pub struct WorldPreview {
     world: StreamedWorld,
     scene: Scene,
     dirty: bool,
+    residency_generation: u64,
 }
 
 impl WorldPreview {
@@ -52,6 +53,7 @@ impl WorldPreview {
             world,
             scene,
             dirty: false,
+            residency_generation: 0,
         })
     }
 
@@ -81,6 +83,7 @@ impl WorldPreview {
         if changed {
             self.scene = self.world.snapshot()?;
             self.dirty = false;
+            self.residency_generation = self.residency_generation.saturating_add(1);
         }
         Ok(changed)
     }
@@ -103,6 +106,30 @@ impl WorldPreview {
 
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    pub fn residency_generation(&self) -> u64 {
+        self.residency_generation
+    }
+
+    /// Return the catalog count and resident cells intersecting a probe's
+    /// capture range. Cell identities are stable across snapshot rebuilds.
+    pub fn reflection_probe_residency(
+        &self,
+        probe: gana_core::SceneReflectionProbe,
+    ) -> Result<(usize, Vec<gana_core::CellCoord>), String> {
+        probe.validate()?;
+        let cells = self.world.catalog().near(
+            [f64::from(probe.center[0]), f64::from(probe.center[2])],
+            f64::from(probe.clip[1]),
+        )?;
+        let count = cells.len();
+        let mut resident: Vec<_> = cells
+            .into_iter()
+            .filter(|cell| self.world.cells().contains_key(cell))
+            .collect();
+        resident.sort_unstable();
+        Ok((count, resident))
     }
     pub fn root(&self) -> &Path {
         &self.root
