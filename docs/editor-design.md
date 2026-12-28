@@ -8,8 +8,8 @@ inspect a mesh asset and choose Edit material slot. Each channel can assign a
 project-relative manifest or remove its existing virtual texture. Assignments
 validate channel usage and support undo and redo. The viewport streams visible
 pages into shared GPU atlases and uses resident ancestors while finer pages load.
-If initialization fails, the background preview path can display a mip up to
-1024 pixels per side. The viewport reports initialization and binding errors.
+While initialization runs or if it fails, the background preview path can display
+a mip up to 1024 pixels per side. The viewport reports initialization and binding errors.
 Scene bundles include referenced virtual products and can be reopened from a
 different folder. Export Game includes the referenced products for the standalone
 player. Production GPU qualification remains open.

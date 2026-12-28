@@ -3,7 +3,9 @@ use super::{
     AsyncVirtualTextureStreamer, TexturePage, VirtualPageTable, VirtualPageUpload,
     VirtualTextureInfo,
 };
-use gana_core::{MaterialTextureChannel, Scene, TextureUsage, VirtualTextureSource};
+use gana_core::{
+    MaterialTextureChannel, Scene, TextureUsage, VirtualTextureBinding, VirtualTextureSource,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -17,6 +19,22 @@ pub struct SceneVirtualTextures {
     stream: AsyncVirtualTextureStreamer,
 }
 
+/// A validated, lightweight snapshot that can cross to an IO worker without
+/// copying scene geometry or texture pixels.
+#[derive(Clone)]
+pub struct SceneVirtualTextureBindings {
+    bindings: Vec<VirtualTextureBinding>,
+}
+
+impl SceneVirtualTextureBindings {
+    pub fn from_scene(scene: &Scene) -> Result<Self, String> {
+        scene.validate_virtual_texture_bindings()?;
+        Ok(Self {
+            bindings: scene.virtual_texture_bindings.clone(),
+        })
+    }
+}
+
 impl SceneVirtualTextures {
     /// Load each distinct manifest once. The loader can use the asset layer's
     /// checked project-relative resolver. No page pixels are read here.
@@ -24,12 +42,26 @@ impl SceneVirtualTextures {
         scene: &Scene,
         slots: usize,
         max_in_flight: usize,
+        load: impl FnMut(&str) -> Result<Arc<dyn VirtualTextureSource>, String>,
+    ) -> Result<Self, String> {
+        Self::from_bindings(
+            SceneVirtualTextureBindings::from_scene(scene)?,
+            slots,
+            max_in_flight,
+            load,
+        )
+    }
+
+    pub fn from_bindings(
+        snapshot: SceneVirtualTextureBindings,
+        slots: usize,
+        max_in_flight: usize,
         mut load: impl FnMut(&str) -> Result<Arc<dyn VirtualTextureSource>, String>,
     ) -> Result<Self, String> {
-        scene.validate_virtual_texture_bindings()?;
+        let scene_bindings = snapshot.bindings;
         let mut stream = AsyncVirtualTextureStreamer::new(slots, max_in_flight)?;
         let mut manifests = BTreeMap::new();
-        for binding in &scene.virtual_texture_bindings {
+        for binding in &scene_bindings {
             manifests.insert(binding.manifest.as_str(), None);
         }
         let mut info = BTreeMap::new();
@@ -56,7 +88,7 @@ impl SceneVirtualTextures {
             );
         }
         let mut bindings = BTreeMap::new();
-        for binding in &scene.virtual_texture_bindings {
+        for binding in &scene_bindings {
             let (texture, usage) =
                 manifests[binding.manifest.as_str()].expect("registered manifest");
             if usage != binding.channel.usage() {
@@ -121,8 +153,11 @@ impl SceneVirtualTextures {
             .is_some_and(|(resident, _)| resident == page)
     }
 
-    pub(crate) fn prime_roots(&mut self) -> Result<Vec<VirtualPageUpload>, String> {
-        self.stream.prime_roots()
+    pub(crate) fn prime_roots_until(
+        &mut self,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Vec<VirtualPageUpload>, String> {
+        self.stream.prime_roots_until(cancelled)
     }
 
     pub fn begin_frame(&mut self) {
@@ -148,6 +183,15 @@ impl SceneVirtualTextures {
 
     pub fn page_table(&self, texture: u64, max_texels: usize) -> Result<VirtualPageTable, String> {
         self.stream.page_table(texture, max_texels)
+    }
+
+    pub(crate) fn page_table_until(
+        &self,
+        texture: u64,
+        max_texels: usize,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<VirtualPageTable, String> {
+        self.stream.page_table_until(texture, max_texels, cancelled)
     }
 
     pub fn revision(&self) -> u64 {

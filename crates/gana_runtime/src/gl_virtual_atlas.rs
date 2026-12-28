@@ -225,6 +225,16 @@ impl GlVirtualAtlas {
             }
             row += rows;
         }
+        self.upload_table(table)
+    }
+
+    /// Upload a table produced by the scene registry after all root pages were
+    /// installed successfully. The caller owns the matching atlas and registry.
+    pub(crate) fn upload_prepared_table(&mut self, table: &VirtualPageTable) -> Result<(), String> {
+        self.upload_table(table)
+    }
+
+    fn upload_table(&mut self, table: &VirtualPageTable) -> Result<(), String> {
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));

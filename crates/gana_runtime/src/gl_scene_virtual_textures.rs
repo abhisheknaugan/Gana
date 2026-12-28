@@ -1,12 +1,12 @@
 //! Bounded scene residency and OpenGL atlas ownership for virtual materials.
 use crate::virtual_texture_projection::{RequestPlanner, RequestView};
 use crate::{
-    GlTexSubImage2D, GlTextureApi, GlVirtualAtlas, SceneVirtualTextures, TexturePage,
-    VirtualMaterialMap, VirtualPageUpload,
+    GlTexSubImage2D, GlTextureApi, GlVirtualAtlas, SceneVirtualTextureBindings,
+    SceneVirtualTextures, TexturePage, VirtualMaterialMap, VirtualPageUpload,
 };
 use gana_core::{Scene, TextureUsage, VirtualTextureSource};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -131,6 +131,17 @@ impl GlVirtualTextureMemory {
 
 type AtlasKey = (u32, TextureUsage);
 
+/// CPU-side preparation that can run on an IO worker. No OpenGL context is used.
+pub struct PreparedGlVirtualTextures {
+    registry: SceneVirtualTextures,
+    roots: Vec<VirtualPageUpload>,
+    tables: Vec<crate::VirtualPageTable>,
+    groups: BTreeMap<u64, AtlasKey>,
+    layouts: BTreeMap<AtlasKey, u32>,
+    config: GlVirtualTextureConfig,
+    memory: GlVirtualTextureMemory,
+}
+
 /// Owns a shared physical slot space, grouped GPU atlases and per-texture tables.
 /// All OpenGL operations and destruction require the original context on this thread.
 pub struct GlSceneVirtualTextures {
@@ -143,16 +154,12 @@ pub struct GlSceneVirtualTextures {
     memory: GlVirtualTextureMemory,
 }
 
-impl GlSceneVirtualTextures {
-    /// # Safety
-    /// The API and current context must remain valid until this object is dropped.
-    /// Pixel unpack state must be default.
-    pub unsafe fn new(
-        api: GlTextureApi,
-        sub_image: GlTexSubImage2D,
+impl PreparedGlVirtualTextures {
+    pub fn new(
+        snapshot: SceneVirtualTextureBindings,
         config: GlVirtualTextureConfig,
-        scene: &Scene,
-        load: impl FnMut(&str) -> Result<Arc<dyn VirtualTextureSource>, String>,
+        mut load: impl FnMut(&str) -> Result<Arc<dyn VirtualTextureSource>, String>,
+        mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
         if config.requests_per_frame == 0
             || config.requests_per_frame > 65536
@@ -160,7 +167,17 @@ impl GlSceneVirtualTextures {
         {
             return Err("Invalid virtual texture frame budgets".into());
         }
-        let mut registry = SceneVirtualTextures::new(scene, config.slots, config.in_flight, load)?;
+        let mut registry = SceneVirtualTextures::from_bindings(
+            snapshot,
+            config.slots,
+            config.in_flight,
+            |path| {
+                if cancelled() {
+                    return Err("Virtual texture preparation cancelled".into());
+                }
+                load(path)
+            },
+        )?;
         let mut groups = BTreeMap::new();
         let mut layouts = BTreeMap::new();
         let mut table_bytes = 0usize;
@@ -194,38 +211,61 @@ impl GlSceneVirtualTextures {
         if atlas_bytes > config.atlas_bytes || table_bytes > config.table_bytes {
             return Err("Virtual texture GPU budget exceeded".into());
         }
-        let mut atlases = BTreeMap::new();
-        for ((tile, usage), columns) in layouts {
-            let atlas = unsafe {
-                GlVirtualAtlas::new(
-                    api,
-                    sub_image,
-                    tile,
-                    config.slots,
-                    columns,
-                    config.max_texture_side,
-                    usage,
-                )?
-            };
-            atlases.insert((tile, usage), atlas);
+        let roots = registry.prime_roots_until(&mut cancelled)?;
+        let mut tables = Vec::with_capacity(groups.len());
+        for &id in groups.keys() {
+            if cancelled() {
+                return Err("Virtual texture preparation cancelled".into());
+            }
+            tables.push(registry.page_table_until(id, config.table_bytes / 4, &mut cancelled)?);
         }
-        let roots = registry.prime_roots()?;
-        let mut result = Self {
+        Ok(Self {
             registry,
-            atlases,
+            roots,
+            tables,
             groups,
-            dirty: BTreeSet::new(),
-            planner: RequestPlanner::default(),
+            layouts,
             config,
             memory: GlVirtualTextureMemory {
                 atlas_bytes,
                 table_bytes,
                 slots: config.slots,
             },
-        };
-        result.install(roots)?;
-        result.refresh_tables()?;
-        Ok(result)
+        })
+    }
+}
+impl GlSceneVirtualTextures {
+    /// # Safety
+    /// The API and context must remain valid on this thread through destruction.
+    pub unsafe fn new(
+        api: GlTextureApi,
+        sub_image: GlTexSubImage2D,
+        config: GlVirtualTextureConfig,
+        scene: &Scene,
+        load: impl FnMut(&str) -> Result<Arc<dyn VirtualTextureSource>, String>,
+    ) -> Result<Self, String> {
+        let prepared = PreparedGlVirtualTextures::new(
+            SceneVirtualTextureBindings::from_scene(scene)?,
+            config,
+            load,
+            || false,
+        )?;
+        unsafe { Self::from_prepared(api, sub_image, prepared) }
+    }
+
+    /// Install a CPU-prepared set on the current OpenGL context.
+    /// # Safety
+    /// The API and context must remain valid on this thread through destruction.
+    pub unsafe fn from_prepared(
+        api: GlTextureApi,
+        sub_image: GlTexSubImage2D,
+        prepared: PreparedGlVirtualTextures,
+    ) -> Result<Self, String> {
+        let mut install = GlVirtualTextureInstall::new(api, sub_image, prepared);
+        unsafe {
+            install.advance(usize::MAX, usize::MAX)?;
+        }
+        install.finish()
     }
 
     pub fn registry(&self) -> &SceneVirtualTextures {
@@ -279,7 +319,9 @@ impl GlSceneVirtualTextures {
             self.atlases
                 .get_mut(&self.groups[&id])
                 .expect("registered atlas")
-                .set_table(&table)?;
+                // The registry generated this table after the matching uploads
+                // succeeded. External tables still use the checked public API.
+                .upload_prepared_table(&table)?;
             self.dirty.remove(&id);
             count += 1;
         }
@@ -366,9 +408,225 @@ impl GlSceneVirtualTextures {
     }
 }
 
+/// Incremental render-thread installation of CPU-prepared virtual textures.
+pub struct GlVirtualTextureInstall {
+    api: GlTextureApi,
+    sub_image: GlTexSubImage2D,
+    result: GlSceneVirtualTextures,
+    layouts: VecDeque<(AtlasKey, u32)>,
+    roots: VecDeque<VirtualPageUpload>,
+    tables: VecDeque<crate::VirtualPageTable>,
+    failed: bool,
+}
+
+impl GlVirtualTextureInstall {
+    /// The context must remain valid after the first advance through destruction.
+    pub fn new(
+        api: GlTextureApi,
+        sub_image: GlTexSubImage2D,
+        prepared: PreparedGlVirtualTextures,
+    ) -> Self {
+        let PreparedGlVirtualTextures {
+            registry,
+            roots,
+            tables,
+            groups,
+            layouts,
+            config,
+            memory,
+        } = prepared;
+        Self {
+            api,
+            sub_image,
+            layouts: layouts.into_iter().collect(),
+            roots: roots.into(),
+            tables: tables.into(),
+            failed: false,
+            result: GlSceneVirtualTextures {
+                registry,
+                atlases: BTreeMap::new(),
+                groups,
+                dirty: BTreeSet::new(),
+                planner: RequestPlanner::default(),
+                config,
+                memory,
+            },
+        }
+    }
+
+    /// # Safety
+    /// The original GL context must be current. One operation may exceed the
+    /// byte budget to ensure a large atlas or table can make progress.
+    pub unsafe fn advance(&mut self, max_ops: usize, max_bytes: usize) -> Result<bool, String> {
+        if self.failed {
+            return Err("Virtual texture installation failed".into());
+        }
+        let result = unsafe { self.advance_inner(max_ops, max_bytes) };
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    unsafe fn advance_inner(&mut self, max_ops: usize, max_bytes: usize) -> Result<bool, String> {
+        if max_ops == 0 || max_bytes == 0 {
+            return Err("Invalid virtual installation budget".into());
+        }
+        let mut ops = 0usize;
+        let mut bytes = 0usize;
+        loop {
+            let next = if let Some(&((tile, _), _)) = self.layouts.front() {
+                atlas_layout(
+                    tile,
+                    self.result.config.slots,
+                    self.result.config.max_texture_side,
+                )?
+                .2
+            } else if let Some(root) = self.roots.front() {
+                root.image.pixels().len()
+            } else if let Some(table) = self.tables.front() {
+                table.pixels.len()
+            } else {
+                self.result.dirty.clear();
+                return Ok(true);
+            };
+            if ops == max_ops || (ops > 0 && bytes.saturating_add(next) > max_bytes) {
+                return Ok(false);
+            }
+            if let Some(((tile, usage), columns)) = self.layouts.pop_front() {
+                let atlas = unsafe {
+                    GlVirtualAtlas::new(
+                        self.api,
+                        self.sub_image,
+                        tile,
+                        self.result.config.slots,
+                        columns,
+                        self.result.config.max_texture_side,
+                        usage,
+                    )?
+                };
+                self.result.atlases.insert((tile, usage), atlas);
+            } else if let Some(root) = self.roots.pop_front() {
+                self.result.install(vec![root])?;
+            } else if let Some(table) = self.tables.pop_front() {
+                self.result
+                    .atlases
+                    .get_mut(&self.result.groups[&table.texture])
+                    .expect("registered atlas")
+                    .upload_prepared_table(&table)?;
+            }
+            ops += 1;
+            bytes = bytes.saturating_add(next);
+        }
+    }
+
+    pub fn finish(self) -> Result<GlSceneVirtualTextures, String> {
+        if self.failed
+            || !self.layouts.is_empty()
+            || !self.roots.is_empty()
+            || !self.tables.is_empty()
+        {
+            return Err("Virtual texture installation is incomplete or failed".into());
+        }
+        Ok(self.result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct RootSource {
+        reads: Arc<AtomicUsize>,
+        cancelled: Arc<AtomicBool>,
+        cancel_after_read: bool,
+    }
+
+    impl VirtualTextureSource for RootSource {
+        fn dimensions(&self) -> (u32, u32, u32) {
+            (64, 64, 32)
+        }
+        fn usage(&self) -> TextureUsage {
+            TextureUsage::Color
+        }
+        fn read_page(&self, _: u8, _: u32, _: u32) -> Result<gana_core::Texture, String> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if self.cancel_after_read {
+                self.cancelled.store(true, Ordering::SeqCst);
+            }
+            gana_core::Texture::new(32, 32, [42, 80, 120, 255].repeat(32 * 32))
+        }
+    }
+
+    fn two_virtual_bindings() -> SceneVirtualTextureBindings {
+        use gana_core::{Material, MaterialTextureChannel, Mesh, MeshAsset, VirtualTextureBinding};
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        for (channel, path) in [
+            (MaterialTextureChannel::BaseColor, "base/pages.gvt"),
+            (MaterialTextureChannel::Emissive, "emission/pages.gvt"),
+        ] {
+            scene
+                .set_virtual_texture_binding(VirtualTextureBinding {
+                    mesh: id,
+                    material: 0,
+                    channel,
+                    manifest: path.into(),
+                })
+                .unwrap();
+        }
+        SceneVirtualTextureBindings::from_scene(&scene).unwrap()
+    }
+
+    #[test]
+    fn cpu_preparation_primes_roots_and_builds_tables_without_gl() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let source = Arc::new(RootSource {
+            reads: Arc::clone(&reads),
+            cancelled,
+            cancel_after_read: false,
+        });
+        let prepared = PreparedGlVirtualTextures::new(
+            two_virtual_bindings(),
+            Default::default(),
+            |_| Ok(source.clone()),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert_eq!(prepared.roots.len(), 2);
+        assert_eq!(prepared.tables.len(), 2);
+        for table in prepared.tables {
+            assert!(table.address(0, 0, 0).is_some());
+        }
+    }
+
+    #[test]
+    fn cpu_preparation_cancels_between_root_reads() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let source = Arc::new(RootSource {
+            reads: Arc::clone(&reads),
+            cancelled: Arc::clone(&cancelled),
+            cancel_after_read: true,
+        });
+        let result = PreparedGlVirtualTextures::new(
+            two_virtual_bindings(),
+            Default::default(),
+            |_| Ok(source.clone()),
+            || cancelled.load(Ordering::SeqCst),
+        );
+        assert!(result.is_err());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn atlas_budget_accounts_for_group_layout_and_pinned_roots() {

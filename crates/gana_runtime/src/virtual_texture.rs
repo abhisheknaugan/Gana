@@ -10,7 +10,7 @@ pub use gana_core::MaterialTextureChannel as VirtualMaterialMap;
 
 #[path = "scene_virtual_textures.rs"]
 mod scene_bindings;
-pub use scene_bindings::SceneVirtualTextures;
+pub use scene_bindings::{SceneVirtualTextureBindings, SceneVirtualTextures};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TexturePage {
@@ -245,6 +245,15 @@ impl VirtualTextureCache {
     /// Build a bounded shader page table from the current resident ancestors.
     /// Missing roots produce invalid entries. The caller supplies a GPU texel limit.
     pub fn page_table(&self, id: u64, max_texels: usize) -> Result<VirtualPageTable, String> {
+        self.page_table_until(id, max_texels, || false)
+    }
+
+    pub(super) fn page_table_until(
+        &self,
+        id: u64,
+        max_texels: usize,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<VirtualPageTable, String> {
         let info = *self.textures.get(&id).ok_or("Unknown virtual texture")?;
         let width = info.width.div_ceil(info.tile);
         let height: u32 = (0..=info.root())
@@ -260,6 +269,9 @@ impl VirtualTextureCache {
             let cols = info.width.div_ceil(info.tile << mip);
             let rows = info.height.div_ceil(info.tile << mip);
             for y in 0..rows {
+                if cancelled() {
+                    return Err("Virtual texture preparation cancelled".into());
+                }
                 for x in 0..cols {
                     if let Some((resident, slot)) = self.resolve(TexturePage {
                         texture: id,
@@ -435,16 +447,33 @@ impl VirtualTextureStreamer {
         self.cache.page_table(id, max_texels)
     }
 
+    pub(super) fn page_table_until(
+        &self,
+        id: u64,
+        max_texels: usize,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<VirtualPageTable, String> {
+        self.cache.page_table_until(id, max_texels, cancelled)
+    }
+
     pub fn revision(&self) -> u64 {
         self.cache.revision()
     }
 
     /// Read at most `limit` pages. Failed reads do not evict resident pages.
     pub fn update(&mut self, limit: usize) -> Vec<VirtualPageUpload> {
+        self.update_until(limit, || false)
+    }
+
+    pub(super) fn update_until(
+        &mut self,
+        limit: usize,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Vec<VirtualPageUpload> {
         let mut uploads = Vec::new();
         let mut attempts = 0;
         for page in self.cache.pending_prioritized(usize::MAX) {
-            if attempts == limit || !self.cache.can_install() {
+            if cancelled() || attempts == limit || !self.cache.can_install() {
                 break;
             }
             if self.errors.contains_key(&page) {
@@ -495,6 +524,27 @@ impl VirtualTextureStreamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_table_generation_can_cancel_between_rows() {
+        let mut cache = VirtualTextureCache::new(4).unwrap();
+        assert!(cache.register(
+            1,
+            VirtualTextureInfo {
+                width: 256,
+                height: 256,
+                tile: 32
+            }
+        ));
+        let mut rows = 0;
+        let result = cache.page_table_until(1, 4096, || {
+            rows += 1;
+            rows == 3
+        });
+        assert!(result.is_err());
+        assert_eq!(rows, 3);
+        assert!(cache.page_table(1, 4096).is_ok());
+    }
 
     #[test]
     fn material_channels_require_matching_texture_usage() {

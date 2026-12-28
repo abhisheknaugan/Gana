@@ -38,8 +38,9 @@ The viewport streams projected pages through the shared GPU atlas and retains
 background-loaded preview mips as an initialization fallback. Scene bundles copy checked
 virtual products for relocation. Game export includes these products, and the
 standalone player streams projected pages with shared atlases and separate tables.
-Windows editor shader readback verifies streaming and depth binding. Production
-GPU qualification and render-thread root initialization improvements remain open.
+Windows editor shader readback verifies streaming and depth binding. Manifest
+resolution, root reads and initial table generation run on a cancellable worker.
+GPU installation is spread across frames. Production GPU qualification remains open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

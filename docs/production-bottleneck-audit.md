@@ -99,9 +99,10 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   Oversized UV ranges stop enumerating pages once the slot budget is exceeded.
   Run `cargo test --release -p gana_runtime --lib projected_virtual_requests_scale_benchmark -- --ignored --nocapture`.
   The editor now streams visible pages through the same GPU controller. Windows
-  shader pixel readback and depth binding passed. Initialization still opens
-  manifests and primes roots on the render thread. Production GPU qualification
-  remains open.
+  shader pixel readback and depth binding passed. Manifest resolution, root reads
+  and initial table generation run on a cancellable worker. GPU installation
+  advances in bounded operations and bytes across frames, allowing a single
+  oversized operation to progress. Production GPU qualification remains open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

@@ -228,7 +228,8 @@ pub use gl_scene_renderer::{
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_scene_virtual_textures::{
-    GlSceneVirtualTextures, GlVirtualTextureConfig, GlVirtualTextureFrame, GlVirtualTextureMemory,
+    GlSceneVirtualTextures, GlVirtualTextureConfig, GlVirtualTextureFrame, GlVirtualTextureInstall,
+    GlVirtualTextureMemory, PreparedGlVirtualTextures,
 };
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{
@@ -389,8 +390,8 @@ pub use vegetation_stream::{
 pub use vehicle::{VehicleConfig, VehicleController, VehicleInput, VehicleState};
 pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{
-    AsyncVirtualTextureStreamer, PageInstall, SceneVirtualTextures, TexturePage,
-    VirtualMaterialMap, VirtualPageTable, VirtualPageUpload, VirtualTextureCache,
+    AsyncVirtualTextureStreamer, PageInstall, SceneVirtualTextureBindings, SceneVirtualTextures,
+    TexturePage, VirtualMaterialMap, VirtualPageTable, VirtualPageUpload, VirtualTextureCache,
     VirtualTextureInfo, VirtualTextureStreamer,
 };
 pub use waypoints::{

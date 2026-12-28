@@ -1278,6 +1278,16 @@
             "evidence": "crates/gana_editor/src/render.rs#virtual_texture_viewport_smoke"
           },
           {
+            "name": "Prepare virtual texture roots and tables with cancellation",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_scene_virtual_textures.rs#cpu_preparation_cancels_between_root_reads"
+          },
+          {
+            "name": "Cancel initial page table construction between rows",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/virtual_texture.rs#page_table_generation_can_cancel_between_rows"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

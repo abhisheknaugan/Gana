@@ -34,11 +34,19 @@ pub struct AsyncVirtualTextureStreamer {
 
 impl AsyncVirtualTextureStreamer {
     /// Prime the initial root pages before any asynchronous requests are issued.
-    pub(super) fn prime_roots(&mut self) -> Result<Vec<VirtualPageUpload>, String> {
+    pub(super) fn prime_roots_until(
+        &mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Vec<VirtualPageUpload>, String> {
         if !self.in_flight.is_empty() || !self.ready.is_empty() || self.stream.cache.frame != 0 {
             return Err("Virtual roots must be primed before the first frame".into());
         }
-        let uploads = self.stream.update(self.registrations.len());
+        let uploads = self
+            .stream
+            .update_until(self.registrations.len(), &mut cancelled);
+        if cancelled() {
+            return Err("Virtual texture preparation cancelled".into());
+        }
         if uploads.len() != self.registrations.len() {
             return Err(format!(
                 "Cannot load all virtual texture roots: {:?}",
@@ -212,6 +220,15 @@ impl AsyncVirtualTextureStreamer {
 
     pub fn page_table(&self, id: u64, max_texels: usize) -> Result<VirtualPageTable, String> {
         self.stream.page_table(id, max_texels)
+    }
+
+    pub(super) fn page_table_until(
+        &self,
+        id: u64,
+        max_texels: usize,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<VirtualPageTable, String> {
+        self.stream.page_table_until(id, max_texels, cancelled)
     }
 
     pub fn revision(&self) -> u64 {

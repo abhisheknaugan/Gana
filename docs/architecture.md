@@ -53,9 +53,12 @@ budgets include atlas layouts and tables. Shadow rendering reuses the same
 residency and invalidates its cache when mappings change. The editor uses the
 same streamer for visible material bindings and invalidates shadow caches when
 residency changes. Its compatibility shaders share the virtual sampling code
-with the runtime. The bounded preview path remains available if streaming cannot
-initialize. Manifest and root-page initialization currently run on the render
-thread. Production GPU qualification remains open.
+with the runtime. A bounded editor worker resolves manifests, primes roots and
+builds initial page tables without copying scene geometry. Superseded jobs cancel
+between reads and table rows. The render thread installs atlases, roots and tables
+over budgeted steps before exposing the new set. A single GL operation may exceed
+the byte budget. The bounded preview path remains available while preparing or if
+streaming cannot initialize. Production GPU qualification remains open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
