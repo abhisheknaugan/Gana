@@ -1,5 +1,7 @@
 //! Offscreen backend qualification using Gana mesh data.
-use gana_core::{Material, Mesh, SceneLighting, Texture};
+use gana_core::{
+    Material, Mesh, NormalTexture, OcclusionTexture, SceneLighting, SurfaceTextures, Texture,
+};
 use gana_runtime::{CameraPose, DirectionalShadow, MaterialFrame, RenderCamera};
 use std::{error::Error, sync::mpsc, time::Instant};
 use wgpu::util::DeviceExt;
@@ -10,6 +12,81 @@ mod opengl;
 const SIZE: u32 = 64;
 const SHADER: &str = include_str!("material.wgsl");
 const VERTEX_STRIDE: u64 = 56;
+const NORMAL: u32 = 1;
+const METALLIC_ROUGHNESS: u32 = 2;
+const EMISSIVE: u32 = 4;
+const OCCLUSION: u32 = 8;
+const ALL_MAPS: u32 = NORMAL | METALLIC_ROUGHNESS | EMISSIVE | OCCLUSION;
+const EMISSION: [f32; 3] = [0.16, 0.08, 0.03];
+const NORMAL_SCALE: f32 = 0.8;
+const OCCLUSION_STRENGTH: f32 = 0.65;
+
+#[derive(Clone, Copy)]
+enum UvMode {
+    Regular,
+    Mirrored,
+    Collapsed,
+}
+
+fn mapped_mesh(mask: u32, uv_mode: UvMode) -> Result<Mesh, String> {
+    let source = scene_mesh()?;
+    let mut materials = source.materials().to_vec();
+    if mask & EMISSIVE != 0 {
+        for material in &mut materials {
+            material.emissive = EMISSION;
+        }
+    }
+    let mesh = Mesh::new(source.vertices().to_vec(), source.triangles().to_vec())?
+        .with_materials(materials, source.triangle_materials().to_vec())?;
+    let mut textures = vec![source.textures()[0].clone()];
+    for kind in 0..4 {
+        let mut pixels = Vec::new();
+        for y in 0..4u8 {
+            for x in 0..4u8 {
+                let rgba = match kind {
+                    0 => [96 + x * 20, 96 + y * 20, 245, 255],
+                    1 => [255, 48 + x * 48, 32 + y * 64, 255],
+                    2 => [64 + x * 48, 48 + y * 48, 128, 255],
+                    _ => [48 + (x + y) * 32, 255, 255, 255],
+                };
+                pixels.extend_from_slice(&rgba);
+            }
+        }
+        textures.push(Texture::new(4, 4, pixels)?);
+    }
+    let slots = mesh.materials().len();
+    let uv = source
+        .texcoords()
+        .iter()
+        .map(|&[u, v]| match uv_mode {
+            UvMode::Regular => [u, v],
+            UvMode::Mirrored => [1. - u, v],
+            UvMode::Collapsed => [0.5, 0.5],
+        })
+        .collect();
+    mesh.with_textures(uv, textures, vec![Some(0); slots])?
+        .with_normal_textures(vec![
+            (mask & NORMAL != 0).then_some(NormalTexture {
+                texture: 1,
+                scale: NORMAL_SCALE
+            });
+            slots
+        ])?
+        .with_metallic_roughness_textures(vec![
+            (mask & METALLIC_ROUGHNESS != 0).then_some(2);
+            slots
+        ])?
+        .with_surface_textures(vec![
+            SurfaceTextures {
+                emissive: (mask & EMISSIVE != 0).then_some(3),
+                occlusion: (mask & OCCLUSION != 0).then_some(OcclusionTexture {
+                    texture: 4,
+                    strength: OCCLUSION_STRENGTH
+                }),
+            };
+            slots
+        ])
+}
 
 fn scene_mesh() -> Result<Mesh, String> {
     let mesh = Mesh::new(
@@ -119,6 +196,44 @@ fn vertices(mesh: &Mesh) -> Vec<u8> {
     bytes
 }
 
+fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    source: &Texture,
+    color: bool,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Gana probe material texture"),
+        size: wgpu::Extent3d {
+            width: source.width(),
+            height: source.height(),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if color {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        source.pixels(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(source.width() * 4),
+            rows_per_image: Some(source.height()),
+        },
+        texture.size(),
+    );
+    texture.create_view(&Default::default())
+}
+
 // Match the sRGB decode, repeat addressing and bilinear filtering of the
 // production color texture path for the magnified probe texture.
 fn sample_color(texture: &Texture, uv: [f32; 2]) -> [f32; 3] {
@@ -142,7 +257,7 @@ fn sample_color(texture: &Texture, uv: [f32; 2]) -> [f32; 3] {
     })
 }
 
-fn frame_bytes(frame: &MaterialFrame, shadow: Option<DirectionalShadow>) -> Vec<u8> {
+fn frame_bytes(frame: &MaterialFrame, shadow: Option<DirectionalShadow>, maps: u32) -> Vec<u8> {
     let mut values = frame.view_projection.to_vec();
     for vector in [
         frame.eye,
@@ -154,13 +269,15 @@ fn frame_bytes(frame: &MaterialFrame, shadow: Option<DirectionalShadow>) -> Vec<
         [
             frame.environment_reflection,
             if shadow.is_some() { 1. } else { 0. },
-            0.,
+            maps as f32,
         ],
     ] {
         values.extend_from_slice(&vector);
         values.push(0.);
     }
+    *values.last_mut().unwrap() = NORMAL_SCALE;
     values.extend_from_slice(&shadow.map_or([0.; 16], |s| s.clip));
+    values.extend_from_slice(&[EMISSION[0], EMISSION[1], EMISSION[2], OCCLUSION_STRENGTH]);
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
 
@@ -188,7 +305,7 @@ fn compare_images(actual: &[u8], expected: &[u8]) -> (usize, f64, u8) {
     (different, total as f64 / actual.len() as f64, maximum)
 }
 
-// CPU reference for the texture-free, directional and environment terms in
+// CPU reference for the directional and environment terms in
 // instanced_material.frag. This intentionally excludes fog and local lights.
 fn reference(frame: &MaterialFrame, position: [f32; 3], material: Material) -> [u8; 4] {
     let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
@@ -279,11 +396,26 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     let initial_frame = camera.material_frame(daylight)?;
     let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Gana camera and lighting"),
-        contents: &frame_bytes(&initial_frame, None),
+        contents: &frame_bytes(&initial_frame, None, 0),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
     let mesh = scene_mesh()?;
     let shadow_mesh = shadow_mesh()?;
+    let map_cases = [NORMAL, METALLIC_ROUGHNESS, EMISSIVE, OCCLUSION, ALL_MAPS]
+        .map(|mask| mapped_mesh(mask, UvMode::Regular));
+    let map_cases: Vec<Mesh> = map_cases.into_iter().collect::<Result<_, _>>()?;
+    let uv_cases = [
+        mapped_mesh(ALL_MAPS, UvMode::Mirrored)?,
+        mapped_mesh(NORMAL, UvMode::Collapsed)?,
+    ];
+    let uv_vertices = uv_cases.each_ref().map(vertices);
+    let uv_buffers = uv_vertices.each_ref().map(|bytes| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Gana UV qualification vertices"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        })
+    });
     #[cfg(windows)]
     let mut gl_reference = opengl::Renderer::new()?;
     let vertex_bytes = vertices(&mesh);
@@ -389,32 +521,12 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         texture_binding_view_dimension: None,
     });
     let shadow_view = shadow_map.create_view(&Default::default());
-    let base_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Gana sRGB base color"),
-        size: wgpu::Extent3d {
-            width: source.width(),
-            height: source.height(),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    queue.write_texture(
-        base_texture.as_image_copy(),
-        source.pixels(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(source.width() * 4),
-            rows_per_image: Some(source.height()),
-        },
-        base_texture.size(),
-    );
-    let base_view = base_texture.create_view(&Default::default());
+    let base_view = upload_texture(&device, &queue, source, true);
+    let map_views: Vec<_> = map_cases[4].textures()[1..]
+        .iter()
+        .enumerate()
+        .map(|(i, texture)| upload_texture(&device, &queue, texture, i == 2))
+        .collect();
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         address_mode_u: wgpu::AddressMode::Repeat,
         address_mode_v: wgpu::AddressMode::Repeat,
@@ -441,6 +553,22 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::TextureView(&shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&map_views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&map_views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&map_views[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(&map_views[3]),
             },
         ],
     });
@@ -489,7 +617,8 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         [0.1, 100.],
     )?;
     let mut shadow_control = None;
-    for (name, camera, lighting, scene, vertices, scene_buffer, shadows) in [
+    let mut material_control: Option<Vec<u8>> = None;
+    for (name, camera, lighting, scene, vertices, scene_buffer, shadows, maps) in [
         (
             "daylight",
             camera,
@@ -498,6 +627,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             &vertex_bytes,
             &buffer,
             false,
+            0,
         ),
         (
             "sunset",
@@ -507,6 +637,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             &vertex_bytes,
             &buffer,
             false,
+            0,
         ),
         (
             "shadow control",
@@ -516,6 +647,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             &shadow_vertices,
             &shadow_buffer,
             false,
+            0,
         ),
         (
             "directional shadow",
@@ -525,6 +657,77 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             &shadow_vertices,
             &shadow_buffer,
             true,
+            0,
+        ),
+        (
+            "normal map",
+            camera,
+            daylight,
+            &map_cases[0],
+            &vertex_bytes,
+            &buffer,
+            false,
+            NORMAL,
+        ),
+        (
+            "metallic roughness map",
+            camera,
+            daylight,
+            &map_cases[1],
+            &vertex_bytes,
+            &buffer,
+            false,
+            METALLIC_ROUGHNESS,
+        ),
+        (
+            "emissive map",
+            camera,
+            daylight,
+            &map_cases[2],
+            &vertex_bytes,
+            &buffer,
+            false,
+            EMISSIVE,
+        ),
+        (
+            "occlusion map",
+            camera,
+            daylight,
+            &map_cases[3],
+            &vertex_bytes,
+            &buffer,
+            false,
+            OCCLUSION,
+        ),
+        (
+            "combined maps",
+            camera,
+            daylight,
+            &map_cases[4],
+            &vertex_bytes,
+            &buffer,
+            false,
+            ALL_MAPS,
+        ),
+        (
+            "mirrored UVs",
+            moved_camera,
+            daylight,
+            &uv_cases[0],
+            &uv_vertices[0],
+            &uv_buffers[0],
+            false,
+            ALL_MAPS,
+        ),
+        (
+            "collapsed UVs",
+            camera,
+            daylight,
+            &uv_cases[1],
+            &uv_vertices[1],
+            &uv_buffers[1],
+            false,
+            NORMAL,
         ),
     ] {
         let frame = camera.material_frame(lighting)?;
@@ -539,7 +742,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         } else {
             None
         };
-        queue.write_buffer(&frame_buffer, 0, &frame_bytes(&frame, shadow));
+        queue.write_buffer(&frame_buffer, 0, &frame_bytes(&frame, shadow, maps));
         let mut encoder = device.create_command_encoder(&Default::default());
         if shadows {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -632,6 +835,25 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         }
         if name == "shadow control" {
             shadow_control = Some(data.to_vec());
+        }
+        if name == "daylight" {
+            material_control = Some(data.to_vec());
+        }
+        if maps != 0 && name != "mirrored UVs" && name != "collapsed UVs" {
+            let control = material_control
+                .as_ref()
+                .ok_or("Missing material control")?;
+            let changed = data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(control.as_chunks::<4>().0)
+                .filter(|(a, b)| a.iter().zip(b.iter()).any(|(&x, &y)| x.abs_diff(y) > 3))
+                .count();
+            println!("{name} changed {changed} pixels from the material control");
+            if changed < 20 {
+                return Err(format!("{name} did not affect the rendered image").into());
+            }
         }
         if shadows {
             let control = shadow_control.as_ref().ok_or("Missing shadow control")?;
@@ -734,5 +956,79 @@ mod tests {
         );
         assert_eq!(first_color, mesh.materials()[0].base_color[0]);
         assert_eq!(back_color, mesh.materials()[2].base_color[0]);
+    }
+
+    #[test]
+    fn map_cases_bind_only_the_requested_channels() {
+        for mask in [NORMAL, METALLIC_ROUGHNESS, EMISSIVE, OCCLUSION, ALL_MAPS] {
+            let mesh = mapped_mesh(mask, UvMode::Regular).unwrap();
+            assert_eq!(mesh.textures().len(), 5);
+            assert_eq!(!mesh.normal_textures().is_empty(), mask & NORMAL != 0);
+            assert_eq!(
+                !mesh.metallic_roughness_textures().is_empty(),
+                mask & METALLIC_ROUGHNESS != 0
+            );
+            assert_eq!(
+                !mesh.surface_textures().is_empty(),
+                mask & (EMISSIVE | OCCLUSION) != 0
+            );
+            for (i, material) in mesh.materials().iter().enumerate() {
+                assert_eq!(
+                    material.emissive,
+                    if mask & EMISSIVE != 0 {
+                        EMISSION
+                    } else {
+                        [0.; 3]
+                    }
+                );
+                if let Some(surface) = mesh.surface_textures().get(i) {
+                    assert_eq!(surface.emissive, (mask & EMISSIVE != 0).then_some(3));
+                    assert_eq!(
+                        surface.occlusion.map(|o| o.texture),
+                        (mask & OCCLUSION != 0).then_some(4)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uv_cases_change_the_uploaded_coordinates() {
+        let regular = mapped_mesh(NORMAL, UvMode::Regular).unwrap();
+        let mirrored = mapped_mesh(NORMAL, UvMode::Mirrored).unwrap();
+        let collapsed = mapped_mesh(NORMAL, UvMode::Collapsed).unwrap();
+        for ((&[u, v], &mirror), &flat) in regular
+            .texcoords()
+            .iter()
+            .zip(mirrored.texcoords())
+            .zip(collapsed.texcoords())
+        {
+            assert_eq!(mirror, [1. - u, v]);
+            assert_eq!(flat, [0.5, 0.5]);
+        }
+        assert_ne!(vertices(&regular), vertices(&mirrored));
+        assert_ne!(vertices(&regular), vertices(&collapsed));
+    }
+
+    #[test]
+    fn frame_uniform_layout_matches_wgsl_alignment() {
+        let camera = RenderCamera::from_pose(
+            CameraPose {
+                position: [0., 0., 3.],
+                forward: [0., 0., -1.],
+            },
+            0.6,
+            [SIZE, SIZE],
+            [0.1, 100.],
+        )
+        .unwrap();
+        let frame = camera.material_frame(SceneLighting::default()).unwrap();
+        let bytes = frame_bytes(&frame, None, ALL_MAPS);
+        // Two matrices and eight vec4 values.
+        assert_eq!(bytes.len(), (16 + 7 * 4 + 16 + 4) * 4);
+        let setting =
+            |index: usize| f32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
+        assert_eq!(setting(16 + 6 * 4 + 2), ALL_MAPS as f32);
+        assert_eq!(setting(16 + 6 * 4 + 3), NORMAL_SCALE);
     }
 }
