@@ -7,11 +7,19 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 ## Status
 
 <p>
-  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/v1-status.svg" alt="V1 release gates"></a><br>
-  <a href="docs/v1-scope.md">V1 scope</a> defines the release requirements. <a href="docs/roadmap.md">Roadmap</a> tracks implementation. <a href="docs/v1-readiness-review.md">Readiness review</a> lists verification work.<br>
-  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/status-badges.svg" alt="Gana checklist progress"></a><br>
-  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/status-map.svg" alt="Gana feature status map"></a>
+  <a href="https://abhisheknaugan.github.io/Gana/engineering.html"><img src="docs/engineering-status.svg" alt="Engineering goals qualified"></a><br>
+  <a href="docs/engineering-reform.md">Engineering direction</a> · <a href="docs/engineering-goals.tsv">Goal register</a> · <a href="docs/engineering-contracts.tsv">Integration contracts</a> · <a href="https://abhisheknaugan.github.io/Gana/engineering.html">Live dashboard</a>
 </p>
+
+<details>
+<summary>Historical V1 tracking</summary>
+
+<p>
+  <a href="https://abhisheknaugan.github.io/Gana/progress.html"><img src="docs/v1-status.svg" alt="Historical V1 release gates"></a><br>
+  <a href="docs/v1-scope.md">V1 scope</a> · <a href="docs/roadmap.md">Previous roadmap</a> · <a href="docs/v1-readiness-review.md">Readiness review</a>
+</p>
+
+</details>
 
 For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md) and [editor UX architecture](docs/editor-ux-architecture.md).
 

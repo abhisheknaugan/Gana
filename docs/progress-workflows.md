@@ -1,5 +1,7 @@
 # Progress checklist workflows
 
+Active progress follows the [engineering reform](engineering-reform.md). Update build, integration and qualification evidence as work proceeds, then regenerate the dashboard with the Rust tool. The V1 workflow below is historical.
+
 ## Version-one release tracking
 
 The [V1 scope](v1-scope.md) is the release contract. The [release catalog](v1-release.json) contains stable requirement and gate IDs, declared targets and acceptance status. The [routing map](v1-check-routing.json) associates each historical checklist feature with related V1 requirements. Checks inherit their feature's routing. A related check provides navigation and does not verify a release gate.

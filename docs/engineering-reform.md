@@ -1,0 +1,79 @@
+# Engineering reform
+
+## Direction
+
+Gana targets realistic, scalable open-world production in Rust. The active program covers the entire developer workflow from source content through authoring, simulation, rendering, packaging and operation. The former V1 scope and its evidence remain available as historical records. Their checklist percentages do not qualify the new goals.
+
+The [engineering dashboard](https://abhisheknaugan.github.io/Gana/engineering.html) tracks the new acceptance goals. The [goal register](engineering-goals.tsv) is the source of truth. The [domain map](engineering-domains.tsv), [integration contracts](engineering-contracts.tsv), [source map](engineering-source-map.tsv) and [limit map](engineering-limit-map.tsv) connect goals to the current code and known named bounds.
+
+Read the [engine reference study](engine-reference-study.md) for the Decima, CRYENGINE, Unreal, Godot and Unity sources and the proposed lessons for Gana. The [finding register](engineering-findings.tsv) tracks concrete investigation candidates.
+
+- Treat world size and total project size as scalable workloads. Partition data, stream it, reclaim residency, use bounded transactions and report hardware pressure. Keep explicit validation for corrupt or hostile input.
+- Preserve predictable performance. Measure CPU and GPU frame times, percentiles, peak memory, IO throughput, residency, latency and quality on named hardware and representative scenes. Publish settings and failure cases with results.
+- Aim for believable physical materials, atmosphere, terrain, vegetation, water, motion and sound together. Compare rendered reference views and camera paths under calibrated lighting. A still image alone cannot establish runtime quality.
+- Expose capabilities through coherent editor workflows and shared runtime contracts. Include selection, undo, save, reload, diagnostics and packaging where applicable.
+- Use extension interfaces for formats and devices. Document actual supported formats and conversions, metadata loss, licensing and error handling. Do not mark a format supported from its extension alone.
+- Design for different hardware tiers. When resources run short, report pressure and degrade quality deliberately while retaining the underlying content. No engine can promise unbounded physical resources or eliminate every future bottleneck.
+
+## Work programs
+
+| Program | Scope | Integration focus |
+| --- | --- | --- |
+| World and landscape | Terrain generation, erosion, streamed regions, persistence, vegetation and weather | Editing, collision, navigation, rendering and saves share world identities |
+| Image and rendering | Materials, lighting, shadows, water, atmosphere, temporal stability and GPU submission | Editor and runtime render the same authored scene with observable costs |
+| Content pipeline | Source import, metadata, cooking, dependency rebuilds, textures and asset catalogs | Stable asset identities survive reimport and packaging |
+| Simulation and characters | Physics, animation, navigation, behavior, effects and audio | Gameplay, scene lifetime, collision, animation events and sound interact |
+| Multiplayer and runtime | Authority, replication, prediction, scheduling, memory and recovery | Streamed worlds, gameplay and network state share ownership rules |
+| Authoring experience | Contextual panels, docking, visual scripting, material and audio editing, game UI | Every exposed action uses the same engine contracts and persists correctly |
+| Delivery and measurement | Platform capabilities, plugins, builds, regression corpus and profiling | Reproducible packages, tests and measurements cover complete workflows |
+
+The register contains the individual acceptance goals. These programs are coordinated workstreams. Select focused batches across their dependencies and keep existing working paths usable.
+
+## Integration starts during construction
+
+1. At design time, name producers, consumers, ownership, identity, serialization, editor entry points and failure behavior. Use the domain contract register as the starting point.
+2. While building, connect a thin working path to existing systems immediately. For example, a terrain edit must reach rendering and save data while collision and navigation updates are being developed. Add automated contract tests alongside each connection.
+3. Track build and integration evidence independently. A building goal may already have integration evidence. Use integrating when a real cross-system path has evidence and remaining connections are being completed.
+4. Before qualification, exercise the complete workflow in the editor and packaged runtime, including reload, cancellation, invalid data and resource pressure where relevant. Capture representative visual and performance results.
+5. Finish with cross-system regression, platform and packaging checks. Reserve the final pass for remaining wiring and qualification. Reopen affected goals when evidence becomes stale.
+
+## Import breadth
+
+Plan source families together with their derived products and extensions. The following are coverage areas to assess, with current support verified against the asset importer and tests.
+
+| Family | Examples | Expected use |
+| --- | --- | --- |
+| Meshes and scenes | glTF, GLB, FBX, USD, OBJ, Alembic | Hierarchies, units, transforms, materials, animation and instancing |
+| CAD and geospatial | STEP, IGES, DXF, GeoTIFF, LAS, LAZ | Licensed conversion adapters, coordinate systems and large terrain sources |
+| Images and textures | PNG, JPEG, TGA, TIFF, EXR, HDR, DDS, KTX2 | Color spaces, normal maps, high dynamic range, mip and GPU products |
+| Sound | WAV, FLAC, Ogg, MP3 | Spatial sources, streaming, loops, channel layout and mixing |
+| Video and sequences | MP4, WebM, image sequences | Cinematics, textures and time-aligned playback with codec availability reported |
+| Motion and simulation | Skeletal clips, morphs, point caches, OpenVDB | Retargeting, sampled playback, volumes and level-of-detail products |
+| Fonts and UI | TTF, OTF, SVG where supported | Shaping, fallback, vector import and localization |
+| Authoring data | Height fields, masks, CSV, JSON, structured metadata | Layered terrain, tables, scripts and reproducible procedural inputs |
+
+Each adapter needs representative fixtures, licenses, validation, cancellation, diagnostics and a tested editor-to-runtime path. Large assets should cook in chunks and stream by demand. Import support may be native or provided by an explicitly documented adapter.
+
+## Finding review
+
+Record newly discovered constraints in the finding register with a source, owning goal and validation plan. Move findings from open to investigating as evidence is collected. Resolve only with a report under the engineering evidence directory. Investigate the actual reach of each bound, including callers and alternate paths. The initial findings are candidates for review. They do not establish that every bound is a defect. The named-constant inventory also cannot detect all runtime bottlenecks.
+
+## Qualification and progress
+
+Statuses are planned, building, integrating and verified. A verified goal requires nonempty build, integration and qualification reports under `docs/engineering-evidence/`. Record the revision, commands, environment, workload, measurements, result and limitations. A file existing does not prove its claims. Review evidence and reopen goals after relevant changes.
+
+The qualified percentage counts verified goals divided by all registered goals. It measures the new program and starts at zero until evidence is reviewed. Existing functionality is retained in the code and historical records. The dashboard also shows goals with integration evidence so that work is visible during construction.
+
+## Maintaining the map
+
+Run from the repository root with Rust stable and Git installed.
+
+~~~powershell
+rustc --edition 2021 tools/engineering_map.rs -o engineering-map.exe
+./engineering-map.exe
+./engineering-map.exe --check
+~~~
+
+On Unix use an executable path without the Windows extension. Stage newly added source files before regenerating because the source map uses Git's tracked file list. Domain matching uses the first matching rule and is a navigation aid. Review unclassified paths and adjust rules as the architecture evolves. The limit map routes named constants from the existing inventory. Review each limit for purpose and actual reach before changing it. A constant may be a test bound, device constraint or safety guard.
+
+The old [V1 scope](v1-scope.md), [roadmap](roadmap.md) and [progress workflow](progress-workflows.md) retain historical context. The active selection of work follows this program and its evidence.

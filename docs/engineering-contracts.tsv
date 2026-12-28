@@ -1,0 +1,22 @@
+domain	contract
+render	Editor previews and runtime share material lighting and frame diagnostics
+terrain	Terrain edits feed rendering collision navigation vegetation and persistence
+world	Streaming coordinates resource residency simulation saves and editor selection
+vegetation	Placement uses terrain surfaces weather lighting and streamed instance ownership
+assets	Import products preserve identities dependencies scene references and editor diagnostics
+textures	Material products connect import cooking GPU residency editor preview and runtime
+geometry	Transforms and mesh identities flow through scene rendering physics and selection
+physics	Collision shapes use scene transforms streamed geometry animation and gameplay events
+animation	Rigs and clips connect imported assets gameplay physics audio events and rendering
+navigation	Navigation consumes terrain collision streaming and agent behavior
+behavior	Graphs and timelines connect scene objects input animation audio and packaged runtime
+network	Replication connects authority scene identity simulation streaming and save boundaries
+audio	Audio products connect import scene transforms playback events and streaming
+effects	Effects connect surface materials weather scene lifetime and runtime rendering
+interface	Game UI connects input localization runtime events and accessible editor workflows
+editor	Editor panels invoke shared engine contracts and persist changes through normal undo and save
+runtime	Scheduling coordinates resource ownership simulation rendering and cancellation
+core	Stable identities and migrations serve import scene save and runtime contracts
+platform	Device capabilities inform rendering audio input and recoverable editor lifecycle
+plugins	Extensions register versioned import editor and runtime capabilities with failure reporting
+infrastructure	CI exercises integrated editor runtime packaging benchmarks and release evidence

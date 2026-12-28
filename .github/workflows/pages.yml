@@ -23,6 +23,11 @@ jobs:
       - run: python3 tools/build_progress.py --check
       - run: python3 tools/v1_tracking.py --check
       - run: python3 tools/build_guide.py --check
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check engineering dashboard
+        run: |
+          rustc --edition 2021 tools/engineering_map.rs -o /tmp/engineering-map
+          /tmp/engineering-map --check
       - uses: actions/configure-pages@v5
         with:
           enablement: false

@@ -1,0 +1,22 @@
+id	name	match
+render	Rendering and GPU	/gl_|/crates/gana_player/src/gl.rs|/crates/gana_player/src/lighting.rs|/crates/gana_player/src/shadows.rs|/shaders/|/render_|/material_shader|/surface_mip|/texture_projection|/view_frustum|/depth_pyramid|/light_clusters|/local_light_selection|/material_local_lights|/lighting.rs|/light_probes|/material.rs|/surface_textures|/decal|/water.rs|/water_refraction|/sky.rs|/bloom|/occlusion|/shader_|/shadows|/instancing|/mesh_buffer|/texture_upload|/tone_map|/render.rs|/lighting.rs
+terrain	Terrain and landscapes	/terrain|/heightmap|/landscape|/world_preview|/reference_world|/polyhaven_showcase
+world	World streaming and persistence	/world_|/world.rs|/spatial_origin|/scene_terrain|/scene_mesh_cache|/scene_mesh|/save_game|/layer_script|/streamed_|/gana_world|/gana_reference_world
+vegetation	Vegetation and weather	/vegetation|/scene_vegetation|/gl_vegetation|/weather|/environment.rs
+textures	Textures and virtual materials	/texture.rs|/texture_mip|/texture_prefetch|/virtual_texture|/scene_virtual|/gl_virtual|/gl_scene_virtual|/gl_mip_texture|/virtual_sampling|/mip_archive|/mip_cache|/normal_preview
+assets	Asset import and cooking	/crates/gana_assets/|/sources.rs|/asset_|/mesh_io|/mesh_lod|/lod_chain|/decomposition|/prefab|/scene_reimport|/browser.rs|/catalog_scan|/paged_browser|/dependency_job|/project_registry
+geometry	Geometry and transforms	/affine|/hierarchy|/mesh.rs|/mesh_collision|/mesh_draw_data|/scene_io|/scene_organization|/render_batches|/render_order|/runtime_visibility|/visibility|/lod_chain
+physics	Physics and collision	/collider|/collision|/dynamics|/rigid_|/scene_rigid|/fragments|/vehicle|/surface_motion|/rigid_surface
+animation	Animation and characters	/animation|/animated_character|/character|/skeleton|/skinning|/morph|/facial|/joint_offsets|/retarget|/root_motion|/foot_|/footplant|/ik.rs
+navigation	Navigation and agents	/navigation|/route_navigation|/waypoints|/perception|/behavior_lod
+behavior	Gameplay and visual scripting	/behavior|/scene_behavior|/graph|/timed_behavior|/session.rs|/timeline|/cinematic|/input.rs|/player_authority|/headless
+network	Networking and multiplayer	/multiplayer|/network_|/replication|/transport|/server_peers|/prediction|/snapshot_channel|/remote_players
+audio	Audio and acoustics	/audio|/scene_audio|/wav.rs|/ogg.rs
+effects	Particles and effects	/particles|/scene_particles|/particle_|/scene_particle
+interface	Game UI and localization	/ui.rs|/ui_io|/localization|/overlay|/ui_editor
+editor	Editor interaction and workflows	/crates/gana_editor/
+platform	Platform and devices	/crates/gana_win32/|/native.rs|/windows.rs
+runtime	Runtime scheduling and memory	/jobs.rs|/clock.rs|/memory.rs|/interpolation|/snapshot|/simulation_lod|/scene_simulation|/quality.rs|/dynamic_resolution|/adaptive_resolution|/diagnostics|/crash_report|/frame_profile|/pass_timer|/gpu_timing|/crates/gana_runtime/|/crates/gana_player/
+plugins	Plugins and extensions	/crates/gana_example_plugin/|/crates/gana_plugin
+infrastructure	Build, tests and tooling	/tools/|/tests/|/bin/|/cargo.toml|/test|/bench|/build.rs
+core	Core contracts and ownership	/crates/gana_core/|/crates/gana_core/src/lib.rs|/crates/gana_runtime/src/lib.rs|/crates/gana_player/src/lib.rs|/crates/gana_player/src/main.rs|/crates/gana_player/src/window.rs|/crates/gana_player/src/world_window.rs|/crates/gana_player/src/gl.rs|/crates/gana_player/src/lighting.rs|/crates/gana_player/src/shadows.rs|/crates/gana_player/src/streamed_|/crates/gana_player/src/world.rs|/crates/gana_player/src/layer_script.rs

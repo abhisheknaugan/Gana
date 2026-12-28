@@ -1,0 +1,8 @@
+id	domain	source	observation	goal	status	evidence
+F01	world	crates/gana_core/src/scene_io.rs	MAX_SCENE_BYTES declares a 32 MiB scene bound. Trace its use and test partitioned alternatives.	W01	open	-
+F02	assets	crates/gana_assets/src/lib.rs	MAX_FILE and geometry buffer counts may constrain large imports. Trace entry points and streaming alternatives.	A02	open	-
+F03	assets	crates/gana_assets/src/registry.rs	MAX_DEPENDENCIES may constrain large dependency graphs. Test partitioning and diagnostics.	A03	open	-
+F04	audio	crates/gana_core/src/audio.rs	MAX_AUDIO_EMITTERS and MAX_SCENE_AUDIO_SAMPLES require workload and residency review.	S02	open	-
+F05	animation	crates/gana_core/src/animation_document.rs	MAX_BYTES and MAX_KEYS require review for long and dense animation sequences.	C01	open	-
+F06	effects	crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLES and MAX_SCENE_PARTICLE_EMITTERS require scale and scheduling review.	F01	open	-
+F07	core	crates/gana_runtime/src/save_game.rs	MAX_BYTES requires review for persistent world saves and recovery.	W03	open	-

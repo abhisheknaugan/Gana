@@ -1,5 +1,7 @@
 # Gana architecture
 
+The current engineering direction and cross-system boundaries are recorded in the [engineering reform](engineering-reform.md) and [integration contracts](engineering-contracts.tsv). The implementation notes below describe the existing foundation.
+
 Weather schedules belong to core scene data and use validated cyclic keys.
 The Windows player samples them at noon plus one game hour per real minute.
 Cloud coverage, visibility extinction and material wetness use the same sample.

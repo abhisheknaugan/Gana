@@ -1,0 +1,76 @@
+id	domain	goal	acceptance	status	build_evidence	integration_evidence	qualification_evidence
+R01	render	GPU-driven visibility and indirect submission	Compare CPU and GPU frame time on dense scenes with identical visible output	planned	-	-	-
+R02	render	Physically based lighting and material response	Compare calibrated materials under multiple measured lighting conditions	planned	-	-	-
+R03	render	Scalable shadows and indirect lighting	Record motion captures and GPU cost across indoor and outdoor transitions	planned	-	-	-
+R04	render	Temporal reconstruction and frame stability	Measure ghosting disocclusion shimmer and frame time on repeatable camera paths	planned	-	-	-
+R05	render	Unified HDR exposure and color pipeline	Match editor and runtime reference captures with documented tolerances	planned	-	-	-
+R06	render	Water with depth reflections refraction and shore interaction	Validate shoreline and moving camera captures alongside GPU timings	planned	-	-	-
+T01	terrain	Multiresolution streamed terrain	Traverse expanding terrain regions without aggregate scene size rejection	planned	-	-	-
+T02	terrain	Erosion and geological surface authoring	Compare editable terrain against surveyed reference landscapes	planned	-	-	-
+T03	terrain	GPU terrain material blending with tiled detail	Verify close and distant detail without repeated bake artifacts or seam discontinuities	planned	-	-	-
+T04	terrain	Layered terrain editing and persistence	Save reload and undo edits across tile boundaries	planned	-	-	-
+W01	world	Hierarchical world indexing and streaming	Traverse dense and sparse expanding worlds while reporting IO memory and latency	planned	-	-	-
+W02	world	Precision across large coordinates	Test movement physics audio and rendering across origin changes	planned	-	-	-
+W03	world	Persistent world changes and recovery	Replay edits after interruption and verify deterministic restoration	planned	-	-	-
+W04	world	Predictive multi-observer residency	Test fast reversals multiple players and cameras under memory pressure	planned	-	-	-
+V01	vegetation	Dense varied vegetation and forests	Measure visible density silhouette quality and frame cost on forest routes	planned	-	-	-
+V02	vegetation	Wind and weather response	Capture vegetation precipitation and lighting through changing weather	planned	-	-	-
+V03	vegetation	Vegetation authoring and ecological placement	Edit species density slope masks and instances then reload the scene	planned	-	-	-
+A01	assets	Mesh and scene interchange	Import representative glTF FBX USD OBJ and extensible CAD conversions with hierarchy reports	planned	-	-	-
+A02	assets	Partitioned large asset cooking	Import a source exceeding current aggregate bounds with measured peak memory and cancellation	planned	-	-	-
+A03	assets	Incremental dependency rebuild	Change one source and verify only dependent products recook and survive interruption	planned	-	-	-
+A04	assets	Production material and scene interchange	Validate units transforms materials metadata and remapping on round trips	planned	-	-	-
+A05	assets	Format extension and diagnostics	Register a custom importer and surface actionable errors for malformed inputs	planned	-	-	-
+X01	textures	High resolution texture products	Stream tiled color normal data and HDR inputs under measured residency budgets	planned	-	-	-
+X02	textures	Consistent texture sampling	Compare mip filtering anisotropy and seam quality in motion	planned	-	-	-
+X03	textures	Material graph authoring	Edit compile preview and package a multi-channel material with dependency tracking	planned	-	-	-
+G01	geometry	Spatial geometry and level detail	Measure culling and detail transitions across instanced and unique geometry	planned	-	-	-
+G02	geometry	Transform hierarchy at scale	Validate incremental edits against full recomputation on large hierarchies	planned	-	-	-
+G03	geometry	Procedural geometry integration	Author generate edit and serialize a procedural mesh with stable references	planned	-	-	-
+P01	physics	Scalable rigid body simulation	Measure contacts stability and step cost across dense and sparse scenes	planned	-	-	-
+P02	physics	Continuous collision and queries	Test fast bodies thin surfaces and filtered queries against reference cases	planned	-	-	-
+P03	physics	Vehicles and constraints	Validate steering suspension joints and repeatable trajectories	planned	-	-	-
+P04	physics	Character movement and collision	Traverse streamed terrain steps slopes and moving obstacles without falling through	planned	-	-	-
+N01	navigation	Streamed navigation and pathfinding	Rebuild affected regions and verify routes across world boundaries	planned	-	-	-
+N02	navigation	Crowds and dynamic avoidance	Measure agents cost and path quality with moving obstacles	planned	-	-	-
+N03	navigation	AI perception and behavior integration	Author and debug an agent that responds to changing scene conditions	planned	-	-	-
+C01	animation	Character import and retargeting	Validate skinned meshes skeletons clips and retargeting across distinct rigs	planned	-	-	-
+C02	animation	Blending IK and root motion	Measure foot contact and pose continuity on traversal sequences	planned	-	-	-
+C03	animation	Crowd animation scalability	Profile animation evaluation and rendering at increasing character counts	planned	-	-	-
+C04	animation	Facial and cinematic animation	Author play and reload facial curves camera cuts and animation events	planned	-	-	-
+B01	behavior	Typed visual scripting	Build debug and package a multi-object gameplay graph without code	planned	-	-	-
+B02	behavior	Runtime lifecycle and events	Verify deterministic ordering through spawn unload restore and destruction	planned	-	-	-
+B03	behavior	Cinematic sequencing	Play edit and save timelines with camera animation and audio tracks	planned	-	-	-
+M01	network	Authoritative multiplayer	Run server and clients under latency loss and reordering with measured correction error	planned	-	-	-
+M02	network	Interest management and replication	Measure bandwidth and CPU across expanding populations and world cells	planned	-	-	-
+M03	network	Prediction and reconciliation	Replay input under network disruption and verify bounded divergence	planned	-	-	-
+S01	audio	Spatial audio and mixing	Validate positional playback attenuation buses and live mix controls	planned	-	-	-
+S02	audio	Streaming audio library	Play and seek long multichannel sources with bounded resident memory	planned	-	-	-
+S03	audio	Environmental acoustics	Compare occlusion transitions and reverberation across authored spaces	planned	-	-	-
+F01	effects	Scalable GPU effects	Measure particles overdraw and frame cost across varied effect workloads	planned	-	-	-
+F02	effects	Decals and environmental effects	Author place and persist decals and weather effects across surfaces	planned	-	-	-
+F03	effects	Simulation cache playback	Import and play a representative baked effect with streaming and seek	planned	-	-	-
+U01	interface	Accessible game UI authoring	Build keyboard and pointer accessible layouts across viewport sizes	planned	-	-	-
+U02	interface	Localization and text shaping	Validate multiple scripts fallback fonts and language changes	planned	-	-	-
+E01	editor	Discoverable contextual authoring	Complete representative tasks from scene selection to saved edits without command search	planned	-	-	-
+E02	editor	Composable workspaces and docking	Arrange split floating and tabbed panels and restore the layout	planned	-	-	-
+E03	editor	Responsive large project workflows	Measure interaction latency during imports indexing and world edits	planned	-	-	-
+E04	editor	Integrated profilers and diagnostics	Trace a visible frame or import stall to its measured cause from the editor	planned	-	-	-
+D01	runtime	Job scheduling and memory ownership	Measure scaling cancellation shutdown and allocation pressure under mixed workloads	planned	-	-	-
+D02	runtime	Adaptive quality with stable behavior	Measure quality and latency under CPU GPU memory and IO pressure	planned	-	-	-
+D03	runtime	Diagnostics and reproducible captures	Capture frame time memory IO and simulation traces with workload metadata	planned	-	-	-
+K01	core	Versioned data contracts	Load migrate save and reload representative old and new documents with validation	planned	-	-	-
+K02	core	Resource identity and ownership	Verify shared resources remain stable through edits eviction and reload	planned	-	-	-
+K03	core	Recoverable operations	Interrupt writes and imports then recover the last valid state	planned	-	-	-
+H01	platform	Platform and device capability discovery	Report graphics audio input and filesystem capabilities with tested fallbacks	planned	-	-	-
+H02	platform	Device lifecycle resilience	Exercise resize device loss or recreation and suspend resume where supported	planned	-	-	-
+J01	plugins	Versioned plugin interfaces	Load validate and reject incompatible plugins with clear diagnostics	planned	-	-	-
+J02	plugins	Extension isolation and tooling	Test plugin failure boundaries and discover custom authoring capabilities	planned	-	-	-
+I01	infrastructure	Reproducible builds and qualification	Build test and package clean revisions on declared targets	planned	-	-	-
+I02	infrastructure	Benchmark and visual regression corpus	Run fixed reference workloads with hardware metadata and comparable captures	planned	-	-	-
+I03	infrastructure	Portable game delivery	Package and run a clean standalone project with all required dependencies	planned	-	-	-
+I04	infrastructure	Supply chain and format governance	Track licenses dependencies and security review for every shipped importer	planned	-	-	-
+A06	assets	Extensible cross-media import coverage	Validate representative mesh CAD GIS texture audio video font motion and volume fixtures with explicit support and licensing reports	planned	-	-	-
+I05	infrastructure	Continuous gap and limit review	Review source and workload constraints with evidence and reopen findings on regressions	planned	-	-	-
+I06	infrastructure	Continuous performance regression detection	Compare frame percentiles memory IO and visual quality against named baselines on representative hardware	planned	-	-	-
+I07	infrastructure	Integration during construction	Exercise each new feature through existing producers consumers editor persistence and packaged runtime before qualification	planned	-	-	-

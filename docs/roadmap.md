@@ -1,5 +1,7 @@
 # Development roadmap
 
+The active direction is the [engineering reform](engineering-reform.md). Its [goal register](engineering-goals.tsv) tracks construction, integration and qualification. The V1 material below is retained for historical reference.
+
 Weather keys now persist with scenes and can be edited and previewed in the
 Windows editor. The player samples the schedule for sky, fog and surface wetness.
 Precipitation, wind response and full weather acceptance remain open under V1-08.
