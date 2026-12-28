@@ -1218,6 +1218,16 @@
             "evidence": "crates/gana_editor/src/virtual_texture_job.rs#builds_selected_png_without_overwriting_existing_products"
           },
           {
+            "name": "Persist virtual material bindings in scenes and bundles",
+            "status": "done",
+            "evidence": "crates/gana_core/src/virtual_texture_binding.rs#virtual_bindings_round_trip_in_scene_and_bundle"
+          },
+          {
+            "name": "Resolve shared virtual texture products with channel validation",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/virtual_texture.rs#scene_bindings_share_checked_products_and_reject_wrong_usage"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

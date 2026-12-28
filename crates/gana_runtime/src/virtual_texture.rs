@@ -6,36 +6,7 @@ use std::sync::Arc;
 #[path = "virtual_texture_async.rs"]
 mod async_stream;
 pub use async_stream::AsyncVirtualTextureStreamer;
-
-/// The material channel sampled from a virtual atlas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VirtualMaterialMap {
-    BaseColor,
-    Normal,
-    MetallicRoughness,
-    Emissive,
-    Occlusion,
-}
-
-impl VirtualMaterialMap {
-    pub fn usage(self) -> TextureUsage {
-        match self {
-            Self::BaseColor | Self::Emissive => TextureUsage::Color,
-            Self::Normal => TextureUsage::Normal,
-            Self::MetallicRoughness | Self::Occlusion => TextureUsage::Data,
-        }
-    }
-
-    pub(crate) fn index(self) -> usize {
-        match self {
-            Self::BaseColor => 0,
-            Self::Normal => 1,
-            Self::MetallicRoughness => 2,
-            Self::Emissive => 3,
-            Self::Occlusion => 4,
-        }
-    }
-}
+pub use gana_core::MaterialTextureChannel as VirtualMaterialMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TexturePage {

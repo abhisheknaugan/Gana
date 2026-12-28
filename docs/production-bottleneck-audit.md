@@ -76,8 +76,11 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   cache. GPU uploads and source generation are excluded. Run
   `cargo test --release -p gana_runtime --test virtual_texture_workflow async_virtual_page_read_benchmark -- --ignored --nocapture`.
   The editor content inspector now builds virtual products from selected PNGs on
-  a worker. Existing output folders are preserved. Scene assignment and
-  production GPU qualification remain open.
+  a worker. Existing output folders are preserved. Scene documents now store
+  project-relative material bindings, with validated shared source resolution.
+  Reimport remaps bindings or rejects incompatible material slots. Editor
+  assignment, bundle product copying, automatic render binding and production
+  GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

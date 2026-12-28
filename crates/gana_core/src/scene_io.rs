@@ -1139,6 +1139,7 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 60"
                 | "gana-scene 61"
                 | "gana-scene 62"
+                | "gana-scene 63"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1337,6 +1338,7 @@ fn encode_with_terrain_refs(
     scene.world_transforms()?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
+    scene.validate_virtual_texture_bindings()?;
     scene.validate_terrains()?;
     scene.validate_box_colliders()?;
     scene.validate_box_distance_limits()?;
@@ -1359,7 +1361,9 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if scene.asset_sources.iter().any(|s| s.section.is_some()) {
+    let mut out = if !scene.virtual_texture_bindings.is_empty() {
+        String::from("gana-scene 63\n")
+    } else if scene.asset_sources.iter().any(|s| s.section.is_some()) {
         String::from("gana-scene 62\n")
     } else if mesh_refs.is_some() {
         String::from("gana-scene 61\n")
@@ -1619,6 +1623,20 @@ fn encode_with_terrain_refs(
         }
         out.push('\n');
     }
+    for binding in &scene.virtual_texture_bindings {
+        write!(
+            &mut out,
+            "virtual-texture {} {} {} ",
+            binding.mesh,
+            binding.material,
+            binding.channel.index()
+        )
+        .map_err(|e| e.to_string())?;
+        for byte in binding.manifest.as_bytes() {
+            write!(&mut out, "{byte:02x}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
+    }
     for chain in &scene.lod_chains {
         for level in &chain.levels {
             writeln!(
@@ -1706,6 +1724,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 63") => 63,
         Some("gana-scene 62") => 62,
         Some("gana-scene 61") => 61,
         Some("gana-scene 60") => 60,
@@ -2373,6 +2392,46 @@ fn decode_with_terrains(
                 .push(mesh_io::decode(line, &mut lines, version)?);
             continue;
         }
+        if version >= 63 && line.starts_with("virtual-texture ") {
+            let parts: Vec<_> = line.split_whitespace().collect();
+            if parts.len() != 5
+                || parts[4].len() > 8192
+                || parts[4].len() % 2 != 0
+                || !parts[4].is_ascii()
+            {
+                return Err("Invalid virtual texture binding".into());
+            }
+            let bytes = parts[4]
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| {
+                    let hex =
+                        std::str::from_utf8(pair).map_err(|_| "Invalid virtual texture path")?;
+                    u8::from_str_radix(hex, 16).map_err(|_| "Invalid virtual texture path")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            scene
+                .virtual_texture_bindings
+                .push(crate::VirtualTextureBinding {
+                    mesh: parts[1]
+                        .parse()
+                        .map_err(|_| "Invalid virtual texture mesh")?,
+                    material: parts[2]
+                        .parse()
+                        .map_err(|_| "Invalid virtual texture material")?,
+                    channel: crate::MaterialTextureChannel::from_index(
+                        parts[3]
+                            .parse()
+                            .map_err(|_| "Invalid virtual texture channel")?,
+                    )
+                    .ok_or("Invalid virtual texture channel")?,
+                    manifest: String::from_utf8(bytes)
+                        .map_err(|_| "Invalid virtual texture path")?,
+                });
+            continue;
+        }
         if version >= 62 && line.starts_with("source-section ") {
             let parts: Vec<_> = line.split_whitespace().collect();
             if parts.len() != 6
@@ -2637,6 +2696,7 @@ fn decode_with_terrains(
     scene.world_transforms()?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
+    scene.validate_virtual_texture_bindings()?;
     // A terrain-mesh record already generated and checked its heightfield.
     // Preserve the full validation path for duplicate or unreferenced fields.
     let mut unique_terrains = std::collections::HashSet::new();

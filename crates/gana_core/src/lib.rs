@@ -37,6 +37,7 @@ mod texture;
 mod vegetation;
 mod vegetation_density;
 mod vegetation_profile;
+mod virtual_texture_binding;
 mod water;
 mod world_catalog;
 mod world_cells;
@@ -101,6 +102,7 @@ pub use vegetation_density::{
     VegetationDensityEdit, VegetationDensityHistory, VegetationDensityMap,
 };
 pub use vegetation_profile::{VegetationMeshBinding, VegetationProfile};
+pub use virtual_texture_binding::{MaterialTextureChannel, VirtualTextureBinding};
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
@@ -205,6 +207,8 @@ pub struct Scene {
     pub objects: Vec<SceneObject>,
     pub assets: Vec<MeshAsset>,
     pub asset_sources: Vec<AssetSource>,
+    /// Project-relative virtual texture products assigned to mesh material slots.
+    pub virtual_texture_bindings: Vec<VirtualTextureBinding>,
     pub prefab_links: Vec<prefab::PrefabLink>,
     pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,

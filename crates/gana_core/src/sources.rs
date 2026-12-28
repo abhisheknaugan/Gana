@@ -33,6 +33,7 @@ pub struct MeshUsage {
     pub objects: usize,
     pub terrain: bool,
     pub vegetation: bool,
+    pub virtual_textures: bool,
     pub lod: bool,
     pub source: bool,
 }
@@ -40,7 +41,7 @@ pub struct MeshUsage {
 impl MeshUsage {
     /// Source registration alone does not place or otherwise use a mesh.
     pub fn is_scene_referenced(&self) -> bool {
-        self.objects != 0 || self.terrain || self.vegetation || self.lod
+        self.objects != 0 || self.terrain || self.vegetation || self.virtual_textures || self.lod
     }
 }
 
@@ -83,6 +84,9 @@ impl Scene {
         for binding in &self.vegetation_mesh_bindings {
             reference(&mut usage, binding.mesh)?.vegetation = true;
         }
+        for binding in &self.virtual_texture_bindings {
+            reference(&mut usage, binding.mesh)?.virtual_textures = true;
+        }
         for chain in &self.lod_chains {
             reference(&mut usage, chain.base)?.lod = true;
             for level in &chain.levels {
@@ -115,6 +119,7 @@ impl Scene {
             || self.objects.iter().any(|o| o.mesh == Some(mesh))
             || self.terrains.iter().any(|t| t.mesh == mesh)
             || self.vegetation_mesh_bindings.iter().any(|b| b.mesh == mesh)
+            || self.virtual_texture_bindings.iter().any(|b| b.mesh == mesh)
             || self
                 .lod_chains
                 .iter()
@@ -299,6 +304,11 @@ impl Scene {
                 binding.mesh = new;
             }
         }
+        for binding in &mut next.virtual_texture_bindings {
+            if binding.mesh == old {
+                binding.mesh = new;
+            }
+        }
         next.asset_sources[index].mesh = new;
         next.asset_sources[index].path = path;
         if old != new {
@@ -307,6 +317,7 @@ impl Scene {
             next.assets.retain(|a| a.id != old);
         }
         next.validate_assets()?;
+        next.validate_virtual_texture_bindings()?;
         next.validate_vegetation_bindings()?;
         next.validate_terrains()?;
         next.validate_mesh_ray_colliders()?;
@@ -381,6 +392,11 @@ impl Scene {
                 binding.mesh = *new;
             }
         }
+        for binding in &mut next.virtual_texture_bindings {
+            if let Some(new) = replacements.get(&binding.mesh) {
+                binding.mesh = *new;
+            }
+        }
         for part in &mut next.asset_sources {
             if group_ids.contains(&part.id) {
                 part.mesh = replacements[&part.mesh];
@@ -397,6 +413,7 @@ impl Scene {
         next.assets
             .retain(|a| !changed.contains(&a.id) || new_ids.contains(&a.id));
         next.validate_assets()?;
+        next.validate_virtual_texture_bindings()?;
         next.validate_vegetation_bindings()?;
         next.validate_terrains()?;
         next.validate_mesh_ray_colliders()?;

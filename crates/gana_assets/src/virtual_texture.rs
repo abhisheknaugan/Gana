@@ -2,6 +2,57 @@
 use gana_core::{Texture, TextureUsage, VirtualTextureSource, MAX_TEXTURE_SIDE};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// A validated scene binding and its shared, file-backed page source.
+pub struct ResolvedVirtualTextureBinding {
+    pub binding: gana_core::VirtualTextureBinding,
+    pub source: Arc<FileVirtualTexture>,
+}
+
+/// Resolve project-relative manifests without decoding their page pixels.
+/// Repeated references share a single validated manifest.
+pub fn resolve_virtual_texture_bindings(
+    scene: &gana_core::Scene,
+    project_root: &Path,
+) -> Result<Vec<ResolvedVirtualTextureBinding>, String> {
+    scene.validate_virtual_texture_bindings()?;
+    let root = project_root
+        .canonicalize()
+        .map_err(|e| format!("Invalid project root: {e}"))?;
+    let mut sources = BTreeMap::<String, Arc<FileVirtualTexture>>::new();
+    let mut resolved = Vec::with_capacity(scene.virtual_texture_bindings.len());
+    for binding in &scene.virtual_texture_bindings {
+        let source = if let Some(source) = sources.get(&binding.manifest) {
+            Arc::clone(source)
+        } else {
+            let path = root
+                .join(&binding.manifest)
+                .canonicalize()
+                .map_err(|e| format!("Cannot resolve {}: {e}", binding.manifest))?;
+            if !path.starts_with(&root) || !path.is_file() {
+                return Err(format!(
+                    "Virtual texture is outside the project: {}",
+                    binding.manifest
+                ));
+            }
+            let source = Arc::new(FileVirtualTexture::open(&path)?);
+            sources.insert(binding.manifest.clone(), Arc::clone(&source));
+            source
+        };
+        if source.usage() != binding.channel.usage() {
+            return Err(format!(
+                "Virtual texture usage does not match {:?}: {}",
+                binding.channel, binding.manifest
+            ));
+        }
+        resolved.push(ResolvedVirtualTextureBinding {
+            binding: binding.clone(),
+            source,
+        });
+    }
+    Ok(resolved)
+}
 
 fn usage_name(usage: TextureUsage) -> &'static str {
     match usage {
@@ -243,5 +294,66 @@ impl VirtualTextureSource for FileVirtualTexture {
             return Err("Virtual texture page checksum or size mismatch".into());
         }
         Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::{
+        Material, MaterialTextureChannel, Mesh, MeshAsset, Scene, VirtualTextureBinding,
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn scene_bindings_share_checked_products_and_reject_wrong_usage() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-virtual-resolve-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let image = Texture::new(2, 2, [20, 40, 80, 255].repeat(4)).unwrap();
+        let input = root.join("source.png");
+        std::fs::write(&input, super::super::encode_png_texture(&image)).unwrap();
+        build_virtual_texture(&input, &root.join("product"), 32, TextureUsage::Color).unwrap();
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        let binding = VirtualTextureBinding {
+            mesh,
+            material: 0,
+            channel: MaterialTextureChannel::BaseColor,
+            manifest: "product/pages.gvt".into(),
+        };
+        scene.set_virtual_texture_binding(binding.clone()).unwrap();
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                channel: MaterialTextureChannel::Emissive,
+                ..binding.clone()
+            })
+            .unwrap();
+        let resolved = resolve_virtual_texture_bindings(&scene, &root).unwrap();
+        assert!(Arc::ptr_eq(&resolved[0].source, &resolved[1].source));
+        assert_eq!(
+            resolved[0].source.read_page(0, 0, 0).unwrap().pixels()[..4],
+            [20, 40, 80, 255]
+        );
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                channel: MaterialTextureChannel::Normal,
+                ..binding
+            })
+            .unwrap();
+        assert!(resolve_virtual_texture_bindings(&scene, &root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

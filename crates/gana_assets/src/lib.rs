@@ -154,7 +154,10 @@ pub use sections::{
 pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };
-pub use virtual_texture::{build_virtual_texture, FileVirtualTexture};
+pub use virtual_texture::{
+    build_virtual_texture, resolve_virtual_texture_bindings, FileVirtualTexture,
+    ResolvedVirtualTextureBinding,
+};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
 mod tests;

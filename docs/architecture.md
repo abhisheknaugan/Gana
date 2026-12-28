@@ -35,10 +35,12 @@ bounded page reads on a worker and installs completed pages on the calling threa
 Unregistering cancels the registration's queued work and discards late results,
 including after ID reuse. An active source read can finish after cancellation.
 Dropping the streamer does not wait for IO. Explicit shutdown joins the worker.
-Automatic scene assignment remains open.
 The editor can compile selected PNG content into a virtual texture product on a
-background worker. The product stays in its chosen output directory and is not
-yet referenced by scene materials.
+background worker. Scene records can reference project-relative manifests by mesh,
+material slot and channel. The asset resolver validates manifest usage and shares
+sources across bindings. Bundles preserve the references and require the project
+root to resolve them. Product copying, editor assignment and automatic render
+binding remain open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

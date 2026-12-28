@@ -33,8 +33,10 @@ Individual pages are decoded and checked on demand. Edge pages are padded.
 In the editor, select a PNG in the content browser and choose the desired virtual
 texture build action in its inspector. Choose a new output folder name in the
 save dialog. The background build uses 256 pixel pages and reports the manifest
-path when finished. Existing folders are preserved. Scene material assignment
-of virtual products remains open.
+path when finished. Existing folders are preserved. Scene documents can store
+project-relative virtual texture bindings. The asset resolver checks manifest
+usage against the channel. Editor assignment and automatic rendering remain open.
+Bundles preserve references without copying the product directories.
 
 The runtime `VirtualTextureStreamer` accepts this source and returns page
 uploads for `GlVirtualPageDevice`. Request pages using `TexturePage` coordinates.
