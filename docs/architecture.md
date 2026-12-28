@@ -3776,10 +3776,10 @@ Implicit cubes share the editor's rounded cube mesh. Runtime visibility,
 batching, mesh uploads and world render snapshots resolve this geometry
 without changing the authored scene or cloning it per frame.
 
-Power-of-two reflection captures use a separate color-only target for GGX
+Reflection captures use a separate color-only target for GGX
 prefiltering. A 64-sample Hammersley sequence integrates directions across
 the six source faces at each roughness level. Level zero copies the sharp
 capture. The material shader interpolates independently clamped levels.
-Non-power-of-two faces retain the five-tap filter. Source and filtered target
+Non-power-of-two captures use the next lower power-of-two filtered atlas. Source and filtered target
 payloads count against the probe budget. The player and editor reuse matching
 targets and filter programs on refresh. Convolution remains synchronous.

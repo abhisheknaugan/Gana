@@ -110,7 +110,13 @@ impl ProbePrefilter {
                 .sum::<usize>()
     }
 
-    fn render(&self, source: u32, size: u32, output: [u32; 2]) -> Result<(), String> {
+    fn render(
+        &self,
+        source: u32,
+        source_size: u32,
+        size: u32,
+        output: [u32; 2],
+    ) -> Result<(), String> {
         let api = self.api;
         let error = unsafe { (api.program.get_error)() };
         if error != 0 {
@@ -134,7 +140,7 @@ impl ProbePrefilter {
             }
             (api.program.use_program)(self.program);
             (api.program.uniform_1i)(self.uniforms[0], 0);
-            (api.program.uniform_1f)(self.uniforms[1], size as f32);
+            (api.program.uniform_1f)(self.uniforms[1], source_size as f32);
             (api.bind_texture)(0x0de1, source);
             (api.bind_vertex_array)(self.vao);
         }
@@ -200,6 +206,12 @@ impl From<gana_core::SceneReflectionProbe> for ReflectionProbeSettings {
 }
 
 impl ReflectionProbeSettings {
+    /// The atlas mip chain uses power-of-two faces. Round down to keep
+    /// filtering within the authored capture resolution and memory budget.
+    pub fn filter_size(self) -> u32 {
+        1 << self.face_size.max(1).ilog2()
+    }
+
     pub fn validate(self) -> Result<(), String> {
         if !self.center.iter().all(|v| v.is_finite())
             || !self.half_extents.iter().all(|v| v.is_finite() && *v > 0.)
@@ -263,27 +275,19 @@ impl GlReflectionProbe {
         filter_api: GlProbeFilterApi,
     ) -> Result<Self, String> {
         settings.validate()?;
-        let size = settings.face_size;
-        let filter_bytes: usize = if size.is_power_of_two() {
-            (0..=size.ilog2())
-                .map(|level| {
-                    let side = (size >> level) as usize;
-                    side * side * 6 * 8
-                })
-                .sum()
-        } else {
-            0
-        };
+        let size = settings.filter_size();
+        let filter_bytes: usize = (0..=size.ilog2())
+            .map(|level| {
+                let side = (size >> level) as usize;
+                side * side * 6 * 8
+            })
+            .sum();
         let target_budget = byte_budget
             .checked_sub(filter_bytes)
             .ok_or("Reflection mip budget exceeded")?;
         let mut target = unsafe { GlHdrTarget::new(api, target_budget) };
         target.resize(settings.face_size * 3, settings.face_size * 2)?;
-        let filter = if filter_bytes != 0 {
-            Some(unsafe { ProbePrefilter::new(api, filter_api, size, filter_bytes)? })
-        } else {
-            None
-        };
+        let filter = Some(unsafe { ProbePrefilter::new(api, filter_api, size, filter_bytes)? });
         Ok(Self {
             target,
             filter,
@@ -300,7 +304,7 @@ impl GlReflectionProbe {
             + self
                 .filter
                 .as_ref()
-                .map_or(0, |f| f.bytes(self.settings.face_size))
+                .map_or(0, |f| f.bytes(self.settings.filter_size()))
     }
     pub fn texture(&self) -> Option<u32> {
         self.ready
@@ -347,6 +351,7 @@ impl GlReflectionProbe {
                     .color_texture()
                     .ok_or("Missing reflection source")?,
                 self.settings.face_size,
+                self.settings.filter_size(),
                 output,
             )?;
         }

@@ -472,7 +472,7 @@ impl GlMaterialProgram {
                 );
                 (self.api.uniform_1f)(
                     self.location("reflection_probe_size"),
-                    settings.face_size as f32,
+                    settings.filter_size() as f32,
                 );
             }
             let shadow = self.shadow.get();

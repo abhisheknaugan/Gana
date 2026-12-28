@@ -1427,6 +1427,5 @@ objects and graph visibility changes. Sampling and capture frequency are
 bounded. Runtime rendering now resolves implicit cubes consistently with the
 editor. Multiple probes and representative GPU timing remain open.
 
-Power-of-two reflection captures now use GPU GGX prefiltering across source
-faces. Matching targets are reused on refresh. Non-power-of-two faces retain
-the five-tap filter. Multiple probes and representative GPU timing remain open.
+Reflection captures now use GPU GGX prefiltering across source
+faces. Matching targets are reused on refresh. Non-power-of-two captures use the next lower power-of-two filtered atlas. Multiple probes and representative GPU timing remain open.

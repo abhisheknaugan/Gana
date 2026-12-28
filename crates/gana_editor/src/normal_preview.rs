@@ -1042,7 +1042,11 @@ pub fn enable_mode(
                     ] {
                         (api.uniform3f)(location, value[0], value[1], value[2]);
                     }
-                    (api.uniform1f)(api.probe_size, probe.settings.face_size as f32);
+                    (api.uniform1f)(
+                        api.probe_size,
+                        gana_runtime::ReflectionProbeSettings::from(probe.settings).filter_size()
+                            as f32,
+                    );
                     api.last_probe = Some(probe);
                 }
             }

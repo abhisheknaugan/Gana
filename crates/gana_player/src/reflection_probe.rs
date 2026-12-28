@@ -843,11 +843,34 @@ mod tests {
                     face_size: 33,
                     ..settings
                 },
-                33 * 33 * 6 * 12,
+                1 << 20,
                 filter,
             )
             .unwrap();
-            assert_eq!(non_power.bytes(), 33 * 33 * 6 * 12);
+            assert_eq!(
+                non_power.bytes(),
+                33 * 33 * 6 * 12
+                    + (0..=5)
+                        .map(|l| (32usize >> l).pow(2) * 6 * 8)
+                        .sum::<usize>()
+            );
+            non_power
+                .capture(
+                    [128; 2],
+                    || {
+                        gl::glClearColor(0.25, 0.5, 0.75, 1.);
+                        gl::glClear(0x4100);
+                        Ok(())
+                    },
+                    |_, _| Ok(()),
+                )
+                .unwrap();
+            gl::glBindTexture(0x0de1, non_power.texture().unwrap());
+            let mut resampled = vec![0f32; 96 * 64 * 4];
+            glGetTexImage(0x0de1, 0, 0x1908, 0x1406, resampled.as_mut_ptr().cast());
+            gl::glBindTexture(0x0de1, 0);
+            assert!((resampled[0] - 0.25).abs() < 0.01);
+            assert!((resampled[1] - 0.5).abs() < 0.01);
             drop(non_power);
             let probe =
                 GlReflectionProbe::new(target_api().unwrap(), settings, 1 << 20, filter).unwrap();

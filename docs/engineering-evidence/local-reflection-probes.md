@@ -18,8 +18,8 @@ graphics state it changes. Capture restores the default framebuffer and the
 provided output viewport. Failed captures invalidate the probe.
 
 The shader corrects reflection directions against the influence box and
-fades at its boundary. Power-of-two captures use GGX-prefiltered levels.
-Non-power-of-two captures use a five-tap face-clamped filter. Atlas edge
+fades at its boundary. Captures use GGX-prefiltered levels.
+Non-power-of-two captures use the next lower power-of-two filtered atlas. Atlas edge
 interpolation can still show seams. While a probe is active its atlas shares the
 cloud lookup texture unit, so the fallback outside its box uses the broad
 sky and ground colors.
@@ -102,7 +102,7 @@ does not implement a full physically based BRDF integration.
 
 The probe budget includes source color and depth plus all filtered color
 levels. Matching resources are reused during player and editor refreshes.
-Non-power-of-two faces retain the five-tap path.
+Non-power-of-two captures are resampled to the next lower power-of-two filtered atlas.
 
 Run `cargo test -p gana_player reflection_prefilter_crosses_faces --offline -- --ignored --nocapture`
 for native orientation, cross-face and budget checks. Run

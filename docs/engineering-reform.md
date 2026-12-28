@@ -103,6 +103,6 @@ timing remain unqualified under R03.
 Power-of-two reflection captures now use a separate GPU GGX prefilter
 target with 64 directional samples per filtered texel. Sharp and rough
 material readbacks and cross-face tests passed. Matching resources are reused
-on refresh. Non-power-of-two faces retain the five-tap filter. Synthetic
+on refresh. Non-power-of-two captures use the next lower power-of-two filtered atlas. Synthetic
 synchronized timings are recorded in the reflection evidence. Multiple probes
 and representative GPU timing remain unqualified under R03.
