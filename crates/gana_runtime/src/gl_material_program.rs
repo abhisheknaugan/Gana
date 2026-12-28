@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, ffi::CString, marker::PhantomData, rc::Rc};
 
 #[derive(Clone, Copy)]
 pub struct GlMaterialApi {
+    pub textures: crate::GlTextureApi,
     pub create_shader: unsafe extern "system" fn(u32) -> u32,
     pub shader_source: unsafe extern "system" fn(u32, i32, *const *const u8, *const i32),
     pub compile_shader: unsafe extern "system" fn(u32),
@@ -40,6 +41,8 @@ pub struct MaterialFrame {
     pub sky_color: [f32; 3],
     pub ground_color: [f32; 3],
     pub environment_reflection: f32,
+    /// Cloud coverage used by the shared procedural environment.
+    pub cloud_coverage: f32,
     pub fog: gana_core::FogSettings,
     pub surface_wetness: f32,
     pub local_lights: crate::MaterialLocalLights,
@@ -63,6 +66,7 @@ impl MaterialFrame {
             sky_color: lighting.environment.sky,
             ground_color: lighting.environment.ground,
             environment_reflection: lighting.environment.reflection,
+            cloud_coverage: lighting.cloud_coverage,
             fog: lighting.fog,
             surface_wetness: 0.,
             local_lights: Default::default(),
@@ -111,6 +115,7 @@ impl MaterialFrame {
                 .chain(&self.ground_color)
                 .all(|v| (0.0..=1.0).contains(v))
             || !(0.0..=4.0).contains(&self.environment_reflection)
+            || !(0.0..=1.0).contains(&self.cloud_coverage)
             || self.light_direction.iter().map(|v| v * v).sum::<f32>() < 1e-10
         {
             return Err("Invalid material frame".into());
@@ -123,6 +128,7 @@ pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
     depth: bool,
+    reflection_clouds: Option<crate::reflection_clouds::GlReflectionClouds>,
     water_started: std::time::Instant,
     water_waves: std::cell::RefCell<Option<gana_core::WaterWaves>>,
     virtual_mask: std::cell::Cell<i32>,
@@ -156,7 +162,8 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 68] = [
+const UNIFORMS: [&str; 69] = [
+    "reflection_clouds",
     "cloud_coverage",
     "water_surface",
     "water_wave_count",
@@ -274,6 +281,7 @@ impl GlMaterialProgram {
             api,
             program,
             depth,
+            reflection_clouds: None,
             water_started: std::time::Instant::now(),
             water_waves: std::cell::RefCell::new(None),
             virtual_mask: std::cell::Cell::new(0),
@@ -284,8 +292,17 @@ impl GlMaterialProgram {
             camera_clusters: None,
             _thread: PhantomData,
         };
+        let mut result = result;
+        if !depth {
+            result.reflection_clouds =
+                Some(unsafe { crate::reflection_clouds::GlReflectionClouds::new(api.textures) }?);
+        }
         unsafe {
             (api.use_program)(program);
+            (api.uniform_1i)(
+                result.location("reflection_clouds"),
+                crate::reflection_clouds::REFLECTION_CLOUD_UNIT as i32,
+            );
             (api.uniform_1i)(
                 result.location("shadow_map"),
                 crate::SHADOW_TEXTURE_UNIT as i32,
@@ -402,6 +419,9 @@ impl GlMaterialProgram {
         frame.validate()?;
         self.check()?;
         unsafe {
+            if let Some(clouds) = &self.reflection_clouds {
+                clouds.bind();
+            }
             (self.api.use_program)(self.program);
             let shadow = self.shadow.get();
             (self.api.uniform_1i)(self.location("shadow_enabled"), i32::from(shadow.is_some()));
@@ -434,6 +454,7 @@ impl GlMaterialProgram {
                 self.location("environment_reflection"),
                 frame.environment_reflection,
             );
+            (self.api.uniform_1f)(self.location("cloud_coverage"), frame.cloud_coverage);
             let fog_params = [frame.fog.density, frame.fog.base_height, frame.fog.falloff];
             (self.api.uniform_3fv)(self.location("fog_params"), 1, fog_params.as_ptr());
             (self.api.uniform_1f)(self.location("surface_wetness"), frame.surface_wetness);
@@ -753,8 +774,15 @@ mod frame_tests {
         assert_eq!(frame.sky_color, light.environment.sky);
         assert_eq!(frame.ground_color, light.environment.ground);
         assert_eq!(frame.environment_reflection, light.environment.reflection);
+        assert_eq!(frame.cloud_coverage, light.cloud_coverage);
         assert!(MaterialFrame {
             environment_reflection: f32::NAN,
+            ..frame
+        }
+        .validate()
+        .is_err());
+        assert!(MaterialFrame {
+            cloud_coverage: f32::NAN,
             ..frame
         }
         .validate()

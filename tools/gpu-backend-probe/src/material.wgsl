@@ -28,6 +28,7 @@ struct Frame {
 @group(0) @binding(5) var metallic_roughness_map: texture_2d<f32>;
 @group(0) @binding(6) var emissive_map: texture_2d<f32>;
 @group(0) @binding(7) var occlusion_map: texture_2d<f32>;
+@group(0) @binding(8) var reflection_clouds: texture_2d<f32>;
 
 fn mapped_normal(n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tx: vec2<f32>, ty: vec2<f32>, sample_value: vec3<f32>) -> vec3<f32> {
     let det = tx.x * ty.y - tx.y * ty.x;
@@ -48,6 +49,29 @@ fn safe_normal(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let len = length(v);
     if (len > 0.00001) { return v / len; }
     return fallback;
+}
+
+fn specular_environment(d: vec3<f32>, roughness: f32, metallic: f32) -> vec3<f32> {
+    var environment = mix(frame.ground.rgb, frame.sky.rgb, clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
+    let detail = (1.0 - smoothstep(0.15, 0.7, roughness)) * mix(0.15, 1.0, metallic);
+    let coverage = frame.fog_params.w;
+    if (frame.settings.x > 0.0 && coverage > 0.0 && detail > 0.001 && d.y > 0.015) {
+        var longitude = 0.0;
+        if (abs(d.x) + abs(d.z) > 0.00001) { longitude = atan2(d.z, d.x); }
+        let coord = vec2<f32>(longitude / 6.28318530718 + 0.5,
+            clamp(acos(clamp(d.y, -1.0, 1.0)) / 3.14159265359, 0.5 / 128.0, 1.0 - 0.5 / 128.0));
+        let field = textureSampleLevel(reflection_clouds, base_sampler, coord, 0.0).r;
+        let threshold = mix(0.95, 0.03, coverage);
+        var density = smoothstep(threshold - 0.085, threshold + 0.085, field);
+        density *= smoothstep(0.0, 0.08, coverage) * smoothstep(0.015, 0.19, d.y);
+        let sun = safe_normal(frame.light_direction.xyz, vec3<f32>(0, 1, 0));
+        let mu = clamp(dot(d, sun), 0.0, 1.0);
+        let thickness = smoothstep(threshold - 0.02, threshold + 0.19, field);
+        var cloud = mix(vec3<f32>(0.98, 0.98, 0.96), vec3<f32>(0.38, 0.46, 0.55), thickness * 0.78);
+        cloud += vec3<f32>(1.0, 0.75, 0.43) * pow(mu, 18.0) * (1.0 - thickness * 0.65) * 0.45;
+        environment = mix(environment, cloud, density * detail * 0.94);
+    }
+    return environment;
 }
 
 fn direct_light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, r: f32, m: f32, radiance: vec3<f32>) -> vec3<f32> {
@@ -177,11 +201,11 @@ struct VertexOutput {
     let view_fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - nv, 5.0);
     let hemisphere = mix(frame.ground.rgb, frame.sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     let reflected = reflect(-v, n);
-    var environment = mix(frame.ground.rgb, frame.sky.rgb, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
+    var environment = specular_environment(reflected, r, m);
     environment = mix(environment, (frame.sky.rgb + frame.ground.rgb) * 0.5, r * r);
     let ao = select(1.0, mix(1.0, occlusion_sample, frame.emission_occlusion.w), (maps & 8u) != 0u);
     let emission = select(vec3<f32>(0.0), frame.emission_occlusion.rgb * emission_sample, (maps & 4u) != 0u);
-    let indirect = frame.ambient.rgb * (hemisphere * base.rgb * (1.0 - m)
+    let indirect = (frame.ambient.rgb * hemisphere * base.rgb * (1.0 - m)
         + environment * view_fresnel * frame.settings.x) * ao;
     var lit = direct + indirect + emission;
     if (frame.fog_params.x > 0.0) {

@@ -4,6 +4,8 @@ This standalone Rust tool renders Gana mesh data with the runtime camera and mat
 
 The probe checks metallic and roughness combinations, sRGB base color, normal, packed metallic and roughness, emissive and occlusion maps, depth, background, CPU references and a 512-pixel directional shadow map. It tests maps individually and together, including mirrored and collapsed UVs. It also compares point lights, spotlights, mixed lights and uniform and height fog, including lights outside their influence. Control images check that the effects change the expected output. It reports the number of pixels whose channel error exceeds 3 out of 255, the mean channel error and the maximum error. More than 1% differing pixels fails the comparison.
 
+Metal reflection cases cover clear and cloudy procedural skies, roughness suppression, and reflection with diffuse ambient lighting disabled. The probe shares the production cloud lookup.
+
 The repository Cargo configuration uses a small vendored registry. Run the probe from a directory outside the repository so Cargo can use crates.io and its local cache. From the repository root in PowerShell, run the following commands.
 
 ```powershell

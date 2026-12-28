@@ -98,6 +98,7 @@ unsafe fn clustered_light_smoke(
         sky_color: [0.; 3],
         ground_color: [0.; 3],
         environment_reflection: 0.,
+        cloud_coverage: 0.,
         fog: Default::default(),
         surface_wetness: 0.,
         local_lights: MaterialLocalLights::new(&[point], &[])?,
@@ -521,6 +522,15 @@ unsafe fn apis() -> Result<(GlHdrTargetApi, GlToneMapApi), String> {
         get_error: crate::native::glGetError,
     };
     let material = GlMaterialApi {
+        textures: GlTextureApi {
+            gen_textures: crate::native::glGenTextures,
+            delete_textures: crate::native::glDeleteTextures,
+            bind_texture: crate::native::glBindTexture,
+            tex_image_2d: crate::native::glTexImage2D,
+            tex_parameter_i: crate::native::glTexParameteri,
+            active_texture: gl!("glActiveTexture", unsafe extern "system" fn(u32)),
+            get_error: crate::native::glGetError,
+        },
         create_shader: gl!("glCreateShader", CreateShader),
         shader_source: gl!("glShaderSource", ShaderSource),
         compile_shader: gl!("glCompileShader", CompileShader),
@@ -724,6 +734,7 @@ unsafe fn mesh_to_hdr_smoke(
         sky_color: [0.0; 3],
         ground_color: [0.0; 3],
         environment_reflection: 0.0,
+        cloud_coverage: 0.0,
         fog: Default::default(),
         surface_wetness: 0.,
         local_lights: Default::default(),

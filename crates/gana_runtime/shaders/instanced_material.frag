@@ -29,6 +29,7 @@ uniform vec3 sky_color;
 uniform vec3 ground_color;
 uniform float environment_reflection;
 uniform float cloud_coverage;
+uniform sampler2D reflection_clouds;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
 uniform float surface_wetness;
@@ -176,6 +177,28 @@ vec3 water_environment(vec3 d) {
     }
     return sky;
 }
+// Reflect the same directional cloud field as the sky on glossy surfaces.
+// Broad lobes lose high-frequency detail as roughness increases.
+vec3 specular_environment(vec3 d, float roughness, float metallic) {
+    vec3 environment = mix(ground_color, sky_color, clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
+    float detail = (1.0 - smoothstep(0.15, 0.7, roughness)) * mix(0.15, 1.0, metallic);
+    if (environment_reflection > 0.0 && cloud_coverage > 0.0 && detail > 0.001 && d.y > 0.015) {
+        float longitude = abs(d.x) + abs(d.z) > 0.00001 ? atan(d.z, d.x) : 0.0;
+        vec2 coord = vec2(longitude / 6.28318530718 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+        coord.y = clamp(coord.y, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
+        float field = textureLod(reflection_clouds, coord, 0.0).r;
+        float threshold = mix(0.95, 0.03, cloud_coverage);
+        float density = smoothstep(threshold - 0.085, threshold + 0.085, field);
+        density *= smoothstep(0.0, 0.08, cloud_coverage) * smoothstep(0.015, 0.19, d.y);
+        vec3 sun = safe_normal(light_direction, vec3(0, 1, 0));
+        float mu = clamp(dot(d, sun), 0.0, 1.0);
+        float thickness = smoothstep(threshold - 0.02, threshold + 0.19, field);
+        vec3 cloud = mix(vec3(0.98, 0.98, 0.96), vec3(0.38, 0.46, 0.55), thickness * 0.78);
+        cloud += vec3(1.0, 0.75, 0.43) * pow(mu, 18.0) * (1.0 - thickness * 0.65) * 0.45;
+        environment = mix(environment, cloud, density * detail * 0.94);
+    }
+    return environment;
+}
 vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radiance) {
     float nl = max(dot(n, l), 0.0);
     if (nl <= 0.0) return vec3(0);
@@ -283,12 +306,10 @@ void main() {
     vec3 emission = emissive * (has_emissive != 0 ? ((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_emissive_table, virtual_sizes[3], virtual_settings[3]) : texture(emissive_map, uv)).rgb : vec3(1));
     vec3 hemisphere = mix(ground_color, sky_color, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 reflected = reflect(-v, n);
-    vec3 environment = mix(ground_color, sky_color, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
-    if (water_surface != 0 && environment_reflection > 0.0) {
-        environment = water_environment(reflected);
-    }
+    vec3 environment = water_surface != 0 && environment_reflection > 0.0
+        ? water_environment(reflected) : specular_environment(reflected, r, m);
     environment = mix(environment, (sky_color + ground_color) * 0.5, r * r);
-    vec3 indirect = ambient_color * (hemisphere * base.rgb * (1.0 - m)
+    vec3 indirect = (ambient_color * hemisphere * base.rgb * (1.0 - m)
         + environment * fresnel * environment_reflection) * ao;
     vec3 lit = direct + indirect + emission;
     if (fog_params.x > 0.0) {

@@ -116,6 +116,15 @@ fn apis() -> Result<(GlMaterialApi, GlInstanceApi, GlDrawApi, GlTextureApi), Str
     type GetIv = unsafe extern "system" fn(u32, u32, *mut i32);
     type Log = unsafe extern "system" fn(u32, i32, *mut i32, *mut u8);
     let material = GlMaterialApi {
+        textures: GlTextureApi {
+            gen_textures: gl::glGenTextures,
+            delete_textures: gl::glDeleteTextures,
+            bind_texture: gl::glBindTexture,
+            tex_image_2d: gl::glTexImage2D,
+            tex_parameter_i: gl::glTexParameteri,
+            active_texture: entry!("glActiveTexture", One),
+            get_error: gl::glGetError,
+        },
         create_shader: entry!("glCreateShader", unsafe extern "system" fn(u32) -> u32),
         shader_source: entry!(
             "glShaderSource",

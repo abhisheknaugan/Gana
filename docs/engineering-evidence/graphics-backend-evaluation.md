@@ -27,6 +27,17 @@ Normal, packed metallic and roughness, emissive and occlusion maps now have indi
 
 Point lights, spotlights, mixed lights, uniform fog, height fog and mixed lighting with fog have also been compared against production OpenGL. Out-of-radius points and spotlights facing away are checked against the unlit control. All 19 cases had 0 of 4096 pixels above error 3 on Vulkan and DX12 on the RTX 4070. Separate controls verify height falloff and the contribution of local lights through fog.
 
-The probe exercises magnified textures, one directional shadow map and the bounded uniform local-light path. It does not qualify clustered lights, mip selection, virtual texture streaming, presentation or editor integration. The probe's cold elapsed time includes initialization and readback. Performance and other adapters remain unqualified. Matching shaders does not establish photorealism. The current sky and ground color approximation provides limited reflected detail for metals.
+Glossy materials now sample a baked directional cloud field for procedural sky reflections. Roughness fades the cloud detail, and the specular environment term is independent of diffuse ambient intensity. Clear, cloudy, ambient-free and disabled reflection cases check the production OpenGL shader against Vulkan and DX12. The cloud test also checks that rough metal does not acquire glossy cloud detail.
 
-The production renderer remains OpenGL. Its GL-specific shaders and resource management still need migration. The next comparisons should cover reflection detail and clustered lighting, then measure repeated GPU timings and image differences on representative scenes.
+All 23 comparisons passed on the RTX 4070 with zero pixels above channel error 3.
+The native OpenGL draw and editor tone-map smoke tests passed as well.
+
+The probe exercises magnified textures, one directional shadow map and the bounded uniform local-light path. It does not qualify clustered lights, mip selection, virtual texture streaming, presentation or editor integration. The probe's cold elapsed time includes initialization and readback. Performance and other adapters remain unqualified. Procedural sky reflections do not capture buildings or other scene geometry. Authored HDR environments and local reflection probes remain open.
+
+The production renderer remains OpenGL. Its GL-specific shaders and resource management still need migration. The next comparisons should cover clustered lighting and measured GPU timings on representative scenes.
+
+## Reflection lookup
+
+The 256 by 128 linear RGBA8 lookup contains a directional sample of the procedural cloud field. It occupies 128 KiB per OpenGL material program and is sampled at level zero. Coverage and lighting are evaluated in the shader. The baked lookup avoids evaluating the full cloud noise field per glossy fragment. It approximates the sky at finite resolution and fades detail with roughness.
+
+Regenerate from the repository root with `rustc -O tools/generate_reflection_clouds.rs -o <temporary-executable>`, then run the executable with `crates/gana_runtime/assets/reflection-clouds.rgba` as its argument. Review the generated file after changing the generator.

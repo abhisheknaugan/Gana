@@ -355,6 +355,7 @@ crates/gana_runtime/src/player_authority.rs	behavior
 crates/gana_runtime/src/prediction.rs	network
 crates/gana_runtime/src/quality.rs	runtime
 crates/gana_runtime/src/reference_world.rs	terrain
+crates/gana_runtime/src/reflection_clouds.rs	runtime
 crates/gana_runtime/src/remote_players.rs	network
 crates/gana_runtime/src/render_batches.rs	render
 crates/gana_runtime/src/render_camera.rs	render
@@ -473,6 +474,7 @@ tools/engine_limit_inventory.rs	infrastructure
 tools/engineering_map.rs	infrastructure
 tools/extract_benchmark.py	infrastructure
 tools/generate_character_example.py	infrastructure
+tools/generate_reflection_clouds.rs	infrastructure
 tools/generate_render_fixtures.py	infrastructure
 tools/generate_terrain_corpus.py	infrastructure
 tools/generate_terrain_fixture.py	infrastructure

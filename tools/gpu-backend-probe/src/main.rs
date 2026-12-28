@@ -257,6 +257,31 @@ fn shadow_mesh() -> Result<Mesh, String> {
     with_probe_texture(mesh)
 }
 
+fn reflection_mesh() -> Result<Mesh, String> {
+    let source = scene_mesh()?;
+    let materials = source
+        .materials()
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Material {
+            metallic: 1.,
+            roughness: if i == 0 { 0.12 } else { 0.85 },
+            base_color: [0.9, 0.9, 0.9, 1.],
+            ..*m
+        })
+        .collect();
+    let mesh = Mesh::new(source.vertices().to_vec(), source.triangles().to_vec())?
+        .with_materials(materials, source.triangle_materials().to_vec())?
+        .with_vertex_normals(vec![[0., 0.5, 0.8660254]; source.vertices().len()])?;
+    let uv = source.texcoords().to_vec();
+    let slots = mesh.materials().len();
+    mesh.with_textures(
+        uv,
+        vec![Texture::new(1, 1, vec![255; 4])?],
+        vec![Some(0); slots],
+    )
+}
+
 fn vertices(mesh: &Mesh) -> Vec<u8> {
     let mut bytes = Vec::new();
     let normals = mesh.smooth_normals();
@@ -376,7 +401,7 @@ fn frame_bytes(
         frame.fog.density,
         frame.fog.base_height,
         frame.fog.falloff,
-        0.,
+        frame.cloud_coverage,
     ]);
     values.extend_from_slice(&[
         lights.points.len() as f32,
@@ -491,8 +516,8 @@ fn reference(frame: &MaterialFrame, position: [f32; 3], material: Material) -> [
         let t = (reflected_y * 0.5 + 0.5).clamp(0., 1.);
         let env = (frame.ground_color[i] * (1. - t) + frame.sky_color[i] * t) * (1. - r * r)
             + hemi * r * r;
-        let indirect = frame.ambient_color[i]
-            * (hemi * base * (1. - m) + env * view_fresnel * frame.environment_reflection);
+        let indirect = frame.ambient_color[i] * hemi * base * (1. - m)
+            + env * view_fresnel * frame.environment_reflection;
         *channel = ((direct + indirect) * 255.).round().clamp(0., 255.) as u8;
     }
     rgba[3] = (material.base_color[3] * 255.).round() as u8;
@@ -533,6 +558,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         direction: [0.4, 0.7, 1.],
         intensity: 0.8,
         ambient: 0.3,
+        cloud_coverage: 0.,
         ..Default::default()
     };
     let sunset = SceneLighting {
@@ -550,6 +576,13 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     });
     let mesh = scene_mesh()?;
     let shadow_mesh = shadow_mesh()?;
+    let reflection_mesh = reflection_mesh()?;
+    let reflection_vertices = vertices(&reflection_mesh);
+    let reflection_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Gana reflection qualification vertices"),
+        contents: &reflection_vertices,
+        usage: wgpu::BufferUsages::VERTEX,
+    });
     let map_cases = [NORMAL, METALLIC_ROUGHNESS, EMISSIVE, OCCLUSION, ALL_MAPS]
         .map(|mask| mapped_mesh(mask, UvMode::Regular));
     let map_cases: Vec<Mesh> = map_cases.into_iter().collect::<Result<_, _>>()?;
@@ -671,6 +704,12 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     });
     let shadow_view = shadow_map.create_view(&Default::default());
     let base_view = upload_texture(&device, &queue, source, true);
+    let cloud_texture = Texture::new(
+        gana_runtime::REFLECTION_CLOUD_WIDTH,
+        gana_runtime::REFLECTION_CLOUD_HEIGHT,
+        gana_runtime::reflection_cloud_pixels().to_vec(),
+    )?;
+    let cloud_view = upload_texture(&device, &queue, &cloud_texture, false);
     let map_views: Vec<_> = map_cases[4].textures()[1..]
         .iter()
         .enumerate()
@@ -683,44 +722,53 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
-    let frame_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Gana frame bindings"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&base_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&shadow_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::TextureView(&map_views[0]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(&map_views[1]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(&map_views[2]),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(&map_views[3]),
-            },
-        ],
-    });
+    let reflection_view = upload_texture(&device, &queue, &reflection_mesh.textures()[0], true);
+    let make_bindings = |base_view: &wgpu::TextureView| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Gana frame bindings"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(base_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&map_views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&map_views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&map_views[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&map_views[3]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&cloud_view),
+                },
+            ],
+        })
+    };
+    let frame_bindings = make_bindings(&base_view);
+    let reflection_bindings = make_bindings(&reflection_view);
     let extent = wgpu::Extent3d {
         width: SIZE,
         height: SIZE,
@@ -769,6 +817,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     let mut material_control: Option<Vec<u8>> = None;
     let mut uniform_fog_control: Option<Vec<u8>> = None;
     let mut height_fog_control: Option<Vec<u8>> = None;
+    let mut reflection_control: Option<Vec<u8>> = None;
     for (name, camera, lighting, scene, vertices, scene_buffer, shadows, maps) in [
         (
             "daylight",
@@ -960,6 +1009,67 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             false,
             0,
         ),
+        (
+            "clear metal reflection",
+            camera,
+            SceneLighting {
+                ambient: 0.8,
+                intensity: 0.1,
+                ..daylight
+            },
+            &reflection_mesh,
+            &reflection_vertices,
+            &reflection_buffer,
+            false,
+            0,
+        ),
+        (
+            "cloudy metal reflection",
+            camera,
+            SceneLighting {
+                cloud_coverage: 0.45,
+                ambient: 0.8,
+                intensity: 0.1,
+                ..daylight
+            },
+            &reflection_mesh,
+            &reflection_vertices,
+            &reflection_buffer,
+            false,
+            0,
+        ),
+        (
+            "ambient-free metal reflection",
+            camera,
+            SceneLighting {
+                ambient: 0.,
+                intensity: 0.,
+                ..daylight
+            },
+            &reflection_mesh,
+            &reflection_vertices,
+            &reflection_buffer,
+            false,
+            0,
+        ),
+        (
+            "disabled metal reflection",
+            camera,
+            SceneLighting {
+                ambient: 0.,
+                intensity: 0.,
+                environment: gana_core::EnvironmentLighting {
+                    reflection: 0.,
+                    ..daylight.environment
+                },
+                ..daylight
+            },
+            &reflection_mesh,
+            &reflection_vertices,
+            &reflection_buffer,
+            false,
+            0,
+        ),
     ] {
         let (lights, fog) = lighting_case(name);
         let mut frame = camera.material_frame(lighting)?;
@@ -1028,7 +1138,12 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
                 multiview_mask: None,
             });
             pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &frame_bindings, &[]);
+            let bindings = if name.contains("metal reflection") {
+                &reflection_bindings
+            } else {
+                &frame_bindings
+            };
+            pass.set_bind_group(0, bindings, &[]);
             pass.set_vertex_buffer(0, scene_buffer.slice(..));
             pass.draw(0..(vertices.len() as u64 / VERTEX_STRIDE) as u32, 0..1);
         }
@@ -1064,6 +1179,14 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         #[cfg(windows)]
         {
             let (different, mean, maximum) = compare_images(&data, &gl_image);
+            if name.contains("metal reflection") {
+                let offset = ((32 * SIZE + 16) * 4) as usize;
+                println!(
+                    "{name} sample wgpu {:?}, OpenGL {:?}",
+                    &data[offset..offset + 4],
+                    &gl_image[offset..offset + 4]
+                );
+            }
             println!("{name} OpenGL comparison: {different}/{} pixels over 3, mean channel error {mean:.3}, max {maximum}", SIZE * SIZE);
             if different > (SIZE * SIZE / 100) as usize {
                 return Err(
@@ -1076,6 +1199,35 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         }
         if name == "daylight" {
             material_control = Some(data.to_vec());
+        }
+        if name == "clear metal reflection" {
+            reflection_control = Some(data.to_vec());
+        }
+        if name == "cloudy metal reflection" {
+            let control = reflection_control
+                .as_ref()
+                .ok_or("Missing reflection control")?;
+            let changed = changed_pixels(&data, control);
+            println!("Cloud reflections changed {changed} pixels");
+            if changed < 20 {
+                return Err("Cloud reflections did not affect glossy metal".into());
+            }
+            let right_changed = (0..SIZE as usize)
+                .map(|y| {
+                    let start = (y * SIZE as usize + SIZE as usize / 2) * 4;
+                    let end = (y + 1) * SIZE as usize * 4;
+                    changed_pixels(&data[start..end], &control[start..end])
+                })
+                .sum::<usize>();
+            if right_changed > 3 {
+                return Err("Cloud detail leaked into the rough metal".into());
+            }
+        }
+        if name == "ambient-free metal reflection" && (left[0] < 50 || left[1] < 50) {
+            return Err("Metal reflection disappeared without diffuse ambient light".into());
+        }
+        if name == "disabled metal reflection" && (left[0] > 3 || left[1] > 3 || left[2] > 3) {
+            return Err("Disabled environment reflection still lights the metal".into());
         }
         if name == "away spot" || name == "outside light radius" {
             let control = material_control

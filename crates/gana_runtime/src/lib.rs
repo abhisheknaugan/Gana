@@ -84,6 +84,7 @@ mod player_authority;
 mod prediction;
 mod quality;
 mod reference_world;
+mod reflection_clouds;
 mod remote_players;
 mod render_batches;
 mod render_camera;
@@ -306,6 +307,9 @@ pub use perception_behavior::{PerceptionActions, PerceptionBehaviorContext, Perc
 pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, PlayerState};
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
+pub use reflection_clouds::{
+    reflection_cloud_pixels, REFLECTION_CLOUD_HEIGHT, REFLECTION_CLOUD_WIDTH,
+};
 pub use remote_players::{
     PlayerRespawnEvent, RemotePlayerBatch, RemotePlayerSample, RemotePlayerTracks, RemoteRoster,
     RemoteRosterEvent, MAX_REMOTE_SAMPLES,

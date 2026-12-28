@@ -619,6 +619,7 @@ mod windows {
         }
         textures.unbind_surface()?;
         let material_api = GlMaterialApi {
+            textures: texture_api,
             create_shader,
             shader_source,
             compile_shader: compile,
@@ -667,6 +668,7 @@ mod windows {
             sky_color: [1.; 3],
             ground_color: [1.; 3],
             environment_reflection: 0.,
+            cloud_coverage: 0.,
             fog: Default::default(),
             surface_wetness: 0.,
             local_lights: Default::default(),
@@ -1362,6 +1364,7 @@ mod windows {
             sky_color: [1.; 3],
             ground_color: [1.; 3],
             environment_reflection: 0.,
+            cloud_coverage: 0.,
             fog: Default::default(),
             surface_wetness: 0.,
             local_lights: Default::default(),

@@ -158,6 +158,15 @@ pub unsafe fn material_api() -> Result<GlMaterialApi, String> {
     type UniformMatrix = unsafe extern "system" fn(i32, i32, u8, *const f32);
 
     let material = GlMaterialApi {
+        textures: GlTextureApi {
+            gen_textures: native::glGenTextures,
+            delete_textures: native::glDeleteTextures,
+            bind_texture: native::glBindTexture,
+            tex_image_2d: native::glTexImage2D,
+            tex_parameter_i: native::glTexParameteri,
+            active_texture: gl!("glActiveTexture", unsafe extern "system" fn(u32)),
+            get_error: native::glGetError,
+        },
         create_shader: gl!("glCreateShader", CreateShader),
         shader_source: gl!("glShaderSource", ShaderSource),
         compile_shader: gl!("glCompileShader", CompileShader),
