@@ -346,6 +346,7 @@ pub const MENUS: &[(&str, &[Item])] = &[
             command("Import mesh", Command::ImportMesh),
             command("Import mesh sections", Command::ImportModelSections),
             command("Open asset folder", Command::OpenAssetFolder),
+            command("Open disk-backed asset catalog", Command::OpenPagedCatalog),
         ],
     ),
     (

@@ -342,6 +342,7 @@ pub enum Command {
     RelinkSource,
     InspectDependencies,
     OpenAssetFolder,
+    OpenPagedCatalog,
     ShowProjectAssets,
     RefreshProjectAssets,
     IndexProjectModel,
@@ -391,7 +392,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 422] = [
+pub static COMMANDS: [(Command, &str, &str); 423] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1283,6 +1284,11 @@ pub static COMMANDS: [(Command, &str, &str); 422] = [
         "",
     ),
     (Command::OpenAssetFolder, "Open asset folder", ""),
+    (
+        Command::OpenPagedCatalog,
+        "Open disk-backed asset catalog",
+        "",
+    ),
     (Command::ShowProjectAssets, "Show project assets", ""),
     (Command::RefreshProjectAssets, "Refresh project assets", ""),
     (
@@ -1632,6 +1638,7 @@ pub struct Editor {
     pub project_catalog: Option<gana_assets::ProjectCatalog>,
     pub content_catalog: Option<gana_assets::ContentCatalog>,
     pub catalog_scan: Option<crate::catalog_scan::CatalogScanJob>,
+    pub paged_catalog: Option<crate::paged_browser::PagedBrowser>,
     pub content_focus: Option<usize>,
     pub project_registry: crate::project_registry::ProjectRegistry,
     pub scene_reimport: Option<crate::scene_reimport::ReimportJob>,
@@ -1781,6 +1788,7 @@ impl Default for Editor {
             project_catalog: None,
             content_catalog: None,
             catalog_scan: None,
+            paged_catalog: None,
             content_focus: None,
             project_registry: Default::default(),
             scene_reimport: None,

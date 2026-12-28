@@ -13,8 +13,16 @@ Queries accept an offset, result limit and optional kind of `model`, `texture`
 or `audio`. Records follow filesystem discovery order, which stays stable for
 the saved index. Rebuild the index after source changes. Paths must be portable
 UTF-8. The reader retains up to eight pages internally, plus a page-offset index.
-Callers can retain returned pages longer. The editor still uses its in-memory
-catalogs. The index contains metadata only and does not import source files.
+Callers can retain returned pages longer. The index contains metadata only and
+does not import source files.
+
+In the editor, choose Open disk-backed asset catalog from the File menu or
+command search. Select the index, then select its source folder. Content shows
+the indexed records and loads the selected record into Details. Model import
+and media inspection use the selected source folder. Search runs in a
+cancellable worker and returns results in catalog order. Search results retain
+record positions in memory. Rebuild and reopen the index after source changes.
+Bulk model indexing currently requires Open asset folder.
 
 ## Audio and content browser
 

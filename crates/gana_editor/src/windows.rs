@@ -1426,6 +1426,12 @@ fn poll_project_scan(hwnd: Option<Handle>, e: &mut Editor) -> bool {
             }
             e.project_catalog = Some(catalog);
             e.content_catalog = Some(content);
+            e.paged_catalog = None;
+            if let Some(hwnd) = hwnd {
+                unsafe {
+                    KillTimer(hwnd, 16);
+                }
+            }
             e.browser.invalidate_catalog_search();
             e.content_focus = None;
             show_project_assets(e);
@@ -1521,6 +1527,10 @@ fn can_discard_project_registry(hwnd: Handle, e: &mut Editor) -> bool {
 }
 
 fn start_project_index(hwnd: Handle, e: &mut Editor) {
+    if e.paged_catalog.is_some() {
+        e.status = "Bulk indexing requires an asset folder catalog".into();
+        return;
+    }
     let Some(catalog) = e.project_catalog.as_ref() else {
         e.status = "Open an asset folder first".into();
         return;
@@ -3757,8 +3767,61 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 schedule_project_scan(hwnd, e);
             }
         }
+        Command::OpenPagedCatalog => {
+            let Some(index) = choose_dialog(
+                hwnd,
+                false,
+                wide("Gana catalog (*.gana-catalog)\0*.gana-catalog\0All files (*.*)\0*.*\0"),
+                wide("Open disk-backed asset catalog"),
+                "gana-catalog",
+            ) else {
+                return;
+            };
+            let Some(root) = choose_asset_folder(hwnd) else {
+                return;
+            };
+            let paged = match crate::paged_browser::PagedBrowser::open(&index, &root) {
+                Ok(paged) => paged,
+                Err(error) => {
+                    e.status = error.clone();
+                    alert(hwnd, &error);
+                    return;
+                }
+            };
+            let switching = e
+                .project_catalog
+                .as_ref()
+                .is_none_or(|c| c.root != paged.root);
+            if switching && !can_discard_project_registry(hwnd, e) {
+                return;
+            }
+            if switching {
+                e.project_registry = Default::default();
+            }
+            e.catalog_scan = None;
+            unsafe {
+                KillTimer(hwnd, 15);
+            }
+            e.project_catalog = Some(gana_assets::ProjectCatalog {
+                root: paged.root.clone(),
+                assets: Vec::new(),
+            });
+            e.content_catalog = Some(gana_assets::ContentCatalog {
+                root: paged.root.clone(),
+                assets: Vec::new(),
+            });
+            e.paged_catalog = Some(paged);
+            e.content_focus = None;
+            e.browser.invalidate_catalog_search();
+            show_project_assets(e);
+            e.status = "Disk-backed asset catalog opened".into();
+        }
         Command::ShowProjectAssets => show_project_assets(e),
         Command::RefreshProjectAssets => {
+            if e.paged_catalog.is_some() {
+                e.status = "Rebuild the disk catalog and reopen it to refresh".into();
+                return;
+            }
             if let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) {
                 scan_project_assets(e, &root);
                 schedule_project_scan(hwnd, e);
@@ -4049,15 +4112,35 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
     }
     if layout.search_rect().contains(x, y) {
         e.begin_edit(Field::BrowserSearch);
+        if e.paged_catalog.is_some() {
+            unsafe {
+                SetTimer(hwnd, 16, 150, 0);
+            }
+        }
     } else if layout.import_rect().contains(x, y) {
         e.commit_edit();
         execute(hwnd, e, Command::ImportMesh);
     } else if let Some(index) = layout.hit(x, y) {
-        let item = browser::page(e, e.browser.scroll * layout.columns + index, 1)
+        let mut item = browser::page(e, e.browser.scroll * layout.columns + index, 1)
             .0
             .first()
             .map(|i| i.0);
         e.commit_edit();
+        if let Some(Item::Paged(index)) = item {
+            if let Some(paged) = e.paged_catalog.take() {
+                let selection = paged.select(e, index);
+                e.paged_catalog = Some(paged);
+                match selection {
+                    Ok(selected) => item = Some(selected),
+                    Err(error) => {
+                        e.status = error;
+                        return true;
+                    }
+                }
+            }
+        } else if let Some(paged) = &e.paged_catalog {
+            paged.selected.set(None);
+        }
         match item {
             Some(Item::Media(i)) => {
                 open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
@@ -4109,7 +4192,7 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
                     Err(error) => e.status = error,
                 }
             }
-            None => {}
+            Some(Item::Paged(_)) | None => {}
         }
     }
     invalidate(hwnd);
@@ -7736,7 +7819,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                                 .0
                                 .first()
                                 .map(|v| v.0);
-                        if let Some(crate::browser::Item::Mesh(_) | crate::browser::Item::Project(_)) = item {
+                        if let Some(crate::browser::Item::Mesh(_) | crate::browser::Item::Project(_) | crate::browser::Item::Paged(_)) = item {
                             browser_click(hwnd, e, x, y, w, h);
                             e.dock.float_inspector();
                         }
@@ -8332,6 +8415,16 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             TIMER if wp == 5 => {
                 KillTimer(hwnd, 5);
+            }
+            TIMER if wp == 16 => {
+                if e.paged_catalog.as_ref().is_some_and(|p| p.poll_search()) {
+                    invalidate(hwnd);
+                }
+                if !e.paged_catalog.as_ref().is_some_and(|p| p.searching())
+                    && !e.edit.as_ref().is_some_and(|edit| edit.field == Field::BrowserSearch)
+                {
+                    KillTimer(hwnd, 16);
+                }
             }
             TIMER if wp == 15 => {
                 if !poll_project_scan(Some(hwnd), e) {

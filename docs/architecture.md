@@ -2932,8 +2932,13 @@ with the existing text format. Aggregate asset, byte and edge counts have no
 fixed cap. Individual dependency records remain bounded and the graph resides
 in memory. A separate disk-backed source catalog stores pages of 256 records
 with an offset index and an eight-page LRU cache. It supports bounded page reads
-and streaming searches through the asset library and CLI. Editor integration
-remains open. See [asset import](asset-import.md) for usage.
+and streaming searches through the asset library and CLI. The editor can open
+this catalog and read visible records on demand. Selecting a record installs
+only that source in the existing inspector and import paths. Search runs on a
+cancellable worker with a separate catalog reader and retains matching record
+positions. The index must be rebuilt after source changes. Bulk indexing still
+uses the in-memory folder catalog. Dependency metadata remains in memory.
+See [asset import](asset-import.md) for usage.
 The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized
 on demand. Scene assets are checked separately so edits remain visible. The

@@ -43,6 +43,8 @@ mod normal_preview;
 #[cfg(any(windows, test))]
 mod occlusion;
 #[cfg(any(windows, test))]
+mod paged_browser;
+#[cfg(any(windows, test))]
 mod particle_fields;
 #[cfg(any(windows, test))]
 mod particle_view;

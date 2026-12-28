@@ -28,6 +28,7 @@ pub enum Item {
     Mesh(u64),
     Project(usize),
     Media(usize),
+    Paged(u64),
 }
 
 /// Scene instances live in the hierarchy. This browser lists reusable content.
@@ -39,6 +40,33 @@ pub fn page(e: &Editor, start: usize, limit: usize) -> (Vec<(Item, String, &'sta
         .map_or(e.browser.query.as_str(), |edit| edit.text.as_str())
         .trim()
         .to_lowercase();
+    if let Some(paged) = &e.paged_catalog {
+        let (assets, mut count) = paged.page_or_error(&query, start, limit);
+        let mut result: Vec<_> = assets
+            .into_iter()
+            .map(|(index, asset)| {
+                (
+                    Item::Paged(index),
+                    asset.relative_path.to_string_lossy().into_owned(),
+                    crate::paged_browser::kind_label(asset.kind),
+                )
+            })
+            .collect();
+        for asset in &e.scene.assets {
+            if e.scene.terrain(asset.id).is_some()
+                || (!query.is_empty()
+                    && !asset.name.to_lowercase().contains(&query)
+                    && !"mesh asset".contains(&query))
+            {
+                continue;
+            }
+            if count >= start && result.len() < limit {
+                result.push((Item::Mesh(asset.id), asset.name.clone(), "Mesh asset"));
+            }
+            count += 1;
+        }
+        return (result, count);
+    }
     let project = e
         .project_catalog
         .as_ref()
@@ -101,7 +129,7 @@ pub fn page(e: &Editor, start: usize, limit: usize) -> (Vec<(Item, String, &'sta
                     },
                 )
             }
-            Item::Mesh(_) => unreachable!(),
+            Item::Mesh(_) | Item::Paged(_) => unreachable!(),
         };
         result.push((item, name.to_string_lossy().into_owned(), kind));
     }

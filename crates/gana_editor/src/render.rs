@@ -5840,7 +5840,16 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
         [0.065, 0.071, 0.079],
     );
     rgb_rect(0., top, width, 1., [0.21, 0.23, 0.25]);
-    section_label(14., top + 5., "Content");
+    let catalog_error = e.paged_catalog.as_ref().and_then(|p| p.error());
+    section_label(
+        14.,
+        top + 5.,
+        if catalog_error.is_some() {
+            "Catalog error"
+        } else {
+            "Content"
+        },
+    );
     let import = layout.import_rect();
     rounded_rect(
         import.x as f32,
@@ -5884,6 +5893,12 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
     for (n, (item, name, kind)) in items.iter().enumerate() {
         let r = layout.cell(n);
         let selected = match item {
+            Item::Paged(index) => {
+                e.paged_catalog
+                    .as_ref()
+                    .is_some_and(|p| p.selected.get() == Some(*index))
+                    && (e.details.project_mode || e.content_focus.is_some())
+            }
             Item::Media(i) => e.content_focus == Some(*i),
             Item::Mesh(id) => e.details.asset_mode && e.details.asset == Some(*id),
             Item::Project(i) => {
@@ -5924,7 +5939,11 @@ fn draw_browser(e: &Editor, w: i32, h: i32, base: u32) {
             base,
             16.,
             top + layout.header as f32 + 5.,
-            if query.is_empty() {
+            if e.paged_catalog.as_ref().is_some_and(|p| p.searching()) {
+                "Searching catalog"
+            } else if e.paged_catalog.as_ref().and_then(|p| p.error()).is_some() {
+                "Catalog search failed. Reopen the catalog."
+            } else if query.is_empty() {
                 "No project content yet. Import a mesh to begin."
             } else {
                 "No matching content"

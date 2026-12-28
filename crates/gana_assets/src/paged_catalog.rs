@@ -279,6 +279,58 @@ impl PagedContentCatalog {
         self.offsets.len()
     }
 
+    /// Read a single record by its stable position in this catalog file.
+    pub fn asset(&mut self, index: u64) -> Result<Option<ContentAsset>, String> {
+        if index >= self.count {
+            return Ok(None);
+        }
+        let page_index =
+            usize::try_from(index / PAGE_RECORDS as u64).map_err(|_| "Catalog index too large")?;
+        let page = self.page(page_index)?.ok_or("Missing catalog page")?;
+        Ok(page.get((index % PAGE_RECORDS as u64) as usize).cloned())
+    }
+
+    /// Return matching record positions without retaining their paths.
+    pub fn matching_indices(&mut self, query: &str) -> Result<Vec<u64>, String> {
+        Ok(self
+            .matching_indices_while(query, || true)?
+            .unwrap_or_default())
+    }
+
+    /// Search with a cancellation check between pages. Cancellation returns no partial results.
+    pub fn matching_indices_while(
+        &mut self,
+        query: &str,
+        mut active: impl FnMut() -> bool,
+    ) -> Result<Option<Vec<u64>>, String> {
+        let query = query.to_lowercase();
+        let mut matches = Vec::new();
+        for index in 0..self.page_count() {
+            if !active() {
+                return Ok(None);
+            }
+            let page = self.page(index)?.ok_or("Missing catalog page")?;
+            for (slot, asset) in page.iter().enumerate() {
+                let kind = match asset.kind {
+                    ContentKind::Model => "project model",
+                    ContentKind::Texture => "texture",
+                    ContentKind::Audio => "audio",
+                };
+                if query.is_empty()
+                    || kind.contains(&query)
+                    || asset
+                        .relative_path
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .contains(&query)
+                {
+                    matches.push(index as u64 * PAGE_RECORDS as u64 + slot as u64);
+                }
+            }
+        }
+        Ok(Some(matches))
+    }
+
     /// Search in stored order, stopping once the requested result page is full.
     pub fn search(
         &mut self,
