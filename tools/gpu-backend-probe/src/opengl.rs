@@ -1,8 +1,9 @@
 //! Windows reference renderer using Gana's production OpenGL material path.
 use gana_core::{Mesh, MeshAsset, Scene, SceneObject, Transform};
 use gana_runtime::{
-    GlDrawApi, GlInstanceApi, GlMaterialApi, GlMaterialProgram, GlSceneRenderer, GlTextureApi,
-    GlTextureDevice, MaterialFrame, RenderBatcher,
+    DirectionalShadow, GlDirectionalShadow, GlDrawApi, GlInstanceApi, GlMaterialApi,
+    GlMaterialProgram, GlSceneRenderer, GlShadowApi, GlTextureApi, GlTextureDevice, MaterialFrame,
+    RenderBatcher,
 };
 use gana_win32 as gl;
 use std::{ffi::c_void, ptr};
@@ -202,6 +203,8 @@ fn apis() -> Result<(GlMaterialApi, GlInstanceApi, GlDrawApi, GlTextureApi), Str
 
 pub struct Renderer {
     program: GlMaterialProgram,
+    depth: GlMaterialProgram,
+    shadow: GlDirectionalShadow,
     renderer: GlSceneRenderer,
     textures: GlTextureDevice,
     _context: Context,
@@ -210,9 +213,40 @@ impl Renderer {
     pub fn new() -> Result<Self, String> {
         let context = Context::new()?;
         let (material, buffers, draw, textures) = apis()?;
+        let shadow_api = GlShadowApi {
+            gen_framebuffers: entry!(
+                "glGenFramebuffers",
+                unsafe extern "system" fn(i32, *mut u32)
+            ),
+            delete_framebuffers: entry!(
+                "glDeleteFramebuffers",
+                unsafe extern "system" fn(i32, *const u32)
+            ),
+            bind_framebuffer: entry!("glBindFramebuffer", unsafe extern "system" fn(u32, u32)),
+            framebuffer_texture_2d: entry!(
+                "glFramebufferTexture2D",
+                unsafe extern "system" fn(u32, u32, u32, u32, i32)
+            ),
+            check_framebuffer_status: entry!(
+                "glCheckFramebufferStatus",
+                unsafe extern "system" fn(u32) -> u32
+            ),
+            draw_buffer: gl::glDrawBuffer,
+            read_buffer: gl::glReadBuffer,
+            get_integer: gl::glGetIntegerv,
+            get_boolean: gl::glGetBooleanv,
+            is_enabled: gl::glIsEnabled,
+            enable: gl::glEnable,
+            disable: gl::glDisable,
+            depth_mask: gl::glDepthMask,
+            viewport: gl::glViewport,
+            clear: gl::glClear,
+        };
         unsafe {
             Ok(Self {
                 program: GlMaterialProgram::new(material)?,
+                depth: GlMaterialProgram::new_depth(material)?,
+                shadow: GlDirectionalShadow::new(shadow_api, textures, 512)?,
                 renderer: GlSceneRenderer::new(buffers, draw, 1 << 20, 1 << 20)?,
                 textures: GlTextureDevice::new(textures, 1 << 20),
                 _context: context,
@@ -224,6 +258,7 @@ impl Renderer {
         mesh: &Mesh,
         frame: &MaterialFrame,
         size: u32,
+        shadow: Option<DirectionalShadow>,
     ) -> Result<Vec<u8>, String> {
         let mut scene = Scene::default();
         let id = scene.add_asset(MeshAsset::new("Backend probe".into(), mesh.clone())?)?;
@@ -246,6 +281,23 @@ impl Renderer {
             gl::glClear(0x4000 | 0x0100);
         }
         self.textures.begin_frame();
+        if let Some(shadow) = shadow {
+            let depth_frame = MaterialFrame {
+                view_projection: shadow.clip,
+                ..*frame
+            };
+            self.shadow.render(|| {
+                self.renderer.render(
+                    &scene,
+                    &batches,
+                    &mut self.textures,
+                    &self.depth,
+                    &depth_frame,
+                )
+            })?;
+            self.shadow.bind_sampling();
+        }
+        self.program.set_directional_shadow(shadow);
         self.renderer
             .render(&scene, &batches, &mut self.textures, &self.program, frame)?;
         let row_bytes = size as usize * 4;

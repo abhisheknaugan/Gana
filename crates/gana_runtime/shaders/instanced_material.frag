@@ -234,14 +234,24 @@ float directional_visibility(vec3 n, vec3 l) {
     if (shadow_enabled == 0) return 1.0;
     vec4 p = shadow_clip * vec4(world_position, 1.0);
     vec3 q = p.xyz / p.w * 0.5 + 0.5;
+    vec3 dx = dFdx(q);
+    vec3 dy = dFdy(q);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    vec2 slope = abs(det) > 1e-12
+        ? vec2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dx.z * dy.x) / det
+        : vec2(0.0);
     if (any(lessThan(q, vec3(0))) || any(greaterThan(q, vec3(1)))) return 1.0;
     float bias = max(0.00035, 0.0015 * (1.0 - max(dot(n, l), 0.0)));
-    vec2 texel = 1.0 / vec2(textureSize(shadow_map, 0));
+    vec2 size = vec2(textureSize(shadow_map, 0));
+    vec2 texel = 1.0 / size;
     float visible = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float depth = texture(shadow_map, q.xy + vec2(x, y) * texel).r;
-            visible += q.z - bias <= depth ? 1.0 : 0.0;
+            vec2 uv = clamp(q.xy + vec2(x, y) * texel, vec2(0.0), vec2(1.0) - texel * 0.5);
+            vec2 center = (floor(uv * size) + 0.5) * texel;
+            float depth = texture(shadow_map, center).r;
+            float receiver = q.z + dot(slope, center - q.xy);
+            visible += receiver - bias <= depth ? 1.0 : 0.0;
         }
     }
     float edge = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
