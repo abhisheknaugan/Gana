@@ -1,5 +1,11 @@
 # Editor design
 
+Select Environment in the scene outline to add a reflection probe in Details.
+The same panel edits its position, influence box, clip distances and resolution.
+Changes support undo and scene saving. Run the scene in the Windows player to
+see the captured static mesh reflections. The editor viewport preview remains
+open.
+
 Environment lighting opens Weather timeline for editing cyclic weather keys.
 Select a key to preview its cloud cover, visibility and surface wetness.
 Previous, Next, Add, Remove and Off manage keys with undo. Hour values range

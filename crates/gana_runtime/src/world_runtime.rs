@@ -863,6 +863,7 @@ impl StreamedWorld {
                         && scene.localization_catalog.is_none()
                         && scene.cinematic_timeline.is_none()
                         && scene.scene_camera.is_none()
+                        && scene.reflection_probe.is_none()
                         && scene.visual_graph.is_none()
                         && scene.visual_ui.is_none()
                         && scene

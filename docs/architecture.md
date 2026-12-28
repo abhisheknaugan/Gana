@@ -9,7 +9,8 @@ visible detail. Rough surfaces fade to the broad sky and ground approximation.
 Environment specular strength is independent of diffuse ambient intensity.
 The procedural path reflects the sky. An optional OpenGL scene probe captures
 six HDR views of static meshes and supplies box-projected local reflections.
-Authored HDR environments and editor probe authoring remain open.
+The editor can author one scene probe and the Windows player captures it on
+load. Authored HDR environments and editor viewport preview remain open.
 
 The optional OpenGL probe owns its HDR target and captures on request.
 Its six camera orientations match the shader's atlas projection. The

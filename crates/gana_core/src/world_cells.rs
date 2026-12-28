@@ -69,6 +69,7 @@ impl WorldSceneCells {
                 || cell.localization_catalog.is_some()
                 || cell.cinematic_timeline.is_some()
                 || cell.scene_camera.is_some()
+                || cell.reflection_probe.is_some()
                 || cell.visual_graph.is_some()
                 || cell.visual_ui.is_some()
             {
@@ -448,6 +449,7 @@ impl WorldSceneCells {
             visual_ui: scene.visual_ui.clone(),
             player_start: scene.player_start,
             scene_camera: scene.scene_camera,
+            reflection_probe: scene.reflection_probe,
             player_hud: scene.player_hud,
             ..Default::default()
         };
@@ -508,6 +510,37 @@ mod tests {
                 .water_waves,
             scene.water_waves
         );
+    }
+
+    #[test]
+    fn reflection_probe_remains_global_across_world_cells() {
+        let scene = Scene {
+            reflection_probe: Some(crate::SceneReflectionProbe::default()),
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Object".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let split = WorldSceneCells::split(&scene, 32.).unwrap();
+        assert_eq!(split.global.reflection_probe, scene.reflection_probe);
+        assert!(split
+            .cells
+            .values()
+            .all(|cell| cell.reflection_probe.is_none()));
+        assert_eq!(
+            WorldSceneCells::combine(&split.global, split.cells.values())
+                .unwrap()
+                .reflection_probe,
+            scene.reflection_probe
+        );
+        let mut invalid = split.cells.values().next().unwrap().clone();
+        invalid.reflection_probe = scene.reflection_probe;
+        assert!(WorldSceneCells::combine(&split.global, [&invalid]).is_err());
     }
 
     #[test]

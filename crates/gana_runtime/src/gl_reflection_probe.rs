@@ -14,6 +14,17 @@ pub struct ReflectionProbeSettings {
     pub clip: [f32; 2],
 }
 
+impl From<gana_core::SceneReflectionProbe> for ReflectionProbeSettings {
+    fn from(probe: gana_core::SceneReflectionProbe) -> Self {
+        Self {
+            center: probe.center,
+            half_extents: probe.half_extents,
+            face_size: probe.face_size,
+            clip: probe.clip,
+        }
+    }
+}
+
 impl ReflectionProbeSettings {
     pub fn validate(self) -> Result<(), String> {
         if !self.center.iter().all(|v| v.is_finite())

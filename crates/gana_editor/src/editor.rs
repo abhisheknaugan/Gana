@@ -1537,6 +1537,7 @@ pub enum Field {
     Material(usize),
     Lighting(usize),
     Environment(usize),
+    ReflectionProbe(usize),
     Fog(usize),
     Weather(usize),
     PostProcessing(usize),
@@ -6093,6 +6094,20 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::ReflectionProbe(index) = field {
+            if let Some(value) = self
+                .scene
+                .reflection_probe
+                .and_then(|p| p.values().get(index).copied())
+            {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::HeightmapOption(i) = field {
             if let Some(text) = self
                 .heightmap_import
@@ -6667,6 +6682,7 @@ impl Editor {
                 | Field::VegetationSpecies(..)
                 | Field::Lighting(_)
                 | Field::Environment(_)
+                | Field::ReflectionProbe(_)
                 | Field::Fog(_)
                 | Field::Weather(_)
                 | Field::PostProcessing(_)
@@ -6774,6 +6790,28 @@ impl Editor {
         self.fog_view = false;
         self.weather_view = false;
         self.status = "Environment lighting".into();
+    }
+
+    pub fn add_reflection_probe(&mut self) {
+        if self.scene.reflection_probe.is_some() {
+            return;
+        }
+        let mut probe = gana_core::SceneReflectionProbe::default();
+        if let Some(camera) = self.scene.scene_camera {
+            probe.center = camera.position;
+        }
+        self.checkpoint();
+        self.scene.reflection_probe = Some(probe);
+        self.status = "Reflection probe added".into();
+    }
+
+    pub fn remove_reflection_probe(&mut self) {
+        if self.scene.reflection_probe.is_some() {
+            self.checkpoint();
+            self.scene.reflection_probe = None;
+            self.edit = None;
+            self.status = "Reflection probe removed".into();
+        }
     }
 
     pub fn show_weather(&mut self) {
@@ -7833,6 +7871,31 @@ impl Editor {
             match result {
                 Ok(fog) => self.set_fog(fog),
                 Err(error) => self.status = error,
+            }
+            return;
+        }
+        if let Field::ReflectionProbe(index) = edit.field {
+            if let Some(probe) = self.scene.reflection_probe {
+                let mut values = probe.values();
+                let result = edit
+                    .text
+                    .parse::<f32>()
+                    .map_err(|_| "Invalid reflection probe value".to_string())
+                    .and_then(|value| {
+                        *values
+                            .get_mut(index)
+                            .ok_or("Invalid reflection probe field")? = value;
+                        gana_core::SceneReflectionProbe::from_values(values)
+                    });
+                match result {
+                    Ok(updated) if updated != probe => {
+                        self.checkpoint();
+                        self.scene.reflection_probe = Some(updated);
+                        self.status = "Reflection probe updated".into();
+                    }
+                    Ok(_) => {}
+                    Err(error) => self.status = error,
+                }
             }
             return;
         }
@@ -11176,6 +11239,35 @@ mod tests {
         assert_eq!(e.scene.lighting.environment.reflection, 1.);
         e.show_lighting();
         assert!(!e.environment_view);
+    }
+
+    #[test]
+    fn reflection_probe_inspector_validates_and_undoes() {
+        let mut editor = Editor {
+            outline_selected: Some(crate::scene_outline::Item::Environment),
+            ..Default::default()
+        };
+        assert!(crate::details::rows(&editor).iter().any(|row| matches!(
+            row,
+            crate::details::Row::Action(_, crate::details::Action::AddReflectionProbe)
+        )));
+        editor.add_reflection_probe();
+        assert!(crate::details::rows(&editor).iter().any(|row| matches!(
+            row,
+            crate::details::Row::Property(_, _, Field::ReflectionProbe(0))
+        )));
+        editor.begin_edit(Field::ReflectionProbe(0));
+        editor.edit.as_mut().unwrap().text = "7".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.reflection_probe.unwrap().center[0], 7.);
+        editor.begin_edit(Field::ReflectionProbe(3));
+        editor.edit.as_mut().unwrap().text = "0".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.reflection_probe.unwrap().half_extents[0], 10.);
+        editor.remove_reflection_probe();
+        assert!(editor.scene.reflection_probe.is_none());
+        editor.undo();
+        assert_eq!(editor.scene.reflection_probe.unwrap().center[0], 7.);
     }
 
     #[test]

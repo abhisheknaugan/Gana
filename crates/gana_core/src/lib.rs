@@ -29,6 +29,7 @@ mod scene_audio_io;
 pub mod scene_io;
 mod scene_organization;
 mod scene_particle_io;
+mod scene_reflection_probe;
 mod skeleton;
 mod sources;
 mod surface_motion;
@@ -75,6 +76,7 @@ pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
 pub use particles::{ParticleSettings, ParticleSprite, SceneParticleEmitter};
 pub use scene_organization::{SceneFolder, SceneOrganization};
+pub use scene_reflection_probe::SceneReflectionProbe;
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::{AssetSource, MeshDependents, MeshUsage, SourceSection};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
@@ -233,6 +235,8 @@ pub struct Scene {
     pub particle_emitters: Vec<SceneParticleEmitter>,
     pub player_start: Option<PlayerStart>,
     pub scene_camera: Option<SceneCamera>,
+    /// Optional local specular reflection capture.
+    pub reflection_probe: Option<SceneReflectionProbe>,
     pub player_hud: PlayerHud,
     /// Optional vegetation placement and distance settings.
     pub vegetation_profile: Option<VegetationProfile>,

@@ -38,6 +38,7 @@ pub enum Section {
     Vegetation,
     Light,
     Cone,
+    ReflectionProbe,
 }
 
 impl Section {
@@ -130,6 +131,8 @@ pub enum Action {
     OpenEnvironment,
     AddPointLight,
     AddSpotLight,
+    AddReflectionProbe,
+    RemoveReflectionProbe,
 }
 
 #[derive(Clone, Debug)]
@@ -424,6 +427,62 @@ pub fn rows(e: &Editor) -> Vec<Row> {
     }
     if let Some(item) = e.outline_selected {
         use crate::scene_outline::Item;
+        if item == Item::Environment {
+            let mut rows = vec![
+                Row::Info("Scene environment"),
+                Row::Action("Environment settings", Action::OpenEnvironment),
+            ];
+            if let Some(probe) = e.scene.reflection_probe {
+                let collapsed = query.is_empty() && e.details.collapsed(Section::ReflectionProbe);
+                rows.push(Row::Section(
+                    Section::ReflectionProbe,
+                    "Reflection probe",
+                    collapsed,
+                ));
+                if !collapsed {
+                    for (i, (name, value)) in [
+                        "Position X",
+                        "Position Y",
+                        "Position Z",
+                        "Half extent X",
+                        "Half extent Y",
+                        "Half extent Z",
+                        "Near clip",
+                        "Far clip",
+                        "Face resolution",
+                    ]
+                    .into_iter()
+                    .zip(probe.values())
+                    .enumerate()
+                    {
+                        rows.push(Row::Property(
+                            name,
+                            format!("{value:.3}"),
+                            Field::ReflectionProbe(i),
+                        ));
+                    }
+                    rows.push(Row::Action(
+                        "Remove reflection probe",
+                        Action::RemoveReflectionProbe,
+                    ));
+                }
+            } else {
+                rows.push(Row::Action(
+                    "Add reflection probe",
+                    Action::AddReflectionProbe,
+                ));
+            }
+            if !query.is_empty() {
+                rows.retain(|row| match row {
+                    Row::Section(_, name, _)
+                    | Row::Info(name)
+                    | Row::Action(name, _)
+                    | Row::Property(name, _, _)
+                    | Row::ReadOnly(name, _) => name.to_lowercase().contains(&query),
+                });
+            }
+            return rows;
+        }
         let section_rows = match item {
             Item::Terrain => Some(vec![
                 Row::Info("Terrain objects"),

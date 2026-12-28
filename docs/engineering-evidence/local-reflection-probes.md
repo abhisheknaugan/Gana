@@ -24,6 +24,19 @@ with possible face-edge seams. While a probe is active its atlas shares the
 cloud lookup texture unit, so the fallback outside its box uses the broad
 sky and ground colors.
 
+The scene stores one optional probe. The Windows player captures it when the
+scene settings change, then reuses the texture. Capture failure is logged and
+the procedural environment remains active. The capture contains static mesh
+assets, terrain prepared within the capture budgets and the procedural sky
+when enabled. Vegetation and dynamic objects are not included. Terrain
+preparation can defer work when the capture budgets are exhausted.
+
+In the editor, select Environment in the scene outline and choose Add
+reflection probe in Details. Edit the position, half extents, clip distances
+and face resolution there. Remove and edit operations support undo. Save the
+scene and run it in the Windows player to see the reflection. The editor
+viewport does not yet display the probe.
+
 ## Verification
 
 Run `cargo test -p gana_runtime --lib --offline` for camera orientation and
@@ -33,10 +46,13 @@ material readback, real scene mesh capture and failed-capture invalidation.
 The smoke passed on the local Windows GPU. Workspace tests and strict Clippy
 are also part of the change checks.
 
+The Windows player capture lifecycle can be checked with
+`cargo test -p gana_player authored_probe_is_captured_once_and_removed --offline -- --ignored --nocapture`.
+Scene serialization, world partitioning and inspector undo have focused tests.
+
 ## Remaining work
 
-Editor placement and persistence, automatic refresh scheduling, multiple
-overlapping probes, authored HDR environments, production terrain and
-vegetation capture, prefiltered roughness levels, cross-backend parity and
-representative GPU timing remain open. The runtime API is available for
-integration. The default editor and player do not yet create probes.
+Editor viewport preview, streamed-world capture, dynamic refresh, multiple
+overlapping probes, authored HDR environments, vegetation capture,
+prefiltered roughness levels, cross-backend parity and representative GPU
+timing remain open.

@@ -92,6 +92,7 @@ crates/gana_core/src/scene_audio_io.rs	audio
 crates/gana_core/src/scene_io.rs	geometry
 crates/gana_core/src/scene_organization.rs	geometry
 crates/gana_core/src/scene_particle_io.rs	effects
+crates/gana_core/src/scene_reflection_probe.rs	core
 crates/gana_core/src/skeleton.rs	animation
 crates/gana_core/src/sources.rs	assets
 crates/gana_core/src/surface_motion.rs	physics
@@ -195,6 +196,7 @@ crates/gana_player/src/main.rs	runtime
 crates/gana_player/src/overlay.rs	interface
 crates/gana_player/src/particles.rs	effects
 crates/gana_player/src/pass_timer.rs	runtime
+crates/gana_player/src/reflection_probe.rs	runtime
 crates/gana_player/src/shadows.rs	render
 crates/gana_player/src/streamed_hlod.rs	world
 crates/gana_player/src/streamed_virtual_textures.rs	world

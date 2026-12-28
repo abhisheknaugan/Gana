@@ -1169,6 +1169,7 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 65"
                 | "gana-scene 66"
                 | "gana-scene 67"
+                | "gana-scene 68"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1435,6 +1436,16 @@ fn encode_with_terrain_refs(
             )
             .map_err(|e| e.to_string())?;
         }
+    }
+    if let Some(probe) = scene.reflection_probe {
+        probe.validate()?;
+        let end = out.find('\n').ok_or("Invalid scene header")?;
+        out.replace_range(..end, "gana-scene 68");
+        out.push_str("scene-reflection-probe");
+        for value in probe.values() {
+            write!(&mut out, " {value}").map_err(|e| e.to_string())?;
+        }
+        out.push('\n');
     }
     crate::scene_organization::encode(&scene.organization, &mut out);
     if scene.continuous_box_collisions {
@@ -1781,6 +1792,7 @@ fn decode_with_terrains(
     let mut lines = text.lines();
     let mut terrain_ids = std::collections::HashMap::new();
     let version = match lines.next() {
+        Some("gana-scene 68") => 68,
         Some("gana-scene 67") => 67,
         Some("gana-scene 66") => 66,
         Some("gana-scene 65") => 65,
@@ -1865,6 +1877,21 @@ fn decode_with_terrains(
     let mut particle_textures = std::collections::HashMap::new();
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 68 && line.starts_with("scene-reflection-probe ") {
+            if scene.reflection_probe.is_some() {
+                return Err("Duplicate scene reflection probe".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 9 {
+                return Err("Invalid scene reflection probe".into());
+            }
+            let mut values = [0.; 9];
+            for (value, part) in values.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid scene reflection probe")?;
+            }
+            scene.reflection_probe = Some(crate::SceneReflectionProbe::from_values(values)?);
             continue;
         }
         if version >= 64
@@ -2811,7 +2838,10 @@ fn decode_with_terrains(
             transform,
         });
     }
-    if version >= 67 {
+    if version >= 68 && scene.reflection_probe.is_none() {
+        return Err("Missing scene reflection probe".into());
+    }
+    if version == 67 || (version >= 68 && !weather_keys.is_empty()) {
         scene.weather = Some(crate::WeatherTimeline::new(weather_keys)?);
     }
     if version >= 32 && !has_post_processing {

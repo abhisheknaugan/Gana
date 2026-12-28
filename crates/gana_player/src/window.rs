@@ -74,7 +74,7 @@ impl Window {
         Self::create(true)
     }
 
-    fn create(visible: bool) -> Result<Self, String> {
+    pub(crate) fn create(visible: bool) -> Result<Self, String> {
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
             let name = wide("GanaPlayerWindow");
@@ -258,6 +258,7 @@ fn run_inner(
         let (buffers, draws, textures) = gl::draw_apis()?;
         let material_api = gl::material_api()?;
         let mut program = GlMaterialProgram::new(material_api)?;
+        let mut reflection_probe = crate::reflection_probe::PlayerReflectionProbe::default();
         let mut sky_program = None;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
@@ -718,6 +719,14 @@ fn run_inner(
                 streamed.update(session.scene(), &mut virtual_textures, profile.is_some())?;
             }
             let hour = 12. + weather_start.elapsed().as_secs_f64() / 60.;
+            reflection_probe.update(
+                session.scene(),
+                [width as u32, height as u32],
+                material_api,
+                &program,
+                &mut renderer,
+                &mut textures,
+            )?;
             let frame = lights.frame(camera, session.scene(), &mut program, hour)?;
             if smoke && frames == 0 {
                 println!("Player lighting: {}", lights.description());

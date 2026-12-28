@@ -4457,6 +4457,8 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             }
             Action::AddPointLight => execute(hwnd, e, Command::AddPointLight),
             Action::AddSpotLight => execute(hwnd, e, Command::AddSpotLight),
+            Action::AddReflectionProbe => e.add_reflection_probe(),
+            Action::RemoveReflectionProbe => e.remove_reflection_probe(),
             Action::DeleteSceneLight => match e.outline_selected {
                 Some(crate::scene_outline::Item::Point(i)) => {
                     e.point_light_index = Some(i);

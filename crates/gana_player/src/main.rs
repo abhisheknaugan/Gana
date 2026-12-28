@@ -11,6 +11,8 @@ mod particles;
 #[cfg(windows)]
 mod pass_timer;
 #[cfg(windows)]
+mod reflection_probe;
+#[cfg(windows)]
 mod shadows;
 #[cfg(windows)]
 mod streamed_virtual_textures;
