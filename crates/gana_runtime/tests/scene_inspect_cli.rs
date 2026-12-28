@@ -94,7 +94,7 @@ fn scene_inspection_reports_terrain_and_mesh_without_modifying_file() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Resave change bytes: +0"));
-    assert!(stdout.contains("Save headroom bytes:"));
+    assert!(stdout.contains("Legacy inline threshold bytes:"));
     assert!(stdout.contains("Terrain record bytes:"));
     assert!(stdout.contains("Terrain layer and tiling bytes:"));
     assert!(stdout.contains("20 height, 103 paint"));

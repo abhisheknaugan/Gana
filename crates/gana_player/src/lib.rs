@@ -40,7 +40,7 @@ pub fn packaged_scene_path(executable: &Path) -> Result<PathBuf, String> {
 
 impl GamePackage {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let scene = scene_io::decode(&read_bounded(path, scene_io::MAX_SCENE_BYTES)?)?;
+        let scene = scene_io::load_scene(path)?;
         let mut virtual_textures = BTreeMap::new();
         if !scene.virtual_texture_bindings.is_empty() {
             let root = path

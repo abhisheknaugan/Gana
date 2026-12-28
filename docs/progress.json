@@ -1064,9 +1064,9 @@
             "evidence": "crates/gana_core/src/scene_io.rs#terrain_bundles_round_trip_and_reject_missing_or_changed_documents"
           },
           {
-            "name": "Bound combined terrain bundle size and samples",
+            "name": "Check combined terrain bundle accounting for overflow",
             "status": "done",
-            "evidence": "crates/gana_core/src/scene_io.rs#terrain_bundle_budget_rejects_overflow_without_changing_totals"
+            "evidence": "crates/gana_core/src/scene_io.rs#terrain_bundle_accounting_rejects_overflow_without_changing_totals"
           },
           {
             "name": "Pack, check and unpack scene bundles without overwriting",

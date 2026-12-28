@@ -1003,15 +1003,7 @@ fn place_prefab(hwnd: Handle, e: &mut Editor) {
     }
 }
 fn load_prefab(path: &std::path::Path) -> Result<gana_core::prefab::Prefab, String> {
-    std::fs::metadata(path)
-        .map_err(|e| e.to_string())
-        .and_then(|metadata| {
-            if metadata.len() > (scene_io::MAX_SCENE_BYTES + 32) as u64 {
-                return Err("Prefab exceeds the size limit".into());
-            }
-            std::fs::read_to_string(path).map_err(|e| e.to_string())
-        })
-        .and_then(|text| gana_core::prefab::Prefab::decode(&text))
+    gana_core::prefab::Prefab::decode(&scene_io::read_scene_text(path)?)
 }
 fn update_prefab(hwnd: Handle, e: &mut Editor, revert: bool, apply: bool) {
     let Some(link) = e.selected_prefab_link() else {
@@ -1284,15 +1276,7 @@ fn open(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_file(hwnd, false, false) else {
         return;
     };
-    let result = std::fs::metadata(&path)
-        .map_err(|x| x.to_string())
-        .and_then(|m| {
-            if m.len() > 32 * 1024 * 1024 {
-                return Err("Scene exceeds the 32 MB limit".into());
-            }
-            std::fs::read_to_string(&path).map_err(|x| x.to_string())
-        })
-        .and_then(|s| scene_io::decode(&s));
+    let result = scene_io::load_scene(&path);
     match result {
         Ok(scene) if can_discard(hwnd, e) => {
             e.replace_scene(scene, Some(path));
@@ -9710,16 +9694,7 @@ pub fn run() -> Result<(), String> {
         }
         let mut behavior_bundle = None;
         if let Some(path) = player_path {
-            let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            let mut text = String::new();
-            use std::io::Read;
-            file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-                .read_to_string(&mut text)
-                .map_err(|e| e.to_string())?;
-            if text.len() > scene_io::MAX_SCENE_BYTES {
-                return Err("Scene exceeds the size limit".into());
-            }
-            let scene = scene_io::decode(&text)?;
+            let scene = scene_io::load_scene(&path)?;
             editor.replace_scene(scene, Some(path.clone()));
             let behavior_path = path.with_extension("gana-ai");
             if behavior_path.try_exists().map_err(|e| e.to_string())? {

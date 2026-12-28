@@ -1,17 +1,9 @@
 //! Import a binary PGM or grayscale PNG into a new scene bundle.
 use gana_core::{scene_io, Scene, TiledHeightmap};
-use std::{io::Read, path::Path};
+use std::path::Path;
 
 fn read_scene(path: &Path) -> Result<Scene, String> {
-    if path.is_dir() {
-        return scene_io::load_bundle(path);
-    }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    scene_io::decode(&text)
+    scene_io::load_scene(path)
 }
 
 fn run() -> Result<(), String> {
@@ -58,19 +50,7 @@ fn run() -> Result<(), String> {
     if !png && !pgm {
         return Err(USAGE.into());
     }
-    let limit = if png {
-        gana_assets::MAX_HEIGHTMAP_PNG_BYTES
-    } else {
-        TiledHeightmap::MAX_BYTES
-    };
-    let file = std::fs::File::open(&input).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > limit {
-        return Err("Heightmap source exceeds the size limit".into());
-    }
+    let bytes = gana_assets::read_heightmap_source(path, png)?;
     let converted;
     let source = if png {
         converted = gana_assets::png_heightmap_pgm(&bytes)?;

@@ -3,7 +3,6 @@ use gana_core::scene_io;
 use gana_runtime::{
     run_rigid_headless, RigidDebugContactSource, RigidHeadlessOptions, MAX_HEADLESS_TICKS,
 };
-use std::io::Read;
 
 const USAGE: &str = "Usage: gana_rigid_headless SCENE_OR_BUNDLE [TICKS] [--mesh-surfaces] [--sweeps] [--contact-events] [--debug-contacts LIMIT] [--distance-limit-passes 1..32] [--verify-repeat] [--expect-fingerprint HEX16] [--max-distance-limit-error UNITS] [--max-kinetic-energy ENERGY] [--max-candidate-pairs-per-tick COUNT] [--max-contact-solves-per-tick COUNT] [--json]";
 
@@ -103,16 +102,7 @@ fn run() -> Result<(), String> {
         return Err("Tick limit exceeded".into());
     }
     let path = std::path::Path::new(&path);
-    let scene = if path.is_dir() {
-        scene_io::load_bundle(path)?
-    } else {
-        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut text = String::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|error| error.to_string())?;
-        scene_io::decode(&text)?
-    };
+    let scene = scene_io::load_scene(path)?;
     let report = run_rigid_headless(&scene, ticks, options)?;
     if expected.is_some_and(|value| value != report.fingerprint) {
         return Err(format!(

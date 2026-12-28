@@ -32,7 +32,7 @@ class SceneByteTests(unittest.TestCase):
             result = inspect_scene(path, 1)
         self.assertEqual(result["input_bytes"], len(data))
         self.assertEqual(sum(result["category_bytes"].values()), len(data))
-        self.assertEqual(result["headroom_bytes"], INLINE_LIMIT - len(data))
+        self.assertEqual(result["above_legacy_threshold"], len(data) > INLINE_LIMIT)
         self.assertEqual(result["mesh_count"], 2)
         mesh = result["largest_meshes"][0]
         self.assertEqual(mesh["name"], "Rock")
@@ -56,7 +56,7 @@ class SceneByteTests(unittest.TestCase):
             path.write_bytes(data)
             command = [sys.executable, str(Path(__file__).with_name("inspect_scene_bytes.py")), str(path)]
             result = json.loads(subprocess.check_output(command, text=True))
-            self.assertLess(result["headroom_bytes"], 0)
+            self.assertTrue(result["above_legacy_threshold"])
             self.assertEqual(path.stat().st_size, len(data))
 
 

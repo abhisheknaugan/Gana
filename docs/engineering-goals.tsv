@@ -9,7 +9,7 @@ T01	terrain	Multiresolution streamed terrain	Traverse expanding terrain regions 
 T02	terrain	Erosion and geological surface authoring	Compare editable terrain against surveyed reference landscapes	planned	-	-	-
 T03	terrain	GPU terrain material blending with tiled detail	Verify close and distant detail without repeated bake artifacts or seam discontinuities	planned	-	-	-
 T04	terrain	Layered terrain editing and persistence	Save reload and undo edits across tile boundaries	planned	-	-	-
-W01	world	Hierarchical world indexing and streaming	Traverse dense and sparse expanding worlds while reporting IO memory and latency	planned	-	-	-
+W01	world	Hierarchical world indexing and streaming	Traverse dense and sparse expanding worlds while reporting IO memory and latency	building	docs/engineering-evidence/scene-scale.md	-	-
 W02	world	Precision across large coordinates	Test movement physics audio and rendering across origin changes	planned	-	-	-
 W03	world	Persistent world changes and recovery	Replay edits after interruption and verify deterministic restoration	planned	-	-	-
 W04	world	Predictive multi-observer residency	Test fast reversals multiple players and cameras under memory pressure	planned	-	-	-

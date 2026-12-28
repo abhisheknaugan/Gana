@@ -1,7 +1,6 @@
 //! Heightmap preview and transactional tiled import.
 use gana_core::{Scene, TiledHeightmap, MAX_TERRAIN_SIDE};
 use std::{
-    io::Read,
     path::Path,
     sync::{mpsc, Arc},
 };
@@ -42,19 +41,7 @@ impl Import {
         if !png && !pgm {
             return Err("Choose a binary PGM or grayscale PNG heightmap".into());
         }
-        let limit = if png {
-            gana_assets::MAX_HEIGHTMAP_PNG_BYTES
-        } else {
-            TiledHeightmap::MAX_BYTES
-        };
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > limit {
-            return Err("Heightmap source exceeds the supported size".into());
-        }
+        let mut bytes = gana_assets::read_heightmap_source(path, png)?;
         if png {
             bytes = gana_assets::png_heightmap_pgm(&bytes)?;
         }
@@ -105,11 +92,28 @@ impl Import {
         }
         let (width, depth) = self.dimensions;
         let grid = TiledHeightmap::grid_for_dimensions(width, depth, side)?;
-        let sample_bytes = (width + grid[0] - 1) * (depth + grid[1] - 1) * size_of::<f32>();
+        let sample_bytes = width
+            .checked_add(grid[0] - 1)
+            .and_then(|w| {
+                depth
+                    .checked_add(grid[1] - 1)
+                    .and_then(|d| w.checked_mul(d))
+            })
+            .and_then(|n| n.checked_mul(size_of::<f32>()))
+            .ok_or("Terrain sample count overflow")?;
         let vertices = sample_bytes / size_of::<f32>();
-        let cells = (width - 1) * (depth - 1);
+        let cells = (width - 1)
+            .checked_mul(depth - 1)
+            .ok_or("Terrain cell count overflow")?;
         // Base positions, normals and triangle indices. Excludes caches and GPU storage.
-        let mesh_bytes = vertices * size_of::<[f32; 6]>() + cells * size_of::<[u32; 6]>();
+        let mesh_bytes = vertices
+            .checked_mul(size_of::<[f32; 6]>())
+            .and_then(|v| {
+                cells
+                    .checked_mul(size_of::<[u32; 6]>())
+                    .and_then(|c| v.checked_add(c))
+            })
+            .ok_or("Terrain mesh size overflow")?;
         Ok(Plan {
             side,
             spacing,

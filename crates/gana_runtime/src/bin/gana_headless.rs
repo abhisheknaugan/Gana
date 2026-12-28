@@ -1,6 +1,5 @@
 use gana_core::scene_io;
 use gana_runtime::{run_headless, MAX_HEADLESS_TICKS};
-use std::io::Read;
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
@@ -49,16 +48,7 @@ fn run() -> Result<(), String> {
         return Err("Tick limit exceeded".into());
     }
     let path = std::path::Path::new(&path);
-    let scene = if path.is_dir() {
-        scene_io::load_bundle(path)?
-    } else {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
-        scene_io::decode(&text)?
-    };
+    let scene = scene_io::load_scene(path)?;
     let report = run_headless(&scene, ticks)?;
     if expected.is_some_and(|value| value != report.fingerprint) {
         return Err(format!(

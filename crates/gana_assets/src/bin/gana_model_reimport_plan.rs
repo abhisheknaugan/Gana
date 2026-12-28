@@ -1,20 +1,7 @@
 //! Inspect or verify model reimports without changing project files.
 use gana_assets::{plan_model_reimports_in_project, reimport_changed_models, AssetRegistry};
 use gana_core::scene_io;
-use std::{io::Read, path::Path};
-
-fn read_text(path: &Path, limit: usize) -> Result<String, String> {
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(limit as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    if text.len() > limit {
-        return Err("Input exceeds size limit".into());
-    }
-    Ok(text)
-}
+use std::path::Path;
 
 fn run() -> Result<(), String> {
     const USAGE: &str = "Usage: gana_model_reimport_plan PROJECT_ROOT REGISTRY SCENE_OR_BUNDLE [--verify] CHANGED_PATH...";
@@ -40,11 +27,7 @@ fn run() -> Result<(), String> {
     }
     let mut registry = AssetRegistry::load(Path::new(&registry_path))?;
     let scene_path = Path::new(&scene_path);
-    let mut scene = if scene_path.is_dir() {
-        scene_io::load_bundle(scene_path)?
-    } else {
-        scene_io::decode(&read_text(scene_path, scene_io::MAX_SCENE_BYTES)?)?
-    };
+    let mut scene = scene_io::load_scene(scene_path)?;
     let changed = paths
         .iter()
         .map(|path| {

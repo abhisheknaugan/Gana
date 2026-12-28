@@ -68,9 +68,32 @@ pub fn encode_png_texture(texture: &Texture) -> Vec<u8> {
 pub const MAX_HEIGHTMAP_PNG_BYTES: usize = gana_core::TiledHeightmap::MAX_BYTES + 1024 * 1024;
 
 /// Convert a grayscale PNG to a binary PGM heightmap. Sixteen-bit samples are preserved.
-/// Dimensions follow the tiled heightmap limit, independently of texture limits.
+/// PNG dimensions follow the decoder's budget, independently of binary PGM import.
 pub fn png_heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
     png::heightmap_pgm(bytes)
+}
+
+/// Read a heightmap source. PNG retains the decoder's bounded allocation budget.
+/// Binary PGM samples are sized by their validated header.
+pub fn read_heightmap_source(path: &Path, png: bool) -> Result<Vec<u8>, String> {
+    if png {
+        return read_file(path, MAX_HEIGHTMAP_PNG_BYTES);
+    }
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        bytes
+            .try_reserve(count)
+            .map_err(|_| "Insufficient memory for heightmap source")?;
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    Ok(bytes)
 }
 
 /// Import a bounded image for use as a terrain layer.

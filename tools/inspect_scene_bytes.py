@@ -42,8 +42,6 @@ def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> di
             mesh_id = current["id"]
             if not mesh_id.isdecimal() or mesh_id in meshes_by_id:
                 raise ValueError("Invalid or duplicate mesh ID")
-            if len(meshes_by_id) >= 100_000:
-                raise ValueError("Too many mesh records for comparison")
             meshes_by_id[mesh_id] = {key: value for key, value in current.items()
                                      if key != "sequence"}
         # Sequence number makes equal sizes deterministic without comparing dicts.
@@ -57,7 +55,7 @@ def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> di
         lines = records(stream)
         header, size = next(lines, (b"", 0))
         match = re.fullmatch(rb"gana-scene ([0-9]+)\r?\n?", header)
-        if not match or not 1 <= int(match[1]) <= 61:
+        if not match or not 1 <= int(match[1]) <= 67:
             raise ValueError("Unsupported scene header")
         version = int(match[1])
         categories["header"] = size
@@ -96,8 +94,8 @@ def inspect_scene(path: Path, top: int = 10, include_meshes: bool = False) -> di
     meshes = [entry[2] for entry in sorted(largest, key=lambda entry: entry[:2], reverse=True)]
     for mesh in meshes:
         del mesh["sequence"]
-    result = {"version": version, "input_bytes": total, "inline_limit_bytes": INLINE_LIMIT,
-              "headroom_bytes": INLINE_LIMIT - total, "category_bytes": dict(categories),
+    result = {"version": version, "input_bytes": total, "legacy_threshold_bytes": INLINE_LIMIT,
+              "above_legacy_threshold": total > INLINE_LIMIT, "category_bytes": dict(categories),
               "mesh_count": mesh_count, "largest_meshes": meshes}
     if include_meshes:
         result["meshes_by_id"] = meshes_by_id

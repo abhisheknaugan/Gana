@@ -3746,10 +3746,6 @@ impl Editor {
         format!("{base} {}", self.scene.objects.len())
     }
     pub fn add_cube(&mut self) {
-        if self.scene.objects.len() >= 100_000 {
-            self.status = "Scene object limit reached".into();
-            return;
-        }
         let Some(id) = self.scene.next_id() else {
             self.status = "No object IDs available".into();
             return;
@@ -4052,9 +4048,6 @@ impl Editor {
 
     pub fn add_water(&mut self) {
         let result = (|| -> Result<Scene, String> {
-            if self.scene.objects.len() >= 100_000 {
-                return Err("Scene object limit reached".into());
-            }
             let id = self.scene.next_id().ok_or("No object IDs available")?;
             let asset = MeshAsset::new("Water".into(), gana_core::water_mesh()?)?;
             let mut next = self.scene.clone();
@@ -4098,16 +4091,11 @@ impl Editor {
     pub fn add_terrain_field(&mut self, field: gana_core::HeightField) {
         let result = (|| -> Result<(Scene, usize), String> {
             let id = self.scene.next_id().ok_or("No object IDs available")?;
-            if self.scene.objects.len() >= 100_000 {
-                return Err("Scene object limit reached".into());
-            }
+
             let asset = MeshAsset::new("Terrain".into(), field.to_mesh()?)?;
             let mut next = self.scene.clone();
             let mesh = next.add_asset(asset)?;
             if next.terrain(mesh).is_none() {
-                if next.terrains.len() >= 256 {
-                    return Err("Terrain asset limit reached".into());
-                }
                 next.terrains.push(gana_core::TerrainAsset { mesh, field });
             }
             let name = self.unique_name("Terrain");
@@ -4619,10 +4607,8 @@ impl Editor {
             };
             let first = self.scene.next_id().ok_or("No object IDs available")?;
             let count = self.scatter_count.clamp(1, 128);
-            if first.checked_add(count as u64 - 1).is_none()
-                || self.scene.objects.len() + count > 100_000
-            {
-                return Err("Scene object limit reached".into());
+            if first.checked_add(count as u64 - 1).is_none() {
+                return Err("No object IDs available".into());
             }
             let center = world[index].translation;
             let mut copies = Vec::new();
@@ -4777,9 +4763,6 @@ impl Editor {
             next.assets.retain(|a| a.id != old);
         }
         if next.terrain(mesh).is_none() {
-            if next.terrains.len() >= 256 {
-                return Err("Terrain asset limit reached".into());
-            }
             next.terrains.push(gana_core::TerrainAsset { mesh, field });
         }
         Ok(next)
@@ -4932,9 +4915,6 @@ impl Editor {
 
     pub fn bake_top_decal(&mut self) {
         let result = (|| -> Result<Scene, String> {
-            if self.scene.objects.len() >= 100_000 {
-                return Err("Scene object limit reached".into());
-            }
             let object = self
                 .selected
                 .and_then(|i| self.scene.objects.get(i))
@@ -5125,9 +5105,6 @@ impl Editor {
 
     pub fn bake_view_decal(&mut self) {
         let result = (|| -> Result<Scene, String> {
-            if self.scene.objects.len() >= 100_000 {
-                return Err("Scene object limit reached".into());
-            }
             let index = self.selected.ok_or("Select an imported mesh first")?;
             let object = self
                 .scene
@@ -5185,9 +5162,8 @@ impl Editor {
         self.import_with_source(asset, None);
     }
     pub fn import_mesh_sections(&mut self, assets: Vec<MeshAsset>, path: Option<String>) {
-        if assets.is_empty() || assets.len() > 100_000usize.saturating_sub(self.scene.objects.len())
-        {
-            self.status = "Mesh sections exceed the scene object limit".into();
+        if assets.is_empty() {
+            self.status = "No mesh sections to import".into();
             return;
         }
         let mut next = self.scene.clone();
@@ -5638,9 +5614,6 @@ impl Editor {
         }
     }
     fn place_in_scene(&self, scene: &mut Scene, id: u64) -> Result<(), String> {
-        if scene.objects.len() >= 100_000 {
-            return Err("Scene object limit reached".into());
-        }
         let name = scene.asset(id).ok_or("Missing mesh asset")?.name.clone();
         let object_id = scene.next_id().ok_or("No object IDs available")?;
         scene.objects.push(SceneObject {
@@ -5711,9 +5684,7 @@ impl Editor {
         let (Ok(indices), Some(first)) = (self.scene.subtree(root), self.scene.next_id()) else {
             return;
         };
-        if first.checked_add(indices.len() as u64 - 1).is_none()
-            || self.scene.objects.len() + indices.len() > 100_000
-        {
+        if first.checked_add(indices.len() as u64 - 1).is_none() {
             self.status = "Cannot duplicate this hierarchy".into();
             return;
         }

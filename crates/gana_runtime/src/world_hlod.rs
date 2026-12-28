@@ -452,10 +452,7 @@ impl WorldHlodBundle {
             *used = self.clock;
             proxy.clone()
         } else {
-            let text = read_text(
-                &cell_file(&self.root, cell),
-                scene_io::MAX_SCENE_BYTES as u64,
-            )?;
+            let text = scene_io::read_scene_text(&cell_file(&self.root, cell))?;
             let proxy = scene_io::decode(&text)?;
             if proxy.asset(entry.mesh).is_none()
                 || entry

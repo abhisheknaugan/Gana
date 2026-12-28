@@ -29,6 +29,9 @@ Read the [engine reference study](engine-reference-study.md) for the Decima, CRY
 
 The register contains the individual acceptance goals. These programs are coordinated workstreams. Select focused batches across their dependencies and keep existing working paths usable.
 
+The [scene scale evidence](engineering-evidence/scene-scale.md) records removal
+of the old aggregate scene limit and the remaining memory and streaming work.
+
 ## Integration starts during construction
 
 1. At design time, name producers, consumers, ownership, identity, serialization, editor entry points and failure behavior. Use the domain contract register as the starting point.

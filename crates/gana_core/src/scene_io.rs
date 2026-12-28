@@ -11,10 +11,9 @@ pub const MAX_SCENE_LOCALIZATION_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SCENE_CINEMATIC_BYTES: usize = 1024 * 1024;
 const MAX_VISUAL_GRAPH_BYTES: usize = 64 * 1024;
 pub const MAX_VISUAL_UI_BYTES: usize = 4 * 1024 * 1024;
-const MAX_OBJECTS: usize = 100_000;
-pub const MAX_SCENE_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_BUNDLE_TERRAIN_BYTES: usize = 512 * 1024 * 1024;
-pub const MAX_BUNDLE_TERRAIN_SAMPLES: usize = 4 * 1024 * 1024;
+/// Historical inline scene threshold, retained for comparison in diagnostics.
+pub const LEGACY_INLINE_SCENE_BYTES: usize = 32 * 1024 * 1024;
+
 const MAX_BUNDLE_MESH_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 const MESH_ZLIB_MAGIC: &[u8; 8] = b"GANAMSH1";
 
@@ -299,6 +298,48 @@ fn validate_visual_ui(text: &str) -> Result<(), String> {
         return Err("Invalid scene UI document".into());
     }
     Ok(())
+}
+
+/// Read a scene file in chunks without a fixed aggregate byte ceiling.
+/// The current scene decoder still materializes the document and scene in memory.
+pub fn read_scene_text(path: &Path) -> Result<String, String> {
+    read_scene_text_cancellable(path, &|| false)
+}
+
+/// Read a scene file with cooperative cancellation and fallible buffer growth.
+pub fn read_scene_text_cancellable(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Scene path is not a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err("Scene read cancelled".into());
+        }
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        bytes
+            .try_reserve(count)
+            .map_err(|_| "Insufficient memory for scene document")?;
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+/// Load either an inline scene file or a scene bundle directory.
+pub fn load_scene(path: &Path) -> Result<Scene, String> {
+    if path.is_dir() {
+        load_bundle(path)
+    } else {
+        decode(&read_scene_text(path)?)
+    }
 }
 
 /// Write beside the destination and replace it only after the new data is complete.
@@ -899,9 +940,7 @@ fn account_bundle_terrain(
         .1
         .checked_add(width * depth)
         .ok_or("Terrain bundle exceeds its budget")?;
-    if next_bytes > MAX_BUNDLE_TERRAIN_BYTES || next_samples > MAX_BUNDLE_TERRAIN_SAMPLES {
-        return Err("Terrain bundle exceeds its budget".into());
-    }
+
     *totals = (next_bytes, next_samples);
     Ok(())
 }
@@ -991,8 +1030,10 @@ fn prepare_bundle(scene: &Scene, measure_mesh_bytes: bool) -> Result<PreparedBun
     }
     let mut meshes = std::collections::HashMap::new();
     let mut mesh_bytes = 0usize;
+    let terrain_meshes: std::collections::HashSet<_> =
+        scene.terrains.iter().map(|t| t.mesh).collect();
     for asset in &scene.assets {
-        if scene.terrain(asset.id).is_some() {
+        if terrain_meshes.contains(&asset.id) {
             continue;
         }
         let document = mesh_document(asset)?;
@@ -1110,26 +1151,10 @@ fn read_bundle_manifest_cancellable(
 ) -> Result<String, String> {
     let path = directory.join("scene.gana-scene");
     let metadata = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-    if !metadata.file_type().is_file() || metadata.len() > MAX_SCENE_BYTES as u64 {
+    if !metadata.file_type().is_file() {
         return Err("Invalid scene bundle manifest".into());
     }
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 64 * 1024];
-    loop {
-        if cancelled() {
-            return Err("Scene bundle manifest read cancelled".into());
-        }
-        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
-        if count == 0 {
-            break;
-        }
-        if count > MAX_SCENE_BYTES - bytes.len() {
-            return Err("Invalid scene bundle manifest".into());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let text = read_scene_text_cancellable(&path, cancelled)?;
     if !matches!(
         text.lines().next(),
         Some(
@@ -1141,13 +1166,14 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 62"
                 | "gana-scene 63"
                 | "gana-scene 64"
+                | "gana-scene 65"
+                | "gana-scene 66"
+                | "gana-scene 67"
         )
     ) {
         return Err("Unsupported scene bundle".into());
     }
-    if text.len() > MAX_SCENE_BYTES {
-        return Err("Invalid scene bundle manifest".into());
-    }
+
     Ok(text)
 }
 
@@ -1168,7 +1194,6 @@ fn bundle_reference_sizes(
     directory: &Path,
     manifest: &str,
 ) -> Result<std::collections::HashMap<String, u64>, String> {
-    let mut total = manifest.len() as u64;
     let mut ids = std::collections::HashSet::new();
     let mut sizes = std::collections::HashMap::new();
     for line in manifest
@@ -1176,8 +1201,8 @@ fn bundle_reference_sizes(
         .filter(|line| line.starts_with("terrain-external "))
     {
         let (id, fingerprint) = external_terrain_reference(line)?;
-        if !ids.insert(id) || ids.len() > 256 {
-            return Err("Duplicate or excessive external terrain".into());
+        if !ids.insert(id) {
+            return Err("Duplicate external terrain".into());
         }
         let name = terrain_document_name(id, fingerprint);
         let metadata =
@@ -1187,12 +1212,7 @@ fn bundle_reference_sizes(
         {
             return Err("Invalid external terrain file".into());
         }
-        total = total
-            .checked_add(metadata.len())
-            .ok_or("Terrain bundle exceeds its budget")?;
-        if total > (MAX_SCENE_BYTES + MAX_BUNDLE_TERRAIN_BYTES) as u64 {
-            return Err("Terrain bundle exceeds its budget".into());
-        }
+
         sizes.insert(name, metadata.len());
     }
     sizes.extend(bundle_mesh_reference_sizes(directory, manifest)?);
@@ -1333,9 +1353,6 @@ fn encode_with_terrain_refs(
     terrain_refs: Option<&std::collections::HashMap<u64, u64>>,
     mesh_refs: Option<&std::collections::HashMap<u64, u64>>,
 ) -> Result<String, String> {
-    if scene.objects.len() > MAX_OBJECTS {
-        return Err("Scene has too many objects".into());
-    }
     scene.world_transforms()?;
     scene.organization.validate(scene)?;
     scene.validate_vegetation_bindings()?;
@@ -1636,8 +1653,10 @@ fn encode_with_terrain_refs(
         )
         .map_err(|e| e.to_string())?;
     }
+    let terrain_meshes: std::collections::HashSet<_> =
+        scene.terrains.iter().map(|t| t.mesh).collect();
     for asset in &scene.assets {
-        if scene.terrain(asset.id).is_some() {
+        if terrain_meshes.contains(&asset.id) {
             encode_terrain_mesh_reference(asset, &mut out)?;
         } else if let Some(refs) = mesh_refs {
             let fingerprint = refs
@@ -1647,9 +1666,6 @@ fn encode_with_terrain_refs(
                 .map_err(|e| e.to_string())?;
         } else {
             mesh_io::encode(asset, &mut out)?;
-        }
-        if out.len() > MAX_SCENE_BYTES {
-            return Err("Scene exceeds the 32 MB limit".into());
         }
     }
     for source in &scene.asset_sources {
@@ -1744,9 +1760,7 @@ fn encode_with_terrain_refs(
         }
         out.push('\n');
     }
-    if out.len() > MAX_SCENE_BYTES {
-        return Err("Scene exceeds the 32 MB limit".into());
-    }
+
     Ok(out)
 }
 
@@ -1764,10 +1778,8 @@ fn decode_with_terrains(
     mut staged: Option<&mut std::collections::HashMap<u64, (crate::TerrainAsset, usize)>>,
     mut staged_meshes: Option<&mut std::collections::HashMap<u64, (crate::MeshAsset, u64)>>,
 ) -> Result<(Scene, usize), String> {
-    if text.len() > MAX_SCENE_BYTES {
-        return Err("Scene exceeds the 32 MB limit".into());
-    }
     let mut lines = text.lines();
+    let mut terrain_ids = std::collections::HashMap::new();
     let version = match lines.next() {
         Some("gana-scene 67") => 67,
         Some("gana-scene 66") => 66,
@@ -2442,8 +2454,8 @@ fn decode_with_terrains(
         }
         if version >= 54 && line.starts_with("terrain-external ") {
             let (id, fingerprint) = external_terrain_reference(line)?;
-            if scene.terrains.len() >= 256 || scene.terrains.iter().any(|t| t.mesh == id) {
-                return Err("Duplicate or excessive external terrain".into());
+            if terrain_ids.insert(id, scene.terrains.len()).is_some() {
+                return Err("Duplicate external terrain".into());
             }
             let (terrain, bytes) = if let Some(staged) = staged.as_mut() {
                 staged
@@ -2458,10 +2470,14 @@ fn decode_with_terrains(
             continue;
         }
         if version >= 17 && line.starts_with("terrain ") {
-            if scene.terrains.len() >= 256 {
-                return Err("Too many terrain assets".into());
+            let terrain = crate::TerrainAsset::decode(line)?;
+            if terrain_ids
+                .insert(terrain.mesh, scene.terrains.len())
+                .is_some()
+            {
+                return Err("Duplicate terrain asset".into());
             }
-            scene.terrains.push(crate::TerrainAsset::decode(line)?);
+            scene.terrains.push(terrain);
             continue;
         }
         if version >= 52 && line.starts_with("terrain-mesh ") {
@@ -2485,11 +2501,8 @@ fn decode_with_terrains(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let name = String::from_utf8(bytes).map_err(|_| invalid())?;
-            let terrain = scene
-                .terrains
-                .iter()
-                .find(|terrain| terrain.mesh == id)
-                .ok_or_else(invalid)?;
+            let index = *terrain_ids.get(&id).ok_or_else(invalid)?;
+            let terrain = &scene.terrains[index];
             let asset = crate::MeshAsset::new(name, terrain.field.to_mesh()?)?;
             if asset.id != id {
                 return Err("Terrain mesh reference does not match heightfield".into());
@@ -2797,9 +2810,6 @@ fn decode_with_terrains(
             name,
             transform,
         });
-        if scene.objects.len() > MAX_OBJECTS {
-            return Err("Scene has too many objects".into());
-        }
     }
     if version >= 67 {
         scene.weather = Some(crate::WeatherTimeline::new(weather_keys)?);
@@ -2859,6 +2869,74 @@ fn validate_transform(transform: &Transform) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_read_cancels_before_allocating() {
+        let path =
+            std::env::temp_dir().join(format!("gana-cancel-scene-{}.gana", std::process::id()));
+        std::fs::write(&path, "gana-scene 53\n").unwrap();
+        assert!(read_scene_text_cancellable(&path, &|| true)
+            .unwrap_err()
+            .contains("cancelled"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn terrain_scene_exceeds_previous_asset_count() {
+        let mut scene = Scene::default();
+        for height in 0..257 {
+            let field = crate::HeightField::flat(2, 2, 1., height as f32).unwrap();
+            let mesh = field.to_mesh().unwrap().content_id();
+            scene
+                .add_terrain_asset("Terrain".into(), crate::TerrainAsset { mesh, field })
+                .unwrap();
+        }
+        assert_eq!(scene.terrains.len(), 257);
+        assert_eq!(decode(&encode(&scene).unwrap()).unwrap(), scene);
+    }
+
+    #[test]
+    fn weather_bundle_loads_all_current_scene_versions() {
+        let scene = Scene {
+            weather: Some(
+                crate::WeatherTimeline::new(vec![crate::WeatherKey {
+                    hour: 12.,
+                    weather: crate::Weather::default(),
+                }])
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        let path = std::env::temp_dir().join(format!("gana-weather-bundle-{}", std::process::id()));
+        save_bundle(&path, &scene).unwrap();
+        assert_eq!(load_bundle(&path).unwrap(), scene);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "large scene round trip stress test"]
+    fn scene_exceeds_legacy_byte_and_object_thresholds() {
+        let mut scene = Scene::default();
+        let name = "Landscape object ".repeat(12);
+        scene.objects = (1..=100_001)
+            .map(|id| SceneObject {
+                id,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: name.clone(),
+                transform: Transform::default(),
+            })
+            .collect();
+        let text = encode(&scene).unwrap();
+        assert!(text.len() > LEGACY_INLINE_SCENE_BYTES);
+        let path =
+            std::env::temp_dir().join(format!("gana-large-scene-{}.gana", std::process::id()));
+        save_text(&path, &text).unwrap();
+        drop(text);
+        assert_eq!(load_scene(&path).unwrap(), scene);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn mesh_reader_stages_only_matching_verified_revisions() {
@@ -2945,7 +3023,7 @@ mod tests {
                 .add_asset(crate::MeshAsset::new(format!("Texture {color}"), mesh).unwrap())
                 .unwrap();
         }
-        assert!(encode(&scene).unwrap_err().contains("32 MB"));
+        assert!(encode(&scene).unwrap().len() > LEGACY_INLINE_SCENE_BYTES);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -2955,7 +3033,7 @@ mod tests {
             std::process::id()
         ));
         save_bundle(&directory, &scene).unwrap();
-        assert!(bundle_serialized_size(&directory).unwrap() < MAX_SCENE_BYTES as u64);
+        assert!(bundle_serialized_size(&directory).unwrap() < LEGACY_INLINE_SCENE_BYTES as u64);
         assert!(
             std::fs::metadata(directory.join("scene.gana-scene"))
                 .unwrap()
@@ -3103,19 +3181,14 @@ mod tests {
     }
 
     #[test]
-    fn terrain_bundle_budget_rejects_overflow_without_changing_totals() {
+    fn terrain_bundle_accounting_rejects_overflow_without_changing_totals() {
         let field = crate::HeightField::flat(2, 2, 1., 0.).unwrap();
         let terrain = crate::TerrainAsset { mesh: 1, field };
-        let mut totals = (
-            MAX_BUNDLE_TERRAIN_BYTES - 10,
-            MAX_BUNDLE_TERRAIN_SAMPLES - 4,
-        );
+        let mut totals = (512 * 1024 * 1024, 4 * 1024 * 1024);
         account_bundle_terrain(&mut totals, 10, &terrain).unwrap();
-        let full = totals;
-        assert!(account_bundle_terrain(&mut totals, 1, &terrain).is_err());
-        assert_eq!(totals, full);
+        let previous = totals;
         assert!(account_bundle_terrain(&mut totals, usize::MAX, &terrain).is_err());
-        assert_eq!(totals, full);
+        assert_eq!(totals, previous);
     }
 
     #[test]
@@ -3268,7 +3341,7 @@ mod tests {
                 .add_terrain_asset("Ground".into(), crate::TerrainAsset { mesh, field })
                 .unwrap();
         }
-        assert_eq!(encode(&scene).unwrap_err(), "Scene exceeds the 32 MB limit");
+        assert!(encode(&scene).unwrap().len() > LEGACY_INLINE_SCENE_BYTES);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -3280,7 +3353,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().metadata().unwrap().len())
             .sum();
-        assert!(bytes > MAX_SCENE_BYTES as u64);
+        assert!(bytes > LEGACY_INLINE_SCENE_BYTES as u64);
         println!("Bundle bytes: {bytes}");
         assert_eq!(load_bundle(&directory).unwrap(), scene);
         std::fs::remove_dir_all(directory).unwrap();

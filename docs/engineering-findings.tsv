@@ -1,5 +1,5 @@
 id	domain	source	observation	goal	status	evidence
-F01	world	crates/gana_core/src/scene_io.rs	MAX_SCENE_BYTES declares a 32 MiB scene bound. Trace its use and test partitioned alternatives.	W01	open	-
+F01	world	crates/gana_core/src/scene_io.rs	Historical aggregate 32 MiB scene bound removed. Full document residency remains under W01.	W01	resolved	docs/engineering-evidence/scene-scale.md
 F02	assets	crates/gana_assets/src/lib.rs	MAX_FILE and geometry buffer counts may constrain large imports. Trace entry points and streaming alternatives.	A02	open	-
 F03	assets	crates/gana_assets/src/registry.rs	MAX_DEPENDENCIES may constrain large dependency graphs. Test partitioning and diagnostics.	A03	open	-
 F04	audio	crates/gana_core/src/audio.rs	MAX_AUDIO_EMITTERS and MAX_SCENE_AUDIO_SAMPLES require workload and residency review.	S02	open	-

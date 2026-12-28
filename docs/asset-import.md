@@ -207,7 +207,7 @@ Click Import in the Scene panel or press Ctrl+I. Choose a glTF, GLB or OBJ file.
 
 The example at `examples/assets/pyramid.gltf` includes its buffer in the file. Imported meshes are stored once per content ID in the scene file. Instances share that geometry. Saving and reopening a scene does not require the original model files.
 
-The scene text format has a 32 MiB limit. Deleting an instance leaves its
+The scene text format has no fixed aggregate byte limit. Deleting an instance leaves its
 imported mesh in the scene asset collection. Textures are encoded as hex, so
 their saved size can be much larger than the source image. The core API
 `scene_io::embedded_mesh_sizes` reports the exact serialized bytes per mesh,
@@ -328,7 +328,8 @@ PNG textures support 1, 2, 4 and 8-bit grayscale or indexed samples, and 8 or 16
 
 The packed metallic-roughness map uses green for roughness and blue for metallic. Both channels are linear and multiply the material factors. Import `examples/assets/metallic-roughness-quad.gltf` to preview the map. On Windows, `cargo run -p gana_editor -- --metallic-roughness-smoke-test` compares rendered pixels with and without the map.
 
-The prototype limits each mesh to 200,000 vertices and 300,000 triangles. Scene files are limited to 32 MB. Input files and buffers also have size limits. External buffer paths cannot leave the model folder.
+Mesh and source format limits still apply. Scene files have no fixed aggregate
+byte limit. External buffer paths cannot leave the model folder.
 
 Select an object and open Material in the inspector to edit its color, roughness and metallic factors from 0 to 1. Editing creates an object override for all its material slots. Reset restores the imported materials. Changes support undo and redo.
 

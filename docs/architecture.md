@@ -2023,8 +2023,8 @@ before updating it. Impulses are world-space linear impulses divided by mass.
 The play session exposes corresponding methods that affect simulation state
 without changing the authoring scene. Angular impulses remain unsupported.
 
-Scene saves currently embed mesh records and decoded textures in a bounded
-32 MiB text document. Mesh size diagnostics reuse the save encoder to measure
+Scene saves can embed mesh records and decoded textures in a text document.
+The former 32 MiB aggregate limit has been removed. Mesh size diagnostics reuse the save encoder to measure
 each record. Explicit removal checks object, terrain, vegetation and LOD references
 and removes the associated scene-local source registration. Callers must protect
 references held by external documents such as HLOD. Instance deletion leaves
@@ -2259,13 +2259,13 @@ zlib implementation. It preserves alpha and writes checked PNG chunks.
 Scene format 52 stores generated terrain meshes as references to their heightfields.
 Loading rebuilds the mesh and checks its content ID. The terrain record still contains
 heights, paint and source layer textures. Other meshes remain embedded. Older scene
-formats, including 51, remain readable. The 32 MiB scene limit still applies.
+formats, including 51, remain readable. The former aggregate scene limit has been removed.
 Round-trip tests cover compact references and legacy full mesh records.
 
 Scene format 53 optionally run-encodes repeated terrain height bits and paint
 weights. The encoder uses raw hex when runs would be larger. Decoding checks
 run lengths, total sample count and paint weights before constructing a field.
-Older raw records remain readable. The 32 MiB scene cap still applies.
+Older raw records remain readable. Scene scale is subject to available memory.
 
 Prefab capture now includes the heightfield behind each referenced terrain mesh.
 Placement and linked sync share identical terrain data and reject conflicting
@@ -2288,22 +2288,20 @@ and writes the manifest after its terrain files. `load_bundle` derives filenames
 from numeric IDs and document fingerprints, rejects non-regular files and checks
 the fingerprints and regenerated mesh IDs. Fingerprints detect accidental changes
 and do not provide cryptographic authentication.
-The manifest remains limited to 32 MiB. External terrain documents have an
-8 MiB per-file limit, a 512 MiB combined limit and a 4,194,304-sample budget.
-The headless runtime accepts a bundle directory in place of a scene file.
-The editor does not yet open bundles directly.
+The manifest has no fixed aggregate byte limit. External terrain documents
+retain per-document validation. The headless runtime and editor accept bundles.
 
 Use `cargo run -p gana_runtime --bin gana_scene_bundle -- pack SCENE NEW_DIRECTORY`
 to create a bundle. Use `check DIRECTORY` to validate it or
-`unpack DIRECTORY NEW_SCENE` to write an ordinary scene if it fits the scene cap.
+`unpack DIRECTORY NEW_SCENE` to write an ordinary scene.
 Pack and unpack require new outputs. Use `update SCENE_OR_BUNDLE EXISTING_DIRECTORY`
 to replace a valid bundle manifest after its terrain documents are written.
 Serialize updates to the same directory.
 
 The ignored release stress test `terrain_bundle_exceeds_inline_scene_cap`
 round-trips 17 terrain fields with four 256 by 256 layers each. The local run
-produced 35,655,594 bundle bytes and confirmed ordinary scene encoding exceeded
-the 32 MiB cap. This synthetic case does not measure production streaming.
+produced 35,655,594 bundle bytes and exceeded the former 32 MiB scene cap.
+This historical synthetic case does not measure production streaming.
 Run `cargo test --release -p gana_core terrain_bundle_exceeds_inline_scene_cap -- --ignored --nocapture`
 to repeat it.
 
@@ -3722,3 +3720,14 @@ the canonical world root. A cancellable worker prepares roots and tables, and
 the render thread installs GPU resources with a per-frame operation budget.
 Bindings for known manifests can change without discarding resident pages.
 New manifests rebuild the registry. GPU traversal qualification remains open.
+
+## Scene scale and resource pressure
+
+Scene files and bundle manifests no longer have a fixed aggregate byte or object
+count ceiling. The editor and runtime use a shared chunked reader with optional
+cancellation. Bundle terrain assets are indexed by identity, and binary PGM
+terrain can be tiled beyond the former 4,097-sample axis bound. Per-document
+validation and device budgets remain in force. The current scene codec and
+terrain importer still materialize data in memory. Incremental storage and
+representative streaming qualification remain open under W01. See the
+[scene scale evidence](engineering-evidence/scene-scale.md) for tests and limits.

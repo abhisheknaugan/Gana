@@ -38,17 +38,13 @@ crates/gana_core/src/morph_animation.rs	MAX_DOCUMENT_BYTES	16 * 1024 * 1024
 crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLES	1_000_000
 crates/gana_core/src/particles.rs	MAX_SCENE_PARTICLE_EMITTERS	256
 crates/gana_core/src/scene_io.rs	MAX_BUNDLE_MESH_DOCUMENT_BYTES	256 * 1024 * 1024
-crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_BYTES	512 * 1024 * 1024
-crates/gana_core/src/scene_io.rs	MAX_BUNDLE_TERRAIN_SAMPLES	4 * 1024 * 1024
-crates/gana_core/src/scene_io.rs	MAX_OBJECTS	100_000
-crates/gana_core/src/scene_io.rs	MAX_SCENE_BYTES	32 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_SCENE_CINEMATIC_BYTES	1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_SCENE_LOCALIZATION_BYTES	4 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_VISUAL_GRAPH_BYTES	64 * 1024
 crates/gana_core/src/scene_io.rs	MAX_VISUAL_UI_BYTES	4 * 1024 * 1024
 crates/gana_core/src/terrain.rs	MAX_DOCUMENT_BYTES	8 * 1024 * 1024
-crates/gana_core/src/terrain.rs	MAX_TERRAINS	256
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_LAYER_SIDE	256
+crates/gana_core/src/terrain.rs	MAX_TERRAIN_OPERATION_TILES	256
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_SIDE	257
 crates/gana_core/src/terrain_layers.rs	MAX_SIDE	super::MAX_TERRAIN_LAYER_SIDE
 crates/gana_core/src/terrain_pgm.rs	MAX_BYTES	MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097

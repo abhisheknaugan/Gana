@@ -1,7 +1,6 @@
 //! Inspect the serialized size of a saved scene without changing it.
 use gana_core::scene_io;
 use json::JsonValue;
-use std::io::Read;
 
 fn json_report(
     inline_encoding: &Result<usize, String>,
@@ -14,7 +13,7 @@ fn json_report(
 ) -> Result<JsonValue, String> {
     let mut report = json::object! {
         version: 1, bundled: bundled, input_bytes: input_bytes,
-        inline_limit_bytes: scene_io::MAX_SCENE_BYTES,
+        legacy_inline_threshold_bytes: scene_io::LEGACY_INLINE_SCENE_BYTES,
         mesh_bytes: meshes.iter().map(|m| m.bytes).sum::<usize>(),
         texture_bytes: meshes.iter().map(|m| m.texture_bytes).sum::<usize>(),
         terrain_bytes: terrains.iter().map(|t| t.bytes).sum::<usize>(),
@@ -23,7 +22,8 @@ fn json_report(
     match inline_encoding {
         Ok(bytes) => {
             report["inline_bytes"] = (*bytes).into();
-            report["inline_headroom_bytes"] = (scene_io::MAX_SCENE_BYTES - bytes).into();
+            report["above_legacy_threshold"] =
+                (*bytes > scene_io::LEGACY_INLINE_SCENE_BYTES).into();
         }
         Err(error) => report["inline_encoding_error"] = error.as_str().into(),
     }
@@ -88,11 +88,7 @@ fn run() -> Result<(), String> {
             scene_io::bundle_serialized_size(path)?,
         )
     } else {
-        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut text = String::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|error| error.to_string())?;
+        let text = scene_io::read_scene_text(path)?;
         let scene = scene_io::decode(&text)?;
         (scene, text.len() as u64)
     };
@@ -142,14 +138,13 @@ fn run() -> Result<(), String> {
     // A readable older file can exceed the cap when encoded in the current format.
     match inline_encoding {
         Ok(bytes) => {
-            println!(
-                "Current encoding bytes: {} / {}",
-                bytes,
-                scene_io::MAX_SCENE_BYTES
-            );
+            println!("Current encoding bytes: {bytes}");
             let change = bytes as i64 - input_bytes as i64;
             println!("Resave change bytes: {change:+}");
-            println!("Save headroom bytes: {}", scene_io::MAX_SCENE_BYTES - bytes);
+            println!(
+                "Legacy inline threshold bytes: {}",
+                scene_io::LEGACY_INLINE_SCENE_BYTES
+            );
             let other_bytes = bytes
                 .checked_sub(mesh_bytes + terrain_bytes)
                 .ok_or("Scene record sizes exceed file size")?;

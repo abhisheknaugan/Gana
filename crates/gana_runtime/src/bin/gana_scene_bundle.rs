@@ -1,20 +1,9 @@
 //! Pack, validate, inspect, update or unpack a scene bundle.
 use gana_core::scene_io;
-use std::{
-    io::{Read, Write},
-    path::Path,
-};
+use std::{io::Write, path::Path};
 
 fn read_scene(path: &Path) -> Result<gana_core::Scene, String> {
-    if path.is_dir() {
-        return scene_io::load_bundle(path);
-    }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    scene_io::decode(&text)
+    scene_io::load_scene(path)
 }
 
 fn write_new(path: &Path, text: &str) -> Result<(), String> {

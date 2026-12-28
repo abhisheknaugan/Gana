@@ -113,7 +113,7 @@ struct SeamFinalizer {
 impl TerrainSeamSetup {
     /// Begin capturing a selection one tile at a time.
     pub fn begin_capture(count: usize) -> Result<Self, String> {
-        if count == 0 || count > super::super::MAX_TERRAINS {
+        if count == 0 || count > super::super::MAX_TERRAIN_OPERATION_TILES {
             return Err("Select between 1 and 256 terrain objects".into());
         }
         Ok(Self {
@@ -149,7 +149,7 @@ impl TerrainSeamSetup {
     pub fn begin_from_assets(
         selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
     ) -> Result<Self, String> {
-        if selected.is_empty() || selected.len() > super::super::MAX_TERRAINS {
+        if selected.is_empty() || selected.len() > super::super::MAX_TERRAIN_OPERATION_TILES {
             return Err("Select between 1 and 256 terrain objects".into());
         }
         let count = selected.len();

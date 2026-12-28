@@ -292,7 +292,7 @@ impl WorldHlodCrossBundle {
             *used = self.clock;
             return Ok(asset.clone());
         }
-        let text = read(&file(&self.root, key), scene_io::MAX_SCENE_BYTES as u64)?;
+        let text = scene_io::read_scene_text(&file(&self.root, key))?;
         let scene = scene_io::decode(&text)?;
         let asset = scene.asset(mesh).ok_or("Missing cross-cell mesh")?.clone();
         let bytes = text.len() as u64;

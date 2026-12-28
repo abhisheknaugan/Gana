@@ -182,13 +182,9 @@ impl WorldCellStore {
         if self.is_bundle(cell)? {
             return scene_io::bundle_serialized_size(&self.bundle_path(cell));
         }
-        let size = std::fs::metadata(self.path(cell))
+        Ok(std::fs::metadata(self.path(cell))
             .map_err(|e| e.to_string())?
-            .len();
-        if size > scene_io::MAX_SCENE_BYTES as u64 {
-            return Err("World cell exceeds scene size limit".into());
-        }
-        Ok(size)
+            .len())
     }
 
     /// Read the actual bytes so a changed file cannot bypass a caller's budget.
@@ -204,28 +200,12 @@ impl WorldCellStore {
         cell: CellCoord,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Scene, u64), String> {
-        let mut file = std::fs::File::open(self.path(cell)).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        let mut chunk = [0u8; 64 * 1024];
-        loop {
-            if cancelled() {
-                return Err("World cell load cancelled".into());
-            }
-            let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
-            if count == 0 {
-                break;
-            }
-            if count > scene_io::MAX_SCENE_BYTES - bytes.len() {
-                return Err("World cell exceeds scene size limit".into());
-            }
-            bytes.extend_from_slice(&chunk[..count]);
-        }
-        let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-        let scene = scene_io::decode(text)?;
+        let text = scene_io::read_scene_text_cancellable(&self.path(cell), cancelled)?;
+        let scene = scene_io::decode(&text)?;
         if cancelled() {
             return Err("World cell load cancelled".into());
         }
-        Ok((scene, bytes.len() as u64))
+        Ok((scene, text.len() as u64))
     }
 
     /// Check cancellation between terrain documents. An in-progress file read
@@ -501,16 +481,7 @@ impl WorldBundle {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, String> {
         let store = WorldCellStore::open(root)?;
         let catalog = store.load_catalog()?;
-        let file =
-            std::fs::File::open(store.root.join("global.gana")).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > scene_io::MAX_SCENE_BYTES {
-            return Err("Global scene exceeds size limit".into());
-        }
-        let global = scene_io::decode(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
+        let global = scene_io::load_scene(&store.root.join("global.gana"))?;
         if !global.objects.is_empty()
             || !global.box_colliders.is_empty()
             || !global.box_distance_limits.is_empty()
@@ -965,7 +936,7 @@ mod tests {
         let bundle = WorldBundle::export_new_with_terrain_bundles(&root, &scene, 100.).unwrap();
         let cell = CellCoord { x: 0, z: 0 };
         let size = bundle.store.serialized_size(cell).unwrap();
-        assert!(size > scene_io::MAX_SCENE_BYTES as u64);
+        assert!(size > scene_io::LEGACY_INLINE_SCENE_BYTES as u64);
         let config = StreamConfig {
             load_distance: 20.,
             unload_distance: 30.,

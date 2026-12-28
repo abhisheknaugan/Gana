@@ -1,7 +1,7 @@
 //! Export a streamed world with its virtual texture products.
 use gana_core::scene_io;
 use gana_runtime::WorldBundle;
-use std::{io::Read, path::Path};
+use std::path::Path;
 
 fn run() -> Result<(), String> {
     const USAGE: &str = "Usage: gana_world_export_portable SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE [--asset-root DIRECTORY]";
@@ -22,11 +22,7 @@ fn run() -> Result<(), String> {
     let (scene, root) = if input.is_dir() {
         (scene_io::load_bundle(input)?, input)
     } else {
-        let file = std::fs::File::open(input).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
+        let text = scene_io::read_scene_text(input)?;
         let root = input
             .parent()
             .filter(|p| !p.as_os_str().is_empty())

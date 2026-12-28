@@ -31,7 +31,8 @@ pub use seams::{
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
-const MAX_TERRAINS: usize = 256;
+// Seam analysis currently processes at most this many selected tiles per operation.
+const MAX_TERRAIN_OPERATION_TILES: usize = 256;
 const DEFAULT_TERRAIN_WEIGHTS: [u8; 4] = [255, 0, 0, 0];
 
 fn terrain_weight(weights: Option<&[[u8; 4]]>, index: usize) -> [u8; 4] {
@@ -434,9 +435,7 @@ impl Scene {
         if exists.is_some_and(|t| t != &terrain) {
             return Err("Terrain conflicts with an existing terrain".into());
         }
-        if exists.is_none() && self.terrains.len() >= MAX_TERRAINS {
-            return Err("Too many terrain assets".into());
-        }
+
         let is_new = exists.is_none();
         let id = self.add_asset(crate::MeshAsset::new(name, mesh)?)?;
         if is_new {
@@ -465,15 +464,14 @@ impl Scene {
     }
 
     pub(crate) fn validate_terrains(&self) -> Result<(), String> {
-        if self.terrains.len() > MAX_TERRAINS {
-            return Err("Too many terrain assets".into());
-        }
+        let assets: std::collections::HashMap<_, _> =
+            self.assets.iter().map(|asset| (asset.id, asset)).collect();
         let mut seen = HashSet::new();
         for terrain in &self.terrains {
             if !seen.insert(terrain.mesh) {
                 return Err("Duplicate terrain asset".into());
             }
-            let asset = self.asset(terrain.mesh).ok_or("Missing terrain mesh")?;
+            let asset = assets.get(&terrain.mesh).ok_or("Missing terrain mesh")?;
             if terrain.field.to_mesh()?.content_id() != asset.id {
                 return Err("Terrain heightfield does not match its mesh".into());
             }

@@ -1,18 +1,6 @@
 //! Preview a linked prefab sync without changing either input.
 use gana_core::{prefab::Prefab, scene_io};
-use std::{io::Read, path::Path};
-
-fn read_limited(path: &Path, limit: usize) -> Result<String, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(limit as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    if text.len() > limit {
-        return Err("Input exceeds the size limit".into());
-    }
-    Ok(text)
-}
+use std::path::Path;
 
 fn run() -> Result<(), String> {
     const USAGE: &str =
@@ -39,15 +27,8 @@ fn run() -> Result<(), String> {
         }
     }
     let path = Path::new(&scene_path);
-    let scene = if path.is_dir() {
-        scene_io::load_bundle(path)?
-    } else {
-        scene_io::decode(&read_limited(path, scene_io::MAX_SCENE_BYTES)?)?
-    };
-    let prefab = Prefab::decode(&read_limited(
-        Path::new(&prefab_path),
-        scene_io::MAX_SCENE_BYTES + 32,
-    )?)?;
+    let scene = scene_io::load_scene(path)?;
+    let prefab = Prefab::decode(&scene_io::read_scene_text(Path::new(&prefab_path))?)?;
     let preview = prefab.preview_linked_sync(&scene, root, revert)?;
     if json_output {
         let mut properties = json::JsonValue::new_array();

@@ -10,10 +10,11 @@ python tools/inspect_scene_bytes.py scene.gana-scene --top 10
 The report counts bytes in the input file, including line endings. It separates
 mesh records, terrain records, terrain mesh references, object records and other
 data. The largest meshes include material, texture, vertex and triangle byte
-counts. Negative headroom means the file exceeds the 32 MiB inline scene limit.
+counts. The legacy threshold flag identifies files above the former 32 MiB limit.
+The scene codec no longer enforces that aggregate limit.
 
 The scanner reads long records in bounded chunks and never changes the input.
-It recognizes scene headers through version 61 and reports record sizes without
+It recognizes scene headers through version 67 and reports record sizes without
 validating their contents. It cannot inspect unsaved editor state or determine
 which assets are referenced. Use the engine's `gana_scene_inspect` command on
 loadable scenes for validated asset usage and current-encoding size estimates.
@@ -48,6 +49,6 @@ when it reduces size, with a 256 MiB decoded document safety bound. Existing
 uncompressed mesh documents remain readable. Budgeted bundle loads stage mesh
 and terrain documents in separate steps. Budgets count serialized bytes, and
 each document is decoded as a unit. The assembled scene retains its meshes in memory.
-The single-file save path retains its 32 MiB limit. Measure memory and load time
+The single-file save path has no fixed aggregate byte limit. Measure memory and load time
 with representative assets before treating bundles as a complete streaming
 solution.

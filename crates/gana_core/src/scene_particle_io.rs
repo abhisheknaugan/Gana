@@ -38,11 +38,6 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
                 }
                 write!(out, " texture-ref:{id:016x}").map_err(|e| e.to_string())?;
             } else {
-                if out.len().saturating_add(texture.pixels().len() * 2 + 32)
-                    > crate::scene_io::MAX_SCENE_BYTES
-                {
-                    return Err("Scene exceeds the 32 MB limit".into());
-                }
                 write!(out, " texture:{}:{}:", texture.width(), texture.height())
                     .map_err(|e| e.to_string())?;
                 for byte in texture.pixels() {

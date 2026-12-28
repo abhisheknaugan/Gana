@@ -1,6 +1,6 @@
 //! Extract one embedded terrain into a standalone document without changing the scene.
 use gana_core::{scene_io, TerrainAsset};
-use std::io::{Read, Write};
+use std::io::Write;
 
 fn run() -> Result<(), String> {
     const USAGE: &str = "Usage: gana_terrain_extract SCENE_OR_BUNDLE MESH_ID OUTPUT";
@@ -21,12 +21,7 @@ fn run() -> Result<(), String> {
     let terrain: TerrainAsset = if path.is_dir() {
         scene_io::BundleTerrainReader::open(path)?.load(id)?
     } else {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
-        scene_io::decode(&text)?
+        scene_io::load_scene(path)?
             .terrains
             .into_iter()
             .find(|terrain| terrain.mesh == id)

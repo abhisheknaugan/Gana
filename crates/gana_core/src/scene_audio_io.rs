@@ -19,9 +19,6 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
             write!(out, "{:08x}", sample.to_bits()).map_err(|e| e.to_string())?;
         }
         out.push('\n');
-        if out.len() > crate::scene_io::MAX_SCENE_BYTES {
-            return Err("Scene exceeds the 32 MB limit".into());
-        }
     }
     for emitter in &scene.audio_emitters {
         let bus = match emitter.bus {

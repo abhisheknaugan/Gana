@@ -127,7 +127,7 @@ fn layout_with_pairs<'a>(
     scene: &'a crate::Scene,
     ids: &[u64],
 ) -> Result<(Vec<Tile<'a>>, Vec<[usize; 2]>), String> {
-    if ids.is_empty() || ids.len() > super::MAX_TERRAINS {
+    if ids.is_empty() || ids.len() > super::MAX_TERRAIN_OPERATION_TILES {
         return Err("Select between 1 and 256 terrain objects".into());
     }
     // Resolve the selection in one scene scan even when the scene contains many
@@ -175,7 +175,7 @@ fn layout_from_assets<'a>(
 fn aligned_tiles_from_assets<'a>(
     selected: &[(&'a crate::SceneObject, &'a crate::TerrainAsset)],
 ) -> Result<Vec<Tile<'a>>, String> {
-    if selected.is_empty() || selected.len() > super::MAX_TERRAINS {
+    if selected.is_empty() || selected.len() > super::MAX_TERRAIN_OPERATION_TILES {
         return Err("Select between 1 and 256 terrain objects".into());
     }
     let mut unique = BTreeSet::new();
@@ -477,9 +477,7 @@ fn install_fields(
             }
         }
     }
-    if next.terrains.len() > super::MAX_TERRAINS {
-        return Err("Terrain asset limit reached; protect external references and remove unused terrain assets".into());
-    }
+
     Ok((
         next,
         TileUpdate {
@@ -741,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_respects_external_and_source_references_at_the_asset_limit() {
+    fn cleanup_respects_external_and_source_references_above_the_legacy_asset_limit() {
         let (mut scene, ids) = scene_with_changed_tile();
         for height in 10..262 {
             let field = HeightField::flat(2, 2, 1.0, height as f32).unwrap();
@@ -751,20 +749,22 @@ mod tests {
         }
         assert_eq!(scene.terrains.len(), 254);
         let old = scene.objects[0].mesh.unwrap();
-        let original = scene.clone();
-        assert!(scene
+        let mut retained = scene.clone();
+        retained
             .stitch_terrain_seams(&ids, TerrainSeamPolicy::Average)
-            .is_err());
-        assert_eq!(scene, original);
-        assert!(scene
+            .unwrap();
+        assert!(retained.asset(old).is_some());
+        let mut protected = scene.clone();
+        let protected_result = protected
             .stitch_terrain_seams_with_cleanup(&ids, TerrainSeamPolicy::Average, &[old])
-            .is_err());
-        assert_eq!(scene, original);
+            .unwrap();
+        assert!(!protected_result.removed_meshes.contains(&old));
+        assert!(protected.asset(old).is_some());
         let result = scene
             .stitch_terrain_seams_with_cleanup(&ids, TerrainSeamPolicy::Average, &[])
             .unwrap();
         assert!(result.removed_meshes.contains(&old));
-        assert!(scene.terrains.len() <= super::super::MAX_TERRAINS);
+        assert!(scene.terrains.len() >= 254);
         assert!(scene.asset(old).is_none());
 
         let (mut scene, ids) = scene_with_changed_tile();

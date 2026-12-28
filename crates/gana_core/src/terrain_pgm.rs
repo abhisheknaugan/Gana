@@ -1,5 +1,5 @@
-//! Bounded binary PGM decoding and seamless heightfield tiling.
-use super::{HeightField, MAX_TERRAINS, MAX_TERRAIN_SIDE};
+//! Binary PGM decoding and seamless heightfield tiling.
+use super::{HeightField, MAX_TERRAIN_SIDE};
 
 const MAX_MAP_SIDE: usize = (MAX_TERRAIN_SIDE - 1) * 16 + 1;
 
@@ -23,10 +23,10 @@ pub struct TerrainHeightTile {
 }
 
 impl<'a> TiledHeightmap<'a> {
-    /// Maximum source dimension supported by tiled terrain import.
+    /// Maximum dimension supported by the bounded PNG decoder.
     pub const MAX_SIDE: usize = MAX_MAP_SIDE;
 
-    /// Maximum accepted source size, including the bounded PGM header.
+    /// Source budget used by the PNG conversion path.
     pub const MAX_BYTES: usize = MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097;
 
     /// Decode P5 with 8-bit or big-endian 16-bit samples. Gana spacing and
@@ -97,15 +97,16 @@ impl<'a> TiledHeightmap<'a> {
         let width: usize = tokens[1].parse().map_err(|_| fail())?;
         let depth: usize = tokens[2].parse().map_err(|_| fail())?;
         let max: u32 = tokens[3].parse().map_err(|_| fail())?;
-        if !(2..=MAX_MAP_SIDE).contains(&width)
-            || !(2..=MAX_MAP_SIDE).contains(&depth)
-            || !(1..=65535).contains(&max)
-        {
+        if width < 2 || depth < 2 || !(1..=65535).contains(&max) {
             return Err(fail());
         }
         let stride = if max < 256 { 1 } else { 2 };
         let pixels = &bytes[pos..];
-        if pixels.len() != width * depth * stride {
+        let expected = width
+            .checked_mul(depth)
+            .and_then(|n| n.checked_mul(stride))
+            .ok_or_else(fail)?;
+        if pixels.len() != expected {
             return Err(fail());
         }
         let map = Self {
@@ -197,7 +198,7 @@ impl<'a> TiledHeightmap<'a> {
         self.field(0, 0, self.width, self.depth)
     }
 
-    /// Number of tiles on each axis, checked against the scene terrain limit.
+    /// Number of tiles on each axis for the requested tile size.
     pub fn tile_grid(&self, tile_side: usize) -> Result<[usize; 2], String> {
         Self::grid_for_dimensions(self.width, self.depth, tile_side)
     }
@@ -208,7 +209,7 @@ impl<'a> TiledHeightmap<'a> {
         depth: usize,
         tile_side: usize,
     ) -> Result<[usize; 2], String> {
-        if !(2..=MAX_MAP_SIDE).contains(&width) || !(2..=MAX_MAP_SIDE).contains(&depth) {
+        if width < 2 || depth < 2 {
             return Err("Invalid heightmap dimensions".into());
         }
         if !(2..=MAX_TERRAIN_SIDE).contains(&tile_side) {
@@ -217,9 +218,7 @@ impl<'a> TiledHeightmap<'a> {
         let step = tile_side - 1;
         let nx = (width - 1).div_ceil(step);
         let nz = (depth - 1).div_ceil(step);
-        if nx * nz > MAX_TERRAINS {
-            return Err("Heightmap requires too many terrain tiles".into());
-        }
+
         Ok([nx, nz])
     }
 
@@ -228,7 +227,11 @@ impl<'a> TiledHeightmap<'a> {
     pub fn tiles(&self, tile_side: usize) -> Result<Vec<TerrainHeightTile>, String> {
         let [nx, nz] = self.tile_grid(tile_side)?;
         let step = tile_side - 1;
-        let mut tiles = Vec::with_capacity(nx * nz);
+        let count = nx.checked_mul(nz).ok_or("Terrain tile count overflow")?;
+        let mut tiles = Vec::new();
+        tiles
+            .try_reserve_exact(count)
+            .map_err(|_| "Insufficient memory for terrain tiles")?;
         for z in 0..nz {
             for x in 0..nx {
                 let (sx, sz) = (x * step, z * step);
@@ -259,11 +262,25 @@ impl crate::Scene {
     /// Reject gaps, overlaps with different heights and incompatible spacing.
     /// The result is centered on the selected extent when imported again.
     pub fn encode_tiled_heightmap_pgm(&self, objects: &[u64]) -> Result<Vec<u8>, String> {
-        use std::collections::BTreeSet;
-        if objects.is_empty() || objects.len() > MAX_TERRAINS {
-            return Err("Select between 1 and 256 terrain objects".into());
+        use std::collections::{BTreeSet, HashMap};
+        if objects.is_empty() {
+            return Err("Select at least one terrain object".into());
         }
         let mut seen = BTreeSet::new();
+        let mut objects_by_id = HashMap::new();
+        objects_by_id
+            .try_reserve(self.objects.len())
+            .map_err(|_| "Insufficient memory for terrain object index")?;
+        for object in &self.objects {
+            objects_by_id.insert(object.id, object);
+        }
+        let mut fields_by_mesh = HashMap::new();
+        fields_by_mesh
+            .try_reserve(self.terrains.len())
+            .map_err(|_| "Insufficient memory for terrain index")?;
+        for terrain in &self.terrains {
+            fields_by_mesh.insert(terrain.mesh, &terrain.field);
+        }
         let mut fields = Vec::with_capacity(objects.len());
         let mut spacing = None;
         let (mut min_x, mut min_z) = (f64::INFINITY, f64::INFINITY);
@@ -271,11 +288,7 @@ impl crate::Scene {
             if !seen.insert(id) {
                 return Err("Duplicate terrain object".into());
             }
-            let object = self
-                .objects
-                .iter()
-                .find(|o| o.id == id)
-                .ok_or("Unknown terrain object")?;
+            let object = objects_by_id.get(&id).ok_or("Unknown terrain object")?;
             if object.parent.is_some()
                 || object.transform.rotation != [0.0; 3]
                 || object.transform.scale != [1.0; 3]
@@ -289,7 +302,7 @@ impl crate::Scene {
             }
             let field = object
                 .mesh
-                .and_then(|mesh| self.terrain(mesh))
+                .and_then(|mesh| fields_by_mesh.get(&mesh).copied())
                 .ok_or("Object is not terrain")?;
             let (width, depth, step) = field.dimensions();
             if spacing.is_some_and(|s| s != step) {
@@ -312,21 +325,29 @@ impl crate::Scene {
             let (gx, gz) = ((x - min_x) / step, (z - min_z) / step);
             if (gx - gx.round()).abs() > 0.001
                 || (gz - gz.round()).abs() > 0.001
-                || gx > MAX_MAP_SIDE as f64
-                || gz > MAX_MAP_SIDE as f64
+                || !gx.is_finite()
+                || !gz.is_finite()
+                || gx < 0.0
+                || gz < 0.0
+                || gx >= usize::MAX as f64
+                || gz >= usize::MAX as f64
             {
                 return Err("Terrain objects do not align to a supported sample grid".into());
             }
             let (x, z) = (gx.round() as usize, gz.round() as usize);
             let (w, d, _) = field.dimensions();
-            width = width.max(x + w);
-            depth = depth.max(z + d);
-            if width > MAX_MAP_SIDE || depth > MAX_MAP_SIDE {
-                return Err("Exported heightmap exceeds the size limit".into());
-            }
+            width = width.max(x.checked_add(w).ok_or("Heightmap width overflow")?);
+            depth = depth.max(z.checked_add(d).ok_or("Heightmap depth overflow")?);
             placements.push((field, x, z));
         }
-        let mut samples = vec![None; width * depth];
+        let sample_count = width
+            .checked_mul(depth)
+            .ok_or("Heightmap sample count overflow")?;
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(sample_count)
+            .map_err(|_| "Insufficient memory for heightmap export")?;
+        samples.resize(sample_count, None);
         for (field, x, z) in placements {
             let (w, d, _) = field.dimensions();
             for row in 0..d {
@@ -348,7 +369,12 @@ impl crate::Scene {
         let max = samples.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let max = if max == min { min + 1.0 } else { max };
         let mut out = format!("P5\n# gana-spacing {spacing}\n# gana-height-range {min} {max}\n{width} {depth}\n65535\n").into_bytes();
-        out.reserve(samples.len() * 2);
+        let bytes = samples
+            .len()
+            .checked_mul(2)
+            .ok_or("Heightmap byte count overflow")?;
+        out.try_reserve(bytes)
+            .map_err(|_| "Insufficient memory for heightmap export")?;
         for height in samples {
             let sample = (((height - min) / (max - min)).clamp(0.0, 1.0) * 65535.0).round() as u16;
             out.extend_from_slice(&sample.to_be_bytes());
@@ -368,30 +394,54 @@ impl crate::Scene {
             return Err("Invalid terrain name".into());
         }
         let tiles = map.tiles(tile_side)?;
-        if self.objects.len().saturating_add(tiles.len()) > 100_000 {
-            return Err("Scene object limit reached".into());
-        }
+
         let mut next = self.clone();
-        let mut ids = Vec::with_capacity(tiles.len());
-        for tile in tiles {
-            let id = next.next_id().ok_or("No object IDs available")?;
+        let first = next.next_id().ok_or("No object IDs available")?;
+        let count = u64::try_from(tiles.len()).map_err(|_| "Terrain tile count overflow")?;
+        first
+            .checked_add(count.saturating_sub(1))
+            .ok_or("No object IDs available")?;
+        let mut assets: std::collections::HashMap<_, _> = next
+            .assets
+            .iter()
+            .enumerate()
+            .map(|(index, asset)| (asset.id, index))
+            .collect();
+        let mut terrains: std::collections::HashMap<_, _> = next
+            .terrains
+            .iter()
+            .enumerate()
+            .map(|(index, terrain)| (terrain.mesh, index))
+            .collect();
+        let mut ids = Vec::new();
+        ids.try_reserve_exact(tiles.len())
+            .map_err(|_| "Insufficient memory for terrain IDs")?;
+        next.objects
+            .try_reserve(tiles.len())
+            .map_err(|_| "Insufficient memory for terrain objects")?;
+        for (index, tile) in tiles.into_iter().enumerate() {
+            let id = first + index as u64;
             let tile_name = format!("{name} [{},{}]", tile.grid[0], tile.grid[1]);
             let asset = crate::MeshAsset::new(tile_name.clone(), tile.field.to_mesh()?)?;
             let mesh = asset.id;
-            let existing = next.terrains.iter().find(|terrain| terrain.mesh == mesh);
-            if existing.is_some_and(|terrain| terrain.field != tile.field) {
-                return Err("Terrain conflicts with an existing terrain".into());
-            }
-            let new_terrain = existing.is_none();
-            if new_terrain && next.terrains.len() >= MAX_TERRAINS {
-                return Err("Terrain asset limit reached".into());
-            }
-            next.add_asset(asset)?;
-            if new_terrain {
+            if let Some(&i) = terrains.get(&mesh) {
+                if next.terrains[i].field != tile.field {
+                    return Err("Terrain conflicts with an existing terrain".into());
+                }
+            } else {
+                terrains.insert(mesh, next.terrains.len());
                 next.terrains.push(crate::TerrainAsset {
                     mesh,
                     field: tile.field,
                 });
+            }
+            if let Some(&i) = assets.get(&mesh) {
+                if next.assets[i].mesh != asset.mesh {
+                    return Err("Mesh asset ID collision".into());
+                }
+            } else {
+                assets.insert(mesh, next.assets.len());
+                next.assets.push(asset);
             }
             next.objects.push(crate::SceneObject {
                 id,
@@ -456,14 +506,27 @@ mod tests {
     }
 
     #[test]
-    fn limits_tile_count_and_preserves_single_field_api() {
+    fn tiles_beyond_old_scene_limit_preserve_single_field_api() {
         let mut bytes = b"P5\n258 2\n255\n".to_vec();
         bytes.extend(vec![0; 258 * 2]);
         let map = TiledHeightmap::decode(&bytes).unwrap();
         assert!(map.single_field().is_err());
         assert!(HeightField::decode_pgm(&bytes).is_err());
         assert_eq!(map.tiles(257).unwrap().len(), 2);
-        assert!(map.tiles(2).is_err());
+        assert_eq!(map.tiles(2).unwrap().len(), 257);
+    }
+
+    #[test]
+    fn wide_heightmap_round_trips_beyond_png_dimension_budget() {
+        let mut bytes = b"P5\n4101 2\n255\n".to_vec();
+        bytes.extend((0..8202).map(|i| (i % 251) as u8));
+        let map = TiledHeightmap::decode(&bytes).unwrap();
+        assert_eq!(map.tile_grid(257).unwrap(), [17, 1]);
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Wide", &map, 257).unwrap();
+        let encoded = scene.encode_tiled_heightmap_pgm(&ids).unwrap();
+        let restored = TiledHeightmap::decode(&encoded).unwrap();
+        assert_eq!(restored.dimensions(), (4101, 2, 1.0));
     }
 
     #[test]

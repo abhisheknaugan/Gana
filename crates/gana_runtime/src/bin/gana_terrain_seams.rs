@@ -2,7 +2,7 @@
 use gana_core::{scene_io, Brush, BrushMode, Scene, TerrainSeamPolicy};
 use std::{
     ffi::OsStr,
-    io::{BufWriter, Read, Write},
+    io::{BufWriter, Write},
     path::Path,
     str::FromStr,
 };
@@ -10,15 +10,7 @@ use std::{
 const USAGE: &str = "Usage: gana_terrain_seams list INPUT | groups|inspect|check|paint-inspect|paint-check INPUT [OBJECT_ID ...] | normals INPUT NEW_CSV [OBJECT_ID ...] | stitch|paint-stitch INPUT NEW_BUNDLE average|lowest [OBJECT_ID ...] | sculpt INPUT NEW_BUNDLE raise|lower|smooth|flatten X Z RADIUS STRENGTH [OBJECT_ID ...] | paint INPUT NEW_BUNDLE X Z RADIUS STRENGTH LAYER [OBJECT_ID ...]";
 
 fn read_scene(path: &Path) -> Result<Scene, String> {
-    if path.is_dir() {
-        return scene_io::load_bundle(path);
-    }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut text = String::new();
-    file.take(scene_io::MAX_SCENE_BYTES as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    scene_io::decode(&text)
+    scene_io::load_scene(path)
 }
 
 fn parse<T: FromStr>(value: &OsStr) -> Result<T, String> {
