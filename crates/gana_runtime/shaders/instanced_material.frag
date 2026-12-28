@@ -2,6 +2,8 @@
 in vec3 world_position;
 in vec3 world_normal;
 in vec2 uv;
+in vec2 local_xz;
+flat in mat3 local_normal_model;
 out vec4 color;
 uniform int point_count;
 uniform int spot_count;
@@ -29,6 +31,11 @@ uniform float environment_reflection;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
 uniform float surface_wetness;
+uniform int water_surface;
+uniform int water_wave_count;
+uniform float water_seconds;
+uniform vec4 water_waves[16];
+uniform vec4 water_motion[16];
 uniform vec4 base_color;
 uniform vec3 emissive;
 uniform float roughness;
@@ -111,6 +118,19 @@ vec3 surface_normal() {
     sample_normal.xy *= normal_scale;
     return safe_normal(mat3(tangent, bitangent, n) * sample_normal, n);
 }
+vec3 water_normal() {
+    vec2 slope = vec2(0.0);
+    for (int i = 0; i < water_wave_count; ++i) {
+        vec4 wave = water_waves[i];
+        float k = 6.28318530718 / wave.w;
+        float phase = k * (dot(local_xz, wave.xy) - water_motion[i].x * water_seconds) + water_motion[i].y;
+        // Filter subpixel waves at grazing angles to prevent shimmering.
+        float footprint = fwidth(phase);
+        float weight = 1.0 - smoothstep(0.6, 3.0, footprint);
+        slope += wave.xy * (wave.z * k * cos(phase) * weight);
+    }
+    return safe_normal(local_normal_model * vec3(-slope.x, 1.0, -slope.y), vec3(0, 1, 0));
+}
 vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radiance) {
     float nl = max(dot(n, l), 0.0);
     if (nl <= 0.0) return vec3(0);
@@ -122,7 +142,7 @@ vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radi
     float distribution = a2 / max(PI * d * d, 0.000001);
     float k = (r + 1.0) * (r + 1.0) / 8.0;
     float geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
-    vec3 f0 = mix(vec3(0.04), base, m);
+    vec3 f0 = mix(vec3(water_surface != 0 ? 0.02 : 0.04), base, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     vec3 specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
     vec3 diffuse = (1.0 - fresnel) * (1.0 - m) * base / PI;
@@ -189,7 +209,7 @@ void main() {
     vec2 mr = has_metallic_roughness != 0 ? ((virtual_mask & 4) != 0 ? virtual_sample(uv, metallic_roughness_map, virtual_mr_table, virtual_sizes[2], virtual_settings[2]) : texture(metallic_roughness_map, uv)).gb : vec2(1);
     float r = clamp(roughness * mr.x * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
-    vec3 n = surface_normal();
+    vec3 n = water_surface != 0 ? water_normal() : surface_normal();
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
     vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color) * directional_visibility(n, l);
@@ -202,7 +222,7 @@ void main() {
         }
     }
     float nv = max(dot(n, v), 0.0001);
-    vec3 f0 = mix(vec3(0.04), base.rgb, m);
+    vec3 f0 = mix(vec3(water_surface != 0 ? 0.02 : 0.04), base.rgb, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
     float ao = has_occlusion != 0 ? mix(1.0, ((virtual_mask & 16) != 0 ? virtual_sample(uv, occlusion_map, virtual_occlusion_table, virtual_sizes[4], virtual_settings[4]) : texture(occlusion_map, uv)).r, occlusion_strength) : 1.0;
     vec3 emission = emissive * (has_emissive != 0 ? ((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_emissive_table, virtual_sizes[3], virtual_settings[3]) : texture(emissive_map, uv)).rgb : vec3(1));

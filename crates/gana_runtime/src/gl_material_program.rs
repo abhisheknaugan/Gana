@@ -123,6 +123,8 @@ pub struct GlMaterialProgram {
     api: GlMaterialApi,
     program: u32,
     depth: bool,
+    water_started: std::time::Instant,
+    water_waves: std::cell::RefCell<Option<gana_core::WaterWaves>>,
     virtual_mask: std::cell::Cell<i32>,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
@@ -154,7 +156,12 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 62] = [
+const UNIFORMS: [&str; 67] = [
+    "water_surface",
+    "water_wave_count",
+    "water_seconds",
+    "water_waves[0]",
+    "water_motion[0]",
     "shadow_enabled",
     "shadow_map",
     "shadow_clip",
@@ -266,6 +273,8 @@ impl GlMaterialProgram {
             api,
             program,
             depth,
+            water_started: std::time::Instant::now(),
+            water_waves: std::cell::RefCell::new(None),
             virtual_mask: std::cell::Cell::new(0),
             uniforms,
             frame_ready: std::cell::Cell::new(false),
@@ -483,6 +492,7 @@ impl GlMaterialProgram {
         let m = surface.material;
         unsafe {
             (self.api.use_program)(self.program);
+            (self.api.uniform_1i)(self.location("water_surface"), 0);
             (self.api.uniform_1i)(self.location("virtual_mask"), 0);
             (self.api.uniform_4fv)(self.location("base_color"), 1, m.base_color.as_ptr());
             (self.api.uniform_3fv)(self.location("emissive"), 1, m.emissive.as_ptr());
@@ -510,6 +520,52 @@ impl GlMaterialProgram {
         self.check()?;
         self.virtual_mask.set(0);
         Ok(())
+    }
+
+    /// Enable the scene's authored wave normals for the current water surface.
+    pub fn bind_water(&self, waves: &gana_core::WaterWaves) -> Result<(), String> {
+        if !self.frame_ready.get() {
+            return Err("Bind a valid material frame before water".into());
+        }
+        if self.depth {
+            return Ok(());
+        }
+        let mut cached = self.water_waves.borrow_mut();
+        unsafe {
+            (self.api.uniform_1i)(self.location("water_surface"), 1);
+            (self.api.uniform_1f)(
+                self.location("water_seconds"),
+                self.water_started.elapsed().as_secs_f32(),
+            );
+            if cached.as_ref() != Some(waves) {
+                let shapes: Vec<_> = waves
+                    .waves()
+                    .iter()
+                    .map(|w| [w.direction[0], w.direction[1], w.amplitude, w.wavelength])
+                    .collect();
+                let motion: Vec<_> = waves
+                    .waves()
+                    .iter()
+                    .map(|w| [w.speed, w.phase, 0., 0.])
+                    .collect();
+                (self.api.uniform_1i)(self.location("water_wave_count"), shapes.len() as i32);
+                if !shapes.is_empty() {
+                    (self.api.uniform_4fv)(
+                        self.location("water_waves[0]"),
+                        shapes.len() as i32,
+                        shapes.as_ptr().cast(),
+                    );
+                    (self.api.uniform_4fv)(
+                        self.location("water_motion[0]"),
+                        motion.len() as i32,
+                        motion.as_ptr().cast(),
+                    );
+                }
+                self.check()?;
+                *cached = Some(waves.clone());
+            }
+        }
+        self.check()
     }
 
     /// Enable virtual base-color sampling after binding the surface and atlas.

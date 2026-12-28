@@ -1152,6 +1152,9 @@ impl GlSceneRenderer {
                         crate::resolve_render_surface(mesh, range.material, override_material);
                     let maps = bind(key.mesh, range.material, mesh, surface)?;
                     program.bind_surface(surface, maps)?;
+                    if key.mesh == gana_core::water_mesh_id() {
+                        program.bind_water(&scene.water_waves)?;
+                    }
                     after_bind(key.mesh, range.material)
                 },
             )?;

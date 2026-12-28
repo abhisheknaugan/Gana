@@ -618,7 +618,7 @@ unsafe fn draw_apis() -> Result<(GlInstanceApi, GlDrawApi, GlTextureApi), String
 /// Exercise runtime mesh upload, instancing, multiple material textures, HDR
 /// storage and the compositor on the editor's current context.
 unsafe fn mesh_to_hdr_smoke(
-    target: &GlHdrTarget,
+    target: &mut GlHdrTarget,
     mapper: &GlToneMapper,
     material_api: GlMaterialApi,
     width: i32,
@@ -1044,6 +1044,79 @@ unsafe fn mesh_to_hdr_smoke(
         return Err("Projected mip rendering differs from full textures".into());
     }
     println!("Runtime projected archive mip smoke passed");
+    // Authored water waves must affect runtime lighting and reset with an empty spectrum.
+    {
+        let original_size = target.size();
+        target.resize(128, 128)?;
+        let mut water = Scene::default();
+        let id = water.add_asset(MeshAsset::new(
+            "Water smoke".into(),
+            gana_core::water_mesh()?,
+        )?)?;
+        water.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Water".into(),
+            transform: Transform {
+                rotation: [90., 0., 0.],
+                scale: [1.8; 3],
+                ..Transform::default()
+            },
+        });
+        let water_frame = MaterialFrame {
+            light_direction: [0.5, 0.3, 1.],
+            light_color: [1.; 3],
+            ambient_color: [0.7; 3],
+            sky_color: [0.7; 3],
+            ground_color: [0.3; 3],
+            ..frame
+        };
+        let batches = RenderBatcher::default().build(&water, water_frame.eye, |_| true, 128)?;
+        let mut samples = Vec::new();
+        for waves in [
+            gana_core::WaterWaves::new(vec![])?,
+            gana_core::WaterWaves::gentle(),
+            gana_core::WaterWaves::new(vec![])?,
+        ] {
+            water.water_waves = waves;
+            target.begin()?;
+            unsafe {
+                let clear: unsafe extern "system" fn(u32, i32, *const f32) =
+                    load(b"glClearBufferfv\0")?;
+                clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+                clear(0x1801, 0, [1.0_f32].as_ptr());
+            }
+            renderer.render(
+                &water,
+                &batches,
+                &mut textures,
+                &material_program,
+                &water_frame,
+            )?;
+            target.end([width as u32, height as u32])?;
+            mapper.composite(target, ToneMapper::new(0.)?, true)?;
+            let mut pixels = [0u8; 16 * 16 * 4];
+            unsafe {
+                glReadPixels(
+                    width / 2 - 8,
+                    height / 2 - 8,
+                    16,
+                    16,
+                    0x1908,
+                    0x1401,
+                    pixels.as_mut_ptr().cast(),
+                );
+            }
+            samples.push(pixels);
+        }
+        target.resize(original_size[0], original_size[1])?;
+        if samples[0] == samples[1] || samples[0] != samples[2] {
+            return Err("Runtime water wave shading or reset did not render correctly".into());
+        }
+        println!("Runtime authored water wave shading and reset smoke passed");
+    }
     // Exercise the integrated world path with a terrain plane facing the camera.
     let field = gana_core::HeightField::flat(9, 9, 0.2, 0.)?;
     let mut terrain_scene = Scene::default();
@@ -1998,7 +2071,8 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     if results[2][..3] != results[3][..3] {
         return Err("Runtime GPU and framebuffer sRGB outputs did not match".into());
     }
-    let _mesh_pixel = unsafe { mesh_to_hdr_smoke(&target, &mapper, material_api, width, height)? };
+    let _mesh_pixel =
+        unsafe { mesh_to_hdr_smoke(&mut target, &mapper, material_api, width, height)? };
     unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };

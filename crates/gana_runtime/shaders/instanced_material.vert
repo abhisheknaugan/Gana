@@ -8,10 +8,14 @@ uniform mat4 view_projection;
 out vec3 world_position;
 out vec3 world_normal;
 out vec2 uv;
+out vec2 local_xz;
+flat out mat3 local_normal_model;
 void main() {
     vec4 world = model * vec4(vertex_position, 1.0);
     world_position = world.xyz;
     world_normal = normal_model * vertex_normal;
     uv = vertex_uv;
+    local_xz = vertex_position.xz;
+    local_normal_model = normal_model;
     gl_Position = view_projection * world;
 }

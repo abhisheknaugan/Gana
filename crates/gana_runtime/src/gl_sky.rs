@@ -26,6 +26,11 @@ float fbm(vec2 p) {
     for(int i=0;i<5;i++) { v+=a*noise2(p); p=rot*p*2.03+vec2(13.1,7.7); a*=0.5; }
     return v;
 }
+float cloudField(vec2 p) {
+    vec2 warp=vec2(noise2(p*0.43+vec2(4.1,8.7)),noise2(p*0.43+vec2(19.2,2.4)))-0.5;
+    p+=warp*0.85;
+    return fbm(p*0.65)*0.78+fbm(p*2.0+vec2(17.2,3.4))*0.22;
+}
 vec3 encode(vec3 c) {
     return mix(12.92*c, 1.055*pow(max(c,vec3(0.0)),vec3(1.0/2.4))-0.055,
                step(vec3(0.0031308),c));
@@ -39,16 +44,19 @@ void main() {
     color += vec3(1.0,0.70,0.36)*0.20*exp(-angle*4.0);
     if(d.y>0.015) {
         vec2 p=d.xz/(d.y+0.12)*2.8;
-        float broad=fbm(p*0.65);
-        float detail=fbm(p*2.0+vec2(17.2,3.4));
+        float field=cloudField(p);
         float threshold=mix(0.95,0.03,cloudCoverage);
-        float density=smoothstep(threshold-0.115,threshold+0.115,broad*0.77+detail*0.23);
+        float density=smoothstep(threshold-0.085,threshold+0.085,field);
         density*=smoothstep(0.0,0.08,cloudCoverage);
         density*=smoothstep(0.015,0.19,d.y);
-        float edge=smoothstep(0.42,0.66,broad);
-        vec3 cloud=mix(vec3(0.54,0.62,0.70),vec3(0.95,0.96,0.97),edge);
-        cloud+=vec3(0.24,0.17,0.08)*pow(max(mu,0.0),12.0);
-        color=mix(color,cloud,density*0.82);
+        vec2 lightStep=normalize(sunDir.xz+vec2(0.0001))*0.22;
+        float towardLight=cloudField(p+lightStep);
+        float illumination=clamp(0.52+(field-towardLight)*5.0,0.0,1.0);
+        float thickness=smoothstep(threshold-0.02,threshold+0.19,field);
+        vec3 shade=mix(vec3(0.29,0.36,0.44),vec3(0.78,0.83,0.88),illumination);
+        vec3 cloud=mix(vec3(0.98,0.98,0.96),shade,thickness*0.78);
+        cloud+=vec3(1.0,0.75,0.43)*pow(max(mu,0.0),18.0)*(1.0-thickness*0.65)*0.45;
+        color=mix(color,cloud,density*0.94);
     }
     float disk=1.0-smoothstep(0.008,0.010,angle);
     color+=vec3(1.0,0.83,0.57)*(disk*2.5+0.30*exp(-angle*40.0));
