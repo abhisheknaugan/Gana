@@ -1318,6 +1318,14 @@ pub fn bundle_inventory(directory: &Path) -> Result<BundleInventory, String> {
 }
 
 pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
+    save_with(path, |file| file.write_all(data.as_bytes()))
+}
+
+/// Atomically replace a file after the writer succeeds and its data is synced.
+pub fn save_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
     let name = path.file_name().ok_or("Scene path has no file name")?;
     for attempt in 0..100 {
         let mut temp_name = name.to_os_string();
@@ -1332,9 +1340,7 @@ pub fn save_text(path: &Path, data: &str) -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         };
-        let result = file
-            .write_all(data.as_bytes())
-            .and_then(|()| file.sync_all());
+        let result = write(&mut file).and_then(|()| file.sync_all());
         drop(file);
         let result = result.and_then(|()| std::fs::rename(&temp, path));
         if result.is_err() {

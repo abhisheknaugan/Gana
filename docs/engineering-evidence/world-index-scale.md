@@ -14,10 +14,19 @@ debug test time. Focused tests cover large overhangs, overlapping sparse spans,
 ordered cell iteration, moves, coordinate-edge queries and catalog round trips.
 Workspace tests cover streaming and invalid observer handling.
 
+The sparse bounds use a lazily built bounding hierarchy. Edits invalidate the
+hierarchy and queries rebuild it on demand. A Windows release run with 40,000
+spatially separated large bounds and 1,000 queries measured 6.365 ms cold build,
+0.433 ms indexed queries and 87.001 ms linear queries. The outputs matched.
+
+World index and catalog files now read and write records incrementally through
+buffered IO. Writes use a temporary file and sync before replacement. Tests cover
+round trips, old byte ceilings and failed writes preserving the original file.
+
 ## Remaining work
 
-The index and document codecs still reside in memory. Large-bound queries scan
-the sparse item set, so workloads with many overlapping large items need a
-hierarchical index and representative profiling. Cell coordinates remain signed
-32-bit values. Loading very large documents needs incremental IO and memory
-qualification. This result does not qualify W01 for production.
+The index and catalog remain resident in memory. Queries with heavily overlapping
+bounds can visit many hierarchy nodes. Frequent edits can trigger repeated
+rebuilds. Cell coordinates remain signed 32-bit values. Large-world memory,
+mutation and IO qualification remain open. This result does not qualify W01 for
+production.

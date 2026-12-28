@@ -1,6 +1,6 @@
 use crate::{CellCoord, PartitionBounds, WorldPartition};
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::io::{BufRead, Cursor, Write};
 
 /// Maps each owning cell to its actual content bounds, including hierarchy overhangs.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,36 +68,53 @@ impl WorldCellCatalog {
     }
 
     pub fn encode(&self) -> Result<String, String> {
+        let mut bytes = Vec::new();
+        self.write_to(&mut bytes).map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    }
+
+    /// Write catalog records incrementally to a buffered writer.
+    pub fn write_to(&self, mut writer: impl Write) -> std::io::Result<()> {
         let version = if self.includes_collider_bounds { 2 } else { 1 };
-        let mut text = format!(
-            "gana-world-catalog {version}\ncell-size {}\n",
+        writeln!(
+            writer,
+            "gana-world-catalog {version}\ncell-size {}",
             self.cell_size
-        );
+        )?;
         for (cell, b) in &self.coverage {
             writeln!(
-                &mut text,
+                writer,
                 "cell {} {} {} {} {} {}",
                 cell.x, cell.z, b.min[0], b.min[1], b.max[0], b.max[1]
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
         }
-        Ok(text)
+        Ok(())
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        let mut lines = text.lines();
-        let includes_collider_bounds = match lines.next() {
+        Self::read_from(Cursor::new(text))
+    }
+
+    /// Read records incrementally without retaining the serialized document.
+    pub fn read_from(reader: impl BufRead) -> Result<Self, String> {
+        let mut lines = reader.lines();
+        let header = lines.next().transpose().map_err(|e| e.to_string())?;
+        let includes_collider_bounds = match header.as_deref() {
             Some("gana-world-catalog 1") => false,
             Some("gana-world-catalog 2") => true,
             _ => return Err("Unsupported world catalog format".into()),
         };
         let size = lines
             .next()
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .as_deref()
             .and_then(|s| s.strip_prefix("cell-size "))
             .and_then(|s| s.parse::<f64>().ok())
             .ok_or("Invalid world cell size")?;
         let mut coverage = BTreeMap::new();
         for line in lines {
+            let line = line.map_err(|e| e.to_string())?;
             let parts: Vec<_> = line.split_whitespace().collect();
             let ["cell", x, z, x0, z0, x1, z1] = parts.as_slice() else {
                 return Err("Invalid world catalog record".into());

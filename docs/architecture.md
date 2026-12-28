@@ -3807,3 +3807,5 @@ Runtime render batches now reuse the scene world-transform cache across frames. 
 Runtime visibility reuses immutable transform snapshots and still checks mesh bindings and bounds. Static batching indexes larger asset catalogs, groups terrain IDs for lookup and transfers instance storage into output batches. Upload tracking shares unchanged snapshots while preserving transactional updates and device recovery.
 
 World partitions store large bounds in a sparse set when expanding cell references would be expensive. Queries combine indexed cells with exact sparse-bound tests. Catalog and index documents no longer enforce fixed item, reference or byte ceilings.
+
+Large world bounds use a lazy bounding hierarchy for spatial queries. Index and catalog records stream through buffered file IO with atomic replacement on successful writes. The decoded indexes remain resident.

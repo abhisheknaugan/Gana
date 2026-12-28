@@ -1,7 +1,8 @@
 use crate::Scene;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
-use std::fmt::Write;
+use std::io::{BufRead, Cursor, Write};
+use std::sync::OnceLock;
 
 /// Maximum cell references stored for one item before using the sparse path.
 pub const MAX_CELLS_PER_ITEM: u64 = 4096;
@@ -74,13 +75,112 @@ impl PartitionBounds {
     }
 }
 
-/// Deterministic spatial index. An item is indexed in every cell touched by its bounds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
+struct WideNode {
+    bounds: PartitionBounds,
+    children: Option<(usize, usize)>,
+    range: std::ops::Range<usize>,
+}
+
+#[derive(Debug)]
+struct WideBoundsTree {
+    entries: Vec<(u64, PartitionBounds)>,
+    nodes: Vec<WideNode>,
+}
+
+impl WideBoundsTree {
+    fn build(items: &BTreeMap<u64, PartitionBounds>, wide: &BTreeSet<u64>) -> Self {
+        let mut tree = Self {
+            entries: wide.iter().map(|id| (*id, items[id])).collect(),
+            nodes: Vec::new(),
+        };
+        if !tree.entries.is_empty() {
+            tree.split(0, tree.entries.len());
+        }
+        tree
+    }
+
+    fn split(&mut self, start: usize, end: usize) -> usize {
+        let mut bounds = self.entries[start].1;
+        for &(_, other) in &self.entries[start + 1..end] {
+            for axis in 0..2 {
+                bounds.min[axis] = bounds.min[axis].min(other.min[axis]);
+                bounds.max[axis] = bounds.max[axis].max(other.max[axis]);
+            }
+        }
+        let index = self.nodes.len();
+        self.nodes.push(WideNode {
+            bounds,
+            children: None,
+            range: start..end,
+        });
+        if end - start > 8 {
+            let axis = usize::from(bounds.max[1] - bounds.min[1] > bounds.max[0] - bounds.min[0]);
+            let center = |b: PartitionBounds| b.min[axis] * 0.5 + b.max[axis] * 0.5;
+            let middle = start + (end - start) / 2;
+            self.entries[start..end].select_nth_unstable_by(middle - start, |a, b| {
+                center(a.1).total_cmp(&center(b.1)).then(a.0.cmp(&b.0))
+            });
+            let left = self.split(start, middle);
+            let right = self.split(middle, end);
+            self.nodes[index].children = Some((left, right));
+        }
+        index
+    }
+
+    fn query(&self, bounds: PartitionBounds, result: &mut BTreeSet<u64>) {
+        let mut stack = Vec::new();
+        if !self.nodes.is_empty() {
+            stack.push(0);
+        }
+        while let Some(index) = stack.pop() {
+            let node = &self.nodes[index];
+            if !node.bounds.intersects(bounds) {
+                continue;
+            }
+            if let Some((left, right)) = node.children {
+                stack.push(right);
+                stack.push(left);
+            } else {
+                result.extend(
+                    self.entries[node.range.clone()]
+                        .iter()
+                        .filter_map(|&(id, item)| item.intersects(bounds).then_some(id)),
+                );
+            }
+        }
+    }
+}
+
+/// Deterministic spatial index with a bounding hierarchy for large items.
+#[derive(Debug)]
 pub struct WorldPartition {
     cell_size: f64,
     cells: BTreeMap<CellCoord, BTreeSet<u64>>,
     items: BTreeMap<u64, PartitionBounds>,
     wide_items: BTreeSet<u64>,
+    wide_index: OnceLock<WideBoundsTree>,
+}
+
+impl Clone for WorldPartition {
+    fn clone(&self) -> Self {
+        Self {
+            cell_size: self.cell_size,
+            cells: self.cells.clone(),
+            items: self.items.clone(),
+            wide_items: self.wide_items.clone(),
+            wide_index: OnceLock::new(),
+        }
+    }
+}
+
+impl PartialEq for WorldPartition {
+    fn eq(&self, other: &Self) -> bool {
+        self.cell_size == other.cell_size
+            && self.cells == other.cells
+            && self.items == other.items
+            && self.wide_items == other.wide_items
+    }
 }
 
 impl WorldPartition {
@@ -93,6 +193,7 @@ impl WorldPartition {
             cells: BTreeMap::new(),
             items: BTreeMap::new(),
             wide_items: BTreeSet::new(),
+            wide_index: OnceLock::new(),
         })
     }
 
@@ -177,30 +278,46 @@ impl WorldPartition {
 
     /// Serialize the source bounds. Cell membership is rebuilt on load.
     pub fn encode(&self) -> Result<String, String> {
-        let mut text = format!("gana-world-index 1\ncell-size {}\n", self.cell_size);
+        let mut bytes = Vec::new();
+        self.write_to(&mut bytes).map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    }
+
+    /// Write records incrementally to a buffered writer.
+    pub fn write_to(&self, mut writer: impl Write) -> std::io::Result<()> {
+        writeln!(writer, "gana-world-index 1\ncell-size {}", self.cell_size)?;
         for (&id, bounds) in &self.items {
             writeln!(
-                &mut text,
+                writer,
                 "item {id} {} {} {} {}",
                 bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
         }
-        Ok(text)
+        Ok(())
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        let mut lines = text.lines();
-        if lines.next() != Some("gana-world-index 1") {
+        Self::read_from(Cursor::new(text))
+    }
+
+    /// Read records incrementally without retaining the serialized document.
+    pub fn read_from(reader: impl BufRead) -> Result<Self, String> {
+        let mut lines = reader.lines();
+        let header = lines.next().transpose().map_err(|e| e.to_string())?;
+        if header.as_deref() != Some("gana-world-index 1") {
             return Err("Unsupported world index format".into());
         }
         let size = lines
             .next()
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .as_deref()
             .and_then(|s| s.strip_prefix("cell-size "))
             .and_then(|s| s.parse::<f64>().ok())
             .ok_or("Invalid world cell size")?;
         let mut partition = Self::new(size)?;
         for line in lines {
+            let line = line.map_err(|e| e.to_string())?;
             let fields: Vec<_> = line.split_whitespace().collect();
             let ["item", id, x0, z0, x1, z1] = fields.as_slice() else {
                 return Err("Invalid world index record".into());
@@ -267,6 +384,7 @@ impl WorldPartition {
         self.remove(id);
         if wide {
             self.wide_items.insert(id);
+            self.wide_index.take();
         } else {
             for cell in CellSpan::new(min, max) {
                 self.cells.entry(cell).or_default().insert(id);
@@ -281,6 +399,7 @@ impl WorldPartition {
             return false;
         };
         if self.wide_items.remove(&id) {
+            self.wide_index.take();
             return true;
         }
         let (min, max) = self.span(bounds).expect("indexed bounds are valid");
@@ -355,8 +474,36 @@ impl WorldPartition {
             .map(|(cell, _)| *cell)
             .filter(|cell| cell.z >= low[1] && cell.z <= high[1])
             .collect();
-        for id in &self.wide_items {
-            let (min, max) = self.span(self.items[id])?;
+        let mut wide = BTreeSet::new();
+        if !self.wide_items.is_empty() {
+            let mut search = PartitionBounds {
+                min: self
+                    .cell_bounds(CellCoord {
+                        x: low[0],
+                        z: low[1],
+                    })
+                    .min,
+                max: self
+                    .cell_bounds(CellCoord {
+                        x: high[0],
+                        z: high[1],
+                    })
+                    .max,
+            };
+            // Cell multiplication and division can round differently at edges.
+            for axis in 0..2 {
+                let pad = (search.min[axis].abs().max(search.max[axis].abs()) + self.cell_size)
+                    * f64::EPSILON
+                    * 4.;
+                search.min[axis] -= pad;
+                search.max[axis] += pad;
+            }
+            self.wide_index
+                .get_or_init(|| WideBoundsTree::build(&self.items, &self.wide_items))
+                .query(search, &mut wide);
+        }
+        for id in wide {
+            let (min, max) = self.span(self.items[&id])?;
             let min = CellCoord {
                 x: min.x.max(low[0]),
                 z: min.z.max(low[1]),
@@ -396,11 +543,11 @@ impl WorldPartition {
                 candidates.extend(ids);
             }
         }
-        candidates.extend(
-            self.wide_items
-                .iter()
-                .filter(|id| self.items[id].intersects(bounds)),
-        );
+        if !self.wide_items.is_empty() {
+            self.wide_index
+                .get_or_init(|| WideBoundsTree::build(&self.items, &self.wide_items))
+                .query(bounds, &mut candidates);
+        }
         Ok(candidates
             .into_iter()
             .filter(|id| self.items[id].intersects(bounds))
@@ -489,6 +636,31 @@ mod tests {
             wide.query(bounds([99999., 0.], [99999., 1.])).unwrap(),
             vec![1]
         );
+    }
+
+    #[test]
+    fn streaming_codec_handles_small_buffers_and_propagates_io_errors() {
+        let text = b"gana-world-index 1\r\ncell-size 10\r\nitem 1 0 0 2 2\r\n";
+        let reader = std::io::BufReader::with_capacity(1, Cursor::new(text));
+        let index = WorldPartition::read_from(reader).unwrap();
+        let mut bytes = Vec::new();
+        index.write_to(&mut bytes).unwrap();
+        assert_eq!(
+            WorldPartition::read_from(Cursor::new(bytes)).unwrap(),
+            index
+        );
+        let invalid = b"gana-world-index 1\ncell-size 10\n\xff\n";
+        assert!(WorldPartition::read_from(Cursor::new(invalid)).is_err());
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("write failed"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(index.write_to(FailingWriter).is_err());
     }
 
     #[test]
@@ -612,6 +784,85 @@ mod tests {
             .query(bounds([1e20, 1e20], [2e20, 2e20]))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn wide_hierarchy_matches_linear_queries_and_invalidates_on_edits() {
+        let mut p = WorldPartition::new(0.1).unwrap();
+        for id in 1..=256 {
+            let x = ((id - 1) % 16) as f64 * 15. - 120.;
+            let z = ((id - 1) / 16) as f64 * 15. - 120.;
+            p.insert(id, bounds([x, z], [x + 6.5, z + 6.5])).unwrap();
+        }
+        for i in 0..100 {
+            let x = (i * 37 % 250) as f64 - 120.;
+            let z = (i * 71 % 250) as f64 - 120.;
+            let search = bounds([x, z], [x + 4., z + 4.]);
+            let linear: Vec<_> = p
+                .items
+                .iter()
+                .filter_map(|(&id, &b)| b.intersects(search).then_some(id))
+                .collect();
+            assert_eq!(p.query(search).unwrap(), linear);
+            let cell = p.cell_at([x, z]).unwrap();
+            let occupied = p.items.values().any(|&b| {
+                let (min, max) = p.span(b).unwrap();
+                min.x <= cell.x && cell.x <= max.x && min.z <= cell.z && cell.z <= max.z
+            });
+            assert_eq!(p.cells_near([x, z], 0.).unwrap().contains(&cell), occupied);
+        }
+        assert!(p.wide_index.get().is_some());
+        let clone = p.clone();
+        assert_eq!(p, clone);
+        p.insert(1, bounds([500., 500.], [507., 507.])).unwrap();
+        assert!(p.wide_index.get().is_none());
+        assert_eq!(
+            p.query(bounds([501., 501.], [502., 502.])).unwrap(),
+            vec![1]
+        );
+        assert!(p.remove(1));
+        assert!(p
+            .query(bounds([501., 501.], [502., 502.]))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    #[ignore = "synthetic wide-bound query benchmark"]
+    fn benchmark_wide_hierarchy_against_linear_scan() {
+        use std::time::Instant;
+        let mut p = WorldPartition::new(1.).unwrap();
+        for id in 1..=40_000 {
+            let x = ((id - 1) % 200) as f64 * 256.;
+            let z = ((id - 1) / 200) as f64 * 256.;
+            p.insert(id, bounds([x, z], [x + 65., z + 65.])).unwrap();
+        }
+        let queries: Vec<_> = (0..1000)
+            .map(|i| {
+                let x = (i * 73 % 200) as f64 * 256. + 20.;
+                let z = (i * 113 % 200) as f64 * 256. + 20.;
+                bounds([x, z], [x + 1., z + 1.])
+            })
+            .collect();
+        let start = Instant::now();
+        p.query(queries[0]).unwrap();
+        let cold = start.elapsed();
+        let start = Instant::now();
+        let indexed: Vec<_> = queries.iter().map(|&q| p.query(q).unwrap()).collect();
+        let indexed_time = start.elapsed();
+        let start = Instant::now();
+        let linear: Vec<Vec<_>> = queries
+            .iter()
+            .map(|&q| {
+                p.items
+                    .iter()
+                    .filter_map(|(&id, &b)| b.intersects(q).then_some(id))
+                    .collect()
+            })
+            .collect();
+        let linear_time = start.elapsed();
+        assert_eq!(indexed, linear);
+        println!("Wide index 40000 items 1000 queries: cold {cold:?}, indexed {indexed_time:?}, linear {linear_time:?}");
     }
 
     #[test]

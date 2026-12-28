@@ -1,6 +1,6 @@
 use crate::WorldLoader;
 use gana_core::{scene_io, CellCoord, Scene, WorldCellCatalog, WorldPartition, WorldSceneCells};
-use std::io::Read;
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// One versioned Gana scene per horizontal cell. Cell coordinates determine the filename.
@@ -48,19 +48,31 @@ impl WorldCellStore {
     }
 
     pub fn load_index(&self) -> Result<WorldPartition, String> {
-        let text = std::fs::read_to_string(self.root.join("world.gana-index"))
-            .map_err(|e| e.to_string())?;
-        WorldPartition::decode(&text)
+        let file =
+            std::fs::File::open(self.root.join("world.gana-index")).map_err(|e| e.to_string())?;
+        WorldPartition::read_from(BufReader::new(file))
     }
 
     pub fn save_index(&self, index: &WorldPartition) -> Result<(), String> {
-        scene_io::save_text(&self.root.join("world.gana-index"), &index.encode()?)
+        scene_io::save_with(&self.root.join("world.gana-index"), |file| {
+            let mut writer = BufWriter::new(file);
+            index.write_to(&mut writer)?;
+            writer.flush()
+        })
     }
 
     pub fn load_catalog(&self) -> Result<WorldCellCatalog, String> {
-        let text = std::fs::read_to_string(self.root.join("world.gana-catalog"))
-            .map_err(|e| e.to_string())?;
-        WorldCellCatalog::decode(&text)
+        let file =
+            std::fs::File::open(self.root.join("world.gana-catalog")).map_err(|e| e.to_string())?;
+        WorldCellCatalog::read_from(BufReader::new(file))
+    }
+
+    pub fn save_catalog(&self, catalog: &WorldCellCatalog) -> Result<(), String> {
+        scene_io::save_with(&self.root.join("world.gana-catalog"), |file| {
+            let mut writer = BufWriter::new(file);
+            catalog.write_to(&mut writer)?;
+            writer.flush()
+        })
     }
 
     pub fn load(&self, cell: CellCoord) -> Result<Scene, String> {
@@ -528,7 +540,6 @@ impl WorldBundle {
     ) -> Result<Self, String> {
         let split = WorldSceneCells::split(scene, cell_size)?;
         let catalog = split.catalog()?;
-        let text = catalog.encode()?;
         let graph_objects = Self::graph_object_index(scene, &split)?;
         std::fs::create_dir(root.as_ref())
             .map_err(|e| format!("Could not create new world directory: {e}"))?;
@@ -547,7 +558,7 @@ impl WorldBundle {
             if let Some(index) = &graph_objects {
                 scene_io::save_text(&store.root.join("world.gana-graph-objects"), index)?;
             }
-            scene_io::save_text(&store.root.join("world.gana-catalog"), &text)
+            store.save_catalog(&catalog)
         };
         write().map_err(|e| format!("Incomplete world at {}: {e}", store.root.display()))?;
         Self::open(root)
@@ -586,6 +597,39 @@ mod tests {
             store.load_catalog().unwrap().near([0., 0.], 0.).unwrap(),
             vec![CellCoord { x: 0, z: 0 }]
         );
+        std::fs::remove_file(root.join("world.gana-index")).unwrap();
+        std::fs::remove_file(root.join("world.gana-catalog")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn streaming_index_and_catalog_save_round_trip() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-world-stream-codec-{}-{nonce}",
+            std::process::id()
+        ));
+        let store = WorldCellStore::create(&root).unwrap();
+        let bounds = PartitionBounds::new([-10000., -10000.], [10000., 10000.]).unwrap();
+        let mut index = WorldPartition::new(1.).unwrap();
+        index.insert(42, bounds).unwrap();
+        let catalog =
+            WorldCellCatalog::new(1., [(CellCoord { x: 0, z: 0 }, bounds)].into()).unwrap();
+        store.save_index(&index).unwrap();
+        store.save_catalog(&catalog).unwrap();
+        let index_path = root.join("world.gana-index");
+        let original = std::fs::read(&index_path).unwrap();
+        let failure = scene_io::save_with(&index_path, |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("interrupted"))
+        });
+        assert!(failure.is_err());
+        assert_eq!(std::fs::read(&index_path).unwrap(), original);
+        assert_eq!(store.load_index().unwrap(), index);
+        assert_eq!(store.load_catalog().unwrap(), catalog);
         std::fs::remove_file(root.join("world.gana-index")).unwrap();
         std::fs::remove_file(root.join("world.gana-catalog")).unwrap();
         std::fs::remove_dir(root).unwrap();

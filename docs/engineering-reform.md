@@ -130,3 +130,5 @@ The runtime batcher now caches world transforms and skips LOD selection for scen
 Visibility now skips the pose comparison for identical immutable snapshots while rechecking mesh data. Batch construction indexes larger asset catalogs and transfers instance storage. Upload tracking shares unchanged snapshots. A Windows release benchmark with 65,536 synthetic objects and 15 moving-view samples measured indexed batching p50 2.113 ms and p95 2.392 ms, with cold cost 27.423 ms. Tracking 16,900 unchanged instances measured p50 0.046 ms and one changed slot 0.047 ms. CPU-only measurements do not qualify R01 or GPU performance.
 
 [World index scale](engineering-evidence/world-index-scale.md) records removal of fixed index and catalog ceilings, sparse handling of large bounds and the remaining memory and query scaling work.
+
+The [world index evidence](engineering-evidence/world-index-scale.md) also measures hierarchical queries and records buffered index and catalog IO.
