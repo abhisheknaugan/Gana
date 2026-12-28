@@ -3795,3 +3795,5 @@ The Windows player refreshes local reflections when scene lighting changes, at m
 Windows reflection captures also snapshot point and spot lights. Changes trigger the same two-second refresh cooldown as global lighting. Each face selects visible lights from the snapshot, while the published atlas stays available. Moving geometry may still differ between faces.
 
 Gameplay reflection captures now retain a scene snapshot and visibility mask across faces. Motion tracking uses the capture-start baseline so changes during capture can trigger a later refresh. Scene snapshots retain shared mesh and terrain storage, with additional scene metadata and object storage during capture.
+
+Runtime visibility now refits dense changes bottom-up and tracks a surface-area cost for the bounding hierarchy. It rebuilds when normalized cost exceeds 1.5 times the original build cost. This is a heuristic, and representative frame-time qualification remains open under R01.

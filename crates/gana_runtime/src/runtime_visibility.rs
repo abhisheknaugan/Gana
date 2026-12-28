@@ -12,6 +12,21 @@ fn union(a: Bounds, b: Bounds) -> Bounds {
     ]
 }
 
+fn surface_area(bounds: Bounds) -> f64 {
+    let d: [f64; 3] =
+        std::array::from_fn(|i| (f64::from(bounds[1][i]) - f64::from(bounds[0][i])).max(0.));
+    2. * (d[0] * d[1] + d[1] * d[2] + d[2] * d[0])
+}
+
+fn node_cost(node: &Node) -> f64 {
+    let weight = if node.children.is_some() {
+        1
+    } else {
+        node.range.len()
+    };
+    surface_area(node.bounds) * weight as f64
+}
+
 fn world_bounds(local: Bounds, world: Affine) -> Option<Bounds> {
     let mut result = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
     for corner in 0..8 {
@@ -54,6 +69,8 @@ struct Tree {
     dirty_marks: Vec<u32>,
     generation: u32,
     dirty_nodes: Vec<usize>,
+    cost: f64,
+    build_quality: f64,
 }
 
 impl Tree {
@@ -100,10 +117,14 @@ impl Tree {
             dirty_marks: Vec::new(),
             generation: 0,
             dirty_nodes: Vec::new(),
+            cost: 0.,
+            build_quality: 0.,
         };
         if !tree.entries.is_empty() {
             tree.split(0, tree.entries.len());
             tree.dirty_marks.resize(tree.nodes.len(), 0);
+            tree.cost = tree.nodes.iter().map(node_cost).sum();
+            tree.build_quality = tree.quality();
             for (position, &(object, _)) in tree.entries.iter().enumerate() {
                 tree.entry_positions[object] = position;
             }
@@ -119,6 +140,12 @@ impl Tree {
             }
         }
         Some(tree)
+    }
+
+    fn quality(&self) -> f64 {
+        self.nodes.first().map_or(0., |root| {
+            self.cost / surface_area(root.bounds).max(f64::MIN_POSITIVE)
+        })
     }
 
     fn split(&mut self, start: usize, end: usize) -> usize {
@@ -165,6 +192,18 @@ impl Tree {
             })
             .collect();
         let updates = updates?;
+        // Dense changes touch most of the tree. Refit in reverse allocation
+        // order to avoid marking and sorting every ancestor.
+        if updates.len() > self.entries.len() / 4 {
+            for (index, bounds) in updates {
+                self.entries[self.entry_positions[index]].1 = bounds;
+            }
+            for index in (0..self.nodes.len()).rev() {
+                self.update_node(index);
+            }
+            self.cost = self.nodes.iter().map(node_cost).sum();
+            return Some(());
+        }
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.dirty_marks.fill(0);
@@ -184,19 +223,26 @@ impl Tree {
             }
         }
         self.dirty_nodes.sort_unstable_by(|a, b| b.cmp(a));
-        for &index in &self.dirty_nodes {
-            self.nodes[index].bounds = if let Some((left, right)) = self.nodes[index].children {
-                union(self.nodes[left].bounds, self.nodes[right].bounds)
-            } else {
-                let range = self.nodes[index].range.clone();
-                self.entries[range.start + 1..range.end]
-                    .iter()
-                    .fold(self.entries[range.start].1, |bounds, entry| {
-                        union(bounds, entry.1)
-                    })
-            };
+        for i in 0..self.dirty_nodes.len() {
+            let index = self.dirty_nodes[i];
+            self.cost -= node_cost(&self.nodes[index]);
+            self.update_node(index);
+            self.cost += node_cost(&self.nodes[index]);
         }
         Some(())
+    }
+
+    fn update_node(&mut self, index: usize) {
+        self.nodes[index].bounds = if let Some((left, right)) = self.nodes[index].children {
+            union(self.nodes[left].bounds, self.nodes[right].bounds)
+        } else {
+            let range = self.nodes[index].range.clone();
+            self.entries[range.start + 1..range.end]
+                .iter()
+                .fold(self.entries[range.start].1, |bounds, entry| {
+                    union(bounds, entry.1)
+                })
+        };
     }
 
     fn query(&self, frustum: &crate::ViewFrustum) -> Vec<usize> {
@@ -280,18 +326,20 @@ impl RuntimeVisibility {
                 .collect();
             if changed.is_empty() {
                 refitted = true;
-            } else if self.refits < 64
-                && changed.len() <= (transforms.len() / 8).max(32)
+            } else if self
+                .tree
+                .as_mut()
+                .and_then(|tree| tree.refit(transforms, &changed))
+                .is_some()
                 && self
                     .tree
-                    .as_mut()
-                    .and_then(|tree| tree.refit(transforms, &changed))
-                    .is_some()
+                    .as_ref()
+                    .is_some_and(|tree| tree.quality() <= tree.build_quality * 1.5)
             {
                 for index in changed {
                     self.objects[index].1 = transforms[index];
                 }
-                self.refits += 1;
+                self.refits = self.refits.saturating_add(1);
                 refitted = true;
                 tree_changed = true;
             }
@@ -441,6 +489,44 @@ mod tests {
             (Arc::from([0, 1]), 2)
         );
         assert_eq!(visibility.refits, 1);
+    }
+
+    #[test]
+    fn dense_motion_refits_until_spatial_quality_degrades() {
+        let mut scene = Scene::default();
+        for i in 0..128 {
+            scene.objects.push(SceneObject {
+                id: i + 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: i.to_string(),
+                transform: Transform {
+                    position: [i as f32 * 3., 0., 0.],
+                    ..Default::default()
+                },
+            });
+        }
+        let mut visibility = RuntimeVisibility::default();
+        let view = frustum();
+        visibility.candidates(&scene, &scene.world_transforms().unwrap(), &view);
+        for _ in 0..100 {
+            for object in &mut scene.objects {
+                object.transform.position[1] += 0.01;
+            }
+            visibility.candidates(&scene, &scene.world_transforms().unwrap(), &view);
+        }
+        assert_eq!(visibility.refits, 100);
+        for (i, object) in scene.objects.iter_mut().enumerate() {
+            if i % 2 == 1 {
+                object.transform.position[0] = (127 - i) as f32 * 3.;
+            }
+        }
+        let world = scene.world_transforms().unwrap();
+        let (actual, _) = visibility.candidates(&scene, &world, &view);
+        let rebuilt = Tree::build(&scene, &world).unwrap().query(&view);
+        assert_eq!(actual.as_ref(), rebuilt);
+        assert_eq!(visibility.refits, 0);
     }
 
     #[test]
