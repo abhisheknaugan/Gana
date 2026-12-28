@@ -18,8 +18,6 @@ pub struct MorphAnimation {
 }
 
 impl MorphAnimation {
-    pub const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
-
     /// Encode a named, rig-independent morph clip with its interpolation and tangents.
     pub fn encode_for_targets(&self, targets: &[MorphTarget]) -> Result<String, String> {
         Self::target_indices(targets)?;
@@ -49,9 +47,6 @@ impl MorphAnimation {
                 write!(&mut text, "\t{value}").unwrap();
             }
             text.push('\n');
-            if text.len() > Self::MAX_DOCUMENT_BYTES {
-                return Err("Morph document is too large".into());
-            }
         }
         Ok(text)
     }
@@ -62,7 +57,7 @@ impl MorphAnimation {
             .enumerate()
             .map(|(i, t)| (t.name.as_str(), i))
             .collect();
-        if targets.is_empty() || targets.len() > 128 || indices.len() != targets.len() {
+        if targets.is_empty() || indices.len() != targets.len() {
             return Err("Invalid morph targets".into());
         }
         Ok(indices)
@@ -70,9 +65,6 @@ impl MorphAnimation {
 
     /// Decode by target name, reordering all values and tangents to the destination rig.
     pub fn decode_for_targets(text: &str, targets: &[MorphTarget]) -> Result<Self, String> {
-        if text.len() > Self::MAX_DOCUMENT_BYTES {
-            return Err("Morph document is too large".into());
-        }
         let indices = Self::target_indices(targets)?;
         let mut lines = text.lines();
         if lines.next() != Some("gana-morph-animation 1") {
@@ -92,6 +84,7 @@ impl MorphAnimation {
             _ => return Err("Invalid morph interpolation".into()),
         };
         let mut order = Vec::with_capacity(targets.len());
+        let mut seen = vec![false; targets.len()];
         for _ in targets {
             let target = lines
                 .next()
@@ -100,17 +93,15 @@ impl MorphAnimation {
             let index = *indices
                 .get(target)
                 .ok_or_else(|| format!("Unknown morph target {target}"))?;
-            if order.contains(&index) {
+            if seen[index] {
                 return Err("Duplicate morph target".into());
             }
+            seen[index] = true;
             order.push(index);
         }
         let count = targets.len();
         let mut keys = Vec::new();
         for line in lines {
-            if (keys.len() + 1).saturating_mul(count) > 4_000_000 {
-                return Err("Too many morph keys".into());
-            }
             let mut fields = line.split('\t');
             if fields.next() != Some("key") {
                 return Err("Invalid morph key record".into());
@@ -149,11 +140,7 @@ impl MorphAnimation {
         keys: Vec<MorphKey>,
         count: usize,
     ) -> Result<Self, String> {
-        if count == 0
-            || count > 128
-            || keys.is_empty()
-            || keys.len().saturating_mul(count) > 4_000_000
-        {
+        if count == 0 || keys.is_empty() || keys.len().checked_mul(count).is_none() {
             return Err("Invalid morph animation size".into());
         }
         for (i, k) in keys.iter().enumerate() {
@@ -250,6 +237,28 @@ impl MorphAnimation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn morph_channels_exceed_legacy_target_limit() {
+        let targets: Vec<_> = (0..129)
+            .map(|i| MorphTarget::new(format!("channel{i}"), 1, vec![]).unwrap())
+            .collect();
+        let key = MorphKey {
+            time: 0.,
+            values: vec![0.5; targets.len()],
+            incoming: vec![0.; targets.len()],
+            outgoing: vec![0.; targets.len()],
+        };
+        let clip = MorphAnimation::new(
+            "face".into(),
+            Interpolation::Linear,
+            vec![key],
+            targets.len(),
+        )
+        .unwrap();
+        let text = clip.encode_for_targets(&targets).unwrap();
+        let decoded = MorphAnimation::decode_for_targets(&text, &targets).unwrap();
+        assert_eq!(decoded.sample(0.).unwrap(), vec![0.5; 129]);
+    }
     #[test]
     fn morph_documents_reorder_named_channels_and_preserve_tangents() {
         let target = |name: &str| MorphTarget::new(name.into(), 1, vec![]).unwrap();

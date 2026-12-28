@@ -20,7 +20,6 @@ crates/gana_core/src/lighting.rs	MAX_POINT_LIGHTS	4096
 crates/gana_core/src/lighting.rs	MAX_SPOT_LIGHTS	4096
 crates/gana_core/src/mesh.rs	MAX_TRIANGLES	300_000
 crates/gana_core/src/mesh.rs	MAX_VERTICES	200_000
-crates/gana_core/src/morph_animation.rs	MAX_DOCUMENT_BYTES	16 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_BUNDLE_MESH_DOCUMENT_BYTES	256 * 1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_SCENE_CINEMATIC_BYTES	1024 * 1024
 crates/gana_core/src/scene_io.rs	MAX_SCENE_LOCALIZATION_BYTES	4 * 1024 * 1024
