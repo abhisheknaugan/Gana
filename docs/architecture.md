@@ -3782,6 +3782,8 @@ the six source faces at each roughness level. Level zero copies the sharp
 capture. The material shader interpolates independently clamped levels.
 Non-power-of-two captures use the next lower power-of-two filtered atlas. Source and filtered target
 payloads count against the probe budget. The player and editor reuse matching
-targets and filter programs on refresh. Convolution remains synchronous.
+targets and filter programs on refresh. Convolution advances one mip level per frame.
 
-Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering still runs in one step after the last face. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.
+Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering advances one mip level per frame after capture. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.
+
+GGX filtering now advances one mip level per editor or player update. The shared capture API also accepts an explicit mip budget for synchronous callers. The finished atlas is published after the final level.

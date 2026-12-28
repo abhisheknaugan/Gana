@@ -369,7 +369,8 @@ pub unsafe fn smoke_test(width: i32, height: i32) -> Result<(), String> {
         state.borrow_mut().candidate.as_mut().unwrap().since =
             Instant::now() - Duration::from_secs(1);
     });
-    let binding = (0..6).find_map(|_| update(&scene, &hidden, [width as u32, height as u32]))
+    let binding = (0..32)
+        .find_map(|_| update(&scene, &hidden, [width as u32, height as u32]))
         .ok_or("Editor reflection atlas capture failed")?;
     let camera = Camera {
         position: V3(0., 0., -4.),

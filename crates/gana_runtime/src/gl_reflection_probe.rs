@@ -115,6 +115,7 @@ impl ProbePrefilter {
         source: u32,
         source_size: u32,
         size: u32,
+        levels: std::ops::Range<u32>,
         output: [u32; 2],
     ) -> Result<(), String> {
         let api = self.api;
@@ -145,7 +146,7 @@ impl ProbePrefilter {
             (api.bind_vertex_array)(self.vao);
         }
         let result = (|| {
-            for level in 0..=size.ilog2() {
+            for level in levels {
                 self.target.begin_color_level(level)?;
                 unsafe {
                     (api.program.uniform_1f)(self.uniforms[2], (size >> level) as f32);
@@ -255,6 +256,7 @@ pub struct GlReflectionProbe {
     settings: ReflectionProbeSettings,
     ready: Cell<bool>,
     next_face: Cell<usize>,
+    next_filter_level: Cell<u32>,
 }
 
 /// Resources for capturing the static mesh portion of a scene.
@@ -295,6 +297,7 @@ impl GlReflectionProbe {
             settings,
             ready: Cell::new(false),
             next_face: Cell::new(0),
+            next_filter_level: Cell::new(0),
         })
     }
 
@@ -329,7 +332,8 @@ impl GlReflectionProbe {
         render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
     ) -> Result<(), String> {
         self.reset_capture();
-        self.capture_step(output, 6, clear, render_face).map(|_| ())
+        self.capture_step_with_budget(output, 6, 32, clear, render_face)
+            .map(|_| ())
     }
 
     /// Discard an incomplete capture. The previously published atlas must be
@@ -337,6 +341,7 @@ impl GlReflectionProbe {
     pub fn reset_capture(&self) {
         self.ready.set(false);
         self.next_face.set(0);
+        self.next_filter_level.set(0);
     }
 
     /// Render up to `face_budget` faces at a frame boundary. The caller must
@@ -347,9 +352,25 @@ impl GlReflectionProbe {
         output: [u32; 2],
         face_budget: usize,
         clear: impl FnOnce() -> Result<(), String>,
+        render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        self.capture_step_with_budget(output, face_budget, 1, clear, render_face)
+    }
+
+    /// Advance capture and filtering with independent per-call work budgets.
+    pub fn capture_step_with_budget(
+        &self,
+        output: [u32; 2],
+        face_budget: usize,
+        mip_budget: u32,
+        clear: impl FnOnce() -> Result<(), String>,
         mut render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
     ) -> Result<bool, String> {
-        if output.contains(&0) || output.iter().any(|v| *v > i32::MAX as u32) || face_budget == 0 {
+        if output.contains(&0)
+            || output.iter().any(|v| *v > i32::MAX as u32)
+            || face_budget == 0
+            || mip_budget == 0
+        {
             return Err("Invalid reflection probe output viewport".into());
         }
         if self.ready.get() {
@@ -383,16 +404,24 @@ impl GlReflectionProbe {
             return Ok(false);
         }
         if let Some(filter) = &self.filter {
+            let size = self.settings.filter_size();
+            let first = self.next_filter_level.get();
+            let last = first.saturating_add(mip_budget).min(size.ilog2() + 1);
             if let Err(error) = filter.render(
                 self.target
                     .color_texture()
                     .ok_or("Missing reflection source")?,
                 self.settings.face_size,
-                self.settings.filter_size(),
+                size,
+                first..last,
                 output,
             ) {
                 self.reset_capture();
                 return Err(error);
+            }
+            self.next_filter_level.set(last);
+            if last <= size.ilog2() {
+                return Ok(false);
             }
         }
         self.ready.set(true);

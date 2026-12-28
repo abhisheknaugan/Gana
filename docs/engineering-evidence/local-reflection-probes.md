@@ -124,12 +124,13 @@ OpenGL 4.6 and the development build produced the following results.
 | 256 | 0.460 ms | 0.584 ms | 8,912,880 |
 
 These short synthetic measurements do not qualify representative scene
-capture costs or other hardware. Six-face scene rendering and filtering
-remain synchronous.
+capture costs or other hardware. The benchmark runs all faces and levels synchronously.
 
 ## Remaining work
 
 Multiple overlapping probes, authored HDR environments, cross-backend parity
 and representative GPU timing remain open.
 
-Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering still runs in one step after the last face. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.
+Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering advances one mip level per frame after capture. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.
+
+GGX filtering now advances one mip level per editor or player update. The shared capture API also accepts an explicit mip budget for synchronous callers. The finished atlas is published after the final level.

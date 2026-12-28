@@ -571,7 +571,7 @@ impl PlayerReflectionProbe {
         renderer: &mut GlSceneRenderer,
         textures: &mut GlTextureDevice,
     ) -> Result<(), String> {
-        for _ in 0..6 {
+        for _ in 0..32 {
             unsafe {
                 self.update_in_frame(
                     CaptureScene {
@@ -866,7 +866,7 @@ mod tests {
             .unwrap();
             let mut faces = Vec::new();
             let mut clears = 0;
-            for step in 0..3 {
+            for step in 0..7 {
                 let done = probe
                     .capture_step(
                         [128; 2],
@@ -882,7 +882,7 @@ mod tests {
                         },
                     )
                     .unwrap();
-                assert_eq!(done, step == 2);
+                assert_eq!(done, step == 6);
                 assert_eq!(probe.texture().is_some(), done);
             }
             assert_eq!(faces, (0..6).collect::<Vec<_>>());
@@ -1132,7 +1132,7 @@ mod tests {
                         session: &gana_runtime::PlaySession,
                         renderer: &mut GlSceneRenderer,
                         textures: &mut GlTextureDevice| {
-                for _ in 0..6 {
+                for _ in 0..32 {
                     player
                         .update_session(
                             SessionProbeView {
