@@ -1208,6 +1208,16 @@
             "evidence": "crates/gana_runtime/src/virtual_texture_async.rs#failed_fine_read_keeps_resident_ancestor"
           },
           {
+            "name": "Expose virtual texture builds in the content inspector",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/browser.rs#virtual_texture_build_actions_are_available_for_png_sources"
+          },
+          {
+            "name": "Build virtual texture products without overwriting existing output",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/virtual_texture_job.rs#builds_selected_png_without_overwriting_existing_products"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

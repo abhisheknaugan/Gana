@@ -1,5 +1,11 @@
 # Editor design
 
+Select a PNG in the content browser to build a color, normal or data virtual
+texture from its inspector. Choose a new output folder name. The editor builds
+the page pyramid in the background and reports the manifest path on completion.
+Existing folders are preserved. The product is available for runtime integration.
+Assigning virtual products to scene materials is still open.
+
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or
 relink the group. The group is updated atomically and preserves instance

@@ -360,6 +360,36 @@ mod tests {
             crate::details::Row::Action(_, crate::details::Action::AttachContentAudio)
         )));
     }
+
+    #[test]
+    fn virtual_texture_build_actions_are_available_for_png_sources() {
+        let mut e = Editor::default();
+        e.content_catalog = Some(gana_assets::ContentCatalog {
+            root: std::path::PathBuf::from("content"),
+            assets: ["albedo.PNG", "photo.jpg"]
+                .into_iter()
+                .map(|path| gana_assets::ContentAsset {
+                    relative_path: path.into(),
+                    bytes: 10,
+                    kind: gana_assets::ContentKind::Texture,
+                })
+                .collect(),
+        });
+        e.content_focus = Some(0);
+        let rows = crate::details::rows(&e);
+        for usage in [
+            gana_core::TextureUsage::Color,
+            gana_core::TextureUsage::Normal,
+            gana_core::TextureUsage::Data,
+        ] {
+            assert!(rows.iter().any(|row| matches!(row, crate::details::Row::Action(_, crate::details::Action::BuildContentVirtualTexture(u)) if *u == usage)));
+        }
+        e.content_focus = Some(1);
+        assert!(!crate::details::rows(&e).iter().any(|row| matches!(
+            row,
+            crate::details::Row::Action(_, crate::details::Action::BuildContentVirtualTexture(_))
+        )));
+    }
     #[test]
     fn scene_objects_are_not_content() {
         let mut e = Editor::default();

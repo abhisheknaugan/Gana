@@ -75,7 +75,9 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   Async wall time was 23.5 ms. The synchronous run ran first and may warm the OS
   cache. GPU uploads and source generation are excluded. Run
   `cargo test --release -p gana_runtime --test virtual_texture_workflow async_virtual_page_read_benchmark -- --ignored --nocapture`.
-  Automatic editor assignment and production GPU qualification remain open.
+  The editor content inspector now builds virtual products from selected PNGs on
+  a worker. Existing output folders are preserved. Scene assignment and
+  production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

@@ -334,6 +334,7 @@ pub enum Command {
     ClearParentLocal,
     ImportMesh,
     ImportModelSections,
+    BuildVirtualTexture(gana_core::TextureUsage),
     GenerateLod,
     IncreaseLodDistance,
     DecreaseLodDistance,
@@ -394,7 +395,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 425] = [
+pub static COMMANDS: [(Command, &str, &str); 428] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1274,6 +1275,21 @@ pub static COMMANDS: [(Command, &str, &str); 425] = [
     (Command::ClearParentLocal, "Clear parent keep local", ""),
     (Command::ImportMesh, "Import mesh", "Ctrl+I"),
     (Command::ImportModelSections, "Import mesh sections", ""),
+    (
+        Command::BuildVirtualTexture(gana_core::TextureUsage::Color),
+        "Build color virtual texture",
+        "",
+    ),
+    (
+        Command::BuildVirtualTexture(gana_core::TextureUsage::Normal),
+        "Build normal virtual texture",
+        "",
+    ),
+    (
+        Command::BuildVirtualTexture(gana_core::TextureUsage::Data),
+        "Build data virtual texture",
+        "",
+    ),
     (Command::GenerateLod, "Generate mesh LOD", ""),
     (Command::IncreaseLodDistance, "Increase LOD distance", ""),
     (Command::DecreaseLodDistance, "Decrease LOD distance", ""),
@@ -1651,6 +1667,7 @@ pub struct Editor {
     pub content_catalog: Option<gana_assets::ContentCatalog>,
     pub catalog_scan: Option<crate::catalog_scan::CatalogScanJob>,
     pub dependency_job: Option<crate::dependency_job::DependencyJob>,
+    pub virtual_texture_job: Option<crate::virtual_texture_job::VirtualTextureJob>,
     pub paged_catalog: Option<crate::paged_browser::PagedBrowser>,
     pub content_focus: Option<usize>,
     pub project_registry: crate::project_registry::ProjectRegistry,
@@ -1802,6 +1819,7 @@ impl Default for Editor {
             content_catalog: None,
             catalog_scan: None,
             dependency_job: None,
+            virtual_texture_job: None,
             paged_catalog: None,
             content_focus: None,
             project_registry: Default::default(),

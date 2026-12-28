@@ -74,6 +74,7 @@ pub enum Action {
     PreviewContentAudio,
     AttachContentAudio,
     UseContentDecal,
+    BuildContentVirtualTexture(gana_core::TextureUsage),
     AddBox,
     RemoveBox,
     ResetCollisionFilter,
@@ -221,6 +222,29 @@ pub fn rows(e: &Editor) -> Vec<Row> {
                         "Use as selected decal",
                         Action::UseContentDecal,
                     ));
+                    if asset
+                        .relative_path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case("png"))
+                    {
+                        for (label, usage) in [
+                            (
+                                "Build color virtual texture",
+                                gana_core::TextureUsage::Color,
+                            ),
+                            (
+                                "Build normal virtual texture",
+                                gana_core::TextureUsage::Normal,
+                            ),
+                            ("Build data virtual texture", gana_core::TextureUsage::Data),
+                        ] {
+                            rows.push(Row::Action(
+                                label,
+                                Action::BuildContentVirtualTexture(usage),
+                            ));
+                        }
+                    }
                 }
                 gana_assets::ContentKind::Model => {}
             }

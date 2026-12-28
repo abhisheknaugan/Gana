@@ -95,6 +95,8 @@ mod viewport_profile;
 #[cfg(any(windows, test))]
 mod viewport_stats;
 #[cfg(any(windows, test))]
+mod virtual_texture_job;
+#[cfg(any(windows, test))]
 mod visibility;
 #[cfg(windows)]
 mod water_refraction;

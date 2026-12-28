@@ -2062,6 +2062,73 @@ fn poll_dependency_job(hwnd: Handle, e: &mut Editor) -> bool {
     true
 }
 
+fn build_virtual_texture(hwnd: Handle, e: &mut Editor, usage: gana_core::TextureUsage) {
+    if e.virtual_texture_job.is_some() {
+        e.status = "A virtual texture build is already running".into();
+        return;
+    }
+    let selected = e.content_focus.and_then(|index| {
+        let catalog = e.content_catalog.as_ref()?;
+        let asset = catalog.assets.get(index)?;
+        crate::virtual_texture_job::selected_png(&catalog.root, &asset.relative_path)
+    });
+    let Some(input) = selected.or_else(|| {
+        choose_dialog(
+            hwnd,
+            false,
+            wide("PNG image (*.png)\0*.png\0All files (*.*)\0*.*\0"),
+            wide("Choose source PNG"),
+            "png",
+        )
+    }) else {
+        return;
+    };
+    let Some(output) = choose_dialog(
+        hwnd,
+        true,
+        wide("New output folder name (*.*)\0*.*\0"),
+        wide("Name new virtual texture folder"),
+        "",
+    ) else {
+        return;
+    };
+    if unsafe { SetTimer(hwnd, 18, 100, 0) } == 0 {
+        e.status = "Could not start virtual texture build polling".into();
+        return;
+    }
+    match crate::virtual_texture_job::VirtualTextureJob::start(input, output, usage) {
+        Ok(job) => {
+            e.virtual_texture_job = Some(job);
+            e.status = "Building virtual texture in background".into();
+        }
+        Err(error) => {
+            unsafe {
+                KillTimer(hwnd, 18);
+            }
+            e.status = error.clone();
+            alert(hwnd, &error);
+        }
+    }
+}
+
+fn poll_virtual_texture_job(hwnd: Handle, e: &mut Editor) -> bool {
+    let Some(result) = e.virtual_texture_job.as_ref().and_then(|job| job.poll()) else {
+        return false;
+    };
+    e.virtual_texture_job = None;
+    unsafe {
+        KillTimer(hwnd, 18);
+    }
+    match result {
+        Ok(path) => e.status = format!("Virtual texture built: {}", path.display()),
+        Err(error) => {
+            e.status = "Virtual texture build failed".into();
+            alert(hwnd, &error);
+        }
+    }
+    true
+}
+
 fn inspect_file_impact(hwnd: Handle, e: &mut Editor) {
     let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
         e.status = "Open an asset folder first".into();
@@ -3840,6 +3907,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::ClearParentLocal => e.clear_parent_local(),
         Command::ImportMesh => import_mesh(hwnd, e),
         Command::ImportModelSections => import_model_sections(hwnd, e),
+        Command::BuildVirtualTexture(usage) => build_virtual_texture(hwnd, e, usage),
         Command::GenerateLod => e.generate_lod(),
         Command::IncreaseLodDistance => e.edit_lod_chain(Some(1.5)),
         Command::DecreaseLodDistance => e.edit_lod_chain(Some(1. / 1.5)),
@@ -4123,6 +4191,9 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                 }
             }
             Action::AttachAudio => execute(hwnd, e, Command::AttachAudio),
+            Action::BuildContentVirtualTexture(usage) => {
+                execute(hwnd, e, Command::BuildVirtualTexture(usage))
+            }
             Action::PreviewContentAudio | Action::AttachContentAudio | Action::UseContentDecal => {
                 let path = e.content_focus.and_then(|i| {
                     let catalog = e.content_catalog.as_ref()?;
@@ -8536,6 +8607,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             TIMER if wp == 17 => {
                 if poll_dependency_job(hwnd, e) { invalidate(hwnd); }
+            }
+            TIMER if wp == 18 => {
+                if poll_virtual_texture_job(hwnd, e) { invalidate(hwnd); }
             }
             TIMER if wp == 15 => {
                 if !poll_project_scan(Some(hwnd), e) {
