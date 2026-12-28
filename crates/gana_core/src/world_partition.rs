@@ -1,6 +1,6 @@
 use crate::Scene;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::io::{BufRead, Cursor, Write};
 use std::sync::OnceLock;
 
@@ -79,6 +79,7 @@ impl PartitionBounds {
 struct WideNode {
     bounds: PartitionBounds,
     children: Option<(usize, usize)>,
+    parent: Option<usize>,
     range: std::ops::Range<usize>,
 }
 
@@ -86,6 +87,9 @@ struct WideNode {
 struct WideBoundsTree {
     entries: Vec<(u64, PartitionBounds)>,
     nodes: Vec<WideNode>,
+    locations: HashMap<u64, (usize, usize)>,
+    cost: f64,
+    build_quality: f64,
 }
 
 impl WideBoundsTree {
@@ -93,9 +97,25 @@ impl WideBoundsTree {
         let mut tree = Self {
             entries: wide.iter().map(|id| (*id, items[id])).collect(),
             nodes: Vec::new(),
+            locations: HashMap::with_capacity(wide.len()),
+            cost: 0.,
+            build_quality: 0.,
         };
         if !tree.entries.is_empty() {
             tree.split(0, tree.entries.len());
+            for (node, leaf) in tree
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.children.is_none())
+            {
+                for position in leaf.range.clone() {
+                    tree.locations
+                        .insert(tree.entries[position].0, (position, node));
+                }
+            }
+            tree.cost = tree.nodes.iter().map(Self::node_cost).sum();
+            tree.build_quality = tree.quality();
         }
         tree
     }
@@ -112,6 +132,7 @@ impl WideBoundsTree {
         self.nodes.push(WideNode {
             bounds,
             children: None,
+            parent: None,
             range: start..end,
         });
         if end - start > 8 {
@@ -124,8 +145,62 @@ impl WideBoundsTree {
             let left = self.split(start, middle);
             let right = self.split(middle, end);
             self.nodes[index].children = Some((left, right));
+            self.nodes[left].parent = Some(index);
+            self.nodes[right].parent = Some(index);
         }
         index
+    }
+
+    fn union(a: PartitionBounds, b: PartitionBounds) -> PartitionBounds {
+        PartitionBounds {
+            min: std::array::from_fn(|i| a.min[i].min(b.min[i])),
+            max: std::array::from_fn(|i| a.max[i].max(b.max[i])),
+        }
+    }
+
+    fn perimeter(bounds: PartitionBounds) -> f64 {
+        (bounds.max[0] - bounds.min[0]) + (bounds.max[1] - bounds.min[1])
+    }
+
+    fn node_cost(node: &WideNode) -> f64 {
+        let weight = if node.children.is_some() {
+            1
+        } else {
+            node.range.len()
+        };
+        Self::perimeter(node.bounds) * weight as f64
+    }
+
+    fn quality(&self) -> f64 {
+        self.nodes.first().map_or(0., |root| {
+            self.cost / Self::perimeter(root.bounds).max(f64::MIN_POSITIVE)
+        })
+    }
+
+    /// Refit one changed item. Return false when a fresh spatial layout is needed.
+    fn refit(&mut self, id: u64, bounds: PartitionBounds) -> bool {
+        let Some(&(position, leaf)) = self.locations.get(&id) else {
+            return false;
+        };
+        self.entries[position].1 = bounds;
+        let mut current = Some(leaf);
+        while let Some(index) = current {
+            let old_cost = Self::node_cost(&self.nodes[index]);
+            let new_bounds = if let Some((left, right)) = self.nodes[index].children {
+                Self::union(self.nodes[left].bounds, self.nodes[right].bounds)
+            } else {
+                let mut entries = self.entries[self.nodes[index].range.clone()].iter();
+                let mut bounds = entries.next().unwrap().1;
+                for &(_, other) in entries {
+                    bounds = Self::union(bounds, other);
+                }
+                bounds
+            };
+            self.nodes[index].bounds = new_bounds;
+            self.cost += Self::node_cost(&self.nodes[index]) - old_cost;
+            current = self.nodes[index].parent;
+        }
+        self.cost.is_finite() && self.quality() <= self.build_quality * 1.5
     }
 
     fn query(&self, bounds: PartitionBounds, result: &mut BTreeSet<u64>) {
@@ -160,6 +235,15 @@ pub struct WorldPartition {
     items: BTreeMap<u64, PartitionBounds>,
     wide_items: BTreeSet<u64>,
     wide_index: OnceLock<WideBoundsTree>,
+}
+
+/// Changes applied when refreshing an index from an authored scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorldPartitionUpdate {
+    pub added: usize,
+    pub moved: usize,
+    pub removed: usize,
+    pub unchanged: usize,
 }
 
 impl Clone for WorldPartition {
@@ -212,10 +296,62 @@ impl WorldPartition {
         cell_size: f64,
         transforms: &[crate::Affine],
     ) -> Result<Self, String> {
+        let mut index = Self::new(cell_size)?;
+        for (id, bounds) in Self::scene_bounds(scene, transforms)? {
+            index.insert(id, bounds)?;
+        }
+        Ok(index)
+    }
+
+    /// Refresh bounds from the current scene, preserving the index for unchanged
+    /// objects and refitting large moved objects. Invalid scenes leave it intact.
+    pub fn refresh_from_scene(&mut self, scene: &Scene) -> Result<WorldPartitionUpdate, String> {
+        let transforms = scene.world_transforms()?;
+        let bounds = Self::scene_bounds(scene, &transforms)?;
+        for &(id, bound) in &bounds {
+            if id == 0 {
+                return Err("World item ID must be nonzero".into());
+            }
+            self.item_span(bound)?;
+        }
+        let ids: BTreeSet<_> = bounds.iter().map(|(id, _)| *id).collect();
+        let removed: Vec<_> = self
+            .items
+            .keys()
+            .filter(|id| !ids.contains(id))
+            .copied()
+            .collect();
+        let mut update = WorldPartitionUpdate {
+            removed: removed.len(),
+            ..Default::default()
+        };
+        for id in removed {
+            self.remove(id);
+        }
+        for (id, bound) in bounds {
+            match self.items.get(&id) {
+                Some(previous) if *previous == bound => update.unchanged += 1,
+                Some(_) => {
+                    self.insert(id, bound)?;
+                    update.moved += 1;
+                }
+                None => {
+                    self.insert(id, bound)?;
+                    update.added += 1;
+                }
+            }
+        }
+        Ok(update)
+    }
+
+    fn scene_bounds(
+        scene: &Scene,
+        transforms: &[crate::Affine],
+    ) -> Result<Vec<(u64, PartitionBounds)>, String> {
         if transforms.len() != scene.objects.len() {
             return Err("World transform count does not match scene".into());
         }
-        let mut index = Self::new(cell_size)?;
+        let mut bounds = Vec::with_capacity(scene.objects.len());
         let mut meshes: BTreeMap<_, _> = scene
             .assets
             .iter()
@@ -268,12 +404,12 @@ impl WorldPartition {
                     max[axis] = max[axis].max(value);
                 }
             }
-            index.insert(object.id, PartitionBounds::new(min, max)?)?;
+            bounds.push((object.id, PartitionBounds::new(min, max)?));
         }
         if !colliders.is_empty() {
             return Err("Missing world box collider object".into());
         }
-        Ok(index)
+        Ok(bounds)
     }
 
     /// Serialize the source bounds. Cell membership is rebuilt on load.
@@ -381,6 +517,20 @@ impl WorldPartition {
             return Err("World item ID must be nonzero".into());
         }
         let (min, max, wide) = self.item_span(bounds)?;
+        if self.items.get(&id) == Some(&bounds) {
+            return Ok(());
+        }
+        if wide && self.wide_items.contains(&id) {
+            self.items.insert(id, bounds);
+            let keep = self
+                .wide_index
+                .get_mut()
+                .is_none_or(|tree| tree.refit(id, bounds));
+            if !keep {
+                self.wide_index.take();
+            }
+            return Ok(());
+        }
         self.remove(id);
         if wide {
             self.wide_items.insert(id);
@@ -664,6 +814,52 @@ mod tests {
     }
 
     #[test]
+    fn scene_refresh_tracks_parent_moves_additions_and_removals_atomically() {
+        let object = |id, parent, x| SceneObject {
+            id,
+            parent,
+            mesh: None,
+            material: None,
+            name: format!("Object {id}"),
+            transform: Transform {
+                position: [x, 0., 0.],
+                ..Default::default()
+            },
+        };
+        let mut scene = Scene {
+            objects: vec![
+                object(1, None, 0.),
+                object(2, Some(1), 2.),
+                object(3, None, 20.),
+            ],
+            ..Default::default()
+        };
+        let mut index = WorldPartition::from_scene(&scene, 10.).unwrap();
+        assert_eq!(index.refresh_from_scene(&scene).unwrap().unchanged, 3);
+        scene.objects[0].transform.position[0] = 30.;
+        scene.objects.pop();
+        scene.objects.push(object(4, None, 50.));
+        assert_eq!(
+            index.refresh_from_scene(&scene).unwrap(),
+            WorldPartitionUpdate {
+                added: 1,
+                moved: 2,
+                removed: 1,
+                unchanged: 0,
+            }
+        );
+        assert_eq!(index, WorldPartition::from_scene(&scene, 10.).unwrap());
+        let valid = index.encode().unwrap();
+        scene.objects[0].parent = Some(2);
+        assert!(index.refresh_from_scene(&scene).is_err());
+        assert_eq!(index.encode().unwrap(), valid);
+        scene.objects[0].parent = None;
+        scene.objects[0].mesh = Some(u64::MAX);
+        assert!(index.refresh_from_scene(&scene).is_err());
+        assert_eq!(index.encode().unwrap(), valid);
+    }
+
+    #[test]
     fn scene_partition_uses_composed_object_transforms() {
         let scene = Scene {
             objects: vec![
@@ -815,7 +1011,6 @@ mod tests {
         let clone = p.clone();
         assert_eq!(p, clone);
         p.insert(1, bounds([500., 500.], [507., 507.])).unwrap();
-        assert!(p.wide_index.get().is_none());
         assert_eq!(
             p.query(bounds([501., 501.], [502., 502.])).unwrap(),
             vec![1]
@@ -825,6 +1020,74 @@ mod tests {
             .query(bounds([501., 501.], [502., 502.]))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn wide_moves_refit_and_preserve_exact_queries() {
+        let mut p = WorldPartition::new(1.).unwrap();
+        for id in 1..=128 {
+            let x = id as f64 * 1000.;
+            p.insert(id, bounds([x, 0.], [x + 65., 65.])).unwrap();
+        }
+        p.query(bounds([1000., 0.], [1001., 1.])).unwrap();
+        p.insert(1, bounds([1001., 0.], [1066., 65.])).unwrap();
+        assert!(p.wide_index.get().is_some());
+        assert_eq!(p.query(bounds([1066., 0.], [1066., 1.])).unwrap(), vec![1]);
+        for id in (2..=128).step_by(2) {
+            let x = (130 - id) as f64 * 1000.;
+            p.insert(id, bounds([x, 0.], [x + 65., 65.])).unwrap();
+        }
+        assert!(
+            p.wide_index.get().is_none(),
+            "degraded hierarchy should be rebuilt"
+        );
+        for id in 1..=128 {
+            let x = id as f64 * 1000.;
+            let search = bounds([x, 0.], [x + 66., 65.]);
+            let expected: Vec<_> = p
+                .items
+                .iter()
+                .filter_map(|(&id, &b)| b.intersects(search).then_some(id))
+                .collect();
+            assert_eq!(p.query(search).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic wide-bound edit benchmark"]
+    fn benchmark_wide_refits_against_rebuilds() {
+        use std::time::Instant;
+        let mut p = WorldPartition::new(1.).unwrap();
+        for id in 1..=10_000 {
+            let x = ((id - 1) % 100) as f64 * 256.;
+            let z = ((id - 1) / 100) as f64 * 256.;
+            p.insert(id, bounds([x, z], [x + 65., z + 65.])).unwrap();
+        }
+        let search = bounds([0., 0.], [70., 70.]);
+        p.query(search).unwrap();
+        let start = Instant::now();
+        for id in 1..=50 {
+            let old = p.bounds(id).unwrap();
+            p.insert(
+                id,
+                bounds([old.min[0] + 1., old.min[1]], [old.max[0] + 1., old.max[1]]),
+            )
+            .unwrap();
+        }
+        let refit = start.elapsed();
+        assert!(p.wide_index.get().is_some());
+        let start = Instant::now();
+        for _ in 0..50 {
+            std::hint::black_box(WideBoundsTree::build(&p.items, &p.wide_items));
+        }
+        let rebuild = start.elapsed();
+        let expected: Vec<_> = p
+            .items
+            .iter()
+            .filter_map(|(&id, &b)| b.intersects(search).then_some(id))
+            .collect();
+        assert_eq!(p.query(search).unwrap(), expected);
+        println!("Wide index 10000 items 50 edits: refit {refit:?}, rebuild {rebuild:?}");
     }
 
     #[test]

@@ -2822,13 +2822,6 @@ fn title(hwnd: Handle, e: &Editor) {
     }
 }
 fn export_world_index(hwnd: Handle, e: &mut Editor) {
-    let text = match e.build_world_index().and_then(|index| index.encode()) {
-        Ok(text) => text,
-        Err(error) => {
-            e.status = error;
-            return;
-        }
-    };
     let Some(path) = choose_dialog(
         hwnd,
         true,
@@ -2838,7 +2831,15 @@ fn export_world_index(hwnd: Handle, e: &mut Editor) {
     ) else {
         return;
     };
-    e.status = match scene_io::save_text(&path, &text) {
+    let result = e.refresh_world_index().and_then(|index| {
+        scene_io::save_with(&path, |file| {
+            use std::io::{BufWriter, Write};
+            let mut writer = BufWriter::new(file);
+            index.write_to(&mut writer)?;
+            writer.flush()
+        })
+    });
+    e.status = match result {
         Ok(()) => "World index exported".into(),
         Err(error) => error,
     };

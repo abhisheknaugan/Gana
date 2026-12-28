@@ -112,7 +112,8 @@ pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
 pub use world_origin::WorldOrigin;
 pub use world_partition::{
-    CellCoord, PartitionBounds, WorldPartition, MAX_CELLS_PER_ITEM, MAX_WORLD_INDEX_BYTES,
+    CellCoord, PartitionBounds, WorldPartition, WorldPartitionUpdate, MAX_CELLS_PER_ITEM,
+    MAX_WORLD_INDEX_BYTES,
 };
 
 #[derive(Clone, Debug, PartialEq)]

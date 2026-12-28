@@ -1453,3 +1453,5 @@ Runtime visibility reuses immutable transform snapshots and still checks mesh bi
 World partitions store large bounds in a sparse set when expanding cell references would be expensive. Queries combine indexed cells with exact sparse-bound tests. Catalog and index documents no longer enforce fixed item, reference or byte ceilings.
 
 Large world bounds use a lazy bounding hierarchy for spatial queries. Index and catalog records stream through buffered file IO with atomic replacement on successful writes. The decoded indexes remain resident.
+
+World index refresh preserves unchanged entries and refits moved large bounds. The editor reuses its export index across scene edits and rebuilds when cell size changes.

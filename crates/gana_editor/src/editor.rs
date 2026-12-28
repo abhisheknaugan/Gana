@@ -1639,6 +1639,7 @@ pub struct Editor {
     pub world_preview: Option<Box<crate::world_preview::WorldPreview>>,
     pub hidden_objects: HashSet<u64>,
     pub world_cell_size: f64,
+    world_index: Option<gana_core::WorldPartition>,
     pub graph: crate::graph_editor::GraphEditor,
     pub ui: crate::ui_editor::UiEditor,
     pub localization: gana_runtime::LocalizationCatalog,
@@ -1798,6 +1799,7 @@ impl Default for Editor {
             world_preview: None,
             hidden_objects: HashSet::new(),
             world_cell_size: 128.,
+            world_index: None,
             graph: Default::default(),
             ui: Default::default(),
             localization: gana_runtime::LocalizationCatalog::new("en")
@@ -2077,6 +2079,23 @@ impl Editor {
 
     pub fn build_world_index(&self) -> Result<gana_core::WorldPartition, String> {
         gana_core::WorldPartition::from_scene(&self.scene, self.world_cell_size)
+    }
+
+    /// Reuse the export index across edits, rebuilding when the cell size changes.
+    pub fn refresh_world_index(&mut self) -> Result<&gana_core::WorldPartition, String> {
+        if self
+            .world_index
+            .as_ref()
+            .is_some_and(|index| index.cell_size() == self.world_cell_size)
+        {
+            self.world_index
+                .as_mut()
+                .unwrap()
+                .refresh_from_scene(&self.scene)?;
+        } else {
+            self.world_index = Some(self.build_world_index()?);
+        }
+        Ok(self.world_index.as_ref().unwrap())
     }
 
     pub fn resize_world_cells(&mut self, larger: bool) {
@@ -8709,6 +8728,27 @@ mod tests {
             editor.resize_world_cells(true);
         }
         assert_eq!(editor.world_cell_size, 4096.);
+    }
+
+    #[test]
+    fn world_index_refresh_tracks_scene_edits_and_cell_size() {
+        let mut editor = Editor::default();
+        editor.scene.objects = vec![gana_core::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: None,
+            material: None,
+            name: "Object".into(),
+            transform: Default::default(),
+        }];
+        editor.refresh_world_index().unwrap();
+        editor.scene.objects[0].transform.position[0] = 200.;
+        let refreshed = editor.refresh_world_index().unwrap().clone();
+        assert_eq!(refreshed, editor.build_world_index().unwrap());
+        editor.resize_world_cells(false);
+        let resized = editor.refresh_world_index().unwrap().clone();
+        assert_eq!(resized.cell_size(), editor.world_cell_size);
+        assert_eq!(resized, editor.build_world_index().unwrap());
     }
 
     #[test]
