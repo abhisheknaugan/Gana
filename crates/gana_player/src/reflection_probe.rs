@@ -83,6 +83,7 @@ pub struct PlayerReflectionProbe {
     spare: Option<PendingProbe>,
     captured_lighting: Option<(SceneLighting, Instant)>,
     captured_local_lights: Option<LocalLightSnapshot>,
+    completed_motion: Option<CaptureSnapshot>,
 }
 
 #[derive(Clone)]
@@ -116,6 +117,8 @@ struct PendingProbe {
     lights: MaterialLightSelector,
     lighting: SceneLighting,
     local_lights: LocalLightSnapshot,
+    scene_snapshot: Option<Scene>,
+    motion_snapshot: Option<CaptureSnapshot>,
 }
 
 struct ProbeVegetation {
@@ -228,7 +231,7 @@ fn capture_snapshot(
     session: &gana_runtime::PlaySession,
     probe: SceneReflectionProbe,
 ) -> CaptureSnapshot {
-    let hidden = session
+    let mut hidden: Vec<u64> = session
         .graph_state()
         .map(|state| {
             state
@@ -238,6 +241,7 @@ fn capture_snapshot(
                 .collect()
         })
         .unwrap_or_default();
+    hidden.sort_unstable();
     CaptureSnapshot {
         positions: moving_snapshot(session, probe),
         hidden,
@@ -510,8 +514,11 @@ impl PlayerReflectionProbe {
         }
         if serial != self.capture_serial && self.installed.is_some() {
             if let Some(probe) = scene.reflection_probe {
-                self.motion
-                    .captured(Instant::now(), capture_snapshot(view.session, probe));
+                let snapshot = self
+                    .completed_motion
+                    .take()
+                    .unwrap_or_else(|| capture_snapshot(view.session, probe));
+                self.motion.captured(Instant::now(), snapshot);
             }
         }
         Ok(())
@@ -731,10 +738,17 @@ impl PlayerReflectionProbe {
                         lights: MaterialLightSelector::default(),
                         lighting: scene.lighting,
                         local_lights: LocalLightSnapshot::from_scene(scene),
+                        scene_snapshot: None,
+                        motion_snapshot: None,
                     }
                 });
+                let pending = self.pending.as_mut().expect("pending probe");
+                pending.scene_snapshot = session.map(|_| scene.clone());
+                pending.motion_snapshot = session.map(|s| capture_snapshot(s, settings));
             }
             let pending = self.pending.as_mut().expect("pending probe");
+            let capture_scene = pending.scene_snapshot.as_ref().unwrap_or(scene);
+            let hidden = pending.motion_snapshot.as_ref().map(|s| &s.hidden);
             let probe = pending.probe.clone();
             let capture_program = &pending.program;
             let sky = &mut pending.sky;
@@ -769,7 +783,7 @@ impl PlayerReflectionProbe {
                     Ok(())
                 },
                 |_, camera| {
-                    if scene.lighting.environment.background {
+                    if lighting.environment.background {
                         if sky.is_none() {
                             *sky = Some(unsafe { GlSkyProgram::new(api)? });
                         }
@@ -799,9 +813,9 @@ impl PlayerReflectionProbe {
                         |center, radius| frustum.intersects_sphere(center, radius),
                     )?;
                     let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
-                    if let Some(session) = session {
+                    if session.is_some() {
                         renderer.render_world_filtered(
-                            scene,
+                            capture_scene,
                             terrain,
                             gana_runtime::GlWorldView {
                                 terrain: view,
@@ -809,11 +823,11 @@ impl PlayerReflectionProbe {
                             },
                             textures,
                             capture_program,
-                            |id| session.object_visible(id),
+                            |id| hidden.is_none_or(|ids| ids.binary_search(&id).is_err()),
                         )?;
                     } else {
                         renderer.render_world(
-                            scene,
+                            capture_scene,
                             terrain,
                             view,
                             textures,
@@ -824,7 +838,7 @@ impl PlayerReflectionProbe {
                     if let Some(prepared) = &mut vegetation {
                         let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
                         let batches = prepared.controller.update_batches_in_frustum(
-                            scene,
+                            capture_scene,
                             &prepared.collision,
                             &prepared.observers,
                             |_, _| 1.,
@@ -835,7 +849,7 @@ impl PlayerReflectionProbe {
                             .as_mut()
                             .expect("vegetation renderer initialized")
                             .render_prepared_lit(
-                                scene,
+                                capture_scene,
                                 batches,
                                 textures,
                                 capture_program,
@@ -848,6 +862,8 @@ impl PlayerReflectionProbe {
             if complete {
                 let retired = program.set_reflection_probe(Some(probe))?;
                 let mut completed = self.pending.take().expect("completed probe");
+                self.completed_motion = completed.motion_snapshot.take();
+                completed.scene_snapshot = None;
                 self.spare = retired
                     .filter(|p| Rc::strong_count(p) == 1 && p.settings() == settings.into())
                     .map(|p| {
