@@ -27,6 +27,7 @@ mod particles;
 pub mod prefab;
 mod scene_audio_io;
 pub mod scene_io;
+mod scene_organization;
 mod scene_particle_io;
 mod skeleton;
 mod sources;
@@ -76,6 +77,7 @@ pub use particles::{
     ParticleSettings, ParticleSprite, SceneParticleEmitter, MAX_SCENE_PARTICLES,
     MAX_SCENE_PARTICLE_EMITTERS,
 };
+pub use scene_organization::{SceneFolder, SceneOrganization};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::{AssetSource, MeshDependents, MeshUsage, SourceSection};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
@@ -204,6 +206,8 @@ impl SceneCamera {
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Scene {
+    /// Editor organization. Folder membership never changes object transforms.
+    pub organization: SceneOrganization,
     pub objects: Vec<SceneObject>,
     pub assets: Vec<MeshAsset>,
     pub asset_sources: Vec<AssetSource>,

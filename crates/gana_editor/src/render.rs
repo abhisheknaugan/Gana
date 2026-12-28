@@ -759,6 +759,11 @@ fn toolbar_icon(index: usize, x: f32, y: f32) {
     crate::toolbar_icons::draw(index, x, y);
 }
 
+fn scene_folder_icon(x: f32, y: f32) {
+    rounded_rect(x + 1., y + 3., 7., 5., 2., [0.46, 0.48, 0.51]);
+    rounded_rect(x + 1., y + 6., 14., 8., 2., [0.56, 0.58, 0.61]);
+}
+
 fn scene_item_icon(x: f32, y: f32, terrain: bool) {
     rounded_rect(x, y, 15., 15., 4., [0.15, 0.18, 0.20]);
     unsafe {
@@ -3870,6 +3875,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 if e.asset_view { 0.6 } else { 1. },
             );
             label(base, x + geometry.panel_width as f32 - 16., 58., "x", 0.65);
+            if !e.asset_view {
+                label(base, x + geometry.panel_width as f32 - 39., 58., "+", 0.85);
+            }
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
             }
@@ -3953,17 +3961,20 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             let order = if e.asset_view {
                 Vec::new()
             } else {
-                e.scene.hierarchy_order().unwrap_or_default()
+                crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
             };
-            for (row, &(idx, depth)) in order
+            for (row, &(item, depth, expandable)) in order
                 .iter()
                 .skip(e.list_scroll)
                 .take(e.dock.scene_rows(geometry, h))
                 .enumerate()
             {
                 let y = 88. + row as f32 * 24.;
-                if let Some(o) = e.scene.objects.get(idx) {
-                    if e.selected == Some(idx) {
+                {
+                    if matches!(item, crate::scene_outline::Item::Folder(id) if e.outline_drop == Some(id))
+                        || e.outline_selected == Some(item)
+                        || matches!(item, crate::scene_outline::Item::Object(idx) if e.selected == Some(idx))
+                    {
                         rounded_rect(
                             x + 8.,
                             y,
@@ -3974,18 +3985,47 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                         );
                     }
                     let indent = depth.min(6) as f32 * 12.;
-                    if depth > 0 {
-                        label(base, x + 12. + indent - 8., y + 3., ">", 0.55);
+                    if expandable {
+                        label(
+                            base,
+                            x + 12. + indent,
+                            y + 3.,
+                            if e.outline_collapsed.contains(&item) {
+                                ">"
+                            } else {
+                                "v"
+                            },
+                            0.65,
+                        );
                     }
-                    let icon_x = x + 16. + indent;
-                    let terrain = o.mesh.is_some_and(|id| e.scene.terrain(id).is_some());
-                    scene_item_icon(icon_x, y + 4., terrain);
-                    let name: String = o
-                        .name
+                    let icon_x = x + 26. + indent;
+                    if let crate::scene_outline::Item::Object(idx) = item {
+                        let terrain = e.scene.objects[idx]
+                            .mesh
+                            .is_some_and(|id| e.scene.terrain(id).is_some());
+                        scene_item_icon(icon_x, y + 4., terrain);
+                    } else if matches!(
+                        item,
+                        crate::scene_outline::Item::Folder(_)
+                            | crate::scene_outline::Item::Terrain
+                            | crate::scene_outline::Item::Lighting
+                            | crate::scene_outline::Item::Environment
+                    ) {
+                        scene_folder_icon(icon_x, y + 3.);
+                    } else {
+                        rounded_rect(icon_x + 5., y + 8., 6., 6., 3., [0.62, 0.64, 0.67]);
+                    }
+                    let text = match &e.edit {
+                        Some(edit) if matches!(item, crate::scene_outline::Item::Folder(id) if edit.field == crate::editor::Field::SceneFolderName(id)) => {
+                            edit.text.clone()
+                        }
+                        _ => crate::scene_outline::name(&e.scene, item),
+                    };
+                    let name: String = text
                         .chars()
-                        .take(28usize.saturating_sub(depth.min(6) * 2))
+                        .take(26usize.saturating_sub(depth.min(6) * 2))
                         .collect();
-                    label(base, icon_x + 21., y + 1., &name, 0.94);
+                    label(base, icon_x + 18., y + 1., &name, 0.94);
                 }
             }
         }

@@ -56,6 +56,7 @@ mod player_export;
 mod project_registry;
 #[cfg(windows)]
 mod render;
+mod scene_outline;
 #[cfg(any(windows, test))]
 mod scene_reimport;
 #[cfg(windows)]

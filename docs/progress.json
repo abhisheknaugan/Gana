@@ -440,6 +440,21 @@
         "name": "Scene hierarchy",
         "checks": [
           {
+            "name": "Scene folders preserve transforms across save and reload",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_organization.rs#folders_round_trip_without_changing_world_poses"
+          },
+          {
+            "name": "Scene outline exposes systems and nested folders",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_outline.rs#outline_shows_systems_folders_and_object_children"
+          },
+          {
+            "name": "Folder edits support undo without reparenting",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_outline.rs#folder_edits_are_undoable_and_do_not_reparent_objects"
+          },
+          {
             "name": "Parent transforms compose",
             "status": "done",
             "evidence": "crates/gana_core/src/hierarchy.rs#hierarchy_composes_and_rejects_cycles"

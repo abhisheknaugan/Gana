@@ -63,6 +63,10 @@ The dashboard percentage is the share of currently listed checks marked verified
 
 ## Current progress
 
+The Windows Scene outline exposes Terrain, Lighting and Environment sections.
+Named folders support nesting, drag placement, renaming, deletion and undo.
+Scene format 64 preserves folder membership independently of object parenting.
+
 The [standalone player](standalone-player.md) is a separate Rust executable.
 Windows package smoke tests cover scene rendering and interactive UI.
 The player can preview streamed worlds, check traversal stops and run static

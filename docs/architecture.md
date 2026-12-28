@@ -85,6 +85,12 @@ Gana is a Rust-first, open-source game engine for realistic open worlds. The edi
 
 This document describes the intended architecture. The current implementation is tracked in the README and roadmap. Planned systems are not claims of completed features.
 
+Scene organization stores named, nestable folders separately from transform
+parenting. Root objects and local lights can belong to folders. The editor
+derives Terrain, Lighting and Environment sections from scene data and settings.
+Folder metadata is saved in scene format 64 and validated on load. Deleting a
+folder preserves its contents and promotes them to the parent or scene root.
+
 The Windows editor owns its custom frame and OpenGL interface. Shared menu
 geometry, settings and color conversion live in the editor chrome module.
 Scene data and runtime behavior remain independent of the window frame.

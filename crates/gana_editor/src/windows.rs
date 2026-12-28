@@ -76,6 +76,7 @@ struct Window {
     dock_resize: Option<(i32, Side)>,
     bottom_resize: Option<i32>,
     scene_resize: Option<i32>,
+    outline_drag: Option<(crate::scene_outline::Member, i32, i32, bool)>,
     inspector_drag: Option<(dock::Dock, i32, i32, i32, i32)>,
     float_drag: Option<((i32, i32), i32, i32)>,
     workspace_drag: Option<WorkspaceDrag>,
@@ -3968,6 +3969,12 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         Command::Scale => e.mode = Mode::Scale,
         Command::ToggleSnap => e.toggle_snap(),
         Command::SetParent => e.begin_parent(),
+        Command::NewSceneFolder => e.new_scene_folder(false),
+        Command::MoveToNewSceneFolder => e.new_scene_folder(true),
+        Command::MoveToSceneFolder => e.begin_folder_move(),
+        Command::RemoveFromSceneFolder => e.remove_from_folder(),
+        Command::RenameSceneFolder => e.edit_selected_folder(false),
+        Command::DeleteSceneFolder => e.edit_selected_folder(true),
         Command::ClearParent => e.apply_parent(None),
         Command::SetParentLocal => e.begin_parent_local(),
         Command::ClearParentLocal => e.clear_parent_local(),
@@ -4466,6 +4473,29 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
     true
 }
 
+fn outline_at(
+    e: &Editor,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<(crate::scene_outline::Item, usize, bool)> {
+    if !e.dock.scene_visible || e.asset_view {
+        return None;
+    }
+    let geometry = e.dock.geometry_in(w, h);
+    let left = geometry.panel_x?;
+    let top = 88 + crate::editor::PANEL_SHIFT;
+    if !(left..left + geometry.panel_width).contains(&x)
+        || !(top..top + e.dock.scene_rows(geometry, h) as i32 * 24).contains(&y)
+    {
+        return None;
+    }
+    crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
+        .get(e.list_scroll + ((y - top) / 24) as usize)
+        .copied()
+}
+
 fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     let geometry = e.dock.geometry_in(w, h);
     let vw = geometry.panel_x.or(geometry.inspector_x).unwrap_or(w);
@@ -4495,11 +4525,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             && (top..top + rows as i32 * 24).contains(&y)
         {
             let row = e.list_scroll + ((y - top) / 24) as usize;
-            if let Some((index, _)) = e
-                .scene
-                .hierarchy_order()
-                .ok()
-                .and_then(|order| order.get(row).copied())
+            if let Some((crate::scene_outline::Item::Object(index), _, _)) =
+                crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
+                    .get(row)
+                    .copied()
             {
                 e.finish_distance_limit(e.scene.objects[index].id);
             }
@@ -4542,11 +4571,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
     if e.parenting.is_some() {
         if e.dock.scene_visible && geometry.panel_x.is_some() && x >= vw && (88..256).contains(&y) {
             let row = e.list_scroll + ((y - 88) / 24) as usize;
-            if let Some((index, _)) = e
-                .scene
-                .hierarchy_order()
-                .ok()
-                .and_then(|order| order.get(row).copied())
+            if let Some((crate::scene_outline::Item::Object(index), _, _)) =
+                crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
+                    .get(row)
+                    .copied()
             {
                 e.apply_parent(Some(e.scene.objects[index].id));
             }
@@ -4586,6 +4614,12 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
             return;
         }
         if e.dock.scene_visible && (56..86).contains(&y) {
+            if !e.asset_view
+                && (geometry.panel_width - 48..geometry.panel_width - 22).contains(&(x - vw))
+            {
+                e.new_scene_folder(false);
+                return;
+            }
             if (0..=72).contains(&(x - vw)) {
                 e.asset_view = false;
                 e.project_view = false;
@@ -4630,12 +4664,54 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     e.dock.visible = true;
                     e.status = "Mesh asset selected".into();
                 }
-            } else if let Some((index, _)) = e
-                .scene
-                .hierarchy_order()
-                .ok()
-                .and_then(|order| order.get(row).copied())
+            } else if let Some((item, depth, expandable)) =
+                crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
+                    .get(row)
+                    .copied()
             {
+                use crate::scene_outline::Item;
+                if let (Some(_), Item::Folder(id)) = (e.folder_move, item) {
+                    e.finish_folder_move(id);
+                    return;
+                }
+                if e.folder_move.is_some() {
+                    e.status = "Click a scene folder or press Escape to cancel".into();
+                    return;
+                }
+                if expandable
+                    && (12 + depth.min(6) as i32 * 12..26 + depth.min(6) as i32 * 12)
+                        .contains(&(x - vw))
+                {
+                    if !e.outline_collapsed.remove(&item) {
+                        e.outline_collapsed.insert(item);
+                    }
+                    return;
+                }
+                let Item::Object(index) = item else {
+                    e.selected = None;
+                    e.outline_selected = Some(item);
+                    match item {
+                        Item::Terrain => {
+                            open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0)
+                        }
+                        Item::Lighting => {
+                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 0)
+                        }
+                        Item::Environment => {
+                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 1)
+                        }
+                        Item::Point(i) => {
+                            e.point_light_index = Some(i);
+                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2);
+                        }
+                        Item::Spot(i) => {
+                            e.spot_light_index = Some(i);
+                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3);
+                        }
+                        _ => {}
+                    }
+                    return;
+                };
                 e.selected = Some(index);
                 e.reveal_selection();
                 e.details.scroll = 0;
@@ -8084,6 +8160,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             DOUBLE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if let Some((crate::scene_outline::Item::Folder(id), _, _)) = outline_at(e, x, y, w, h) {
+                    e.begin_edit(Field::SceneFolderName(id));
+                    invalidate(hwnd);
+                    return true;
+                }
                 let g = e.dock.geometry_in(w, h);
                 if let Some(layout) = crate::browser::Layout::new(w, h, e.dock) {
                     if let Some(index) = layout.hit(x, y) {
@@ -8315,10 +8396,32 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     win.terrain_stroke = Some((x, y, Instant::now(), changed));
                     SetCapture(hwnd);
                 } else {
+                    let member = if !e.player_mode && e.palette.is_none() && e.parenting.is_none()
+                        && e.distance_source.is_none() && e.folder_move.is_none() {
+                        outline_at(e, x, y, w, h).and_then(|(item, _, _)| crate::scene_outline::Member::from_item(&e.scene, item))
+                    } else { None };
                     click(hwnd, e, x, y, w, h);
+                    if let Some(member) = member {
+                        win.outline_drag = Some((member, x, y, false));
+                        SetCapture(hwnd);
+                    }
                 }
             }
             UP => {
+                if let Some((member, _, _, moved)) = win.outline_drag.take() {
+                    let (x, y) = xy(lp);
+                    let (w, h) = dimensions(hwnd);
+                    if moved {
+                        if let Some((crate::scene_outline::Item::Folder(id), _, _)) = outline_at(e, x, y, w, h) {
+                            e.folder_move = Some(member);
+                            e.finish_folder_move(id);
+                        }
+                    }
+                    e.outline_drop = None;
+                    ReleaseCapture();
+                    invalidate(hwnd);
+                    return true;
+                }
                 if let Some((original, sx, sy, _, _)) = win.inspector_drag.take() {
                     let (x, y) = xy(lp);
                     if (x - sx).abs() + (y - sy).abs() >= 4 {
@@ -8422,6 +8525,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             MOVE => {
                 let (x, y) = xy(lp);
                 let (w, h) = dimensions(hwnd);
+                if let Some((member, sx, sy, moved)) = win.outline_drag {
+                    let moved = moved || (x - sx).abs() + (y - sy).abs() >= 5;
+                    win.outline_drag = Some((member, sx, sy, moved));
+                    if moved {
+                        e.outline_drop = match outline_at(e, x, y, w, h) {
+                            Some((crate::scene_outline::Item::Folder(id), _, _)) => Some(id),
+                            _ => None,
+                        };
+                        e.status = "Drop on a scene folder".into();
+                        invalidate(hwnd);
+                    }
+                    return true;
+                }
                 if let Some((_, sx, sy, dx, dy)) = win.inspector_drag {
                     if (x - sx).abs() + (y - sy).abs() >= 4 {
                         if e.dock.floating.is_none() {
@@ -8894,9 +9010,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         e.asset_scroll = (e.asset_scroll as i32 - delta.round() as i32)
                             .clamp(0, max as i32) as usize;
                     } else {
-                        let max = e
-                            .scene
-                            .objects
+                        let max = crate::scene_outline::rows(&e.scene, &e.outline_collapsed)
                             .len()
                             .saturating_sub(e.dock.scene_rows(geometry, h).max(1));
                         e.list_scroll = (e.list_scroll as i32 - delta.round() as i32)
@@ -9032,6 +9146,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                     e.finish_terrain_path();
                 } else if e.terrain_path.is_some() && wp == 27 {
                     e.cancel_terrain_path();
+                } else if e.folder_move.is_some() && wp == 27 {
+                    e.folder_move = None;
+                    e.status = "Folder move cancelled".into();
                 } else if e.edit.is_some() {
                     match wp {
                         13 => e.commit_edit(),
@@ -10369,6 +10486,7 @@ pub fn run() -> Result<(), String> {
                 dock_resize: None,
                 bottom_resize: None,
                 scene_resize: None,
+                outline_drag: None,
                 inspector_drag: None,
                 float_drag: None,
                 workspace_drag: None,

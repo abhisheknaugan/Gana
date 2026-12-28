@@ -810,6 +810,9 @@ impl Prefab {
             .collect();
         let mut next = scene.clone();
         next.objects.retain(|o| !removed_ids.contains(&o.id));
+        next.organization
+            .objects
+            .retain(|id, _| !removed_ids.contains(id));
         next.box_colliders
             .retain(|c| !removed_ids.contains(&c.object));
         next.box_collision_filters
@@ -1107,6 +1110,7 @@ impl Prefab {
                     .find(|o| o.id == member.object)
                     .ok_or("Missing prefab object")?
                     .parent = Some(parent);
+                next.organization.objects.remove(&member.object);
                 member.parent = template.parent;
             }
             ordered.push(member);
@@ -1169,6 +1173,7 @@ impl Prefab {
         }
         let objects: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o)).collect();
         let mut captured = scene.clone();
+        captured.organization = Default::default();
         captured.prefab_links.clear();
         captured.objects.clear();
         captured.box_colliders.clear();

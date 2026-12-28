@@ -12,6 +12,12 @@ pub type Gizmo = (ScreenPoint, [ScreenPoint; 3]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    NewSceneFolder,
+    MoveToNewSceneFolder,
+    MoveToSceneFolder,
+    RemoveFromSceneFolder,
+    RenameSceneFolder,
+    DeleteSceneFolder,
     UiNew,
     UiPreview,
     UiImage,
@@ -395,7 +401,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 428] = [
+pub static COMMANDS: [(Command, &str, &str); 434] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1270,6 +1276,24 @@ pub static COMMANDS: [(Command, &str, &str); 428] = [
     (Command::Scale, "Scale tool", "3"),
     (Command::ToggleSnap, "Toggle snapping", "G"),
     (Command::SetParent, "Set parent", "P"),
+    (Command::NewSceneFolder, "New scene folder", ""),
+    (
+        Command::MoveToNewSceneFolder,
+        "Move selection to new scene folder",
+        "",
+    ),
+    (
+        Command::MoveToSceneFolder,
+        "Move selection to scene folder",
+        "",
+    ),
+    (
+        Command::RemoveFromSceneFolder,
+        "Remove selection from scene folder",
+        "",
+    ),
+    (Command::RenameSceneFolder, "Rename scene folder", ""),
+    (Command::DeleteSceneFolder, "Delete scene folder", ""),
     (Command::ClearParent, "Clear parent", ""),
     (Command::SetParentLocal, "Set parent keep local", ""),
     (Command::ClearParentLocal, "Clear parent keep local", ""),
@@ -1499,6 +1523,7 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
+    SceneFolderName(u64),
     AssetSearch,
     DetailsSearch,
     BrowserSearch,
@@ -1580,6 +1605,10 @@ pub struct CameraPlayback {
 }
 
 pub struct Editor {
+    pub outline_selected: Option<crate::scene_outline::Item>,
+    pub outline_collapsed: HashSet<crate::scene_outline::Item>,
+    pub folder_move: Option<crate::scene_outline::Member>,
+    pub outline_drop: Option<u64>,
     pub details: crate::details::Details,
     pub browser: crate::browser::Browser,
     pub workspace: crate::editor_chrome::Workspace,
@@ -1724,6 +1753,10 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            outline_selected: None,
+            outline_collapsed: HashSet::new(),
+            folder_move: None,
+            outline_drop: None,
             details: Default::default(),
             browser: Default::default(),
             workspace: Default::default(),
@@ -5803,6 +5836,10 @@ impl Editor {
             self.checkpoint();
             self.scene.objects.retain(|o| !ids.contains(&o.id));
             self.scene
+                .organization
+                .objects
+                .retain(|id, _| !ids.contains(id));
+            self.scene
                 .box_colliders
                 .retain(|c| !ids.contains(&c.object));
             self.scene
@@ -5830,6 +5867,7 @@ impl Editor {
         }
     }
     pub fn reveal_selection(&mut self) {
+        self.outline_selected = None;
         self.details.asset_mode = false;
         self.details.material_slot = None;
         self.details.project_mode = false;
@@ -5838,10 +5876,41 @@ impl Editor {
         self.dock.visible = true;
         self.dock.inspector_visible = true;
         self.details.scroll = 0;
-        if let (Some(i), Ok(order)) = (self.selected, self.scene.hierarchy_order()) {
-            if let Some(row) = order.iter().position(|&(index, _)| index == i) {
-                self.list_scroll = row.saturating_sub(6);
+        if let Some(i) = self.selected.filter(|&i| i < self.scene.objects.len()) {
+            let mut cursor = Some(i);
+            let mut visited = HashSet::new();
+            while let Some(index) = cursor {
+                if !visited.insert(index) {
+                    break;
+                }
+                self.outline_collapsed
+                    .remove(&crate::scene_outline::Item::Object(index));
+                let object = &self.scene.objects[index];
+                cursor = object
+                    .parent
+                    .and_then(|id| self.scene.objects.iter().position(|o| o.id == id));
+                if cursor.is_none() {
+                    self.outline_collapsed
+                        .remove(&crate::scene_outline::Item::Terrain);
+                    let mut folder = self.scene.organization.objects.get(&object.id).copied();
+                    let mut seen = HashSet::new();
+                    while let Some(id) = folder {
+                        if !seen.insert(id) {
+                            break;
+                        }
+                        self.outline_collapsed
+                            .remove(&crate::scene_outline::Item::Folder(id));
+                        folder = self
+                            .scene
+                            .organization
+                            .folders
+                            .iter()
+                            .find(|f| f.id == id)
+                            .and_then(|f| f.parent);
+                    }
+                }
             }
+            self.scroll_to_outline(crate::scene_outline::Item::Object(i));
         }
     }
     pub fn begin_distance_limit(&mut self) {
@@ -6061,6 +6130,16 @@ impl Editor {
     }
 
     pub fn begin_edit(&mut self, field: Field) {
+        if let Field::SceneFolderName(id) = field {
+            if let Some(folder) = self.scene.organization.folders.iter().find(|f| f.id == id) {
+                self.edit = Some(Edit {
+                    field,
+                    text: folder.name.clone(),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if field == Field::BrowserSearch {
             self.edit = Some(Edit {
                 field,
@@ -6607,7 +6686,8 @@ impl Editor {
                 | Field::UiText
                 | Field::UiLocalizationKey
                 | Field::UiImageId
-                | Field::UiValue(_) => unreachable!(),
+                | Field::UiValue(_)
+                | Field::SceneFolderName(_) => unreachable!(),
             };
             self.edit = Some(Edit {
                 field,
@@ -6773,6 +6853,8 @@ impl Editor {
         {
             self.checkpoint();
             self.scene.point_lights.remove(i);
+            self.scene.organization.remove_light(i, false);
+            self.outline_selected = None;
             self.point_light_index = if self.scene.point_lights.is_empty() {
                 None
             } else {
@@ -6844,6 +6926,8 @@ impl Editor {
         {
             self.checkpoint();
             self.scene.spot_lights.remove(i);
+            self.scene.organization.remove_light(i, true);
+            self.outline_selected = None;
             self.spot_light_index = if self.scene.spot_lights.is_empty() {
                 None
             } else {
@@ -6933,6 +7017,7 @@ impl Editor {
                     || matches!(
                         edit.field,
                         Field::Name
+                            | Field::SceneFolderName(_)
                             | Field::AssetSearch
                             | Field::BrowserSearch
                             | Field::DetailsSearch
@@ -6957,6 +7042,30 @@ impl Editor {
     }
     pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
+        if let Field::SceneFolderName(id) = edit.field {
+            if !gana_core::SceneOrganization::valid_name(&edit.text) {
+                self.status = "Folder name must contain 1 to 128 bytes".into();
+            } else if self
+                .scene
+                .organization
+                .folders
+                .iter()
+                .any(|f| f.id == id && f.name != edit.text)
+            {
+                self.checkpoint();
+                if let Some(folder) = self
+                    .scene
+                    .organization
+                    .folders
+                    .iter_mut()
+                    .find(|f| f.id == id)
+                {
+                    folder.name = edit.text;
+                }
+                self.status = "Scene folder renamed".into();
+            }
+            return;
+        }
         if edit.field == Field::BrowserSearch {
             self.browser.query = edit.text;
             self.browser.scroll = 0;

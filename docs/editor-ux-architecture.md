@@ -25,7 +25,7 @@ Reviewed on 2026-12-26. Sources describe public interfaces and workflows. Forum 
 
 | Surface | Owns | Entry |
 | --- | --- | --- |
-| Scene hierarchy | Objects, selection, parenting and visibility | Scene tab and viewport selection |
+| Scene hierarchy | Objects, selection, parenting, named folders and scene sections | Scene tab and viewport selection |
 | Details | Selected instance properties, transform, collision, material overrides, audio, zones and particles | Selection in the hierarchy or viewport |
 | Content | Reusable embedded meshes and project models, source metadata and placement | Content toolbar button, select an asset, double-click to float Details |
 | Materials | Color picker, surface factors and emission for the selected instance | Materials workspace or Details |

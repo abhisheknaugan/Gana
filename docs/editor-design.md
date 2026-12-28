@@ -123,6 +123,14 @@ Command search opens a compact panel over the viewport. Results match command na
 
 The Scene list indents children. Select a child and press P, then click its new parent in the list. Escape cancels the operation. Clear parent is available in command search. The inspector labels child transforms as local. Set parent and Clear parent preserve the world pose. Search Set parent keep local or Clear parent keep local to preserve the local transform instead. If the world pose would require shear or a singular parent, the operation reports an error and leaves the scene unchanged.
 
+The Scene outline includes Terrain, Lighting and Environment sections. Lighting
+lists point and spot lights. Use the plus beside Scene to create a named folder.
+Drag a root object or local light onto a folder to move its outline entry.
+Double-click a folder to rename it. Select a folder and use plus to create a
+nested folder. Command search also offers folder creation, moving, removal and
+deletion. Folder edits support undo and preserve object transforms. Deleting a
+folder keeps its contents and moves them to the parent folder or scene root.
+
 The Light button in the inspector header opens scene lighting. Direction, intensity and ambient brightness can be edited without selecting an object. Enter applies a field, Escape cancels it, and Reset restores the defaults. Scene lighting edits support undo and redo.
 
 Directional preview shadows update automatically as objects or the light move. The editor grid receives a shadow overlay without hiding objects below the grid. The Light panel includes a Shadows switch and three quality buttons. The active quality is highlighted. Both settings support undo and are saved with the scene.

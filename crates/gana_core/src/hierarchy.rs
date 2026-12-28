@@ -231,6 +231,9 @@ impl Scene {
             self.objects[index].parent = previous;
             return Err(error);
         }
+        if parent.is_some() {
+            self.organization.objects.remove(&child);
+        }
         Ok(())
     }
     /// Reparent while retaining the child's world pose, including its subtree.
@@ -243,6 +246,7 @@ impl Scene {
         let ids = self.indices()?;
         let &index = ids.get(&child).ok_or("Child object does not exist")?;
         let old_parent = self.objects[index].parent;
+        let old_folder = self.organization.objects.get(&child).copied();
         let old_transform = self.objects[index].transform.clone();
         let before = self.world_transforms()?;
         if old_parent == parent {
@@ -272,6 +276,9 @@ impl Scene {
         if !valid {
             self.objects[index].parent = old_parent;
             self.objects[index].transform = old_transform;
+            if let Some(folder) = old_folder {
+                self.organization.objects.insert(child, folder);
+            }
             return Err("Cannot preserve world transforms accurately under this parent".into());
         }
         Ok(())

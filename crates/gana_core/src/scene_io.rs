@@ -1140,6 +1140,7 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 61"
                 | "gana-scene 62"
                 | "gana-scene 63"
+                | "gana-scene 64"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1336,6 +1337,7 @@ fn encode_with_terrain_refs(
         return Err("Scene has too many objects".into());
     }
     scene.world_transforms()?;
+    scene.organization.validate(scene)?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
     scene.validate_virtual_texture_bindings()?;
@@ -1361,7 +1363,9 @@ fn encode_with_terrain_refs(
     for light in &scene.spot_lights {
         light.validate()?;
     }
-    let mut out = if !scene.virtual_texture_bindings.is_empty() {
+    let mut out = if !scene.organization.is_empty() {
+        String::from("gana-scene 64\n")
+    } else if !scene.virtual_texture_bindings.is_empty() {
         String::from("gana-scene 63\n")
     } else if scene.asset_sources.iter().any(|s| s.section.is_some()) {
         String::from("gana-scene 62\n")
@@ -1384,6 +1388,7 @@ fn encode_with_terrain_refs(
     } else {
         format!("{HEADER}\n")
     };
+    crate::scene_organization::encode(&scene.organization, &mut out);
     if scene.continuous_box_collisions {
         out.push_str("scene-continuous-boxes 1\n");
     }
@@ -1724,6 +1729,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 64") => 64,
         Some("gana-scene 63") => 63,
         Some("gana-scene 62") => 62,
         Some("gana-scene 61") => 61,
@@ -1801,6 +1807,15 @@ fn decode_with_terrains(
     let mut particle_textures = std::collections::HashMap::new();
     while let Some(line) = lines.next() {
         if line.trim().is_empty() {
+            continue;
+        }
+        if version >= 64
+            && (line.starts_with("scene-folder ")
+                || line.starts_with("scene-folder-item ")
+                || line.starts_with("scene-folder-point ")
+                || line.starts_with("scene-folder-spot "))
+        {
+            crate::scene_organization::decode_line(&mut scene.organization, line)?;
             continue;
         }
         if version >= 49 && line.starts_with("scene-continuous-boxes ") {
@@ -2694,6 +2709,7 @@ fn decode_with_terrains(
         return Err("Unused staged mesh documents".into());
     }
     scene.world_transforms()?;
+    scene.organization.validate(&scene)?;
     scene.validate_vegetation_bindings()?;
     scene.validate_assets()?;
     scene.validate_virtual_texture_bindings()?;
