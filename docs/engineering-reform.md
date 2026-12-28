@@ -110,3 +110,5 @@ and representative GPU timing remain unqualified under R03.
 Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering advances one mip level per frame after capture. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.
 
 GGX filtering now advances one mip level per editor or player update. The shared capture API also accepts an explicit mip budget for synchronous callers. The finished atlas is published after the final level.
+
+The Windows player alternates published and retired reflection targets. When no other owner retains the retired target, the next refresh reuses its atlas, material program, sky program and terrain preparation cache. The editor retains its terrain preparation cache across capture steps. Changing settings or retaining an old target causes a fresh allocation.

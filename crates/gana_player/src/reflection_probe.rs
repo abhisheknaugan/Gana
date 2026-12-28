@@ -79,6 +79,7 @@ pub struct PlayerReflectionProbe {
     motion: MotionProbeSchedule,
     capture_serial: u64,
     pending: Option<PendingProbe>,
+    spare: Option<PendingProbe>,
 }
 
 struct PendingProbe {
@@ -608,6 +609,7 @@ impl PlayerReflectionProbe {
         } = view;
         let Some(settings) = scene.reflection_probe else {
             self.pending = None;
+            self.spare = None;
             if self.attempted.is_none() && self.vegetation.is_none() && self.installed.is_none() {
                 return Ok(());
             }
@@ -650,23 +652,34 @@ impl PlayerReflectionProbe {
             });
             if !matches {
                 self.pending = None;
-                let probe = Rc::new(unsafe {
-                    GlReflectionProbe::new(
-                        target_api()?,
-                        settings.into(),
-                        512 * 1024 * 1024,
-                        filter_api(api)?,
-                    )?
-                });
-                self.pending = Some(PendingProbe {
-                    settings,
-                    origin,
-                    cells: cells.map(<[_]>::to_vec),
-                    probe,
-                    program: unsafe { GlMaterialProgram::new(api)? },
-                    sky: None,
-                    terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
-                    lights: MaterialLightSelector::default(),
+                let spare = self
+                    .spare
+                    .take()
+                    .filter(|p| Rc::strong_count(&p.probe) == 1 && p.settings == settings);
+                self.pending = Some(if let Some(mut spare) = spare {
+                    spare.probe.reset_capture();
+                    spare.origin = origin;
+                    spare.cells = cells.map(<[_]>::to_vec);
+                    spare
+                } else {
+                    let probe = Rc::new(unsafe {
+                        GlReflectionProbe::new(
+                            target_api()?,
+                            settings.into(),
+                            512 * 1024 * 1024,
+                            filter_api(api)?,
+                        )?
+                    });
+                    PendingProbe {
+                        settings,
+                        origin,
+                        cells: cells.map(<[_]>::to_vec),
+                        probe,
+                        program: unsafe { GlMaterialProgram::new(api)? },
+                        sky: None,
+                        terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
+                        lights: MaterialLightSelector::default(),
+                    }
                 });
             }
             let pending = self.pending.as_mut().expect("pending probe");
@@ -772,8 +785,14 @@ impl PlayerReflectionProbe {
                 },
             )?;
             if complete {
-                self.pending = None;
-                program.set_reflection_probe(Some(probe))?;
+                let retired = program.set_reflection_probe(Some(probe))?;
+                let mut completed = self.pending.take().expect("completed probe");
+                self.spare = retired
+                    .filter(|p| Rc::strong_count(p) == 1 && p.settings() == settings.into())
+                    .map(|p| {
+                        completed.probe = p;
+                        completed
+                    });
                 self.installed = Some(settings);
                 self.attempted = Some(settings);
                 self.capture_serial = self.capture_serial.wrapping_add(1);
@@ -1161,9 +1180,8 @@ mod tests {
             let before = read(&mut player, &session, &mut renderer, &mut textures);
             assert_eq!(player.capture_serial, 1);
             let original = program.set_reflection_probe(None).unwrap().unwrap();
-            program
-                .set_reflection_probe(Some(original.clone()))
-                .unwrap();
+            let original_texture = original.texture().unwrap();
+            program.set_reflection_probe(Some(original)).unwrap();
             session
                 .set_kinematic_positions(&[(1, [4., 1., 0.])])
                 .unwrap();
@@ -1173,9 +1191,19 @@ mod tests {
             let after = read(&mut player, &session, &mut renderer, &mut textures);
             assert_eq!(player.capture_serial, 2);
             let refreshed = program.set_reflection_probe(None).unwrap().unwrap();
-            assert!(!Rc::ptr_eq(&original, &refreshed));
+            assert_ne!(original_texture, refreshed.texture().unwrap());
             program.set_reflection_probe(Some(refreshed)).unwrap();
             assert!(before.iter().zip(after).any(|(a, b)| (a - b).abs() > 0.01));
+            session
+                .set_kinematic_positions(&[(1, [-4., 1., 0.])])
+                .unwrap();
+            player.motion.last_capture = Some(past);
+            player.motion.last_check = Some(past);
+            read(&mut player, &session, &mut renderer, &mut textures);
+            let recycled = program.set_reflection_probe(None).unwrap().unwrap();
+            assert_eq!(original_texture, recycled.texture().unwrap());
+            assert_eq!(player.capture_serial, 3);
+            program.set_reflection_probe(Some(recycled)).unwrap();
         }
     }
 

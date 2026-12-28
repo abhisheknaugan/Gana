@@ -25,6 +25,8 @@ struct Resources {
     renderer: GlSceneRenderer,
     textures: GlTextureDevice,
     sky: GlSkyProgram,
+    terrain: SceneTerrain,
+    lights: MaterialLightSelector,
 }
 
 struct Vegetation {
@@ -36,6 +38,8 @@ struct Vegetation {
 
 struct Candidate {
     scene: Scene,
+    resolved_scene: Option<Scene>,
+    scene_resolved: bool,
     hidden: HashSet<u64>,
     since: Instant,
     vegetation: Option<Vegetation>,
@@ -48,6 +52,7 @@ struct Preview {
     candidate: Option<Candidate>,
     resources: Option<Resources>,
     probe: Option<Rc<GlReflectionProbe>>,
+    spare: Option<Rc<GlReflectionProbe>>,
 }
 
 thread_local! {
@@ -65,6 +70,8 @@ impl Resources {
             renderer: unsafe { GlSceneRenderer::new(buffers, draws, 128 << 20, 64 << 20)? },
             textures: unsafe { GlTextureDevice::new(textures, 256 << 20) },
             sky: unsafe { GlSkyProgram::new(filter.program)? },
+            terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
+            lights: MaterialLightSelector::default(),
         })
     }
 }
@@ -109,13 +116,26 @@ impl Candidate {
         resources: &mut Resources,
         settings: SceneReflectionProbe,
         output: [u32; 2],
+        spare: &mut Option<Rc<GlReflectionProbe>>,
     ) -> Result<Option<Rc<GlReflectionProbe>>, String> {
-        let capture_scene = self.scene.with_builtin_cube_meshes();
+        if !self.scene_resolved {
+            if let std::borrow::Cow::Owned(scene) = self.scene.with_builtin_cube_meshes() {
+                self.resolved_scene = Some(scene);
+            }
+            self.scene_resolved = true;
+        }
+        let capture_scene = self.resolved_scene.as_ref().unwrap_or(&self.scene);
         let probe = if let Some(probe) = self
             .pending
             .take()
             .filter(|p| p.settings() == settings.into())
         {
+            probe
+        } else if let Some(probe) = spare
+            .take()
+            .filter(|p| Rc::strong_count(p) == 1 && p.settings() == settings.into())
+        {
+            probe.reset_capture();
             probe
         } else {
             Rc::new(unsafe {
@@ -127,8 +147,6 @@ impl Candidate {
                 )?
             })
         };
-        let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
-        let mut lights = MaterialLightSelector::default();
         let Resources {
             target: _,
             filter: _,
@@ -136,6 +154,8 @@ impl Candidate {
             renderer,
             textures,
             sky,
+            terrain,
+            lights,
         } = resources;
         program.set_reflection_probe(None)?;
         textures.begin_frame();
@@ -170,11 +190,11 @@ impl Candidate {
                         glEnable(DEPTH_TEST);
                     }
                 }
-                let frame = camera.scene_material_frame(&capture_scene, &mut lights)?;
+                let frame = camera.scene_material_frame(capture_scene, lights)?;
                 let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
                 renderer.render_world_filtered(
-                    &capture_scene,
-                    &mut terrain,
+                    capture_scene,
+                    terrain,
                     GlWorldView {
                         terrain: view,
                         material: &frame,
@@ -186,14 +206,14 @@ impl Candidate {
                 if let Some(vegetation) = &mut self.vegetation {
                     let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
                     let batches = vegetation.controller.update_batches_in_frustum(
-                        &capture_scene,
+                        capture_scene,
                         &vegetation.collision,
                         &vegetation.observers,
                         |_, _| 1.,
                         &frustum,
                     )?;
                     vegetation.draw.render_prepared_lit(
-                        &capture_scene,
+                        capture_scene,
                         batches,
                         textures,
                         program,
@@ -252,6 +272,7 @@ pub fn update(
         let Some(settings) = scene.reflection_probe else {
             state.candidate = None;
             state.probe = None;
+            state.spare = None;
             return None;
         };
         if !state
@@ -261,6 +282,8 @@ pub fn update(
         {
             state.candidate = Some(Candidate {
                 scene: scene.clone(),
+                resolved_scene: None,
+                scene_resolved: false,
                 hidden: hidden.clone(),
                 since: Instant::now(),
                 vegetation: None,
@@ -272,6 +295,7 @@ pub fn update(
             candidate,
             resources,
             probe,
+            spare,
         } = &mut *state;
         let candidate = candidate.as_mut().expect("candidate initialized");
         if !candidate.finished && candidate.since.elapsed() >= Duration::from_millis(250) {
@@ -286,13 +310,16 @@ pub fn update(
                     resources.as_mut().expect("resources initialized"),
                     settings,
                     output,
+                    spare,
                 )
             })();
             crate::normal_preview::invalidate_shadow_bindings();
             match result {
                 Ok(None) => {}
                 Ok(Some(capture)) => {
-                    *probe = Some(capture);
+                    *spare = probe
+                        .replace(capture)
+                        .filter(|p| Rc::strong_count(p) == 1 && p.settings() == settings.into());
                     candidate.finished = true;
                     candidate.vegetation = None;
                     crate::normal_preview::invalidate_shadow_bindings();
