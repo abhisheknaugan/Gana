@@ -262,6 +262,9 @@ impl ObjFiles<'_> {
     fn read(self, name: &str, limit: usize) -> Result<Vec<u8>, String> {
         relative(name)?;
         match self {
+            Self::Live(base) if limit == usize::MAX => {
+                super::read_large_file(&dependency(base, name)?)
+            }
             Self::Live(base) => read_file(&dependency(base, name)?, limit),
             Self::Snapshot(files) => {
                 let data = files.get(name).ok_or("Missing OBJ dependency snapshot")?;
@@ -296,19 +299,12 @@ fn snapshot_obj_lines<'a>(
     base: &Path,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
-    let mut total = 0usize;
-    let mut add = |name: &str, limit: usize, files: &mut BTreeMap<String, Vec<u8>>| {
+    let add = |name: &str, limit: usize, files: &mut BTreeMap<String, Vec<u8>>| {
         if !files.contains_key(name) {
             if files.len() >= 4096 {
                 return Err("Too many OBJ dependencies".to_owned());
             }
             let data = ObjFiles::Live(base).read(name, limit)?;
-            total = total
-                .checked_add(data.len())
-                .ok_or("Dependency size overflow")?;
-            if total > 256 * 1024 * 1024 {
-                return Err("OBJ dependency snapshot exceeds 256 MB".into());
-            }
             files.insert(name.to_owned(), data);
         }
         Ok(())
@@ -336,7 +332,7 @@ fn snapshot_obj_lines<'a>(
             }
         }
         for map in maps {
-            add(&child_name(&library, &map)?, MAX_FILE, &mut files)?;
+            add(&child_name(&library, &map)?, usize::MAX, &mut files)?;
         }
     }
     Ok(files)
@@ -615,17 +611,7 @@ impl ObjMaterials {
         if let Some(&id) = self.texture_ids.get(&image) {
             return Ok(id);
         }
-        let texture = decode_texture(Path::new(&image), &files.read(&image, 8 * 1024 * 1024)?)?;
-        if self
-            .textures
-            .iter()
-            .map(|t| t.pixels().len())
-            .sum::<usize>()
-            .saturating_add(texture.pixels().len())
-            > gana_core::MAX_TEXTURE_BYTES
-        {
-            return Err("OBJ texture budget exceeded".into());
-        }
+        let texture = decode_texture(Path::new(&image), &files.read(&image, usize::MAX)?)?;
         let id = self.textures.len() as u32;
         self.textures.push(texture);
         self.texture_ids.insert(image, id);
@@ -737,9 +723,7 @@ impl ObjMaterials {
             }
             let read = |name: &Option<String>| -> Result<Option<Texture>, String> {
                 name.as_ref()
-                    .map(|name| {
-                        decode_texture(Path::new(name), &files.read(name, 8 * 1024 * 1024)?)
-                    })
+                    .map(|name| decode_texture(Path::new(name), &files.read(name, usize::MAX)?))
                     .transpose()
             };
             let rough = read(&maps.roughness)?;
@@ -762,16 +746,6 @@ impl ObjMaterials {
                 ]);
             }
             let texture = Texture::new(shape.width(), shape.height(), pixels)?;
-            if self
-                .textures
-                .iter()
-                .map(|t| t.pixels().len())
-                .sum::<usize>()
-                .saturating_add(texture.pixels().len())
-                > gana_core::MAX_TEXTURE_BYTES
-            {
-                return Err("OBJ texture budget exceeded".into());
-            }
             let id = self.textures.len() as u32;
             self.textures.push(texture);
             packed.insert(key, id);

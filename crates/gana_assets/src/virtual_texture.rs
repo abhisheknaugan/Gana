@@ -76,10 +76,19 @@ fn root(width: u32, height: u32, tile: u32) -> u8 {
 }
 
 fn valid_layout(width: u32, height: u32, tile: u32) -> bool {
-    (1..=4096).contains(&width)
-        && (1..=4096).contains(&height)
-        && (32..=MAX_TEXTURE_SIDE).contains(&tile)
-        && tile.is_power_of_two()
+    width > 0 && height > 0 && (32..=MAX_TEXTURE_SIDE).contains(&tile) && tile.is_power_of_two()
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn virtual_layout_accepts_large_source_dimensions() {
+        assert!(valid_layout(16384, 8192, 128));
+        assert_eq!(grid(16384, 8192, 128, 0), (128, 64));
+        assert!(!valid_layout(0, 8192, 128));
+    }
 }
 
 fn page_name(mip: u8, x: u32, y: u32) -> String {
@@ -212,7 +221,7 @@ pub struct FileVirtualTexture {
 
 impl FileVirtualTexture {
     pub fn open(manifest: &Path) -> Result<Self, String> {
-        let bytes = super::read_file(manifest, 8 * 1024 * 1024)?;
+        let bytes = super::read_large_file(manifest)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid virtual texture manifest")?;
         let mut lines = text.lines();
         if lines.next() != Some("gana-virtual-texture 1") {
@@ -257,12 +266,14 @@ impl FileVirtualTexture {
                 return Err("Invalid or duplicate texture page".into());
             }
         }
-        let expected: usize = (0..=root(width, height, tile))
-            .map(|mip| {
+        let expected = (0..=root(width, height, tile))
+            .try_fold(0usize, |total, mip| {
                 let (x, y) = grid(width, height, tile, mip);
-                (x * y) as usize
+                (x as usize)
+                    .checked_mul(y as usize)
+                    .and_then(|n| total.checked_add(n))
             })
-            .sum();
+            .ok_or("Virtual texture page count overflow")?;
         if pages.len() != expected {
             return Err("Incomplete texture page table".into());
         }
@@ -335,7 +346,7 @@ pub fn copy_scene_virtual_textures(
         if source.usage != usage {
             return Err(format!("Virtual texture usage mismatch for {manifest}"));
         }
-        let manifest_bytes = super::read_file(&source_path, 8 * 1024 * 1024)?;
+        let manifest_bytes = super::read_large_file(&source_path)?;
         let relative = Path::new(manifest);
         let mut parent = destination.clone();
         if let Some(parts) = relative.parent() {
@@ -364,8 +375,7 @@ pub fn copy_scene_virtual_textures(
         let target = destination.join(relative);
         let existing_manifest = match std::fs::symlink_metadata(&target) {
             Ok(meta) => {
-                if !meta.file_type().is_file()
-                    || super::read_file(&target, 8 * 1024 * 1024)? != manifest_bytes
+                if !meta.file_type().is_file() || super::read_large_file(&target)? != manifest_bytes
                 {
                     return Err(format!(
                         "Virtual texture destination conflicts with {manifest}"

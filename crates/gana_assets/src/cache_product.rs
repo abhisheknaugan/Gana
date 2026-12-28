@@ -1,7 +1,6 @@
 use super::digest;
 use gana_core::{
     Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
-    MAX_TEXTURE_BYTES,
 };
 
 const MAGIC: &[u8; 8] = b"GANAIC06";
@@ -139,15 +138,10 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
     }
     let n = r.count(4096)?;
     let mut textures = Vec::with_capacity(n);
-    let mut total = 0usize;
     for _ in 0..n {
         let width = r.word()?;
         let height = r.word()?;
-        let len = r.count(MAX_TEXTURE_BYTES)?;
-        total = total.checked_add(len)?;
-        if total > MAX_TEXTURE_BYTES {
-            return None;
-        }
+        let len = r.count(r.0.len())?;
         textures.push(Texture::new(width, height, r.take(len)?.to_vec()).ok()?);
     }
     let n = r.count(r.0.len() / 8)?;

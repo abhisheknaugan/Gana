@@ -1,6 +1,6 @@
 use super::{
-    digest, load_buffers, load_buffers_owned, optional_array, read_file, read_model_document,
-    source_document, source_name, SourceFiles, MAX_FILE,
+    digest, load_buffers, load_buffers_owned, optional_array, read_file, read_large_file,
+    read_model_document, source_document, source_name, SourceFiles, MAX_FILE,
 };
 use gana_core::MeshAsset;
 use std::{
@@ -37,11 +37,7 @@ pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection
         for entry in optional_array(&doc[collection], collection)? {
             if let Some(uri) = entry["uri"].as_str() {
                 if !uri.starts_with("data:") {
-                    let limit = if collection == "buffers" {
-                        usize::MAX
-                    } else {
-                        MAX_FILE
-                    };
+                    let limit = usize::MAX;
                     uris.entry(uri.to_owned())
                         .and_modify(|n: &mut usize| *n = (*n).max(limit))
                         .or_insert(limit);
@@ -80,11 +76,7 @@ fn snapshot(doc: &json::JsonValue, base: &Path) -> Result<BTreeMap<String, Vec<u
                 if uri.starts_with("data:") || files.contains_key(uri) {
                     continue;
                 }
-                let limit = if collection == "buffers" {
-                    usize::MAX
-                } else {
-                    MAX_FILE
-                };
+                let limit = usize::MAX;
                 let bytes = super::external_buffer_limited(base, uri, limit)?;
                 files.insert(uri.to_string(), bytes);
             }
@@ -250,7 +242,7 @@ pub fn model_fingerprint(path: &Path) -> Result<String, String> {
         verify_streamed_obj(path, snapshot.fingerprint)?;
         return Ok(snapshot.key);
     }
-    let bytes = read_file(path, MAX_FILE)?;
+    let bytes = read_large_file(path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let extension = path
         .extension()
@@ -317,7 +309,7 @@ pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String>
         verify_streamed_obj(path, snapshot.fingerprint)?;
         return Ok((asset, snapshot.key));
     }
-    let bytes = read_file(path, MAX_FILE)?;
+    let bytes = read_large_file(path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let extension = path
         .extension()
@@ -367,7 +359,7 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
             dependencies: snapshot.dependencies,
         });
     }
-    let bytes = read_file(path, MAX_FILE)?;
+    let bytes = read_large_file(path)?;
     let (doc, bin) = source_document(&bytes, path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = match snapshot(&doc, base) {
@@ -436,7 +428,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
             dependencies,
         });
     }
-    let bytes = read_file(path, MAX_FILE)?;
+    let bytes = read_large_file(path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let files = super::obj::snapshot_obj(&bytes, base)?;
     let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-7");

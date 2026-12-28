@@ -1,5 +1,4 @@
 source	symbol	expression	domain
-crates/gana_assets/src/bmp.rs	MAX_FILE	8 * 1024 * 1024	assets
 crates/gana_assets/src/cache_product.rs	MAX_PRODUCT	64 * 1024 * 1024	assets
 crates/gana_assets/src/lib.rs	MAX_FILE	64 * 1024 * 1024	assets
 crates/gana_assets/src/lib.rs	MAX_HEIGHTMAP_PNG_BYTES	gana_core::TiledHeightmap::MAX_BYTES + 1024 * 1024	assets
@@ -7,7 +6,6 @@ crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000	assets
 crates/gana_assets/src/lib.rs	MAX_VERTICES	200_000	assets
 crates/gana_assets/src/paged_catalog.rs	MAX_PAGE_BYTES	4 + PAGE_RECORDS * (13 + MAX_PATH_BYTES)	assets
 crates/gana_assets/src/paged_catalog.rs	MAX_PATH_BYTES	16 * 1024	assets
-crates/gana_assets/src/tga.rs	MAX_FILE	8 * 1024 * 1024	assets
 crates/gana_core/src/facial_expression.rs	MAX_BYTES	1024 * 1024	animation
 crates/gana_core/src/joint_offsets.rs	MAX_BYTES	2 * 1024 * 1024	animation
 crates/gana_core/src/joint_offsets.rs	MAX_BYTES	MAX_BYTES	animation

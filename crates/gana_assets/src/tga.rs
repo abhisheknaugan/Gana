@@ -1,6 +1,4 @@
-use gana_core::{Texture, MAX_TEXTURE_SIDE};
-
-const MAX_FILE: usize = 8 * 1024 * 1024;
+use gana_core::Texture;
 
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -55,9 +53,6 @@ fn color(bytes: &[u8], alpha_bits: u8) -> Result<[u8; 4], String> {
 
 /// Decode a bounded, non-interleaved TGA into top-left RGBA8.
 pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
-    if bytes.len() > MAX_FILE {
-        return Err("TGA file exceeds the 8 MB limit".into());
-    }
     let mut reader = Reader { bytes, offset: 0 };
     let header = reader.take(18)?;
     let (id_len, map_type, kind) = (header[0], header[1], header[2]);
@@ -69,7 +64,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
     let depth = header[16];
     let descriptor = header[17];
     let alpha_bits = descriptor & 15;
-    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+    if width == 0 || height == 0 {
         return Err("TGA dimensions exceed the texture limit".into());
     }
     if descriptor & 0xc0 != 0 {
@@ -134,8 +129,24 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
             ]),
         }
     };
-    let count = width as usize * height as usize;
-    let mut pixels = vec![0; count * 4];
+    let count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or("TGA dimensions overflow")?;
+    let size = count.checked_mul(4).ok_or("TGA dimensions overflow")?;
+    let minimum = if rle {
+        count.div_ceil(128).checked_mul(1 + pixel_size)
+    } else {
+        count.checked_mul(pixel_size)
+    }
+    .ok_or("TGA size overflow")?;
+    if bytes.len() - reader.offset < minimum {
+        return Err("Truncated TGA image".into());
+    }
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(size)
+        .map_err(|_| "Insufficient memory for TGA")?;
+    pixels.resize(size, 0);
     let mut written = 0;
     let mut put = |index: usize, rgba: [u8; 4]| {
         let x = index % width as usize;

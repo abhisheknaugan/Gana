@@ -926,7 +926,7 @@ fn imports_glb_with_node_transforms_and_strided_positions() {
 fn rejects_bad_inputs() {
     assert!(base64("abc").is_err());
     assert_eq!(base64("AQIDBA==").unwrap(), vec![1, 2, 3, 4]);
-    assert!(external_buffer(Path::new("."), "../secret.bin").is_err());
+    assert!(external_buffer_limited(Path::new("."), "../secret.bin", usize::MAX).is_err());
     assert!(parse_json(&[b'['; 65]).is_err());
     let doc = parse_json(
         br#"{"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]}"#,

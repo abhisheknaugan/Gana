@@ -1,6 +1,4 @@
-use gana_core::{Texture, MAX_TEXTURE_SIDE};
-
-const MAX_FILE: usize = 8 * 1024 * 1024;
+use gana_core::Texture;
 
 fn word(bytes: &[u8], offset: usize) -> Result<u16, String> {
     let data = bytes.get(offset..offset + 2).ok_or("Truncated BMP")?;
@@ -45,8 +43,8 @@ fn valid_masks(masks: [u32; 4], depth: u16) -> bool {
 
 /// Decode bounded Windows BMP images into top-left RGBA8.
 pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
-    if bytes.len() > MAX_FILE || bytes.get(..2) != Some(b"BM") {
-        return Err("Expected a BMP image within the 8 MB limit".into());
+    if bytes.get(..2) != Some(b"BM") {
+        return Err("Expected a BMP image".into());
     }
     let file_size = dword(bytes, 2)? as usize;
     let start = dword(bytes, 10)? as usize;
@@ -64,8 +62,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
     let compression = dword(bytes, 30)?;
     if width <= 0
         || height <= 0
-        || width as u32 > MAX_TEXTURE_SIDE
-        || height as u32 > MAX_TEXTURE_SIDE
         || word(bytes, 26)? != 1
         || !matches!(depth, 8 | 16 | 24 | 32)
         || !(compression == 0 || (compression == 3 && matches!(depth, 16 | 32)))
@@ -118,8 +114,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
     }
     let (width, height) = (width as usize, height as usize);
     let stride = (width * usize::from(depth)).div_ceil(32) * 4;
-    let end = start
-        .checked_add(stride * height)
+    let end = stride
+        .checked_mul(height)
+        .and_then(|n| start.checked_add(n))
         .ok_or("BMP pixel size overflow")?;
     if start < metadata_end || end > bytes.len() || (file_size != 0 && end > file_size) {
         return Err("Truncated or overlapping BMP pixel data".into());

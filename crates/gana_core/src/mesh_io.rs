@@ -1,7 +1,4 @@
-use crate::{
-    Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
-    MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
-};
+use crate::{Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture};
 use std::fmt::Write;
 
 pub fn write_material(out: &mut String, material: Material) -> Result<(), String> {
@@ -345,12 +342,15 @@ pub fn decode<'a>(
         }
         let w = parts[1].parse::<u32>().map_err(|_| invalid())?;
         let h = parts[2].parse::<u32>().map_err(|_| invalid())?;
-        if w == 0 || h == 0 || w > MAX_TEXTURE_SIDE || h > MAX_TEXTURE_SIDE {
+        if w == 0 || h == 0 {
             return Err(invalid());
         }
-        let size = w as usize * h as usize * 4;
+        let size = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(invalid)?;
         texture_bytes = texture_bytes.checked_add(size).ok_or_else(invalid)?;
-        if texture_bytes > MAX_TEXTURE_BYTES || parts[3].len() != size * 2 || !parts[3].is_ascii() {
+        if parts[3].len() != size.checked_mul(2).ok_or_else(invalid)? || !parts[3].is_ascii() {
             return Err(invalid());
         }
         let pixels = parts[3]

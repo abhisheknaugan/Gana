@@ -1,5 +1,5 @@
 //! Bounded background reads for texture mip providers.
-use gana_core::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_SIDE};
+use gana_core::{Texture, TextureMipSource, TextureUsage};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{mpsc, Arc, Mutex},
@@ -98,12 +98,7 @@ pub struct AsyncTextureMipSource {
 
 fn level_dimensions(dimensions: (u32, u32), level: u8) -> Result<(u32, u32), String> {
     let (mut w, mut h) = dimensions;
-    if w == 0
-        || h == 0
-        || w > MAX_TEXTURE_SIDE
-        || h > MAX_TEXTURE_SIDE
-        || u32::from(level) > w.max(h).ilog2()
-    {
+    if w == 0 || h == 0 || u32::from(level) > w.max(h).ilog2() {
         return Err("Invalid texture mip dimensions or level".into());
     }
     for _ in 0..level {

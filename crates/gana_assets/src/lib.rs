@@ -14,21 +14,20 @@ mod model_reimport;
 mod obj;
 mod ogg;
 mod png;
-/// Import a bounded PNG as an RGBA texture.
+/// Import a PNG as an RGBA texture.
 pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
-    let bytes = read_file(path, 8 * 1024 * 1024)?;
+    let bytes = read_large_file(path)?;
     png::decode(&bytes)
 }
 
-/// Decode a PNG up to 4096 pixels per side as independently usable tiles.
-/// The source is limited to 64 MiB. Tile offsets are in source pixels. The
+/// Decode a PNG as independently usable tiles. Tile offsets are in source pixels. The
 /// callback may persist each tile and release it before the next is decoded.
 pub fn visit_png_texture_tiles(
     path: &Path,
     tile_side: u32,
     visit: impl FnMut(u32, u32, Texture) -> Result<(), String>,
 ) -> Result<(u32, u32), String> {
-    png::visit_tiles(&read_file(path, 64 * 1024 * 1024)?, tile_side, visit)
+    png::visit_tiles(&read_large_file(path)?, tile_side, visit)
 }
 
 fn texture_format(path: &Path) -> Option<&'static str> {
@@ -56,7 +55,7 @@ pub fn import_texture(path: &Path) -> Result<Texture, String> {
     if texture_format(path).is_none() {
         return Err("Supported texture formats are PNG, JPEG, TGA and BMP".into());
     }
-    decode_texture(path, &read_file(path, 8 * 1024 * 1024)?)
+    decode_texture(path, &read_large_file(path)?)
 }
 
 /// Encode an RGBA8 texture as a lossless PNG in memory.
@@ -190,7 +189,6 @@ pub use wav::{decode_wav, import_wav};
 mod tests;
 use gana_core::{
     Affine, Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
-    MAX_TEXTURE_BYTES,
 };
 use json::JsonValue;
 use std::{
@@ -496,9 +494,6 @@ fn percent_decode(s: &str) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(|_| "Invalid URI text".into())
 }
-fn external_buffer(base: &Path, uri: &str) -> Result<Vec<u8>, String> {
-    external_buffer_limited(base, uri, MAX_FILE)
-}
 fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
     let decoded = percent_decode(uri)?;
     let relative = Path::new(&decoded);
@@ -536,7 +531,7 @@ enum SourceFiles<'a> {
 impl SourceFiles<'_> {
     fn read(self, uri: &str) -> Result<Vec<u8>, String> {
         match self {
-            Self::Live(base) => external_buffer(base, uri),
+            Self::Live(base) => external_buffer_limited(base, uri, usize::MAX),
             Self::Snapshot(files) => files
                 .get(uri)
                 .cloned()
@@ -994,16 +989,6 @@ fn texture_info(
     } else {
         jpeg::decode(&bytes)?
     };
-    if geometry
-        .textures
-        .iter()
-        .map(|t| t.pixels().len())
-        .sum::<usize>()
-        + decoded.pixels().len()
-        > MAX_TEXTURE_BYTES
-    {
-        return Err("Textures exceed the 8 MB decoded limit".into());
-    }
     geometry.image_indices.push(image_index);
     geometry.textures.push(decoded);
     Ok(Some((geometry.textures.len() - 1) as u32))

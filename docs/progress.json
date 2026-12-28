@@ -1315,7 +1315,7 @@
           {
             "name": "Broader texture format support",
             "status": "done",
-            "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"
+            "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_dimensions"
           },
           {
             "name": "Decode TGA origins, palettes and RLE",
@@ -3009,9 +3009,9 @@
               "evidence": "crates/gana_editor/src/heightmap_import.rs#preview_and_background_import_agree"
             },
             {
-              "name": "Decode large grayscale PNG heightmaps independently of texture limits",
+              "name": "Decode large grayscale PNG heightmaps and textures",
               "status": "done",
-              "evidence": "crates/gana_assets/src/png.rs#large_heightmaps_use_terrain_limits_without_expanding_texture_limits"
+              "evidence": "crates/gana_assets/src/png.rs#large_heightmaps_and_textures_preserve_dimensions"
             },
             {
               "name": "Imported tiles retain collision after seam sculpt and reload",

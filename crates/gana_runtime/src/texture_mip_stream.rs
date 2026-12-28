@@ -1,5 +1,5 @@
 //! Budgeted CPU mip residency. Source images and GPU uploads remain caller-owned.
-use gana_core::{Texture, TextureMipSource, TextureUsage, MAX_TEXTURE_SIDE};
+use gana_core::{Texture, TextureMipSource, TextureUsage};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -443,7 +443,7 @@ impl TextureMipStream {
 }
 
 fn source_root((width, height): (u32, u32)) -> Result<u8, String> {
-    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+    if width == 0 || height == 0 {
         return Err("Invalid texture source dimensions".into());
     }
     Ok(width.max(height).ilog2() as u8)

@@ -1,28 +1,27 @@
-use gana_core::{Texture, MAX_TEXTURE_SIDE};
+use gana_core::Texture;
 use jpeg_decoder::{Decoder, PixelFormat};
 use std::io::Cursor;
 
 /// Decode supported grayscale and RGB JPEGs with bounded output dimensions.
 pub(super) fn decode(bytes: &[u8]) -> Result<Texture, String> {
-    if bytes.len() > 8 * 1024 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        return Err("Expected a JPEG image within the 8 MB limit".into());
+    if !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Err("Expected a JPEG image".into());
     }
     let mut decoder = Decoder::new(Cursor::new(bytes));
-    decoder.set_max_decoding_buffer_size(MAX_TEXTURE_SIDE as usize * MAX_TEXTURE_SIDE as usize * 4);
     decoder
         .read_info()
         .map_err(|e| format!("Invalid JPEG: {e}"))?;
     let info = decoder.info().ok_or("Missing JPEG metadata")?;
     if info.width == 0
         || info.height == 0
-        || u32::from(info.width) > MAX_TEXTURE_SIDE
-        || u32::from(info.height) > MAX_TEXTURE_SIDE
         || !matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24)
     {
         return Err("Unsupported JPEG dimensions or color format".into());
     }
-    let data = decoder.decode().map_err(|e| format!("Invalid JPEG: {e}"))?;
     let count = usize::from(info.width) * usize::from(info.height);
+    let bytes = count.checked_mul(4).ok_or("JPEG dimensions overflow")?;
+    decoder.set_max_decoding_buffer_size(bytes);
+    let data = decoder.decode().map_err(|e| format!("Invalid JPEG: {e}"))?;
     if data.len() != count * info.pixel_format.pixel_bytes() {
         return Err("Invalid JPEG pixel data length".into());
     }
@@ -48,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decodes_rgb_and_rejects_invalid_or_oversized_images() {
+    fn decodes_rgb_and_rejects_invalid_dimensions() {
         let source = include_bytes!("../../../examples/assets/texture-test.jpg");
         let image = decode(source).unwrap();
         assert_eq!((image.width(), image.height()), (2, 2));
@@ -64,7 +63,7 @@ mod tests {
             .windows(2)
             .position(|w| w == [0xff, 0xc0])
             .unwrap();
-        oversized[frame + 7..frame + 9].copy_from_slice(&1025u16.to_be_bytes());
+        oversized[frame + 7..frame + 9].copy_from_slice(&0u16.to_be_bytes());
         assert!(decode(&oversized).is_err());
     }
 }

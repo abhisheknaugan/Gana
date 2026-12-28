@@ -1,4 +1,4 @@
-use crate::{Material, NormalTexture, Scene, SurfaceTextures, Texture, MAX_TEXTURE_BYTES};
+use crate::{Material, NormalTexture, Scene, SurfaceTextures, Texture};
 use std::{collections::HashSet, sync::Arc};
 
 /// Default section targets for importers that partition geometry.
@@ -206,7 +206,6 @@ impl Mesh {
             || !texcoords.iter().flatten().all(|v| v.is_finite())
             || textures.is_empty()
             || textures.len() > 4096
-            || textures.iter().map(|t| t.pixels().len()).sum::<usize>() > MAX_TEXTURE_BYTES
             || material_textures.len() != self.materials.len()
             || material_textures
                 .iter()

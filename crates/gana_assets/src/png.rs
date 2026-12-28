@@ -55,7 +55,9 @@ pub(super) fn encode(texture: &Texture) -> Vec<u8> {
         scanlines.extend_from_slice(pixels);
     }
     let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&scanlines, 6);
-    chunk(&mut out, b"IDAT", &compressed);
+    for part in compressed.chunks(1024 * 1024) {
+        chunk(&mut out, b"IDAT", part);
+    }
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -122,7 +124,7 @@ struct PngScan {
 }
 
 fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
-    decode_scan_with_limits(bytes, MAX_TEXTURE_SIDE, 8 * 1024 * 1024, false)
+    decode_scan_with_limits(bytes, u32::MAX, usize::MAX, false)
 }
 
 fn decode_scan_with_limits(
@@ -178,6 +180,12 @@ fn decode_scan_with_limits(
                 if w == 0 || h == 0 || w > max_side || h > max_side {
                     return Err(format!("PNG dimensions exceed the {max_side} pixel limit"));
                 }
+                // Bound all subsequent scanline and RGBA arithmetic before inflation.
+                (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|n| n.checked_mul(8))
+                    .and_then(|n| n.checked_add((h as usize).checked_mul(8)?))
+                    .ok_or("PNG dimensions overflow")?;
                 if grayscale_only && data[9] != 0 {
                     return Err("Heightmap PNG must be grayscale without transparency".into());
                 }
@@ -510,7 +518,7 @@ pub(super) fn visit_tiles(
     if tile_side == 0 || tile_side > MAX_TEXTURE_SIDE || !tile_side.is_multiple_of(8) {
         return Err("Tile side must be a multiple of 8 between 8 and 1024".into());
     }
-    let png = decode_scan_with_limits(bytes, 4096, 64 * 1024 * 1024, false)?;
+    let png = decode_scan(bytes)?;
     let row = png.scan.len() / png.h as usize;
     for y in (0..png.h).step_by(tile_side as usize) {
         for x in (0..png.w).step_by(tile_side as usize) {
@@ -618,7 +626,7 @@ mod tests {
         }
         chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&scan, 6));
         chunk(&mut image, b"IEND", &[]);
-        assert!(decode(&image).is_err());
+        assert_eq!(decode(&image).unwrap().width(), width);
         let mut tiles = Vec::new();
         assert_eq!(
             visit_tiles(&image, 1024, |x, y, tile| {
@@ -703,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn large_heightmaps_use_terrain_limits_without_expanding_texture_limits() {
+    fn large_heightmaps_and_textures_preserve_dimensions() {
         let side = 2049u32;
         let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut header = Vec::new();
@@ -717,7 +725,12 @@ mod tests {
         chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&raw, 0));
         chunk(&mut image, b"IEND", &[]);
         assert!(image.len() > 8 * 1024 * 1024);
-        assert!(decode(&image).is_err());
+        let texture = decode(&image).unwrap();
+        assert_eq!((texture.width(), texture.height()), (side, side));
+        assert_eq!(
+            &texture.pixels()[texture.pixels().len() - 4..],
+            &[0xab, 0xab, 0xab, 255]
+        );
         let pgm = heightmap_pgm(&image).unwrap();
         assert_eq!(&pgm[pgm.len() - 2..], &[0xab, 0xcd]);
         let map = gana_core::TiledHeightmap::decode(&pgm).unwrap();

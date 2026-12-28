@@ -24,7 +24,9 @@ pub struct Texture {
     id: u64,
 }
 
+/// Default tile and preview size used by partitioned texture workflows.
 pub const MAX_TEXTURE_SIDE: u32 = 1024;
+/// Legacy budget for callers that explicitly choose bounded texture storage.
 pub const MAX_TEXTURE_BYTES: usize = 8 * 1024 * 1024;
 
 struct TextureHash(u64);
@@ -57,10 +59,14 @@ impl TextureBuilder {
         if !Texture::valid_dimensions(width, height) {
             return Err("Invalid texture dimensions or pixel data".into());
         }
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(width as usize * height as usize * 4)
+            .map_err(|_| "Insufficient memory for texture")?;
         Ok(Self {
             width,
             height,
-            pixels: Vec::with_capacity(width as usize * height as usize * 4),
+            pixels,
             hash: TextureHash::new(width, height),
         })
     }
@@ -108,7 +114,12 @@ impl Texture {
     }
 
     fn valid_dimensions(width: u32, height: u32) -> bool {
-        width > 0 && height > 0 && width <= MAX_TEXTURE_SIDE && height <= MAX_TEXTURE_SIDE
+        width > 0
+            && height > 0
+            && (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|n| n.checked_mul(4))
+                .is_some()
     }
     pub fn content_id(&self) -> u64 {
         self.id
@@ -147,7 +158,7 @@ impl Texture {
 
     /// Dimensions produced by fitting within a square bound without upscaling.
     pub fn fitted_dimensions(&self, max_side: u32) -> Result<(u32, u32), String> {
-        if max_side == 0 || max_side > MAX_TEXTURE_SIDE {
+        if max_side == 0 {
             return Err("Invalid texture size bound".into());
         }
         let longest = self.width.max(self.height);
@@ -374,9 +385,12 @@ mod tests {
         let data = image.fit_within(2, TextureUsage::Data).unwrap();
         assert!(color.pixels()[0] > data.pixels()[0]);
         assert!(image.fit_within(0, TextureUsage::Data).is_err());
-        assert!(image
-            .fit_within(MAX_TEXTURE_SIDE + 1, TextureUsage::Data)
-            .is_err());
+        assert_eq!(
+            image
+                .fit_within(MAX_TEXTURE_SIDE + 1, TextureUsage::Data)
+                .unwrap(),
+            image
+        );
         let odd = Texture::new(7, 3, vec![255; 7 * 3 * 4])
             .unwrap()
             .fit_within(4, TextureUsage::Color)

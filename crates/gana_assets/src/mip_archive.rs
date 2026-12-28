@@ -1,5 +1,5 @@
 //! Indexed, versioned RGBA8 mip products. Opening reads only the header.
-use gana_core::{Texture, TextureUsage, MAX_TEXTURE_SIDE};
+use gana_core::{Texture, TextureUsage};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 const MAGIC: &[u8; 8] = b"GANAMIP\0";
@@ -40,7 +40,13 @@ fn usage_byte(usage: TextureUsage) -> u8 {
 }
 
 fn dimensions(width: u32, height: u32) -> Result<u8, String> {
-    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+    if width == 0
+        || height == 0
+        || (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .is_none()
+    {
         return Err("Invalid mip archive dimensions".into());
     }
     Ok(width.max(height).ilog2() as u8 + 1)
@@ -114,7 +120,11 @@ impl<R: Read + Seek> TextureMipArchive<R> {
                 offset,
                 digest,
             });
-            offset += u64::from(w) * u64::from(h) * 4;
+            offset = u64::from(w)
+                .checked_mul(u64::from(h))
+                .and_then(|n| n.checked_mul(4))
+                .and_then(|n| offset.checked_add(n))
+                .ok_or("Mip archive size overflow")?;
             w = (w / 2).max(1);
             h = (h / 2).max(1);
         }
@@ -229,6 +239,16 @@ mod tests {
             }
             assert!(archive.read_level(255).is_err());
         }
+    }
+
+    #[test]
+    fn archive_preserves_mips_above_legacy_texture_size() {
+        let image = Texture::new(2049, 2, vec![127; 2049 * 2 * 4]).unwrap();
+        let mut bytes = Vec::new();
+        write_texture_mip_archive(&mut bytes, &image, TextureUsage::Data).unwrap();
+        let mut archive = TextureMipArchive::open(Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.read_level(0).unwrap(), image);
+        assert_eq!(archive.read_level(1).unwrap().width(), 1024);
     }
 
     #[test]
