@@ -112,7 +112,6 @@ pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, Stri
         .collect();
     let mut visited = HashSet::new();
     let mut results = Vec::new();
-    let mut vertex_count = 0usize;
     while let Some((index, parent)) = stack.pop() {
         if !visited.insert(index) {
             return Err("Repeated or cyclic glTF node".into());
@@ -137,12 +136,6 @@ pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, Stri
                 let mesh = finish_geometry(geometry, source_name(path))?;
                 Ok(mesh_audit_summary(&mesh))
             })();
-            if let Ok(summary) = &result {
-                vertex_count = vertex_count.saturating_add(summary.vertices);
-                if vertex_count > MAX_VERTICES {
-                    return Err("Static scene exceeds vertex audit limit".into());
-                }
-            }
             results.push(StaticNodeAudit {
                 node: index,
                 result,
@@ -175,9 +168,6 @@ pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, S
         .filter(|(_, node)| !node["mesh"].is_null() && !node["skin"].is_null())
         .map(|(index, _)| index)
         .collect();
-    if indices.len() > 128 {
-        return Err("Too many skinned mesh nodes for character audit".into());
-    }
     if indices.is_empty() {
         return Ok(Vec::new());
     }
@@ -406,12 +396,12 @@ fn character(
             || values.count != positions.count
             || doc["accessors"][ji]["normalized"].as_bool() == Some(true)
             || (ws != 4 && doc["accessors"][wi]["normalized"].as_bool() != Some(true))
-            || weights.len() + positions.count > MAX_VERTICES
+            || weights.len().checked_add(positions.count).is_none()
         {
             return Err("Invalid skin attribute layout".into());
         }
         let targets = optional_array(&p["targets"], "morph targets")?;
-        if targets.len() > 128 || shape_count.is_some_and(|n| n != targets.len()) {
+        if shape_count.is_some_and(|n| n != targets.len()) {
             return Err("Inconsistent or excessive morph targets".into());
         }
         shape_count = Some(targets.len());

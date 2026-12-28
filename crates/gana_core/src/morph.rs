@@ -21,7 +21,7 @@ impl MorphTarget {
     ) -> Result<Self, String> {
         if name.is_empty()
             || vertex_count == 0
-            || vertex_count > crate::MAX_VERTICES
+            || u32::try_from(vertex_count).is_err()
             || deltas.len() > vertex_count
             || deltas.iter().any(|d| {
                 d.vertex >= vertex_count

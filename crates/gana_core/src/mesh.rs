@@ -1,6 +1,7 @@
 use crate::{Material, NormalTexture, Scene, SurfaceTextures, Texture, MAX_TEXTURE_BYTES};
 use std::{collections::HashSet, sync::Arc};
 
+/// Default section targets for importers that partition geometry.
 pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 300_000;
 
@@ -102,12 +103,8 @@ impl Mesh {
     }
 
     pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
-        if vertices.is_empty()
-            || triangles.is_empty()
-            || vertices.len() > MAX_VERTICES
-            || triangles.len() > MAX_TRIANGLES
-        {
-            return Err("Mesh is empty or exceeds the prototype size limit".into());
+        if vertices.is_empty() || triangles.is_empty() || u32::try_from(vertices.len()).is_err() {
+            return Err("Mesh is empty or exceeds the 32-bit vertex index range".into());
         }
         if !vertices.iter().flatten().all(|x| x.is_finite())
             || triangles

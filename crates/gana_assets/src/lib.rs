@@ -200,8 +200,6 @@ use std::{
 };
 
 const MAX_FILE: usize = 64 * 1024 * 1024;
-const MAX_JSON: usize = 16 * 1024 * 1024;
-const MAX_TOTAL_BUFFERS: usize = 128 * 1024 * 1024;
 const MAX_VERTICES: usize = 200_000;
 const MAX_TRIANGLES: usize = 300_000;
 
@@ -352,8 +350,8 @@ fn read_glb_document(
         }
         match kind {
             0x4e4f534a => {
-                if document.is_some() || size > MAX_JSON as u64 {
-                    return Err("Duplicate or oversized GLB JSON".into());
+                if document.is_some() {
+                    return Err("Duplicate GLB JSON".into());
                 }
                 let mut bytes = vec![0; size as usize];
                 file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
@@ -400,15 +398,12 @@ fn read_model_document(
     {
         read_glb_document(path, include_bin)
     } else {
-        let bytes = read_file(path, MAX_FILE)?;
+        let bytes = read_large_file(path)?;
         let (doc, bin) = source_document(&bytes, path)?;
         Ok((doc, bin.map(<[u8]>::to_vec)))
     }
 }
 fn parse_json(bytes: &[u8]) -> Result<JsonValue, String> {
-    if bytes.len() > MAX_JSON {
-        return Err("glTF JSON exceeds the import limit".into());
-    }
     // Bound parser recursion before passing untrusted JSON to the parser.
     let mut depth = 0usize;
     let mut quoted = false;
@@ -569,7 +564,7 @@ fn base64(data: &str) -> Result<Vec<u8>, String> {
             _ => None,
         }
     }
-    if data.len() > MAX_FILE * 2 || !data.len().is_multiple_of(4) {
+    if !data.len().is_multiple_of(4) {
         return Err("Invalid base64 buffer".into());
     }
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
@@ -704,8 +699,8 @@ fn accessor<'a>(
     };
     let element = size * components;
     let count = number(&a["count"], "accessor count")?;
-    if count == 0 || count > MAX_TRIANGLES * 3 {
-        return Err("Accessor count exceeds the import limit".into());
+    if count == 0 {
+        return Err("Empty accessor".into());
     }
     let base = if a["bufferView"].is_null() {
         if opt_num(&a["byteOffset"], "accessor offset", 0)? != 0 {
@@ -740,9 +735,13 @@ fn accessor<'a>(
             None => {
                 let length = count
                     .checked_mul(element)
-                    .filter(|&n| n <= MAX_TOTAL_BUFFERS)
-                    .ok_or("Zero initialized accessor exceeds import limit")?;
-                (std::borrow::Cow::Owned(vec![0; length]), element)
+                    .ok_or("Zero initialized accessor size overflow")?;
+                let mut zeros = Vec::new();
+                zeros
+                    .try_reserve_exact(length)
+                    .map_err(|_| "Insufficient memory for accessor")?;
+                zeros.resize(length, 0);
+                (std::borrow::Cow::Owned(zeros), element)
             }
         };
         return Ok((
@@ -789,9 +788,12 @@ fn accessor<'a>(
     let value_data = sparse_view(values, element, size)?;
     let length = count
         .checked_mul(element)
-        .filter(|&n| n <= MAX_TOTAL_BUFFERS)
-        .ok_or("Sparse accessor exceeds import limit")?;
-    let mut packed = vec![0; length];
+        .ok_or("Sparse accessor size overflow")?;
+    let mut packed = Vec::new();
+    packed
+        .try_reserve_exact(length)
+        .map_err(|_| "Insufficient memory for sparse accessor")?;
+    packed.resize(length, 0);
     if let Some((data, stride)) = base {
         for row in 0..count {
             packed[row * element..(row + 1) * element]
@@ -1073,7 +1075,6 @@ fn append_mesh(
         base_path,
         allow_morphs,
         None,
-        false,
     )
 }
 
@@ -1087,7 +1088,6 @@ fn append_mesh_selected(
     base_path: SourceFiles<'_>,
     allow_morphs: bool,
     selected: Option<usize>,
-    wide: bool,
 ) -> Result<(), String> {
     let [a, b, c] = world.basis.map(|v| v.map(f64::from));
     let reflected = a[0] * (b[1] * c[2] - b[2] * c[1])
@@ -1222,14 +1222,12 @@ fn append_mesh_selected(
         } else {
             None
         };
-        let vertex_limit = if wide {
-            MAX_TRIANGLES * 3
-        } else {
-            MAX_VERTICES
-        };
-        if positions.count > vertex_limit.saturating_sub(geometry.vertices.len()) {
-            return Err("Mesh exceeds the vertex limit".into());
-        }
+        let total = geometry
+            .vertices
+            .len()
+            .checked_add(positions.count)
+            .ok_or("Mesh vertex count overflow")?;
+        u32::try_from(total).map_err(|_| "Mesh exceeds 32-bit vertex indices")?;
         let base = geometry.vertices.len() as u32;
         for i in 0..positions.count {
             let offset = i * positions.stride;
@@ -1304,15 +1302,8 @@ fn append_mesh_selected(
             5 | 6 if indices.len() >= 3 => indices.len() - 2,
             _ => return Err("Invalid triangle primitive length".into()),
         };
-        let triangle_limit = if wide {
-            MAX_TRIANGLES * 3
-        } else {
-            MAX_TRIANGLES
-        };
-        if indices.iter().any(|&i| i as usize >= positions.count)
-            || triangle_count > triangle_limit.saturating_sub(geometry.triangles.len())
-        {
-            return Err("Invalid or oversized triangle indices".into());
+        if indices.iter().any(|&i| i as usize >= positions.count) {
+            return Err("Invalid triangle indices".into());
         }
         let mat = material(doc, primitive)?;
         let slot = if let Some(i) = geometry.materials.iter().enumerate().position(|(i, m)| {

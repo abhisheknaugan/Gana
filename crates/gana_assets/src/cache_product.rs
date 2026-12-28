@@ -1,7 +1,7 @@
 use super::digest;
 use gana_core::{
     Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
-    MAX_TEXTURE_BYTES, MAX_TRIANGLES, MAX_VERTICES,
+    MAX_TEXTURE_BYTES,
 };
 
 const MAGIC: &[u8; 8] = b"GANAIC06";
@@ -119,9 +119,9 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         return None;
     }
     let id = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
-    let n = r.count(MAX_VERTICES)?;
+    let n = r.count(r.0.len() / 12)?;
     let vertices = (0..n).map(|_| r.floats()).collect::<Option<Vec<_>>>()?;
-    let n = r.count(MAX_TRIANGLES)?;
+    let n = r.count(r.0.len() / 12)?;
     let triangles = (0..n)
         .map(|_| Some([r.word()?, r.word()?, r.word()?]))
         .collect::<Option<Vec<_>>>()?;
@@ -129,7 +129,7 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
     let materials = (0..n)
         .map(|_| Material::from_all_factors(r.floats()?).ok())
         .collect::<Option<Vec<_>>>()?;
-    let n = r.count(MAX_TRIANGLES)?;
+    let n = r.count(r.0.len() / 4)?;
     let slots = (0..n).map(|_| r.word()).collect::<Option<Vec<_>>>()?;
     let mut mesh = Mesh::new(vertices, triangles).ok()?;
     if !materials.is_empty() {
@@ -150,7 +150,7 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         }
         textures.push(Texture::new(width, height, r.take(len)?.to_vec()).ok()?);
     }
-    let n = r.count(MAX_VERTICES)?;
+    let n = r.count(r.0.len() / 8)?;
     let uv = (0..n).map(|_| r.floats()).collect::<Option<Vec<_>>>()?;
     let n = r.count(4096)?;
     let slots = (0..n)
@@ -168,7 +168,7 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         let scale = f32::from_bits(r.word()?);
         normals.push((texture != u32::MAX).then_some(NormalTexture { texture, scale }));
     }
-    let n = r.count(MAX_VERTICES)?;
+    let n = r.count(r.0.len() / 12)?;
     let vertex_normals = (0..n).map(|_| r.floats()).collect::<Option<Vec<_>>>()?;
     let n = r.count(4096)?;
     let metallic_roughness = (0..n)

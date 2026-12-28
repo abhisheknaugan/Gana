@@ -1,4 +1,4 @@
-//! Bounded Wavefront OBJ static mesh import with a subset of MTL materials.
+//! Wavefront OBJ static mesh import with a subset of MTL materials.
 use super::{
     decode_texture, digest, finish_geometry, read_file, source_name, texture_format,
     DependencyInspection, Geometry, ImportNotice, MAX_FILE, MAX_TRIANGLES, MAX_VERTICES,
@@ -8,9 +8,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Read};
 use std::path::{Component, Path, PathBuf};
-
-const MAX_OBJ_SECTION_VERTICES: usize = 4_000_000;
-const MAX_OBJ_SECTION_TRIANGLES: usize = 6_000_000;
 
 // Keep diagnostics tied to the first physical line of a continued statement.
 fn logical_lines(source: &str) -> impl Iterator<Item = Result<(usize, Cow<'_, str>), String>> {
@@ -838,16 +835,7 @@ fn parse_obj_lines<'a>(
     files: ObjFiles<'_>,
     section_limits: Option<(usize, usize)>,
 ) -> Result<Vec<MeshAsset>, String> {
-    let vertex_limit = if section_limits.is_some() {
-        MAX_OBJ_SECTION_VERTICES
-    } else {
-        MAX_VERTICES
-    };
-    let triangle_limit = if section_limits.is_some() {
-        MAX_OBJ_SECTION_TRIANGLES
-    } else {
-        MAX_TRIANGLES
-    };
+    let vertex_limit = u32::MAX as usize;
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
     let mut normals = Vec::new();
@@ -931,9 +919,10 @@ fn parse_obj_lines<'a>(
                         .collect::<Result<_, _>>()?;
                     let points: Vec<_> = parts.iter().map(|c| positions[c.position]).collect();
                     let faces = triangulate(&points)?;
-                    if triangles.len() + faces.len() > triangle_limit {
-                        return Err("Too many OBJ triangles".into());
-                    }
+                    triangles
+                        .len()
+                        .checked_add(faces.len())
+                        .ok_or("OBJ triangle count overflow")?;
                     let mut indices = Vec::with_capacity(parts.len());
                     for c in parts {
                         if c.uv.is_none() {
@@ -1166,7 +1155,7 @@ mod tests {
             writeln!(writer, "f {i} {} {}", i + 1, i + 2).unwrap();
         }
         writer.flush().unwrap();
-        assert!(import_obj(&path).is_err());
+        assert_eq!(import_obj(&path).unwrap().mesh.vertices().len(), count);
         let sections = import_obj_sections(&path).unwrap();
         assert_eq!(sections.len(), 2);
         assert_eq!(

@@ -1,5 +1,4 @@
 use crate::{
-    mesh::{MAX_TRIANGLES, MAX_VERTICES},
     Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
     MAX_TEXTURE_BYTES, MAX_TEXTURE_SIDE,
 };
@@ -207,7 +206,7 @@ pub fn decode<'a>(
     let name = String::from_utf8(name).map_err(|_| invalid())?;
     let nv = fields[3].parse::<usize>().map_err(|_| invalid())?;
     let nt = fields[4].parse::<usize>().map_err(|_| invalid())?;
-    if nv == 0 || nt == 0 || nv > MAX_VERTICES || nt > MAX_TRIANGLES {
+    if nv == 0 || nt == 0 || u32::try_from(nv).is_err() {
         return Err(invalid());
     }
     let nm = if has_materials {
@@ -366,11 +365,16 @@ pub fn decode<'a>(
             .collect::<Result<Vec<_>, _>>()?;
         textures.push(Texture::new(w, h, pixels)?);
     }
-    let mut vertices = Vec::with_capacity(nv);
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(nv).map_err(|_| invalid())?;
     let mut texcoords = Vec::new();
     let mut vertex_normals = Vec::new();
-    let mut triangles = Vec::with_capacity(nt);
-    let mut slots = Vec::with_capacity(if nm > 0 { nt } else { 0 });
+    let mut triangles = Vec::new();
+    triangles.try_reserve_exact(nt).map_err(|_| invalid())?;
+    let mut slots = Vec::new();
+    if nm > 0 {
+        slots.try_reserve_exact(nt).map_err(|_| invalid())?;
+    }
     for _ in 0..nv {
         let parts: Vec<_> = lines
             .next()
@@ -443,4 +447,25 @@ pub fn decode<'a>(
         return Err("Mesh content ID does not match".into());
     }
     Ok(asset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "large mesh serialization stress test"]
+    fn mesh_round_trip_exceeds_legacy_section_targets() {
+        let vertices = vec![[0.; 3]; crate::MAX_VERTICES + 1];
+        let triangles = vec![[0, 1, 2]; crate::MAX_TRIANGLES + 1];
+        let asset =
+            MeshAsset::new("large".into(), Mesh::new(vertices, triangles).unwrap()).unwrap();
+        let mut text = String::new();
+        encode(&asset, &mut text).unwrap();
+        let mut lines = text.lines();
+        let header = lines.next().unwrap();
+        let decoded = decode(header, &mut lines, 60).unwrap();
+        assert_eq!(decoded, asset);
+        assert!(lines.next().is_none());
+    }
 }

@@ -6,7 +6,7 @@ fn external_gltf_buffer_exceeds_legacy_aggregate_limit() {
     use std::io::{Seek, SeekFrom, Write};
     let dir = std::env::temp_dir().join(format!("gana-large-buffer-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let offset = MAX_TOTAL_BUFFERS + 4;
+    let offset = 128 * 1024 * 1024 + 4;
     let mut buffer = std::fs::File::create(dir.join("mesh.bin")).unwrap();
     buffer.seek(SeekFrom::Start(offset as u64)).unwrap();
     for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
@@ -125,7 +125,9 @@ fn sectioned_gltf_imports_a_primitive_over_the_mesh_vertex_limit() {
         .replace("SIZE", &(count * 12).to_string()).replace("COUNT", &count.to_string());
     let path = dir.join("large.gltf");
     std::fs::write(&path, json).unwrap();
-    assert!(import_gltf(&path).is_err());
+    let single = import_gltf(&path).unwrap();
+    assert_eq!(single.mesh.vertices().len(), count);
+    assert_eq!(single.mesh.triangles().len(), count / 3);
     let sections = import_gltf_sections(&path).unwrap();
     assert_eq!(sections.len(), 2);
     assert_eq!(

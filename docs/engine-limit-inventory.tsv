@@ -3,12 +3,8 @@ crates/gana_assets/src/bmp.rs	MAX_FILE	8 * 1024 * 1024
 crates/gana_assets/src/cache_product.rs	MAX_PRODUCT	64 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_FILE	64 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_HEIGHTMAP_PNG_BYTES	gana_core::TiledHeightmap::MAX_BYTES + 1024 * 1024
-crates/gana_assets/src/lib.rs	MAX_JSON	16 * 1024 * 1024
-crates/gana_assets/src/lib.rs	MAX_TOTAL_BUFFERS	128 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000
 crates/gana_assets/src/lib.rs	MAX_VERTICES	200_000
-crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_TRIANGLES	6_000_000
-crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_VERTICES	4_000_000
 crates/gana_assets/src/paged_catalog.rs	MAX_PAGE_BYTES	4 + PAGE_RECORDS * (13 + MAX_PATH_BYTES)
 crates/gana_assets/src/paged_catalog.rs	MAX_PATH_BYTES	16 * 1024
 crates/gana_assets/src/tga.rs	MAX_FILE	8 * 1024 * 1024

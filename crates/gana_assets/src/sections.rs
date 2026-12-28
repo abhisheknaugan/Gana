@@ -129,7 +129,6 @@ pub fn import_gltf_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
                 files,
                 false,
                 Some(primitive),
-                true,
             )?;
             partition_geometry(&geometry, MAX_VERTICES, MAX_TRIANGLES, |section| {
                 let section_name = format!("{} section {}", name, assets.len() + 1);
