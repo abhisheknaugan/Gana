@@ -131,3 +131,5 @@ remain synchronous.
 
 Multiple overlapping probes, authored HDR environments, cross-backend parity
 and representative GPU timing remain open.
+
+Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering still runs in one step after the last face. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.

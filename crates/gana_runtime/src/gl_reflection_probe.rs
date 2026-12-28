@@ -254,6 +254,7 @@ pub struct GlReflectionProbe {
     filter: Option<ProbePrefilter>,
     settings: ReflectionProbeSettings,
     ready: Cell<bool>,
+    next_face: Cell<usize>,
 }
 
 /// Resources for capturing the static mesh portion of a scene.
@@ -293,6 +294,7 @@ impl GlReflectionProbe {
             filter,
             settings,
             ready: Cell::new(false),
+            next_face: Cell::new(0),
         })
     }
 
@@ -324,17 +326,45 @@ impl GlReflectionProbe {
         &self,
         output: [u32; 2],
         clear: impl FnOnce() -> Result<(), String>,
-        mut render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
+        render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
     ) -> Result<(), String> {
-        if output.contains(&0) || output.iter().any(|v| *v > i32::MAX as u32) {
+        self.reset_capture();
+        self.capture_step(output, 6, clear, render_face).map(|_| ())
+    }
+
+    /// Discard an incomplete capture. The previously published atlas must be
+    /// owned by a separate probe while a replacement is being built.
+    pub fn reset_capture(&self) {
+        self.ready.set(false);
+        self.next_face.set(0);
+    }
+
+    /// Render up to `face_budget` faces at a frame boundary. The caller must
+    /// keep scene inputs stable across steps or reset the capture. Returns
+    /// true only after all faces and the filtered atlas have been written.
+    pub fn capture_step(
+        &self,
+        output: [u32; 2],
+        face_budget: usize,
+        clear: impl FnOnce() -> Result<(), String>,
+        mut render_face: impl FnMut(usize, RenderCamera) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if output.contains(&0) || output.iter().any(|v| *v > i32::MAX as u32) || face_budget == 0 {
             return Err("Invalid reflection probe output viewport".into());
         }
+        if self.ready.get() {
+            return Ok(true);
+        }
         self.ready.set(false);
+        let start = self.next_face.get();
+        let end = (start + face_budget.min(6)).min(6);
         let capture = (|| {
             self.target.begin()?;
-            clear()?;
+            if start == 0 {
+                clear()?;
+            }
             let size = self.settings.face_size;
-            for face in 0..6 {
+            for face in start..end {
                 self.target.begin_region(
                     [(face as u32 % 3) * size, (face as u32 / 3) * size],
                     [size; 2],
@@ -344,19 +374,29 @@ impl GlReflectionProbe {
             Ok(())
         })();
         let restore = self.target.end(output);
-        capture.and(restore)?;
+        if let Err(error) = capture.and(restore) {
+            self.reset_capture();
+            return Err(error);
+        }
+        self.next_face.set(end);
+        if end < 6 {
+            return Ok(false);
+        }
         if let Some(filter) = &self.filter {
-            filter.render(
+            if let Err(error) = filter.render(
                 self.target
                     .color_texture()
                     .ok_or("Missing reflection source")?,
                 self.settings.face_size,
                 self.settings.filter_size(),
                 output,
-            )?;
+            ) {
+                self.reset_capture();
+                return Err(error);
+            }
         }
         self.ready.set(true);
-        Ok(())
+        Ok(true)
     }
 
     /// Capture scene meshes through the production renderer. The optional

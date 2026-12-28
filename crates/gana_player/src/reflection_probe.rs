@@ -78,6 +78,18 @@ pub struct PlayerReflectionProbe {
     vegetation: Option<ProbeVegetation>,
     motion: MotionProbeSchedule,
     capture_serial: u64,
+    pending: Option<PendingProbe>,
+}
+
+struct PendingProbe {
+    settings: SceneReflectionProbe,
+    origin: [f64; 3],
+    cells: Option<Vec<gana_core::CellCoord>>,
+    probe: Rc<GlReflectionProbe>,
+    program: GlMaterialProgram,
+    sky: Option<GlSkyProgram>,
+    terrain: SceneTerrain,
+    lights: MaterialLightSelector,
 }
 
 struct ProbeVegetation {
@@ -506,6 +518,7 @@ impl PlayerReflectionProbe {
         }
         let (_, _, required, resident) = self.stream_residency.as_ref().expect("residency checked");
         if *required > 0 && resident.is_empty() {
+            self.pending = None;
             self.stream_schedule = StreamProbeSchedule::default();
             self.vegetation = None;
             self.attempted = None;
@@ -558,21 +571,24 @@ impl PlayerReflectionProbe {
         renderer: &mut GlSceneRenderer,
         textures: &mut GlTextureDevice,
     ) -> Result<(), String> {
-        unsafe {
-            self.update_in_frame(
-                CaptureScene {
-                    scene,
-                    session: None,
-                    output,
-                    origin: [0.; 3],
-                    cells: None,
-                },
-                api,
-                program,
-                renderer,
-                textures,
-            )
+        for _ in 0..6 {
+            unsafe {
+                self.update_in_frame(
+                    CaptureScene {
+                        scene,
+                        session: None,
+                        output,
+                        origin: [0.; 3],
+                        cells: None,
+                    },
+                    api,
+                    program,
+                    renderer,
+                    textures,
+                )
+            }?;
         }
+        Ok(())
     }
 
     unsafe fn update_in_frame(
@@ -591,6 +607,7 @@ impl PlayerReflectionProbe {
             cells,
         } = view;
         let Some(settings) = scene.reflection_probe else {
+            self.pending = None;
             if self.attempted.is_none() && self.vegetation.is_none() && self.installed.is_none() {
                 return Ok(());
             }
@@ -620,8 +637,6 @@ impl PlayerReflectionProbe {
                 false
             }
         };
-        self.attempted = Some(settings);
-        self.capture_serial = self.capture_serial.wrapping_add(1);
         let result: Result<(), String> = (|| {
             settings.validate()?;
             let mut max_side = 0;
@@ -629,25 +644,37 @@ impl PlayerReflectionProbe {
             if max_side <= 0 || settings.face_size * 3 > max_side as u32 {
                 return Err("Reflection atlas exceeds the device texture size".into());
             }
-            // Reuse the capture targets and filter program for motion refreshes.
-            // Capture is synchronous, so the old atlas is only unbound here.
-            let probe = if self.installed == Some(settings) {
-                program
-                    .set_reflection_probe(None)?
-                    .ok_or("Missing installed reflection probe")?
-            } else {
-                Rc::new(unsafe {
+            // Keep the published atlas bound until the replacement is complete.
+            let matches = self.pending.as_ref().is_some_and(|p| {
+                p.settings == settings && p.origin == origin && p.cells.as_deref() == cells
+            });
+            if !matches {
+                self.pending = None;
+                let probe = Rc::new(unsafe {
                     GlReflectionProbe::new(
                         target_api()?,
                         settings.into(),
                         512 * 1024 * 1024,
                         filter_api(api)?,
                     )?
-                })
-            };
-            let capture_program = unsafe { GlMaterialProgram::new(api)? };
-            let mut sky = None;
-            let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
+                });
+                self.pending = Some(PendingProbe {
+                    settings,
+                    origin,
+                    cells: cells.map(<[_]>::to_vec),
+                    probe,
+                    program: unsafe { GlMaterialProgram::new(api)? },
+                    sky: None,
+                    terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
+                    lights: MaterialLightSelector::default(),
+                });
+            }
+            let pending = self.pending.as_mut().expect("pending probe");
+            let probe = pending.probe.clone();
+            let capture_program = &pending.program;
+            let sky = &mut pending.sky;
+            let terrain = &mut pending.terrain;
+            let lights = &mut pending.lights;
             let mut vegetation = self.vegetation.as_mut().filter(|_| use_vegetation);
             if let Some(prepared) = vegetation.as_mut() {
                 if prepared.draw.is_none() {
@@ -662,9 +689,9 @@ impl PlayerReflectionProbe {
                     });
                 }
             }
-            let mut lights = MaterialLightSelector::default();
-            probe.capture(
+            let complete = probe.capture_step(
                 output,
+                1,
                 || {
                     let color = scene.lighting.environment.ground;
                     unsafe {
@@ -677,7 +704,7 @@ impl PlayerReflectionProbe {
                 |_, camera| {
                     if scene.lighting.environment.background {
                         if sky.is_none() {
-                            sky = Some(unsafe { GlSkyProgram::new(api)? });
+                            *sky = Some(unsafe { GlSkyProgram::new(api)? });
                         }
                         let sky = sky.as_ref().expect("initialized sky");
                         unsafe {
@@ -696,27 +723,27 @@ impl PlayerReflectionProbe {
                             gl::glEnable(0x0b71);
                         }
                     }
-                    let frame = camera.scene_material_frame(scene, &mut lights)?;
+                    let frame = camera.scene_material_frame(scene, lights)?;
                     let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
                     if let Some(session) = session {
                         renderer.render_world_filtered(
                             scene,
-                            &mut terrain,
+                            terrain,
                             gana_runtime::GlWorldView {
                                 terrain: view,
                                 material: &frame,
                             },
                             textures,
-                            &capture_program,
+                            capture_program,
                             |id| session.object_visible(id),
                         )?;
                     } else {
                         renderer.render_world(
                             scene,
-                            &mut terrain,
+                            terrain,
                             view,
                             textures,
-                            &capture_program,
+                            capture_program,
                             &frame,
                         )?;
                     }
@@ -737,20 +764,25 @@ impl PlayerReflectionProbe {
                                 scene,
                                 batches,
                                 textures,
-                                &capture_program,
+                                capture_program,
                                 &frame,
                             )?;
                     }
                     Ok(())
                 },
             )?;
-            program.set_reflection_probe(Some(probe))?;
-            self.installed = Some(settings);
+            if complete {
+                self.pending = None;
+                program.set_reflection_probe(Some(probe))?;
+                self.installed = Some(settings);
+                self.attempted = Some(settings);
+                self.capture_serial = self.capture_serial.wrapping_add(1);
+            }
             Ok(())
         })();
         if let Err(error) = result {
-            program.set_reflection_probe(None)?;
-            self.installed = None;
+            self.pending = None;
+            self.attempted = Some(settings);
             eprintln!("Reflection probe capture unavailable: {error}");
         }
         Ok(())
@@ -811,6 +843,66 @@ mod tests {
                 times.sort_by(f64::total_cmp);
                 println!("Synthetic reflection capture and GGX filter {size}: median {:.3} ms, max {:.3} ms, {} bytes", times[2], times[4], probe.bytes());
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn reflection_capture_steps_publish_only_complete_atlases() {
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let filter = filter_api(crate::gl::material_api().unwrap()).unwrap();
+            let probe = GlReflectionProbe::new(
+                target_api().unwrap(),
+                gana_runtime::ReflectionProbeSettings {
+                    center: [0.; 3],
+                    half_extents: [1.; 3],
+                    face_size: 16,
+                    clip: [0.1, 10.],
+                },
+                1 << 20,
+                filter,
+            )
+            .unwrap();
+            let mut faces = Vec::new();
+            let mut clears = 0;
+            for step in 0..3 {
+                let done = probe
+                    .capture_step(
+                        [128; 2],
+                        2,
+                        || {
+                            clears += 1;
+                            gl::glClear(0x4100);
+                            Ok(())
+                        },
+                        |face, _| {
+                            faces.push(face);
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(done, step == 2);
+                assert_eq!(probe.texture().is_some(), done);
+            }
+            assert_eq!(faces, (0..6).collect::<Vec<_>>());
+            assert_eq!(clears, 1);
+            probe.reset_capture();
+            assert!(probe
+                .capture_step([128; 2], 1, || Ok(()), |_, _| Err("interrupted".into()))
+                .is_err());
+            assert!(probe.texture().is_none());
+            assert!(!probe
+                .capture_step(
+                    [128; 2],
+                    1,
+                    || Ok(()),
+                    |face, _| {
+                        assert_eq!(face, 0);
+                        Ok(())
+                    }
+                )
+                .unwrap());
         }
     }
 
@@ -1040,19 +1132,21 @@ mod tests {
                         session: &gana_runtime::PlaySession,
                         renderer: &mut GlSceneRenderer,
                         textures: &mut GlTextureDevice| {
-                player
-                    .update_session(
-                        SessionProbeView {
-                            session,
-                            game: None,
-                            output: [128; 2],
-                        },
-                        api,
-                        &program,
-                        renderer,
-                        textures,
-                    )
-                    .unwrap();
+                for _ in 0..6 {
+                    player
+                        .update_session(
+                            SessionProbeView {
+                                session,
+                                game: None,
+                                output: [128; 2],
+                            },
+                            api,
+                            &program,
+                            renderer,
+                            textures,
+                        )
+                        .unwrap();
+                }
                 let probe = program
                     .set_reflection_probe(None)
                     .unwrap()
@@ -1079,7 +1173,7 @@ mod tests {
             let after = read(&mut player, &session, &mut renderer, &mut textures);
             assert_eq!(player.capture_serial, 2);
             let refreshed = program.set_reflection_probe(None).unwrap().unwrap();
-            assert!(Rc::ptr_eq(&original, &refreshed));
+            assert!(!Rc::ptr_eq(&original, &refreshed));
             program.set_reflection_probe(Some(refreshed)).unwrap();
             assert!(before.iter().zip(after).any(|(a, b)| (a - b).abs() > 0.01));
         }

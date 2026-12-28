@@ -3783,3 +3783,5 @@ capture. The material shader interpolates independently clamped levels.
 Non-power-of-two captures use the next lower power-of-two filtered atlas. Source and filtered target
 payloads count against the probe budget. The player and editor reuse matching
 targets and filter programs on refresh. Convolution remains synchronous.
+
+Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering still runs in one step after the last face. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.

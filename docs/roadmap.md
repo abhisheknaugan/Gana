@@ -1429,3 +1429,5 @@ editor. Multiple probes and representative GPU timing remain open.
 
 Reflection captures now use GPU GGX prefiltering across source
 faces. Matching targets are reused on refresh. Non-power-of-two captures use the next lower power-of-two filtered atlas. Multiple probes and representative GPU timing remain open.
+
+Reflection captures now render one face per frame in the Windows editor and player. The player retains the published atlas until a replacement is complete. Filtering still runs in one step after the last face. Editor edits restart the candidate after the settling delay. Gameplay faces may reflect different simulation times.

@@ -40,6 +40,7 @@ struct Candidate {
     since: Instant,
     vegetation: Option<Vegetation>,
     finished: bool,
+    pending: Option<Rc<GlReflectionProbe>>,
 }
 
 #[derive(Default)]
@@ -108,10 +109,13 @@ impl Candidate {
         resources: &mut Resources,
         settings: SceneReflectionProbe,
         output: [u32; 2],
-        previous: Option<Rc<GlReflectionProbe>>,
-    ) -> Result<Rc<GlReflectionProbe>, String> {
+    ) -> Result<Option<Rc<GlReflectionProbe>>, String> {
         let capture_scene = self.scene.with_builtin_cube_meshes();
-        let probe = if let Some(probe) = previous.filter(|p| p.settings() == settings.into()) {
+        let probe = if let Some(probe) = self
+            .pending
+            .take()
+            .filter(|p| p.settings() == settings.into())
+        {
             probe
         } else {
             Rc::new(unsafe {
@@ -136,8 +140,9 @@ impl Candidate {
         program.set_reflection_probe(None)?;
         textures.begin_frame();
         unsafe { glDisable(SCISSOR) };
-        probe.capture(
+        let complete = probe.capture_step(
             output,
+            1,
             || {
                 let [r, g, b] = capture_scene.lighting.environment.ground;
                 unsafe {
@@ -198,7 +203,12 @@ impl Candidate {
                 Ok(())
             },
         )?;
-        Ok(probe)
+        if complete {
+            Ok(Some(probe))
+        } else {
+            self.pending = Some(probe);
+            Ok(None)
+        }
     }
 }
 
@@ -255,6 +265,7 @@ pub fn update(
                 since: Instant::now(),
                 vegetation: None,
                 finished: false,
+                pending: None,
             });
         }
         let Preview {
@@ -271,15 +282,13 @@ pub fn update(
                 if resources.is_none() {
                     *resources = Some(Resources::new()?);
                 }
-                candidate
-                    .capture(
-                        resources.as_mut().expect("resources initialized"),
-                        settings,
-                        output,
-                        probe.clone(),
-                    )
-                    .map(Some)
+                candidate.capture(
+                    resources.as_mut().expect("resources initialized"),
+                    settings,
+                    output,
+                )
             })();
+            crate::normal_preview::invalidate_shadow_bindings();
             match result {
                 Ok(None) => {}
                 Ok(Some(capture)) => {
@@ -360,7 +369,7 @@ pub unsafe fn smoke_test(width: i32, height: i32) -> Result<(), String> {
         state.borrow_mut().candidate.as_mut().unwrap().since =
             Instant::now() - Duration::from_secs(1);
     });
-    let binding = update(&scene, &hidden, [width as u32, height as u32])
+    let binding = (0..6).find_map(|_| update(&scene, &hidden, [width as u32, height as u32]))
         .ok_or("Editor reflection atlas capture failed")?;
     let camera = Camera {
         position: V3(0., 0., -4.),
