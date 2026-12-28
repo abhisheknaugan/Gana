@@ -1,5 +1,19 @@
 # Reference world fixture
 
+## Alpine showcase
+
+Generate a separate alpine world with continuous domain-warped ridges, a glacial
+basin, 129 by 129 samples per tile, height-based surface layers, fog and a
+procedural sky. The original streaming fixture remains unchanged.
+
+```powershell
+cargo run --release -p gana_runtime --bin gana_reference_world -- C:\worlds\alpine --tiles 4 --seed 42 --alpine
+cargo run --release -p gana_player -- --world C:\worlds\alpine --world-play
+```
+
+The destination must be new. The showcase is an early procedural landscape. Detailed trees, erosion,
+volumetric clouds and cinematic water interaction still need development.
+
 The deterministic fixture provides a 10 km by 10 km tiled landscape for V1-11
 streaming checks. It contains 100 aligned 1 km heightfields, height-based terrain
 paint, water surfaces, a seeded vegetation profile, a collision platform and

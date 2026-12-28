@@ -248,6 +248,8 @@ pub struct SceneLighting {
     pub shadow_quality: ShadowQuality,
     pub environment: EnvironmentLighting,
     pub fog: FogSettings,
+    /// Procedural cloud coverage, from clear to overcast.
+    pub cloud_coverage: f32,
 }
 
 impl Default for SceneLighting {
@@ -261,6 +263,7 @@ impl Default for SceneLighting {
             shadow_quality: ShadowQuality::default(),
             environment: EnvironmentLighting::default(),
             fog: FogSettings::default(),
+            cloud_coverage: 0.5,
         }
     }
 }
@@ -284,6 +287,7 @@ impl SceneLighting {
             shadow_quality: ShadowQuality::default(),
             environment: EnvironmentLighting::default(),
             fog: FogSettings::default(),
+            cloud_coverage: 0.5,
         };
         light.validate()?;
         Ok(light)
@@ -291,6 +295,9 @@ impl SceneLighting {
     pub fn validate(self) -> Result<(), String> {
         self.environment.validate()?;
         self.fog.validate()?;
+        if !(0.0..=1.0).contains(&self.cloud_coverage) {
+            return Err("Cloud coverage must be between 0 and 1".into());
+        }
         if !self
             .direction
             .iter()

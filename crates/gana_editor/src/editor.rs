@@ -6646,6 +6646,14 @@ impl Editor {
             }
             return;
         }
+        if field == Field::Environment(7) {
+            self.edit = Some(Edit {
+                field,
+                text: format!("{:.3}", self.scene.lighting.cloud_coverage),
+                replace: true,
+            });
+            return;
+        }
         if let Field::Environment(index) = field {
             if let Some(value) = self.scene.lighting.environment.values().get(index) {
                 self.edit = Some(Edit {
@@ -7733,6 +7741,19 @@ impl Editor {
             match result {
                 Ok(fog) => self.set_fog(fog),
                 Err(error) => self.status = error,
+            }
+            return;
+        }
+        if edit.field == Field::Environment(7) {
+            match edit.text.parse::<f32>() {
+                Ok(value) if (0.0..=1.0).contains(&value) => {
+                    if self.scene.lighting.cloud_coverage != value {
+                        self.checkpoint();
+                        self.scene.lighting.cloud_coverage = value;
+                        self.status = "Cloud coverage updated".into();
+                    }
+                }
+                _ => self.status = "Cloud coverage must be between 0 and 1".into(),
             }
             return;
         }

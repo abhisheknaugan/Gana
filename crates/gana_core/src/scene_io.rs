@@ -1392,6 +1392,12 @@ fn encode_with_terrain_refs(
         let end = out.find('\n').ok_or("Invalid scene header")?;
         out.replace_range(..end, "gana-scene 65");
     }
+    if scene.lighting.cloud_coverage != 0.5 {
+        let end = out.find('\n').ok_or("Invalid scene header")?;
+        out.replace_range(..end, "gana-scene 66");
+        writeln!(&mut out, "scene-clouds {}", scene.lighting.cloud_coverage)
+            .map_err(|e| e.to_string())?;
+    }
     crate::scene_organization::encode(&scene.organization, &mut out);
     if scene.continuous_box_collisions {
         out.push_str("scene-continuous-boxes 1\n");
@@ -1742,6 +1748,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 66") => 66,
         Some("gana-scene 65") => 65,
         Some("gana-scene 64") => 64,
         Some("gana-scene 63") => 63,
@@ -1817,6 +1824,7 @@ fn decode_with_terrains(
     let mut has_lighting = false;
     let mut has_environment = false;
     let mut has_fog = false;
+    let mut has_clouds = false;
     let mut has_post_processing = false;
     let mut has_hud = false;
     let mut particle_textures = std::collections::HashMap::new();
@@ -2144,8 +2152,10 @@ fn decode_with_terrains(
                 *value = part.parse().map_err(|_| "Invalid scene lighting")?;
             }
             let environment = scene.lighting.environment;
+            let cloud_coverage = scene.lighting.cloud_coverage;
             scene.lighting = SceneLighting::from_values(values)?;
             scene.lighting.environment = environment;
+            scene.lighting.cloud_coverage = cloud_coverage;
             if version >= 9 {
                 scene.lighting.shadows = match parts[5] {
                     "0" => false,
@@ -2190,6 +2200,18 @@ fn decode_with_terrains(
             }
             scene.post_processing.validate()?;
             has_post_processing = true;
+            continue;
+        }
+        if version >= 66 && line.starts_with("scene-clouds ") {
+            if has_clouds {
+                return Err("Duplicate scene clouds".into());
+            }
+            let value: f32 = line[13..].parse().map_err(|_| "Invalid cloud coverage")?;
+            if !(0.0..=1.0).contains(&value) {
+                return Err("Invalid cloud coverage".into());
+            }
+            scene.lighting.cloud_coverage = value;
+            has_clouds = true;
             continue;
         }
         if version >= 65 && line.starts_with("scene-fog ") {

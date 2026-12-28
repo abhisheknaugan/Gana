@@ -1,5 +1,8 @@
 # Editor design
 
+Environment lighting includes Cloud coverage from 0 to 1. Changes support undo
+and are saved with the scene. Zero clears the procedural cloud layer.
+
 Open Environment lighting and select Height fog to edit the fog color, density,
 base height and falloff. Density zero disables fog. Edits validate before
 commit and support undo. The settings are stored with the scene and apply

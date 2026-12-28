@@ -8,7 +8,7 @@ void main() {
 pub const SKY_FRAGMENT: &str = r#"#version 120
 varying vec2 screen;
 uniform vec3 rightDir, upDir, forwardDir, sunDir, skyColor, horizonColor;
-uniform float aspect, tangent, exposure, linearOutput;
+uniform float aspect, tangent, exposure, linearOutput, cloudCoverage;
 float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
     q += dot(q, q.yxz + 33.33);
@@ -41,7 +41,9 @@ void main() {
         vec2 p=d.xz/(d.y+0.12)*2.8;
         float broad=fbm(p*0.65);
         float detail=fbm(p*2.0+vec2(17.2,3.4));
-        float density=smoothstep(0.49,0.72,broad*0.77+detail*0.23);
+        float threshold=mix(0.95,0.03,cloudCoverage);
+        float density=smoothstep(threshold-0.115,threshold+0.115,broad*0.77+detail*0.23);
+        density*=smoothstep(0.0,0.08,cloudCoverage);
         density*=smoothstep(0.015,0.19,d.y);
         float edge=smoothstep(0.42,0.66,broad);
         vec3 cloud=mix(vec3(0.54,0.62,0.70),vec3(0.95,0.96,0.97),edge);
@@ -66,7 +68,7 @@ pub struct GlSkyProgram {
     api: GlMaterialApi,
     program: u32,
     vectors: [i32; 6],
-    scalars: [i32; 4],
+    scalars: [i32; 5],
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -84,8 +86,14 @@ impl GlSkyProgram {
             c"horizonColor",
         ]
         .map(|name| unsafe { (api.uniform_location)(program, name.as_ptr().cast()) });
-        let scalars = [c"aspect", c"tangent", c"exposure", c"linearOutput"]
-            .map(|name| unsafe { (api.uniform_location)(program, name.as_ptr().cast()) });
+        let scalars = [
+            c"aspect",
+            c"tangent",
+            c"exposure",
+            c"linearOutput",
+            c"cloudCoverage",
+        ]
+        .map(|name| unsafe { (api.uniform_location)(program, name.as_ptr().cast()) });
         let error = unsafe { (api.get_error)() };
         if error != 0 || vectors.iter().chain(&scalars).any(|&location| location < 0) {
             unsafe {
@@ -126,6 +134,7 @@ impl GlSkyProgram {
                 (camera.vertical_fov() * 0.5).tan(),
                 light.exposure.exp2(),
                 if linear { 1. } else { 0. },
+                light.cloud_coverage,
             ]) {
                 (self.api.uniform_1f)(location, value);
             }

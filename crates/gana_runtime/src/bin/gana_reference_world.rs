@@ -1,5 +1,7 @@
 //! Create a new deterministic V1 streaming fixture and traversal routes.
-use gana_runtime::{reference_world, reference_world_route, ReferenceWorldSpec, WorldBundle};
+use gana_runtime::{
+    alpine_showcase, reference_world, reference_world_route, ReferenceWorldSpec, WorldBundle,
+};
 use std::{io::Write, path::PathBuf};
 
 fn run() -> Result<(), String> {
@@ -9,7 +11,12 @@ fn run() -> Result<(), String> {
             .ok_or("Usage: gana_reference_world NEW_DIRECTORY [--tiles 1..10] [--seed INTEGER]")?,
     );
     let mut spec = ReferenceWorldSpec::default();
+    let mut alpine = false;
     while let Some(arg) = args.next() {
+        if arg == "--alpine" {
+            alpine = true;
+            continue;
+        }
         let value = args.next().ok_or("Missing option value")?;
         let value = value.to_str().ok_or("Invalid option value")?;
         match arg.to_str() {
@@ -25,7 +32,11 @@ fn run() -> Result<(), String> {
     }
     let walk = reference_world_route(spec, false)?;
     let vehicle = reference_world_route(spec, true)?;
-    let scene = reference_world(spec)?;
+    let scene = if alpine {
+        alpine_showcase(spec)?
+    } else {
+        reference_world(spec)?
+    };
     WorldBundle::export_new_with_terrain_bundles(&output, &scene, 1000.)?;
     for (name, contents) in [("route-walk.json", walk), ("route-vehicle.json", vehicle)] {
         let mut file = std::fs::OpenOptions::new()

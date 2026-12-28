@@ -5082,6 +5082,10 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                         e.show_fog();
                         return;
                     }
+                    if (652..678).contains(&y) && x >= vw + 136 {
+                        e.begin_edit(Field::Environment(7));
+                        return;
+                    }
                     for channel in 0..7 {
                         let top = 326 + channel as i32 * 34;
                         if (top..top + 26).contains(&y) && x >= vw + 136 {

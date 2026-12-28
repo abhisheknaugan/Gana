@@ -87,8 +87,34 @@ fn tree_mesh() -> Result<Mesh, String> {
 /// a collision platform and a looping spatial beacon. It is a qualification
 /// fixture and does not represent the finished cinematic showcase.
 pub fn reference_world(spec: ReferenceWorldSpec) -> Result<Scene, String> {
+    build_world(spec, false)
+}
+
+/// Alpine showcase with a glacial basin and continuous multiscale ridges.
+pub fn alpine_showcase(spec: ReferenceWorldSpec) -> Result<Scene, String> {
+    build_world(spec, true)
+}
+
+fn build_world(spec: ReferenceWorldSpec, alpine: bool) -> Result<Scene, String> {
     spec.validate()?;
     let mut scene = Scene::default();
+    let extent = f64::from(spec.tiles_per_side) * f64::from(TILE);
+    let basin = [extent * 0.5, extent * 0.53];
+    let spawn = if alpine {
+        [extent * 0.5, extent * 0.20]
+    } else {
+        [500., 500.]
+    };
+    if alpine {
+        scene.lighting.environment.background = true;
+        scene.lighting.direction = [-0.45, 0.65, 0.4];
+        scene.lighting.fog = gana_core::FogSettings {
+            density: 0.00012,
+            falloff: 0.002,
+            ..Default::default()
+        };
+        scene.lighting.cloud_coverage = 0.56;
+    }
     let water = scene.add_asset(MeshAsset::new(
         "Lake surface".into(),
         gana_core::water_mesh()?,
@@ -123,22 +149,46 @@ pub fn reference_world(spec: ReferenceWorldSpec) -> Result<Scene, String> {
     for z in 0..spec.tiles_per_side {
         for x in 0..spec.tiles_per_side {
             let center = [(x as f32 + 0.5) * TILE, (z as f32 + 0.5) * TILE];
-            let mut field = HeightField::flat(SIDE, SIDE, TILE / (SIDE - 1) as f32, 0.)?;
-            field.generate_noise_at(noise, center.map(f64::from))?;
+            let side = if alpine { 129 } else { SIDE };
+            let mut field = HeightField::flat(side, side, TILE / (side - 1) as f32, 0.)?;
+            if alpine {
+                field.generate_alpine_at(spec.seed, center.map(f64::from), basin, extent * 0.34)?;
+            } else {
+                field.generate_noise_at(noise, center.map(f64::from))?;
+            }
             let paint = field
                 .heights()
                 .iter()
                 .map(|&height| {
                     let shore = ((30. - height) / 15.).clamp(0., 1.);
-                    let rock = ((height - 60.) / 15.).clamp(0., 1.);
+                    let rock = if alpine {
+                        ((height - 85.) / 100.).clamp(0., 1.)
+                    } else {
+                        ((height - 60.) / 15.).clamp(0., 1.)
+                    };
+                    let snow = if alpine {
+                        ((height - 230.) / 65.).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
                     let soil = (shore * 255.).round() as u8;
-                    let rock = ((255 - soil) as f32 * rock).round() as u8;
-                    [0, 255 - soil - rock, soil, rock]
+                    let base = ((255 - soil) as f32 * snow).round() as u8;
+                    let rock = ((255 - soil - base) as f32 * rock).round() as u8;
+                    [base, 255 - soil - base - rock, soil, rock]
                 })
                 .collect();
             field.set_paint_weights(paint)?;
-            if x == 0 && z == 0 {
-                start_height = field.sample(0., 0.).ok_or("Missing start terrain")?;
+            if spawn[0] >= f64::from(x) * 1000.
+                && spawn[0] <= f64::from(x + 1) * 1000.
+                && spawn[1] >= f64::from(z) * 1000.
+                && spawn[1] <= f64::from(z + 1) * 1000.
+            {
+                start_height = field
+                    .sample(
+                        (spawn[0] - f64::from(center[0])) as f32,
+                        (spawn[1] - f64::from(center[1])) as f32,
+                    )
+                    .ok_or("Missing start terrain")?;
             }
             let mesh = field.to_mesh()?.content_id();
             scene.add_terrain_asset(format!("Terrain {x} {z}"), TerrainAsset { mesh, field })?;
@@ -180,7 +230,7 @@ pub fn reference_world(spec: ReferenceWorldSpec) -> Result<Scene, String> {
         }),
         name: "Arrival platform".into(),
         transform: Transform {
-            position: [500., floor, 500.],
+            position: [spawn[0] as f32, floor, spawn[1] as f32],
             scale: [12., 1., 12.],
             ..Default::default()
         },
@@ -203,7 +253,7 @@ pub fn reference_world(spec: ReferenceWorldSpec) -> Result<Scene, String> {
         }),
         name: "Arrival beacon".into(),
         transform: Transform {
-            position: [504., floor + 1.5, 500.],
+            position: [spawn[0] as f32 + 4., floor + 1.5, spawn[1] as f32],
             scale: [0.7, 2., 0.7],
             ..Default::default()
         },
@@ -226,7 +276,7 @@ pub fn reference_world(spec: ReferenceWorldSpec) -> Result<Scene, String> {
         ..Default::default()
     });
     scene.player_start = Some(PlayerStart {
-        position: [500., floor + 0.55, 500.],
+        position: [spawn[0] as f32, floor + 0.55, spawn[1] as f32],
         yaw: 0.,
         pitch: 0.,
     });
@@ -287,6 +337,34 @@ pub fn reference_world_route(spec: ReferenceWorldSpec, vehicle: bool) -> Result<
 mod tests {
     use super::*;
     use gana_core::{CellCoord, WorldSceneCells};
+
+    #[test]
+    fn alpine_showcase_has_seamless_relief_and_persistent_lighting() {
+        let spec = ReferenceWorldSpec {
+            tiles_per_side: 2,
+            seed: 42,
+        };
+        let scene = alpine_showcase(spec).unwrap();
+        let a = &scene.terrains[0].field;
+        let b = &scene.terrains[1].field;
+        for row in 0..129 {
+            assert_eq!(a.heights()[row * 129 + 128], b.heights()[row * 129]);
+        }
+        let (low, high) = a
+            .heights()
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &h| {
+                (lo.min(h), hi.max(h))
+            });
+        assert!(high - low > 50.);
+        let lighting_scene = Scene {
+            lighting: scene.lighting,
+            ..Default::default()
+        };
+        let text = gana_core::scene_io::encode(&lighting_scene).unwrap();
+        let restored = gana_core::scene_io::decode(&text).unwrap();
+        assert_eq!(restored.lighting, scene.lighting);
+    }
 
     #[test]
     fn reference_tiles_share_borders_and_partition_resources() {

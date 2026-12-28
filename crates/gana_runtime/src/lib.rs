@@ -154,7 +154,9 @@ mod world_stream;
 mod world_stream_metrics;
 mod world_terrain_cache;
 mod world_traversal;
-pub use reference_world::{reference_world, reference_world_route, ReferenceWorldSpec};
+pub use reference_world::{
+    alpine_showcase, reference_world, reference_world_route, ReferenceWorldSpec,
+};
 
 pub use animated_character::{
     AnimatedCharacter, AnimatedCharacterFrame, CharacterFootPlantConfig, PlantedCharacterFrame,

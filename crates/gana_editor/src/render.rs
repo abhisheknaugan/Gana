@@ -5000,6 +5000,14 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             label(base, left + 6., 589., name, 0.95);
         }
         label(base, x + 12., 623., "Height fog", 0.9);
+        label(base, x + 12., 657., "Cloud coverage", 0.75);
+        field(
+            x + 136.,
+            652.,
+            (geometry.panel_width - 148) as f32,
+            format!("{:.3}", e.scene.lighting.cloud_coverage),
+            Field::Environment(7),
+        );
     } else if let Some(i) = e
         .spot_light_index
         .filter(|&i| e.lighting_view && i < e.scene.spot_lights.len())

@@ -3439,6 +3439,11 @@
             "evidence": "crates/gana_core/src/terrain_generation.rs#terrain_noise_is_seeded_bounded_and_preserves_paint"
           },
           {
+            "name": "Generate seamless alpine basin showcase tiles",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/reference_world.rs#alpine_showcase_has_seamless_relief_and_persistent_lighting"
+          },
+          {
             "name": "Generate hills per instance with undo",
             "status": "done",
             "evidence": "crates/gana_editor/src/editor.rs#generated_hills_are_instance_local_and_undoable"

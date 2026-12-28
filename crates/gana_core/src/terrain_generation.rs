@@ -45,6 +45,57 @@ fn noise(x: f64, z: f64, seed: u64) -> f64 {
 }
 
 impl HeightField {
+    /// Generate a continuous alpine basin in world coordinates. Domain-warped
+    /// ridges surround a glacial lake; aligned tiles sample the same field.
+    pub fn generate_alpine_at(
+        &mut self,
+        seed: u64,
+        center: [f64; 2],
+        basin: [f64; 2],
+        radius: f64,
+    ) -> Result<(), String> {
+        if center
+            .iter()
+            .chain(&basin)
+            .any(|v| !v.is_finite() || v.abs() > 1e9)
+            || !radius.is_finite()
+            || !(10.0..=1e6).contains(&radius)
+        {
+            return Err("Invalid alpine terrain coordinates or radius".into());
+        }
+        let mut heights = Vec::with_capacity(self.width * self.depth);
+        for z in 0..self.depth {
+            for x in 0..self.width {
+                let p = self.grid_position(x, z);
+                let (wx, wz) = (center[0] + f64::from(p[0]), center[1] + f64::from(p[2]));
+                let u = wx / radius;
+                let v = wz / radius;
+                let a = u + noise(u * 0.43, v * 0.43, seed) * 0.65;
+                let b = v + noise(u * 0.43 + 31., v * 0.43, seed ^ 91) * 0.65;
+                let mut ridge = 0.;
+                let mut weight = 1.;
+                let mut frequency = 0.65;
+                for octave in 0..6 {
+                    let n =
+                        1. - noise(a * frequency, b * frequency, seed.wrapping_add(octave)).abs();
+                    ridge += n * n * weight;
+                    frequency *= 2.07;
+                    weight *= 0.49;
+                }
+                let dx = (wx - basin[0]) / (radius * 1.1);
+                let dz = (wz - basin[1]) / (radius * 0.72);
+                let distance = (dx * dx + dz * dz).sqrt();
+                let shore = ((distance - 0.72) / 0.52).clamp(0., 1.);
+                let shore = shore * shore * (3. - 2. * shore);
+                let detail = noise(wx / 95., wz / 95., seed ^ 0x9341) * 8.;
+                let floor = -35. + distance.min(1.) * 24.;
+                let mountain = 45. + 390. * (ridge / 1.96).powi(3) + detail;
+                heights.push((floor + (mountain - floor) * shore) as f32);
+            }
+        }
+        self.heights = Arc::from(heights);
+        Ok(())
+    }
     /// Replace heights with deterministic fractal value noise, keeping paint and layers.
     pub fn generate_noise(&mut self, settings: TerrainNoise) -> Result<(), String> {
         self.generate_noise_at(settings, [0.; 2])

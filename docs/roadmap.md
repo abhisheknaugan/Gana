@@ -1,5 +1,10 @@
 # Development roadmap
 
+An opt-in alpine showcase generates a continuous mountain basin and lake with
+denser terrain sampling, atmospheric fog and configurable clouds. It provides
+a visual development target for V1-08 and V1-09. Cinematic asset quality and
+rendered traversal qualification remain open.
+
 The [version-one scope](v1-scope.md) is the release contract. The milestones and checks below describe implementation work and current evidence. Use the scope's delivery sequence and acceptance gates when selecting the next work. A checklist percentage does not measure release readiness.
 
 The [release gate catalog](v1-release.json) and [checklist routing](v1-check-routing.json) connect the roadmap to V1 acceptance. Update them alongside implementation and follow the [progress workflow](progress-workflows.md).

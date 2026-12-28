@@ -1,5 +1,10 @@
 # Gana architecture
 
+The optional alpine showcase samples a deterministic world-space ridge field
+and basin profile into aligned terrain tiles. Shared coordinates preserve tile
+edges. The standard reference fixture remains stable for streaming comparisons.
+Scene cloud coverage controls the shared sky shader and persists in format 66.
+
 The asset workflow regression uses checked-in OBJ, MTL and texture sources in a
 temporary project. It verifies watcher impact, changed import fingerprints and
 dependency relinking across independent registry snapshots. A separate release
