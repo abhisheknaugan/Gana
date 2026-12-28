@@ -39,6 +39,7 @@ mod gl_mesh_device;
 mod gl_scene_renderer;
 mod gl_scene_state;
 mod gl_scene_virtual_textures;
+mod gl_sky;
 mod gl_surface_mip_stream;
 mod gl_texture_device;
 mod gl_tone_mapper;
@@ -231,6 +232,7 @@ pub use gl_scene_virtual_textures::{
     GlSceneVirtualTextures, GlVirtualTextureConfig, GlVirtualTextureFrame, GlVirtualTextureInstall,
     GlVirtualTextureMemory, PreparedGlVirtualTextures,
 };
+pub use gl_sky::{GlSkyProgram, SKY_FRAGMENT, SKY_VERTEX};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{
     GlMipTextureDevice, GlTexSubImage2D, GlTextureApi, GlTextureDevice, GlTextureMemory,

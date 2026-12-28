@@ -243,6 +243,12 @@ impl RenderCamera {
     pub fn forward(self) -> [f32; 3] {
         self.forward
     }
+    pub fn basis(self) -> [[f32; 3]; 3] {
+        [self.right, self.up, self.forward]
+    }
+    pub fn vertical_fov(self) -> f32 {
+        self.vertical_fov
+    }
     pub fn viewport(self) -> [u32; 2] {
         self.viewport
     }

@@ -60,7 +60,7 @@ crates/gana_editor/src/windows.rs	unsafe	82
 crates/gana_editor/src/windows/detached.rs	unsafe	6
 crates/gana_example_plugin/src/lib.rs	unsafe	3
 crates/gana_player/src/frame_profile.rs	unsafe	7
-crates/gana_player/src/gl.rs	unsafe	71
+crates/gana_player/src/gl.rs	unsafe	74
 crates/gana_player/src/lighting.rs	unsafe	2
 crates/gana_player/src/main.rs	platform	13
 crates/gana_player/src/overlay.rs	unsafe	8
@@ -69,7 +69,8 @@ crates/gana_player/src/pass_timer.rs	unsafe	21
 crates/gana_player/src/shadows.rs	ignored	1
 crates/gana_player/src/shadows.rs	unsafe	5
 crates/gana_player/src/streamed_virtual_textures.rs	unsafe	3
-crates/gana_player/src/window.rs	unsafe	7
+crates/gana_player/src/window.rs	ignored	1
+crates/gana_player/src/window.rs	unsafe	8
 crates/gana_player/src/world_window.rs	unsafe	1
 crates/gana_player/tests/virtual_texture_profile.rs	ignored	1
 crates/gana_player/tests/virtual_texture_profile.rs	platform	1
@@ -102,6 +103,7 @@ crates/gana_runtime/src/gl_mip_texture_device.rs	unsafe	11
 crates/gana_runtime/src/gl_scene_renderer.rs	unsafe	4
 crates/gana_runtime/src/gl_scene_state.rs	unsafe	27
 crates/gana_runtime/src/gl_scene_virtual_textures.rs	unsafe	8
+crates/gana_runtime/src/gl_sky.rs	unsafe	8
 crates/gana_runtime/src/gl_surface_mip_stream.rs	unsafe	2
 crates/gana_runtime/src/gl_texture_device.rs	ignored	1
 crates/gana_runtime/src/gl_texture_device.rs	unsafe	38

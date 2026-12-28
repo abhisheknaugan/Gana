@@ -241,3 +241,36 @@ pub unsafe fn use_fixed_pipeline() -> Result<(), String> {
     unsafe { use_program(0) };
     Ok(())
 }
+
+/// Draw the same camera-oriented atmosphere used by the editor.
+///
+/// # Safety
+/// The player context must be current with its viewport set and depth enabled.
+pub unsafe fn draw_sky(
+    sky: &mut Option<gana_runtime::GlSkyProgram>,
+    api: GlMaterialApi,
+    camera: gana_runtime::RenderCamera,
+    light: gana_core::SceneLighting,
+) -> Result<(), String> {
+    if !light.environment.background {
+        return Ok(());
+    }
+    if sky.is_none() {
+        *sky = Some(unsafe { gana_runtime::GlSkyProgram::new(api)? });
+    }
+    let sky = sky.as_ref().expect("initialized sky");
+    unsafe {
+        native::glDisable(0x0b71);
+        native::glDepthMask(0);
+        sky.bind(camera, light, false);
+        native::glBegin(0x0007);
+        for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+            native::glVertex3f(x, y, 0.);
+        }
+        native::glEnd();
+        sky.unbind();
+        native::glDepthMask(1);
+        native::glEnable(0x0b71);
+    }
+    Ok(())
+}

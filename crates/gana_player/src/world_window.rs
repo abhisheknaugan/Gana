@@ -43,6 +43,7 @@ pub fn run(
         let mut virtual_textures = None;
         let material_api = gl::material_api()?;
         let mut program = GlMaterialProgram::new(material_api)?;
+        let mut sky_program = None;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
@@ -176,6 +177,12 @@ pub fn run(
             );
             glEnable(0x0b71);
             glClear(0x4000 | 0x0100);
+            gl::draw_sky(
+                &mut sky_program,
+                material_api,
+                camera,
+                world.scene().lighting,
+            )?;
             let view = camera.terrain_view(500., 2., 16, 65536)?;
             if let Some(virtual_textures) = &mut virtual_textures {
                 let (_, _, streaming) = renderer.render_world_virtual(

@@ -2778,6 +2778,11 @@
             "evidence": "crates/gana_editor/src/render.rs#sky_background"
           },
           {
+            "name": "Render shared procedural sky in the Windows player",
+            "status": "done",
+            "evidence": "crates/gana_player/src/window.rs#hidden_sky_render_tracks_camera_sun_and_exposure"
+          },
+          {
             "name": "Verify environment reflections and sky pixels",
             "status": "done",
             "evidence": "crates/gana_editor/src/windows.rs#Sky background smoke test"

@@ -237,6 +237,7 @@ crates/gana_runtime/src/gl_mip_texture_device.rs	Rendering / Materials
 crates/gana_runtime/src/gl_scene_renderer.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_scene_state.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_scene_virtual_textures.rs	Rendering / Materials
+crates/gana_runtime/src/gl_sky.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_surface_mip_stream.rs	Rendering / Materials
 crates/gana_runtime/src/gl_texture_device.rs	Rendering / Materials
 crates/gana_runtime/src/gl_tone_mapper.rs	Rendering / Viewport

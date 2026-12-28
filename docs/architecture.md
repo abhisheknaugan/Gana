@@ -17,6 +17,13 @@ manifest. The offline decoder retains the validated source scan and allocates
 RGBA storage one tile at a time. Scene materials still bind individual textures.
 Automatic virtual texture assignment in the editor remains open.
 
+The editor and Windows player share the procedural sky shader. The player
+uses the validated render camera basis and field of view to orient the sky
+without camera translation. The background setting controls the pass, and
+exposure is applied before direct sRGB encoding. The shared shader includes
+sun and static cloud rendering. Weather and fog parity still need integration
+and reference capture qualification.
+
 The virtual texture compiler produces usage-aware, padded page pyramids and a
 checked page table. File-backed sources read individual pages on demand.
 The runtime streamer connects these sources to the existing residency cache.

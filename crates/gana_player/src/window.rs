@@ -71,6 +71,10 @@ pub(crate) struct Window {
 }
 impl Window {
     pub(crate) fn new() -> Result<Self, String> {
+        Self::create(true)
+    }
+
+    fn create(visible: bool) -> Result<Self, String> {
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
             let name = wide("GanaPlayerWindow");
@@ -134,7 +138,9 @@ impl Window {
                 DestroyWindow(hwnd);
                 return Err("Could not create player OpenGL context".into());
             }
-            ShowWindow(hwnd, 5);
+            if visible {
+                ShowWindow(hwnd, 5);
+            }
             Ok(Self { hwnd, dc, rc })
         }
     }
@@ -252,6 +258,7 @@ fn run_inner(
         let (buffers, draws, textures) = gl::draw_apis()?;
         let material_api = gl::material_api()?;
         let mut program = GlMaterialProgram::new(material_api)?;
+        let mut sky_program = None;
         let mut shadows =
             PlayerShadows::new(gl::shadow_api()?, textures, buffers, draws, material_api)?;
         let mut renderer =
@@ -759,6 +766,12 @@ fn run_inner(
             );
             glEnable(0x0b71);
             glClear(0x4000 | 0x0100);
+            gl::draw_sky(
+                &mut sky_program,
+                material_api,
+                camera,
+                session.scene().lighting,
+            )?;
             // Terrain and meshes share the same runtime renderer and camera.
             let view = camera.terrain_view(500., 2., 16, 65536)?;
             if let (Some(game), Some(worker)) = (&game, &world_hlod) {
@@ -1147,7 +1160,7 @@ fn run_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::EscapeLatch;
+    use super::{EscapeLatch, Window};
 
     #[test]
     fn escape_requires_release_before_another_action() {
@@ -1157,5 +1170,51 @@ mod tests {
         assert!(!escape.pressed(true, true));
         assert!(!escape.pressed(true, false));
         assert!(escape.pressed(true, true));
+    }
+
+    #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn hidden_sky_render_tracks_camera_sun_and_exposure() {
+        use gana_runtime::{CameraPose, RenderCamera};
+        use gana_win32::{glClear, glClearColor, glGetError, glReadPixels, glViewport};
+
+        let _window = Window::create(false).unwrap();
+        unsafe {
+            let api = crate::gl::material_api().unwrap();
+            let mut sky = None;
+            let mut light = gana_core::SceneLighting::default();
+            light.environment.background = true;
+            light.direction = [0., 0., 1.];
+            glViewport(0, 0, 128, 128);
+            let camera = |forward| {
+                RenderCamera::from_pose(
+                    CameraPose {
+                        position: [0.; 3],
+                        forward,
+                    },
+                    60f32.to_radians(),
+                    [128, 128],
+                    [0.1, 1000.],
+                )
+                .unwrap()
+            };
+            let mut sample = |forward, exposure| {
+                light.exposure = exposure;
+                glClearColor(0., 0., 0., 1.);
+                glClear(0x4000 | 0x0100);
+                crate::gl::draw_sky(&mut sky, api, camera(forward), light).unwrap();
+                let mut pixel = [0u8; 4];
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+                assert_eq!(glGetError(), 0);
+                pixel
+            };
+            let sun = sample([0., 0., 1.], 0.);
+            let away = sample([0., 0., -1.], 0.);
+            let dim = sample([0., 0., 1.], -3.);
+            assert!(
+                u16::from(sun[0]) + u16::from(sun[1]) > u16::from(away[0]) + u16::from(away[1])
+            );
+            assert!(dim[0] < sun[0]);
+        }
     }
 }
