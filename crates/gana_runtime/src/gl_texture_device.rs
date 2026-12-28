@@ -23,6 +23,9 @@ pub use mip::GlMipTextureDevice;
 #[path = "gl_virtual_page_device.rs"]
 mod virtual_pages;
 pub use virtual_pages::GlVirtualPageDevice;
+#[path = "gl_virtual_atlas.rs"]
+mod virtual_atlas;
+pub use virtual_atlas::{GlTexSubImage2D, GlVirtualAtlas};
 
 #[derive(Clone, Copy)]
 pub struct GlTextureApi {

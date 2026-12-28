@@ -19,7 +19,7 @@ pub struct VirtualTextureInfo {
 }
 
 impl VirtualTextureInfo {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.width > 0
             && self.height > 0
             && self.width <= 1 << 20
@@ -28,7 +28,7 @@ impl VirtualTextureInfo {
             && (4..=1024).contains(&self.tile)
     }
 
-    fn root(self) -> u8 {
+    pub(crate) fn root(self) -> u8 {
         let tiles = self.width.max(self.height).div_ceil(self.tile);
         (u32::BITS - (tiles - 1).leading_zeros()) as u8
     }
@@ -40,6 +40,47 @@ impl VirtualTextureInfo {
         let size = u64::from(self.tile) << p.mip;
         u64::from(p.x) < u64::from(self.width).div_ceil(size)
             && u64::from(p.y) < u64::from(self.height).div_ceil(size)
+    }
+}
+
+/// RGBA8 page-table texels store a 16-bit physical slot, resident mip and validity.
+/// Mip grids are stacked vertically in ascending mip order.
+pub struct VirtualPageTable {
+    pub texture: u64,
+    pub info: VirtualTextureInfo,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl VirtualPageTable {
+    /// Resolve a virtual texel to a physical slot and its local texel coordinates.
+    /// Coordinates are wrapped at the requested mip, matching the material shader.
+    pub fn address(&self, mip: u8, x: i32, y: i32) -> Option<(usize, u32, u32)> {
+        if mip > self.info.root() {
+            return None;
+        }
+        let scale = 1u32 << mip;
+        let w = self.info.width.div_ceil(scale);
+        let h = self.info.height.div_ceil(scale);
+        let x = x.rem_euclid(w as i32) as u32;
+        let y = y.rem_euclid(h as i32) as u32;
+        let row: u32 = (0..mip)
+            .map(|m| self.info.height.div_ceil(self.info.tile << m))
+            .sum();
+        let index = ((row + y / self.info.tile) as usize * self.width as usize
+            + (x / self.info.tile) as usize)
+            * 4;
+        let p = self.pixels.get(index..index + 4)?;
+        if p[3] == 0 || p[2] < mip {
+            return None;
+        }
+        let shift = p[2] - mip;
+        Some((
+            usize::from(u16::from_le_bytes([p[0], p[1]])),
+            (x >> shift) % self.info.tile,
+            (y >> shift) % self.info.tile,
+        ))
     }
 }
 
@@ -62,6 +103,7 @@ pub struct VirtualTextureCache {
     priorities: BTreeMap<TexturePage, f32>,
     free: BTreeSet<usize>,
     frame: u64,
+    revision: u64,
 }
 
 impl VirtualTextureCache {
@@ -76,6 +118,7 @@ impl VirtualTextureCache {
             priorities: BTreeMap::new(),
             free: (0..slots).collect(),
             frame: 0,
+            revision: 0,
         })
     }
 
@@ -88,6 +131,7 @@ impl VirtualTextureCache {
             return false;
         }
         self.textures.insert(id, info);
+        self.revision = self.revision.wrapping_add(1);
         self.requested.insert(TexturePage {
             texture: id,
             mip: info.root(),
@@ -99,7 +143,9 @@ impl VirtualTextureCache {
 
     /// Returned slots can be reclaimed by the GPU page table owner.
     pub fn unregister(&mut self, id: u64) -> Vec<usize> {
-        self.textures.remove(&id);
+        if self.textures.remove(&id).is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.requested.retain(|p| p.texture != id);
         self.priorities.retain(|p, _| p.texture != id);
         let pages: Vec<_> = self
@@ -119,6 +165,11 @@ impl VirtualTextureCache {
 
     pub fn begin_frame(&mut self) {
         self.frame = self.frame.saturating_add(1);
+    }
+
+    /// Changes when page-table mappings change. Requests alone leave it stable.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Request a page and its ancestors. Existing ancestors provide a fallback.
@@ -182,6 +233,55 @@ impl VirtualTextureCache {
         }
     }
 
+    /// Build a bounded shader page table from the current resident ancestors.
+    /// Missing roots produce invalid entries. The caller supplies a GPU texel limit.
+    pub fn page_table(&self, id: u64, max_texels: usize) -> Result<VirtualPageTable, String> {
+        let info = *self.textures.get(&id).ok_or("Unknown virtual texture")?;
+        let width = info.width.div_ceil(info.tile);
+        let height: u32 = (0..=info.root())
+            .map(|m| info.height.div_ceil(info.tile << m))
+            .sum();
+        let texels = (width as usize)
+            .checked_mul(height as usize)
+            .filter(|n| *n <= max_texels)
+            .ok_or("Virtual page table exceeds the texel budget")?;
+        let mut pixels = vec![0; texels.checked_mul(4).ok_or("Page table size overflow")?];
+        let mut row = 0;
+        for mip in 0..=info.root() {
+            let cols = info.width.div_ceil(info.tile << mip);
+            let rows = info.height.div_ceil(info.tile << mip);
+            for y in 0..rows {
+                for x in 0..cols {
+                    if let Some((resident, slot)) = self.resolve(TexturePage {
+                        texture: id,
+                        mip,
+                        x,
+                        y,
+                    }) {
+                        let slot = u16::try_from(slot)
+                            .map_err(|_| "Virtual slot overflow")?
+                            .to_le_bytes();
+                        let index = ((row + y) as usize * width as usize + x as usize) * 4;
+                        pixels[index..index + 4].copy_from_slice(&[
+                            slot[0],
+                            slot[1],
+                            resident.mip,
+                            255,
+                        ]);
+                    }
+                }
+            }
+            row += rows;
+        }
+        Ok(VirtualPageTable {
+            texture: id,
+            info,
+            width,
+            height,
+            pixels,
+        })
+    }
+
     /// Coarse pages are listed first. Limit bounds upload work per frame.
     pub fn pending(&self, limit: usize) -> Vec<TexturePage> {
         let mut pages: Vec<_> = self.requested.iter().copied().collect();
@@ -234,6 +334,7 @@ impl VirtualTextureCache {
                 used: self.frame,
             },
         );
+        self.revision = self.revision.wrapping_add(1);
         Some(PageInstall { slot, evicted })
     }
 
@@ -247,6 +348,7 @@ impl VirtualTextureCache {
     /// Remove a failed GPU upload and request the page again.
     pub fn invalidate(&mut self, page: TexturePage) -> Option<usize> {
         let resident = self.resident.remove(&page)?;
+        self.revision = self.revision.wrapping_add(1);
         self.free.insert(resident.slot);
         self.requested.insert(page);
         Some(resident.slot)
@@ -306,6 +408,14 @@ impl VirtualTextureStreamer {
 
     pub fn resolve(&self, page: TexturePage) -> Option<(TexturePage, usize)> {
         self.cache.resolve(page)
+    }
+
+    pub fn page_table(&self, id: u64, max_texels: usize) -> Result<VirtualPageTable, String> {
+        self.cache.page_table(id, max_texels)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.cache.revision()
     }
 
     /// Read at most `limit` pages. Failed reads do not evict resident pages.
@@ -371,6 +481,84 @@ impl VirtualTextureStreamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "synthetic page-table construction benchmark"]
+    fn virtual_page_table_scale_benchmark() {
+        let mut cache = VirtualTextureCache::new(1024).unwrap();
+        assert!(cache.register(
+            1,
+            VirtualTextureInfo {
+                width: 4096,
+                height: 4096,
+                tile: 32
+            }
+        ));
+        cache.begin_frame();
+        for y in 0..16 {
+            for x in 0..32 {
+                assert!(cache.request(TexturePage {
+                    texture: 1,
+                    mip: 0,
+                    x,
+                    y
+                }));
+            }
+        }
+        for page in cache.pending_prioritized(1024) {
+            cache.install(page).unwrap();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            let table = cache.page_table(1, 65536).unwrap();
+            assert_eq!((table.width, table.height), (128, 255));
+            std::hint::black_box(table);
+        }
+        eprintln!(
+            "20 page tables, 4096x4096 source and 512 requested fine pages: {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn page_table_addresses_wrapped_texels_and_resident_ancestors() {
+        let mut cache = VirtualTextureCache::new(4).unwrap();
+        assert!(cache.register(
+            7,
+            VirtualTextureInfo {
+                width: 70,
+                height: 45,
+                tile: 32
+            }
+        ));
+        assert!(cache.page_table(7, 1).is_err());
+        let empty = cache.page_table(7, 32).unwrap();
+        assert_eq!(empty.address(0, 0, 0), None);
+        let initial = cache.revision();
+        let root = TexturePage {
+            texture: 7,
+            mip: 2,
+            x: 0,
+            y: 0,
+        };
+        cache.install(root).unwrap();
+        assert_ne!(cache.revision(), initial);
+        let installed = cache.revision();
+        let fine = TexturePage {
+            texture: 7,
+            mip: 0,
+            x: 2,
+            y: 1,
+        };
+        assert!(cache.request(fine));
+        assert_eq!(cache.revision(), installed);
+        let slot = cache.install(fine).unwrap().slot;
+        let table = cache.page_table(7, 32).unwrap();
+        assert_eq!(table.address(0, -1, -1), Some((slot, 5, 12)));
+        assert_eq!(table.address(0, 70, 45), Some((0, 0, 0)));
+        assert_eq!(table.address(1, 34, 22), Some((0, 17, 11)));
+        assert_eq!(table.address(3, 0, 0), None);
+    }
     #[test]
     fn prioritized_requests_keep_ancestors_ahead_of_children() {
         let mut cache = VirtualTextureCache::new(8).unwrap();

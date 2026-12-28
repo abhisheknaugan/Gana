@@ -226,7 +226,8 @@ pub use gl_scene_renderer::{
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{
-    GlMipTextureDevice, GlTextureApi, GlTextureDevice, GlTextureMemory, GlVirtualPageDevice,
+    GlMipTextureDevice, GlTexSubImage2D, GlTextureApi, GlTextureDevice, GlTextureMemory,
+    GlVirtualAtlas, GlVirtualPageDevice,
 };
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_transfer::{GlTransferCapture, GlTransferKind, GlTransferStats};
@@ -382,8 +383,8 @@ pub use vegetation_stream::{
 pub use vehicle::{VehicleConfig, VehicleController, VehicleInput, VehicleState};
 pub use view_frustum::ViewFrustum;
 pub use virtual_texture::{
-    PageInstall, TexturePage, VirtualPageUpload, VirtualTextureCache, VirtualTextureInfo,
-    VirtualTextureStreamer,
+    PageInstall, TexturePage, VirtualPageTable, VirtualPageUpload, VirtualTextureCache,
+    VirtualTextureInfo, VirtualTextureStreamer,
 };
 pub use waypoints::{
     RouteCheckpoint, RouteGoal, RouteMode, RouteTransition, Waypoint, WaypointRoute,

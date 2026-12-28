@@ -13,8 +13,9 @@ The output directory must not exist. Tile sides must be multiples of eight
 between 8 and 1024. Edge tiles retain their actual dimensions. The manifest uses
 top-left pixel offsets. Sixteen-bit input is converted to RGBA8, as in normal
 texture import. The decoder retains the source scan while emitting one tile at a
-time. The output tiles can be imported individually. Automatic virtual texture
-sampling and scene assignment of the manifest remain open.
+time. The output tiles can be imported individually. Scene assignment of the
+coordinate manifest remains open. Use the virtual texture compiler below for
+opt-in atlas sampling.
 
 ## Virtual texture pages
 
@@ -34,8 +35,12 @@ uploads for `GlVirtualPageDevice`. Request pages using `TexturePage` coordinates
 Upload returned pages in order before drawing. If an upload fails, remove its
 device slot and invalidate the page in the streamer before retrying. Release
 device slots returned by unregister or invalidate. Reads currently run on the
-calling thread. Automatic material binding, shader page selection and filtering
-across page boundaries remain open.
+calling thread. For opt-in base-color rendering, install uploads into
+`GlVirtualAtlas`, upload the streamer's page table with `set_table`, then bind
+the atlas and call `GlMaterialProgram::bind_virtual_base` after `bind_surface`.
+Use the streamer revision to avoid rebuilding unchanged tables. The material and
+directional depth shaders filter across page boundaries. Automatic editor
+assignment, other material roles and asynchronous reads remain open.
 
 The sample dependency workflow test copies the checked-in OBJ, MTL and texture
 files to a temporary project. It verifies material change detection, transitive

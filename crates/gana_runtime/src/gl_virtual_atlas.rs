@@ -1,0 +1,283 @@
+//! OpenGL atlas and page-table storage for virtual base-color sampling.
+use super::{GlTextureApi, RGBA, RGBA8, SRGB8_ALPHA8, TEXTURE_2D, UNSIGNED_BYTE};
+use crate::{TexturePage, VirtualPageTable, VirtualPageUpload};
+use gana_core::TextureUsage;
+use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
+
+pub type GlTexSubImage2D =
+    unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+
+/// A fixed-size physical atlas and one current virtual page table.
+pub struct GlVirtualAtlas {
+    api: GlTextureApi,
+    sub_image: GlTexSubImage2D,
+    atlas: u32,
+    table: u32,
+    tile: u32,
+    slots: usize,
+    columns: u32,
+    max_side: u32,
+    usage: TextureUsage,
+    pages: BTreeMap<usize, TexturePage>,
+    table_texture: Option<u64>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl GlVirtualAtlas {
+    /// # Safety
+    /// The API and context must remain valid on this thread through destruction.
+    /// Pixel unpack state must be default. Supply the device's maximum texture side.
+    pub unsafe fn new(
+        api: GlTextureApi,
+        sub_image: GlTexSubImage2D,
+        tile: u32,
+        slots: usize,
+        columns: u32,
+        max_side: u32,
+        usage: TextureUsage,
+    ) -> Result<Self, String> {
+        if !tile.is_power_of_two()
+            || !(4..=1024).contains(&tile)
+            || slots == 0
+            || slots > 65536
+            || columns == 0
+            || columns as usize > slots
+            || max_side > i32::MAX as u32
+        {
+            return Err("Invalid virtual atlas layout".into());
+        }
+        let rows = (slots as u32).div_ceil(columns);
+        let width = columns
+            .checked_mul(tile)
+            .filter(|&n| n <= max_side)
+            .ok_or("Atlas width exceeds device limit")?;
+        let height = rows
+            .checked_mul(tile)
+            .filter(|&n| n <= max_side)
+            .ok_or("Atlas height exceeds device limit")?;
+        let error = unsafe { (api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        let mut names = [0u32; 2];
+        unsafe {
+            (api.gen_textures)(2, names.as_mut_ptr());
+        }
+        if names.contains(&0) {
+            unsafe {
+                (api.delete_textures)(2, names.as_ptr());
+            }
+            return Err("OpenGL failed to create virtual atlas textures".into());
+        }
+        let format = if usage == TextureUsage::Color {
+            SRGB8_ALPHA8
+        } else {
+            RGBA8
+        };
+        unsafe {
+            (api.bind_texture)(TEXTURE_2D, names[0]);
+            (api.tex_image_2d)(
+                TEXTURE_2D,
+                0,
+                format,
+                width as i32,
+                height as i32,
+                0,
+                RGBA,
+                UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            for name in names {
+                (api.bind_texture)(TEXTURE_2D, name);
+                (api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2600);
+                (api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2600);
+                (api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x812f);
+                (api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x812f);
+            }
+            (api.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (api.get_error)() };
+        if error != 0 {
+            unsafe {
+                (api.delete_textures)(2, names.as_ptr());
+            }
+            return Err(format!(
+                "OpenGL virtual atlas allocation error 0x{error:04x}"
+            ));
+        }
+        Ok(Self {
+            api,
+            sub_image,
+            atlas: names[0],
+            table: names[1],
+            tile,
+            slots,
+            columns,
+            max_side,
+            usage,
+            pages: BTreeMap::new(),
+            table_texture: None,
+            _thread: PhantomData,
+        })
+    }
+
+    pub fn columns(&self) -> u32 {
+        self.columns
+    }
+
+    pub fn install(&mut self, upload: &VirtualPageUpload) -> Result<(), String> {
+        let slot = upload.install.slot;
+        if slot >= self.slots
+            || upload.usage != self.usage
+            || upload.image.width() != self.tile
+            || upload.image.height() != self.tile
+            || self.pages.get(&slot).copied() != upload.install.evicted
+        {
+            return Err("Virtual atlas upload does not match its slot or format".into());
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        let x = (slot as u32 % self.columns) * self.tile;
+        let y = (slot as u32 / self.columns) * self.tile;
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, self.atlas);
+            (self.sub_image)(
+                TEXTURE_2D,
+                0,
+                x as i32,
+                y as i32,
+                self.tile as i32,
+                self.tile as i32,
+                RGBA,
+                UNSIGNED_BYTE,
+                upload.image.pixels().as_ptr().cast(),
+            );
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("OpenGL virtual page upload error 0x{error:04x}"));
+        }
+        self.pages.insert(slot, upload.page);
+        self.table_texture = None;
+        Ok(())
+    }
+
+    /// Upload a table only when all referenced physical slots have been installed.
+    pub fn set_table(&mut self, table: &VirtualPageTable) -> Result<(), String> {
+        if !table.info.valid()
+            || table.info.tile != self.tile
+            || table.width == 0
+            || table.height == 0
+            || table.width > self.max_side
+            || table.height > self.max_side
+            || (table.width as usize)
+                .checked_mul(table.height as usize)
+                .and_then(|n| n.checked_mul(4))
+                != Some(table.pixels.len())
+        {
+            return Err("Invalid virtual atlas page table".into());
+        }
+        let info = table.info;
+        let expected_width = info.width.div_ceil(info.tile);
+        let expected_height: u32 = (0..=info.root())
+            .map(|m| info.height.div_ceil(info.tile << m))
+            .sum();
+        if table.width != expected_width || table.height != expected_height {
+            return Err("Virtual page table layout mismatch".into());
+        }
+        let mut row = 0;
+        for mip in 0..=info.root() {
+            let cols = info.width.div_ceil(info.tile << mip);
+            let rows = info.height.div_ceil(info.tile << mip);
+            for y in 0..rows {
+                for x in 0..cols {
+                    let index = ((row + y) as usize * table.width as usize + x as usize) * 4;
+                    let pixel = &table.pixels[index..index + 4];
+                    if pixel[3] == 0 {
+                        continue;
+                    }
+                    if pixel[3] != 255 || pixel[2] < mip || pixel[2] > info.root() {
+                        return Err("Invalid virtual page table entry".into());
+                    }
+                    let slot = usize::from(u16::from_le_bytes([pixel[0], pixel[1]]));
+                    let shift = pixel[2] - mip;
+                    let expected = TexturePage {
+                        texture: table.texture,
+                        mip: pixel[2],
+                        x: x >> shift,
+                        y: y >> shift,
+                    };
+                    if self.pages.get(&slot) != Some(&expected) {
+                        return Err("Virtual page table references an unavailable GPU slot".into());
+                    }
+                }
+            }
+            row += rows;
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, self.table);
+            (self.api.tex_image_2d)(
+                TEXTURE_2D,
+                0,
+                RGBA8,
+                table.width as i32,
+                table.height as i32,
+                0,
+                RGBA,
+                UNSIGNED_BYTE,
+                table.pixels.as_ptr().cast(),
+            );
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            self.table_texture = None;
+            return Err(format!("OpenGL page table upload error 0x{error:04x}"));
+        }
+        self.table_texture = Some(table.texture);
+        Ok(())
+    }
+
+    pub fn bind(&self, texture: u64) -> Result<(), String> {
+        if self.table_texture != Some(texture) {
+            return Err("Virtual page table is not current".into());
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        unsafe {
+            (self.api.active_texture)(0x84c0 + 10);
+            (self.api.bind_texture)(TEXTURE_2D, self.atlas);
+            (self.api.active_texture)(0x84c0 + 11);
+            (self.api.bind_texture)(TEXTURE_2D, self.table);
+            (self.api.active_texture)(0x84c0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(format!("OpenGL virtual atlas binding error 0x{error:04x}"))
+        }
+    }
+
+    pub fn remove(&mut self, slot: usize) {
+        self.pages.remove(&slot);
+        self.table_texture = None;
+    }
+}
+
+impl Drop for GlVirtualAtlas {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.delete_textures)(2, [self.atlas, self.table].as_ptr());
+        }
+    }
+}

@@ -26,7 +26,8 @@ Watcher scans now update the baseline in place without rebuilding a full stamp m
 An offline PNG converter produces individual tiles from sources up to 4096 pixels
 per side. Automatic tiled material sampling remains open under B04.
 Virtual texture products now feed the runtime page cache and OpenGL page device.
-Material shader integration and cross-page filtering remain open.
+Opt-in base-color and shadow sampling now resolve and filter across atlas pages.
+Automatic editor assignment, other material roles and asynchronous reads remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

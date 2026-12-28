@@ -15,6 +15,26 @@ mod windows {
     use std::ffi::c_void;
     type Handle = *mut c_void;
 
+    struct TestVirtualSource;
+    impl gana_core::VirtualTextureSource for TestVirtualSource {
+        fn dimensions(&self) -> (u32, u32, u32) {
+            (64, 64, 32)
+        }
+        fn usage(&self) -> gana_core::TextureUsage {
+            gana_core::TextureUsage::Color
+        }
+        fn read_page(&self, mip: u8, x: u32, _: u32) -> Result<Texture, String> {
+            let color = if mip != 0 {
+                [255, 0, 0, 255]
+            } else if x == 0 {
+                [0, 255, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            Texture::new(32, 32, color.repeat(32 * 32))
+        }
+    }
+
     #[repr(C)]
     struct PixelFormat {
         size: u16,
@@ -679,6 +699,84 @@ mod windows {
         if u16::from(lit[1]) < u16::from(lit[0]) + 50 {
             return Err(format!("PBR material readback failed: {lit:?}"));
         }
+        // Exercise virtual fallback and bilinear filtering across the UV wrap seam.
+        let sub_image = proc!("glTexSubImage2D", gana_runtime::GlTexSubImage2D);
+        let mut max_side = 0;
+        unsafe {
+            glGetIntegerv(0x0d33, &mut max_side);
+        }
+        let mut atlas = unsafe {
+            gana_runtime::GlVirtualAtlas::new(
+                texture_api,
+                sub_image,
+                32,
+                5,
+                3,
+                max_side as u32,
+                gana_core::TextureUsage::Color,
+            )?
+        };
+        let mut virtual_stream =
+            gana_runtime::VirtualTextureStreamer::new(5).ok_or("Invalid virtual slots")?;
+        if !virtual_stream.register(1, std::sync::Arc::new(TestVirtualSource)) {
+            return Err("Virtual source registration failed".into());
+        }
+        virtual_stream.begin_frame();
+        for upload in virtual_stream.update(1) {
+            atlas.install(&upload)?;
+        }
+        let mut draw_virtual = |atlas: &mut gana_runtime::GlVirtualAtlas,
+                                stream: &gana_runtime::VirtualTextureStreamer|
+         -> Result<[u8; 4], String> {
+            let table = stream.page_table(1, 64)?;
+            atlas.set_table(&table)?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &textured_batches,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    let keys = textures.bind_surface(&textured, surface)?;
+                    material_program.bind_surface(surface, keys)?;
+                    atlas.bind(1)?;
+                    material_program.bind_virtual_base(table.info, atlas.columns())
+                },
+            )?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            Ok(pixel)
+        };
+        let fallback = draw_virtual(&mut atlas, &virtual_stream)?;
+        if fallback[0] < 80 || u16::from(fallback[0]) < u16::from(fallback[1]) + 50 {
+            return Err(format!("Virtual fallback failed: {fallback:?}"));
+        }
+        for y in 0..2 {
+            for x in 0..2 {
+                virtual_stream.request(
+                    gana_runtime::TexturePage {
+                        texture: 1,
+                        mip: 0,
+                        x,
+                        y,
+                    },
+                    1.,
+                );
+            }
+        }
+        for upload in virtual_stream.update(4) {
+            atlas.install(&upload)?;
+        }
+        let filtered = draw_virtual(&mut atlas, &virtual_stream)?;
+        if filtered[1] < 35 || filtered[2] < 35 || filtered[0] > 50 {
+            return Err(format!("Virtual page seam filtering failed: {filtered:?}"));
+        }
+        drop(atlas);
         let plain = gana_runtime::RenderSurface {
             material: Material {
                 base_color: [1.; 4],
