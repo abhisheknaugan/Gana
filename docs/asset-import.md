@@ -24,6 +24,11 @@ proportional to the reachable graph. Export currently starts from the editable
 in-memory registry. Snapshot inspection and export run synchronously in the
 editor. The snapshot does not replace the editable registry or update itself.
 
+The editor indexes focused models in the background and shares registry
+snapshots with its file watcher. Registry saves detect external changes using
+the saved file's fingerprint. A byte-level change to the file requires
+reloading or saving to a different path.
+
 ## Disk-backed source catalogs
 
 Build a read-only metadata index and query it without loading all source paths.

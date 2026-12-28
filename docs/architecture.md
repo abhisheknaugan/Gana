@@ -2945,6 +2945,14 @@ edge directions on disk. Queries use a bounded row cache and retain only the
 reachable result set. Export streams from the editable registry, which still
 resides in memory. The editor can export and inspect snapshots independently
 of its live dependency queries.
+
+The editor shares immutable registry snapshots with the indexing worker and
+file watcher. Indexing copies the graph on the worker when mutation begins.
+Publishing swaps the snapshot and releases old large graphs off the UI thread.
+Focused indexing uses the same worker. Change tracking compares only the
+indexed source's dependencies and newly allocated IDs. Saved-file conflict
+detection uses a streamed SHA-256 fingerprint of the published bytes.
+The live graph and one staged copy can coexist during indexing.
 The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized
 on demand. Scene assets are checked separately so edits remain visible. The

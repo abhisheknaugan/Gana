@@ -1,7 +1,7 @@
 //! Persistent source identities and dependency relationships for project content.
 //! Paths are portable project-relative names. Filesystem resolution is the caller's responsibility.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 #[path = "registry_disk.rs"]
@@ -103,6 +103,30 @@ impl AssetRegistry {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("obj"));
         self.index_with(root, source, super::inspect_model_dependencies, !obj)
+    }
+
+    /// Index a model and report whether registry contents changed.
+    /// Only the previous source dependencies are copied.
+    pub fn index_model_with_change(
+        &mut self,
+        root: &Path,
+        source: &str,
+    ) -> Result<(RegistryInspection, bool), String> {
+        let previous_id = self.find(source)?;
+        let previous_dependencies = previous_id.map(|id| self.assets[&id].dependencies.clone());
+        let previous_last_id = self.last_id;
+        let inspection = self.index_model(root, source)?;
+        let changed = self.last_id != previous_last_id
+            || previous_id != Some(inspection.source)
+            || previous_dependencies.as_ref()
+                != Some(&self.assets[&inspection.source].dependencies);
+        Ok((inspection, changed))
+    }
+
+    /// Hash the saved file without loading its registry into memory.
+    pub fn file_fingerprint(path: &Path) -> Result<[u8; 32], String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        super::digest::digest_reader(std::io::BufReader::new(file)).map_err(|e| e.to_string())
     }
 
     fn index_with(
@@ -420,12 +444,23 @@ impl AssetRegistry {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.save_internal(path, false).map(|_| ())
+    }
+
+    /// Publish a registry and return the fingerprint of the bytes actually written.
+    pub fn save_with_fingerprint(&self, path: &Path) -> Result<[u8; 32], String> {
+        self.save_internal(path, true)?
+            .ok_or("Missing registry fingerprint".into())
+    }
+
+    fn save_internal(&self, path: &Path, fingerprint: bool) -> Result<Option<[u8; 32]>, String> {
         let name = path.file_name().ok_or("Registry path has no file name")?;
         for attempt in 0..100 {
             let mut temp_name = name.to_os_string();
             temp_name.push(format!(".{}.{}.tmp", std::process::id(), attempt));
             let temp = path.with_file_name(temp_name);
             let file = match std::fs::OpenOptions::new()
+                .read(fingerprint)
                 .write(true)
                 .create_new(true)
                 .open(&temp)
@@ -439,8 +474,21 @@ impl AssetRegistry {
                 self.write_to(&mut writer)?;
                 writer.flush().map_err(|e| e.to_string())?;
                 writer.get_ref().sync_all().map_err(|e| e.to_string())?;
+                let digest = if fingerprint {
+                    writer
+                        .get_mut()
+                        .seek(SeekFrom::Start(0))
+                        .map_err(|e| e.to_string())?;
+                    Some(
+                        super::digest::digest_reader(std::io::BufReader::new(writer.get_mut()))
+                            .map_err(|e| e.to_string())?,
+                    )
+                } else {
+                    None
+                };
                 drop(writer);
-                std::fs::rename(&temp, path).map_err(|e| e.to_string())
+                std::fs::rename(&temp, path).map_err(|e| e.to_string())?;
+                Ok(digest)
             })();
             if result.is_err() {
                 let _ = std::fs::remove_file(&temp);
@@ -454,11 +502,101 @@ impl AssetRegistry {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         Self::read_from(std::io::BufReader::new(file))
     }
+
+    /// Load and fingerprint the same open file, checking for changes during parsing.
+    pub fn load_with_fingerprint(path: &Path) -> Result<(Self, [u8; 32]), String> {
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let fingerprint = super::digest::digest_reader(std::io::BufReader::new(&mut file))
+            .map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let registry = Self::read_from(std::io::BufReader::new(&mut file))?;
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let after = super::digest::digest_reader(std::io::BufReader::new(file))
+            .map_err(|e| e.to_string())?;
+        if after != fingerprint {
+            return Err("Registry changed while loading. Retry.".into());
+        }
+        Ok((registry, fingerprint))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Synthetic registry ownership benchmark, run in release mode"]
+    fn registry_snapshot_ownership_benchmark() {
+        let path =
+            std::env::temp_dir().join(format!("gana-registry-ownership-{}", std::process::id()));
+        let mut registry = AssetRegistry::default();
+        let ids: Vec<_> = (0..50_000)
+            .map(|i| registry.register(&format!("assets/{i}.dat")).unwrap())
+            .collect();
+        for i in 1..ids.len() {
+            registry.set_dependencies(ids[i], &[ids[0]]).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let copy = registry.clone();
+        let deep_copy = start.elapsed();
+        let registry = std::sync::Arc::new(registry);
+        let start = std::time::Instant::now();
+        let shared = std::sync::Arc::clone(&registry);
+        let shared_copy = start.elapsed();
+        assert_eq!(*shared, copy);
+        drop(copy);
+        let start = std::time::Instant::now();
+        let fingerprint = registry.save_with_fingerprint(&path).unwrap();
+        let save = start.elapsed();
+        let start = std::time::Instant::now();
+        assert_eq!(AssetRegistry::file_fingerprint(&path).unwrap(), fingerprint);
+        let hash = start.elapsed();
+        eprintln!("50,000 assets, 49,999 edges: deep copy {deep_copy:?}, shared handle {shared_copy:?}, save and hash {save:?}, file hash {hash:?}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn model_change_tracking_and_file_fingerprints_match_registry_contents() {
+        let root =
+            std::env::temp_dir().join(format!("gana-registry-fingerprint-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let model = root.join("model.gltf");
+        std::fs::write(
+            &model,
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"data.bin","byteLength":4}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("data.bin"), b"data").unwrap();
+        let mut registry = AssetRegistry::default();
+        assert!(
+            registry
+                .index_model_with_change(&root, "model.gltf")
+                .unwrap()
+                .1
+        );
+        assert!(
+            !registry
+                .index_model_with_change(&root, "model.gltf")
+                .unwrap()
+                .1
+        );
+        std::fs::write(&model, r#"{"asset":{"version":"2.0"}}"#).unwrap();
+        assert!(
+            registry
+                .index_model_with_change(&root, "model.gltf")
+                .unwrap()
+                .1
+        );
+        let path = root.join("registry");
+        let fingerprint = registry.save_with_fingerprint(&path).unwrap();
+        assert_eq!(AssetRegistry::file_fingerprint(&path).unwrap(), fingerprint);
+        let (loaded, loaded_fingerprint) = AssetRegistry::load_with_fingerprint(&path).unwrap();
+        assert_eq!(loaded, registry);
+        assert_eq!(loaded_fingerprint, fingerprint);
+        std::fs::write(&path, b"changed").unwrap();
+        assert_ne!(AssetRegistry::file_fingerprint(&path).unwrap(), fingerprint);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn indexes_declared_files_and_preserves_missing_dependencies() {

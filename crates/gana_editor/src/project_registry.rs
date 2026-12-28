@@ -30,11 +30,23 @@ impl Drop for IndexJob {
 }
 
 struct IndexResult {
-    registry: AssetRegistry,
+    registry: Arc<AssetRegistry>,
+    changed: bool,
+    discard: bool,
     indexed: usize,
     failed: usize,
     unavailable: usize,
     errors: Vec<String>,
+}
+
+// Large snapshots can contain several maps per asset. Release their last
+// reference off the interaction thread when publishing or discarding a job.
+fn retire_registry(registry: Arc<AssetRegistry>) {
+    if Arc::strong_count(&registry) == 1 && !registry.assets().is_empty() {
+        let _ = std::thread::Builder::new()
+            .name("gana-registry-release".into())
+            .spawn(move || drop(registry));
+    }
 }
 
 pub enum IndexUpdate {
@@ -62,9 +74,9 @@ pub enum WatchUpdate {
 
 #[derive(Default)]
 pub struct ProjectRegistry {
-    registry: AssetRegistry,
+    registry: Arc<AssetRegistry>,
     file: Option<PathBuf>,
-    saved: Option<AssetRegistry>,
+    saved: Option<[u8; 32]>,
     focused: Option<String>,
     dirty: bool,
     job: Option<IndexJob>,
@@ -123,7 +135,7 @@ impl ProjectRegistry {
         root: &Path,
         interval: Duration,
     ) -> Result<(), String> {
-        let watch = AssetWatch::start(root, &self.registry, interval)?;
+        let watch = AssetWatch::start_shared(root, Arc::clone(&self.registry), interval)?;
         self.stop_watch();
         self.watch = Some(watch);
         self.watch_root = Some(root.to_owned());
@@ -231,6 +243,11 @@ impl ProjectRegistry {
         self.start_index_paths(catalog.root.clone(), paths)
     }
 
+    pub fn start_focused_index(&mut self, root: &Path) -> Result<(), String> {
+        let source = self.focused.clone().ok_or("Click a project model first")?;
+        self.start_index_paths(root.to_owned(), vec![(source, None)])
+    }
+
     /// Refresh existing indexed models after scene reimport. The worker checks
     /// that each source still produces the mesh applied to the scene.
     pub fn start_reimport_refresh(
@@ -325,8 +342,7 @@ impl ProjectRegistry {
         if self.indexing() {
             return Err("Project indexing is already running".into());
         }
-        let mut registry = self.registry.clone();
-        let original = registry.clone();
+        let mut registry = Arc::clone(&self.registry);
         let cancel = Arc::new(AtomicBool::new(false));
         let completed = Arc::new(AtomicUsize::new(0));
         let worker_cancel = Arc::clone(&cancel);
@@ -346,6 +362,8 @@ impl ProjectRegistry {
                 let mut failed = 0;
                 let mut unavailable = 0;
                 let mut errors = Vec::new();
+                let mut changed = false;
+                let mut discard = false;
                 for entry in paths {
                     if worker_cancel.load(Ordering::Acquire) {
                         return;
@@ -407,13 +425,13 @@ impl ProjectRegistry {
                     } else {
                         path
                     };
-                    match registry.index_model(&root, &path) {
-                        Ok(inspection) => {
+                    match Arc::make_mut(&mut registry).index_model_with_change(&root, &path) {
+                        Ok((inspection, model_changed)) => {
                             if let Some(stamp) = fingerprint {
                                 if gana_assets::model_fingerprint(&root.join(&path)).as_ref()
                                     != Ok(&stamp)
                                 {
-                                    registry = original;
+                                    discard = true;
                                     indexed = 0;
                                     unavailable = 0;
                                     failed += 1;
@@ -424,8 +442,14 @@ impl ProjectRegistry {
                                     break;
                                 }
                             }
+                            changed |= model_changed;
                             indexed += 1;
                             unavailable += inspection.unavailable.len();
+                            for (path, error) in inspection.unavailable {
+                                if errors.len() < 20 {
+                                    errors.push(format!("Unavailable {path}: {error}"));
+                                }
+                            }
                         }
                         Err(error) => {
                             failed += 1;
@@ -439,6 +463,8 @@ impl ProjectRegistry {
                 if !worker_cancel.load(Ordering::Acquire) {
                     let _ = sender.send(Ok(IndexResult {
                         registry,
+                        changed,
+                        discard,
                         indexed,
                         failed,
                         unavailable,
@@ -482,11 +508,13 @@ impl ProjectRegistry {
             }
             Ok(Ok(mut result)) => {
                 self.job.take();
-                let changed = self.registry != result.registry;
-                self.dirty |= changed;
-                self.registry = result.registry;
-                if changed {
+                if result.changed && !result.discard {
+                    self.dirty = true;
+                    let previous = std::mem::replace(&mut self.registry, result.registry);
+                    retire_registry(previous);
                     self.refresh_watch();
+                } else {
+                    retire_registry(result.registry);
                 }
                 if let Err(error) = self.start_pending_refresh() {
                     result
@@ -547,9 +575,9 @@ impl ProjectRegistry {
             .focused
             .as_deref()
             .ok_or("Click a project model first")?;
-        let before = self.registry.clone();
-        let result = self.registry.index_model(root, source)?;
-        if self.registry != before {
+        let (result, changed) =
+            Arc::make_mut(&mut self.registry).index_model_with_change(root, source)?;
+        if changed {
             self.dirty = true;
             self.refresh_watch();
         }
@@ -608,13 +636,14 @@ impl ProjectRegistry {
         if self.indexing() {
             return Err("Wait for project indexing or cancel it first".into());
         }
-        let registry = AssetRegistry::load(path)?;
+        let (registry, fingerprint) = AssetRegistry::load_with_fingerprint(path)?;
         let watch_root = self.watch_root.clone();
         self.stop_watch();
         self.changes.clear();
         self.pending_changes.clear();
-        self.saved = Some(registry.clone());
-        self.registry = registry;
+        self.saved = Some(fingerprint);
+        let previous = std::mem::replace(&mut self.registry, Arc::new(registry));
+        retire_registry(previous);
         self.file = Some(path.to_owned());
         self.dirty = false;
         if let Some(root) = watch_root {
@@ -639,15 +668,14 @@ impl ProjectRegistry {
                     .is_some_and(|(a, b)| a == b)
         });
         if same_file {
-            let current = AssetRegistry::load(path)?;
-            if Some(&current) != self.saved.as_ref() {
+            let current = AssetRegistry::file_fingerprint(path)?;
+            if Some(current) != self.saved {
                 return Err(
                     "Registry changed on disk. Load it or save to a different file.".into(),
                 );
             }
         }
-        self.registry.save(path)?;
-        self.saved = Some(self.registry.clone());
+        self.saved = Some(self.registry.save_with_fingerprint(path)?);
         self.file = Some(path.to_owned());
         self.dirty = false;
         Ok(())
@@ -668,6 +696,46 @@ impl ProjectRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_index_publishes_only_after_background_completion() {
+        let root = std::env::temp_dir().join(format!("gana-focused-index-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("model.gltf"),
+            r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"missing.bin","byteLength":4}]}"#,
+        )
+        .unwrap();
+        let catalog = gana_assets::scan_asset_folder(&root).unwrap();
+        let mut editor = ProjectRegistry::default();
+        editor.focus(&catalog, 0).unwrap();
+        let original = Arc::clone(&editor.registry);
+        editor.start_focused_index(&root).unwrap();
+        assert!(Arc::ptr_eq(&original, &editor.registry));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match editor.poll_index() {
+                Some(IndexUpdate::Finished {
+                    indexed,
+                    failed,
+                    unavailable,
+                    errors,
+                }) => {
+                    assert_eq!((indexed, failed, unavailable), (1, 0, 1));
+                    assert!(errors.iter().any(|e| e.contains("missing.bin")));
+                    break;
+                }
+                Some(IndexUpdate::Failed(error)) => panic!("{error}"),
+                _ => {}
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(original.assets().is_empty());
+        assert!(editor.registry.find("model.gltf").unwrap().is_some());
+        assert!(editor.dirty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paged_index_streams_models_and_preserves_registry_on_catalog_failure() {
@@ -715,7 +783,9 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("data.bin"), b"data").unwrap();
         let mut editor = ProjectRegistry::default();
-        editor.registry.index_model(&root, "model.gltf").unwrap();
+        Arc::make_mut(&mut editor.registry)
+            .index_model(&root, "model.gltf")
+            .unwrap();
         let fingerprint = gana_assets::model_fingerprint(&model).unwrap();
         let finish = |editor: &mut ProjectRegistry| {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -771,7 +841,9 @@ mod tests {
         std::fs::write(root.join("old.mtl"), "newmtl Paint\nKd 1 0 0\n").unwrap();
         std::fs::write(&model, format!("mtllib old.mtl\n{geometry}")).unwrap();
         let mut editor = ProjectRegistry::default();
-        editor.registry.index_model(&root, "model.obj").unwrap();
+        Arc::make_mut(&mut editor.registry)
+            .index_model(&root, "model.obj")
+            .unwrap();
         let old = editor.registry.find("old.mtl").unwrap().unwrap();
         let model_id = editor.registry.find("model.obj").unwrap().unwrap();
         let old_mesh = gana_assets::import_model_snapshot(&model).unwrap().0.id;

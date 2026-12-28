@@ -1927,29 +1927,11 @@ fn index_project_model(hwnd: Handle, e: &mut Editor) {
         e.status = "Open an asset folder first".into();
         return;
     };
-    match e.project_registry.index(&root) {
-        Ok(result) => {
-            e.status = format!(
-                "Indexed model ID {} - {} unavailable files",
-                result.source.value(),
-                result.unavailable.len()
-            );
-            if !result.unavailable.is_empty() {
-                let details = result
-                    .unavailable
-                    .iter()
-                    .take(50)
-                    .map(|(path, error)| format!("{path} - {error}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                unsafe {
-                    MessageBoxW(
-                        hwnd,
-                        wide(&details).as_ptr(),
-                        wide("Unavailable dependencies").as_ptr(),
-                        0x40,
-                    );
-                }
+    match e.project_registry.start_focused_index(&root) {
+        Ok(()) => {
+            e.status = "Indexing focused model in background".into();
+            unsafe {
+                SetTimer(hwnd, 8, 100, 0);
             }
         }
         Err(error) => {

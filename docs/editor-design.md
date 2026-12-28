@@ -373,3 +373,4 @@ Tools > Export dependency snapshot saves the current registry for read-only
 impact queries. Select a model or media source and use Inspect dependency
 snapshot in Details to choose a snapshot. Export again after registry changes.
 Snapshot export and inspection currently run on the editor thread.
+Index focused project model runs on the background indexing worker.

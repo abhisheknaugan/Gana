@@ -121,6 +121,30 @@ pub struct AssetWatch {
     worker: Option<JoinHandle<()>>,
 }
 
+enum WatchSources {
+    Paths(Vec<(AssetId, String)>),
+    Registry(Arc<AssetRegistry>),
+}
+
+impl WatchSources {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Paths(paths) => paths.is_empty(),
+            Self::Registry(registry) => registry.assets().is_empty(),
+        }
+    }
+
+    fn visit(&self, mut visit: impl FnMut(AssetId, &str) -> bool) -> bool {
+        match self {
+            Self::Paths(paths) => paths.iter().all(|(id, path)| visit(*id, path)),
+            Self::Registry(registry) => registry
+                .assets()
+                .iter()
+                .all(|(&id, asset)| visit(id, asset.source())),
+        }
+    }
+}
+
 impl AssetWatch {
     pub fn start(
         root: &Path,
@@ -138,19 +162,42 @@ impl AssetWatch {
         interval: Duration,
         mode: AssetWatchMode,
     ) -> Result<Self, String> {
+        let paths = registry
+            .assets()
+            .iter()
+            .map(|(&id, asset)| (id, asset.source().to_owned()))
+            .collect();
+        Self::start_sources(root, WatchSources::Paths(paths), interval, mode)
+    }
+
+    /// Watch a shared immutable registry without copying all source paths.
+    pub fn start_shared(
+        root: &Path,
+        registry: Arc<AssetRegistry>,
+        interval: Duration,
+    ) -> Result<Self, String> {
+        Self::start_sources(
+            root,
+            WatchSources::Registry(registry),
+            interval,
+            AssetWatchMode::Metadata,
+        )
+    }
+
+    fn start_sources(
+        root: &Path,
+        sources: WatchSources,
+        interval: Duration,
+        mode: AssetWatchMode,
+    ) -> Result<Self, String> {
         if matches!(mode, AssetWatchMode::Content { max_file_bytes } if !(1..=super::MAX_FILE).contains(&max_file_bytes))
         {
             return Err("Content watch limit must be between 1 byte and 64 MiB".into());
         }
         let root: PathBuf = root.canonicalize().map_err(|e| e.to_string())?;
-        if !root.is_dir() || registry.assets().is_empty() {
+        if !root.is_dir() || sources.is_empty() {
             return Err("A project folder and indexed assets are required".into());
         }
-        let paths: Vec<_> = registry
-            .assets()
-            .iter()
-            .map(|(&id, asset)| (id, asset.source().to_owned()))
-            .collect();
         let cancel = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
         let changes = Arc::new(Mutex::new(BTreeSet::new()));
@@ -165,13 +212,14 @@ impl AssetWatch {
             .spawn(move || {
                 let scan = || -> Option<BTreeMap<AssetId, Stamp>> {
                     let mut observed = BTreeMap::new();
-                    for (id, path) in &paths {
+                    let completed = sources.visit(|id, path| {
                         if stop.load(Ordering::Acquire) {
-                            return None;
+                            return false;
                         }
-                        observed.insert(*id, stamp(&root, path, mode));
-                    }
-                    Some(observed)
+                        observed.insert(id, stamp(&root, path, mode));
+                        true
+                    });
+                    completed.then_some(observed)
                 };
                 let Some(initial) = scan() else {
                     return;
@@ -278,6 +326,36 @@ impl Drop for AssetWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_watch_keeps_its_original_registry_snapshot() {
+        let root = std::env::temp_dir().join(format!("gana-shared-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("source"), b"one").unwrap();
+        let mut registry = AssetRegistry::default();
+        let id = registry.register("source").unwrap();
+        let mut registry = Arc::new(registry);
+        let watch = AssetWatch::start_shared(&root, Arc::clone(&registry), Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&registry), 2);
+        Arc::make_mut(&mut registry).register("new-source").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !watch.ready() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::write(root.join("source"), b"longer").unwrap();
+        loop {
+            assert!(watch.request_scan());
+            thread::sleep(Duration::from_millis(20));
+            if watch.drain().contains(&id) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+        drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn content_stamps_detect_equal_length_edits_and_bound_reads() {
