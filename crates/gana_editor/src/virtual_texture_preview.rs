@@ -4,7 +4,7 @@ use gana_core::{
     VirtualTextureSource,
 };
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
 const PREVIEW_SIDE: u32 = 1024;
@@ -54,7 +54,7 @@ enum Entry {
 
 struct Job {
     generation: u64,
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     binding: VirtualTextureBinding,
 }
 
@@ -75,9 +75,14 @@ impl Worker {
             .spawn(move || {
                 while let Ok(job) = incoming.recv() {
                     let result = (|| {
-                        let path = job.root.join(&job.binding.manifest);
+                        let root = job
+                            .roots
+                            .iter()
+                            .find(|root| root.join(&job.binding.manifest).is_file())
+                            .ok_or("Virtual texture manifest not found")?;
+                        let path = root.join(&job.binding.manifest);
                         crate::virtual_texture_job::project_manifest(
-                            &job.root,
+                            root,
                             &path,
                             job.binding.channel,
                         )?;
@@ -103,7 +108,7 @@ impl Worker {
 
 #[derive(Default)]
 pub struct VirtualTexturePreview {
-    root: Option<PathBuf>,
+    roots: Vec<PathBuf>,
     bindings: Vec<VirtualTextureBinding>,
     lookup: BTreeMap<(u64, u32, MaterialTextureChannel), VirtualTextureBinding>,
     entries: BTreeMap<PreviewKey, (Entry, u64)>,
@@ -115,12 +120,12 @@ pub struct VirtualTexturePreview {
 
 impl VirtualTexturePreview {
     /// Poll once per frame. Returns true when shadow or texture caches changed.
-    pub fn begin_frame(&mut self, scene: &Scene, root: Option<&Path>) -> bool {
+    pub fn begin_frame(&mut self, scene: &Scene, roots: &[PathBuf]) -> bool {
         self.frame = self.frame.wrapping_add(1);
         self.pressure = false;
         let mut changed = false;
-        if self.root.as_deref() != root || self.bindings != scene.virtual_texture_bindings {
-            self.root = root.map(Path::to_owned);
+        if self.roots != roots || self.bindings != scene.virtual_texture_bindings {
+            self.roots = roots.to_owned();
             self.bindings.clone_from(&scene.virtual_texture_bindings);
             self.lookup = self
                 .bindings
@@ -158,9 +163,9 @@ impl VirtualTexturePreview {
         let Some(binding) = slot.and_then(|slot| self.lookup.get(&(mesh, slot, channel))) else {
             return (None, false);
         };
-        let Some(root) = &self.root else {
+        if self.roots.is_empty() {
             return (None, false);
-        };
+        }
         let key = (binding.manifest.clone(), channel.usage());
         if let Some((entry, used)) = self.entries.get_mut(&key) {
             *used = self.frame;
@@ -199,7 +204,7 @@ impl VirtualTexturePreview {
         };
         let job = Job {
             generation: self.generation,
-            root: root.clone(),
+            roots: self.roots.clone(),
             binding: binding.clone(),
         };
         match worker.jobs.try_send(job) {
@@ -220,7 +225,7 @@ impl VirtualTexturePreview {
     }
 
     pub fn warning(&self) -> Option<String> {
-        if self.root.is_none() && !self.bindings.is_empty() {
+        if self.roots.is_empty() && !self.bindings.is_empty() {
             return Some("Open the asset folder to preview virtual textures".into());
         }
         if self.pressure {
@@ -318,7 +323,7 @@ mod tests {
             })
             .unwrap();
         let mut cache = VirtualTexturePreview::default();
-        cache.begin_frame(&scene, Some(&root));
+        cache.begin_frame(&scene, std::slice::from_ref(&root));
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let (texture, pending) = cache.request(id, Some(0), MaterialTextureChannel::BaseColor);
@@ -328,10 +333,10 @@ mod tests {
             }
             assert!(pending && Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
-            cache.begin_frame(&scene, Some(&root));
+            cache.begin_frame(&scene, std::slice::from_ref(&root));
         }
         scene.virtual_texture_bindings.clear();
-        assert!(cache.begin_frame(&scene, Some(&root)));
+        assert!(cache.begin_frame(&scene, std::slice::from_ref(&root)));
         assert!(cache.texture_ids().next().is_none());
         assert!(cache
             .request(id, Some(0), MaterialTextureChannel::BaseColor)

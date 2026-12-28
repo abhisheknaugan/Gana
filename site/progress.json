@@ -1248,6 +1248,11 @@
             "evidence": "crates/gana_editor/src/virtual_texture_preview.rs#preview_worker_loads_project_binding_and_clears_on_change"
           },
           {
+            "name": "Package and verify virtual textures in portable scene bundles",
+            "status": "done",
+            "evidence": "crates/gana_assets/src/virtual_texture.rs#portable_bundle_preserves_products_and_rejects_conflicts"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

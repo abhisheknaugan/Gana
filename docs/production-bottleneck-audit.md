@@ -86,8 +86,10 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   stale registrations. The mesh inspector assigns and removes project-relative
   virtual maps with channel validation and undo. The editor displays a bounded
   preview mip assembled from checked pages on a worker. Windows GPU readback
-  verifies the preview upload. Full viewport page streaming, player integration,
-  bundle product copying and production GPU qualification remain open.
+  verifies the preview upload. Bundle saves copy checked products, and updates
+  reject conflicts with existing products. A relocation test verifies local
+  resolution and failed-copy isolation. Full viewport page streaming, player
+  integration and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

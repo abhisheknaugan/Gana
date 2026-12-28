@@ -1016,13 +1016,15 @@ fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
     };
     let Some(path) = path else { return false };
     let result = if path.is_dir() {
-        scene_io::update_bundle(&path, &e.scene)
+        let roots = e.virtual_texture_roots();
+        let roots: Vec<_> = roots.iter().map(|p| p.as_path()).collect();
+        gana_assets::update_bundle_with_virtual_textures(&path, &e.scene, &roots)
     } else {
         scene_io::save(&path, &e.scene)
     };
     match result {
         Ok(()) => {
-            e.path = Some(path);
+            e.set_scene_path(Some(path));
             e.dirty = false;
             e.status = "Scene saved".into();
             true
@@ -1046,9 +1048,11 @@ fn scene_bundle_dialog(hwnd: Handle, e: &mut Editor, save: bool) {
         ) else {
             return;
         };
-        match scene_io::save_bundle(&path, &e.scene) {
+        let roots = e.virtual_texture_roots();
+        let roots: Vec<_> = roots.iter().map(|p| p.as_path()).collect();
+        match gana_assets::save_bundle_with_virtual_textures(&path, &e.scene, &roots) {
             Ok(()) => {
-                e.path = Some(path);
+                e.set_scene_path(Some(path));
                 e.dirty = false;
                 e.status = "Scene bundle saved".into();
             }
@@ -2118,10 +2122,12 @@ fn assign_virtual_texture(
     slot: u32,
     channel: gana_core::MaterialTextureChannel,
 ) {
-    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
-        e.status = "Open the project folder before assigning a virtual texture".into();
+    let roots = e.virtual_texture_roots();
+    if roots.is_empty() {
+        e.status =
+            "Open a project folder or scene bundle before assigning a virtual texture".into();
         return;
-    };
+    }
     let Some(path) = choose_dialog(
         hwnd,
         false,
@@ -2131,15 +2137,27 @@ fn assign_virtual_texture(
     ) else {
         return;
     };
-    let result =
-        crate::virtual_texture_job::project_manifest(&root, &path, channel).and_then(|manifest| {
-            e.assign_virtual_texture(gana_core::VirtualTextureBinding {
-                mesh,
-                material: slot,
-                channel,
-                manifest,
+    let result = (|| {
+        let manifest = roots
+            .iter()
+            .find_map(|root| {
+                crate::virtual_texture_job::project_manifest(root, &path, channel).ok()
             })
-        });
+            .ok_or("Select a compatible virtual texture inside the bundle or project folder")?;
+        let selected = path.canonicalize().map_err(|error| error.to_string())?;
+        let resolved = roots
+            .iter()
+            .find_map(|root| root.join(&manifest).canonicalize().ok());
+        if resolved.as_ref() != Some(&selected) {
+            return Err("A different virtual texture already uses this relative path".into());
+        }
+        e.assign_virtual_texture(gana_core::VirtualTextureBinding {
+            mesh,
+            material: slot,
+            channel,
+            manifest,
+        })
+    })();
     if let Err(error) = result {
         e.status = error.clone();
         alert(hwnd, &error);

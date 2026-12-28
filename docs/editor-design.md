@@ -10,7 +10,8 @@ validate channel usage and support undo and redo. The viewport assembles a
 checked preview mip in the background and displays it through the existing
 material shaders. Preview images are up to 1024 pixels per side. The viewport
 reports missing project folders, failed reads and preview cache pressure.
-The runtime also supports opt-in virtual scene drawing. Full viewport page
+Scene bundles include referenced virtual products and can be reopened from a
+different folder. The runtime also supports opt-in virtual scene drawing. Full viewport page
 streaming and player integration remain open.
 
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene

@@ -199,7 +199,11 @@ pub unsafe fn virtual_texture_smoke() -> Result<(), String> {
             glGetIntegerv(0x8069, &mut previous);
         }
         let texture = loop {
-            VIRTUAL_PREVIEW.with(|preview| preview.borrow_mut().begin_frame(&scene, Some(&root)));
+            VIRTUAL_PREVIEW.with(|preview| {
+                preview
+                    .borrow_mut()
+                    .begin_frame(&scene, std::slice::from_ref(&root))
+            });
             UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
             if let Some(texture) =
                 virtual_texture_id(id, Some(0), gana_core::MaterialTextureChannel::BaseColor)
@@ -2899,10 +2903,9 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     }
     UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
     if VIRTUAL_PREVIEW.with(|preview| {
-        preview.borrow_mut().begin_frame(
-            e.render_scene(),
-            e.project_catalog.as_ref().map(|c| c.root.as_path()),
-        )
+        preview
+            .borrow_mut()
+            .begin_frame(e.render_scene(), &e.virtual_texture_roots())
     }) {
         shadows::invalidate();
     }

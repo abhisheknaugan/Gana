@@ -1648,6 +1648,7 @@ pub struct Editor {
     pub camera: Camera,
     pub mode: Mode,
     pub path: Option<PathBuf>,
+    scene_bundle_root: Option<PathBuf>,
     pub dirty: bool,
     pub status: String,
     pub edit: Option<Edit>,
@@ -1800,6 +1801,7 @@ impl Default for Editor {
             camera: Camera::default(),
             mode: Mode::Move,
             path: None,
+            scene_bundle_root: None,
             dirty: false,
             status: "Ready".into(),
             edit: None,
@@ -1872,6 +1874,24 @@ impl Default for Editor {
 }
 
 impl Editor {
+    /// Search bundle products before the open project content folder.
+    pub fn virtual_texture_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if let Some(path) = &self.scene_bundle_root {
+            roots.push(path.clone());
+        }
+        if let Some(catalog) = &self.project_catalog {
+            if !roots.contains(&catalog.root) {
+                roots.push(catalog.root.clone());
+            }
+        }
+        roots
+    }
+
+    pub fn set_scene_path(&mut self, path: Option<PathBuf>) {
+        self.scene_bundle_root = path.as_ref().filter(|path| path.is_dir()).cloned();
+        self.path = path;
+    }
     /// Scene used for world rendering. Play owns its mutable simulation snapshot.
     pub fn render_scene(&self) -> &gana_core::Scene {
         self.play.as_ref().map_or(&self.scene, |play| play.scene())
@@ -6002,7 +6022,7 @@ impl Editor {
         self.hlod_preview = false;
         self.hlod_dirty = false;
         self.scene = scene;
-        self.path = path;
+        self.set_scene_path(path);
         self.selected = None;
         self.point_light_index = None;
         self.spot_light_index = None;

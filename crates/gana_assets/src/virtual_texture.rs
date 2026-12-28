@@ -297,6 +297,211 @@ impl VirtualTextureSource for FileVirtualTexture {
     }
 }
 
+/// Copy checked virtual products into a bundle using their project-relative paths.
+/// Existing files are verified and never overwritten. The manifest is installed
+/// after its pages, so a failed copy cannot replace a referenced product.
+pub fn copy_scene_virtual_textures(
+    scene: &gana_core::Scene,
+    source_roots: &[&Path],
+    destination: &Path,
+) -> Result<(), String> {
+    use std::io::Write;
+    scene.validate_virtual_texture_bindings()?;
+    if scene.virtual_texture_bindings.is_empty() {
+        return Ok(());
+    }
+    let destination = destination.canonicalize().map_err(|e| e.to_string())?;
+    let mut products = BTreeMap::new();
+    for binding in &scene.virtual_texture_bindings {
+        if let Some(usage) = products.insert(binding.manifest.as_str(), binding.channel.usage()) {
+            if usage != binding.channel.usage() {
+                return Err(format!(
+                    "Virtual texture usage mismatch for {}",
+                    binding.manifest
+                ));
+            }
+        }
+    }
+    for (manifest, usage) in products {
+        let source_path = source_roots
+            .iter()
+            .find_map(|root| {
+                let root = root.canonicalize().ok()?;
+                let path = root.join(manifest).canonicalize().ok()?;
+                (path.starts_with(&root) && path.is_file()).then_some(path)
+            })
+            .ok_or_else(|| format!("Missing virtual texture {manifest}"))?;
+        let source = FileVirtualTexture::open(&source_path)?;
+        if source.usage != usage {
+            return Err(format!("Virtual texture usage mismatch for {manifest}"));
+        }
+        let manifest_bytes = super::read_file(&source_path, 8 * 1024 * 1024)?;
+        let relative = Path::new(manifest);
+        let mut parent = destination.clone();
+        if let Some(parts) = relative.parent() {
+            for part in parts.components() {
+                let std::path::Component::Normal(part) = part else {
+                    return Err("Invalid virtual texture path".into());
+                };
+                parent.push(part);
+                match std::fs::create_dir(&parent) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if !std::fs::symlink_metadata(&parent)
+                            .map_err(|e| e.to_string())?
+                            .file_type()
+                            .is_dir()
+                        {
+                            return Err(
+                                "Virtual texture destination contains a non-directory".into()
+                            );
+                        }
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+        let target = destination.join(relative);
+        let existing_manifest = match std::fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                if !meta.file_type().is_file()
+                    || super::read_file(&target, 8 * 1024 * 1024)? != manifest_bytes
+                {
+                    return Err(format!(
+                        "Virtual texture destination conflicts with {manifest}"
+                    ));
+                }
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut written = Vec::new();
+        let result = (|| {
+            for (&(mip, x, y), &expected) in &source.pages {
+                let name = page_name(mip, x, y);
+                let src = source.directory.join(&name);
+                let dst = parent.join(&name);
+                match std::fs::symlink_metadata(&dst) {
+                    Ok(meta) => {
+                        if !meta.file_type().is_file() {
+                            return Err("Invalid virtual texture destination page".into());
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        if existing_manifest {
+                            return Err("Existing virtual texture is incomplete".into());
+                        }
+                        if !std::fs::symlink_metadata(&src)
+                            .map_err(|e| e.to_string())?
+                            .file_type()
+                            .is_file()
+                        {
+                            return Err("Invalid virtual texture source page".into());
+                        }
+                        let bytes = super::read_file(&src, 8 * 1024 * 1024)?;
+                        let mut file = std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&dst)
+                            .map_err(|e| e.to_string())?;
+                        written.push(dst.clone());
+                        file.write_all(&bytes)
+                            .and_then(|()| file.sync_all())
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+                let page = super::import_png_texture(&dst)?;
+                if page.width() != source.tile
+                    || page.height() != source.tile
+                    || page.content_id() != expected
+                {
+                    return Err("Virtual texture destination page checksum mismatch".into());
+                }
+            }
+            if !existing_manifest {
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&target)
+                    .map_err(|e| e.to_string())?;
+                written.push(target.clone());
+                file.write_all(&manifest_bytes)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|e| e.to_string())?;
+                drop(file);
+                let copied = FileVirtualTexture::open(&target)?;
+                if copied.width != source.width
+                    || copied.height != source.height
+                    || copied.tile != source.tile
+                    || copied.usage != source.usage
+                    || copied.pages != source.pages
+                {
+                    return Err("Virtual texture manifest changed during copy".into());
+                }
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for path in written.into_iter().rev() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        result?;
+    }
+    Ok(())
+}
+
+/// Save a portable bundle, publishing the directory only after products are copied.
+pub fn save_bundle_with_virtual_textures(
+    directory: &Path,
+    scene: &gana_core::Scene,
+    source_roots: &[&Path],
+) -> Result<(), String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    if std::fs::symlink_metadata(directory).is_ok() {
+        return Err("Scene bundle destination already exists".into());
+    }
+    let parent = directory
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let staging = parent.join(format!(".gana-bundle-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let bundle = staging.join("bundle");
+        gana_core::scene_io::save_bundle(&bundle, scene)?;
+        copy_scene_virtual_textures(scene, source_roots, &bundle)?;
+        if std::fs::symlink_metadata(directory).is_ok() {
+            return Err("Scene bundle destination already exists".into());
+        }
+        std::fs::rename(bundle, directory).map_err(|e| e.to_string())
+    })();
+    if let (Ok(staged), Ok(parent)) = (staging.canonicalize(), parent.canonicalize()) {
+        if staged.parent() == Some(parent.as_path()) && staged.file_name() == staging.file_name() {
+            let _ = std::fs::remove_dir_all(staged);
+        }
+    }
+    result
+}
+
+/// Install products before replacing the bundle manifest. Old products remain
+/// available to readers holding the previous manifest.
+pub fn update_bundle_with_virtual_textures(
+    directory: &Path,
+    scene: &gana_core::Scene,
+    source_roots: &[&Path],
+) -> Result<(), String> {
+    gana_core::scene_io::load_bundle(directory)?;
+    copy_scene_virtual_textures(scene, source_roots, directory)?;
+    gana_core::scene_io::update_bundle(directory, scene)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +509,75 @@ mod tests {
         Material, MaterialTextureChannel, Mesh, MeshAsset, Scene, VirtualTextureBinding,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn portable_bundle_preserves_products_and_rejects_conflicts() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-portable-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let project = root.join("project");
+        let other = root.join("other");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let input = root.join("source.png");
+        let image = Texture::new(2, 2, [20, 40, 80, 255].repeat(4)).unwrap();
+        std::fs::write(&input, super::super::encode_png_texture(&image)).unwrap();
+        build_virtual_texture(&input, &project.join("product"), 32, TextureUsage::Color).unwrap();
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        let binding = VirtualTextureBinding {
+            mesh,
+            material: 0,
+            channel: MaterialTextureChannel::BaseColor,
+            manifest: "product/pages.gvt".into(),
+        };
+        scene.set_virtual_texture_binding(binding.clone()).unwrap();
+        let bundle = root.join("bundle");
+        save_bundle_with_virtual_textures(&bundle, &scene, &[&project]).unwrap();
+        assert!(save_bundle_with_virtual_textures(&bundle, &scene, &[&project]).is_err());
+        let relocated = root.join("relocated");
+        std::fs::rename(&bundle, &relocated).unwrap();
+        let loaded = gana_core::scene_io::load_bundle(&relocated).unwrap();
+        assert_eq!(
+            loaded.virtual_texture_bindings,
+            scene.virtual_texture_bindings
+        );
+        let resolved = resolve_virtual_texture_bindings(&loaded, &relocated).unwrap();
+        assert_eq!(
+            resolved[0].source.read_page(0, 0, 0).unwrap().pixels()[..4],
+            [20, 40, 80, 255]
+        );
+        update_bundle_with_virtual_textures(&relocated, &scene, &[&relocated]).unwrap();
+        let different = Texture::new(2, 2, [90, 80, 70, 255].repeat(4)).unwrap();
+        std::fs::write(&input, super::super::encode_png_texture(&different)).unwrap();
+        build_virtual_texture(&input, &other.join("product"), 32, TextureUsage::Color).unwrap();
+        assert!(
+            update_bundle_with_virtual_textures(&relocated, &scene, &[&other, &relocated]).is_err()
+        );
+        assert_eq!(
+            resolve_virtual_texture_bindings(&scene, &relocated).unwrap()[0]
+                .source
+                .read_page(0, 0, 0)
+                .unwrap()
+                .pixels()[..4],
+            [20, 40, 80, 255]
+        );
+        std::fs::write(project.join("product").join(page_name(0, 0, 0)), b"invalid").unwrap();
+        let failed = root.join("failed");
+        assert!(save_bundle_with_virtual_textures(&failed, &scene, &[&project]).is_err());
+        assert!(!failed.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn scene_bindings_share_checked_products_and_reject_wrong_usage() {
