@@ -380,7 +380,7 @@ asynchronously. Blank GPU values mean the query ring was busy or the result did
 not arrive before the final timeout.
 
 `shadow_cpu_ns` measures the directional shadow pass, including cache checks.
-The final `shadow_gpu_ns` column reports its asynchronous GPU timestamp interval.
+The `shadow_gpu_ns` column reports its asynchronous GPU timestamp interval.
 Blank values indicate unavailable or busy timestamp queries. Cached maps may
 produce very small or zero intervals. The interval can include GPU idle time
 while CPU preparation runs and does not measure GPU utilization.
@@ -396,6 +396,23 @@ These counters exclude allocation without initial data, GPU copies, uniform
 updates, framebuffer storage and driver overhead. Upload CPU time is included
 in render submission time. Use the same workload, build profile, hardware and
 settings for comparisons.
+
+Virtual texture profiles append preparation CPU time, requested and scheduled
+pages, uploads, evictions, atlas upload bytes, table upload bytes and table
+region counts. Atlas and table payload columns estimate allocated RGBA storage
+and exclude driver overhead. Preparation time includes planning, polling and GL
+submission without waiting for GPU completion. The counts exclude initial root
+and table installation. A blank preparation time means no virtual texture pass
+was recorded. The total GPU interval still includes rendering and any idle time
+inside the command interval.
+The coarsened texture count and maximum global mip bias expose the detail
+trade-off made when combined visible UV patches exceed their atlas share.
+The bias is additional to each mesh's screen-footprint and local budget choice.
+
+Run the disk-backed moving reference with
+`cargo test --release -p gana_player --test virtual_texture_profile moving_virtual_texture_profile_gpu -- --ignored --nocapture`.
+It requires an interactive Windows OpenGL session and creates temporary texture
+products. It reports observed work and CPU percentiles on the current device.
 
 World captures also print streaming statistics to standard error. Queue time
 measures submission to worker start, and worker time covers the loader call,

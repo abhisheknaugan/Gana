@@ -93,8 +93,9 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   GPU atlases. It reuses residency for depth rendering and reports failed reads.
   Windows pixel smoke covers shared atlas tables and exported player streaming.
   A Windows release CPU run planned requests for 32 synthetic textures across
-  1,024 instances over 100 frames. Median planning time was 163.1 µs and p95
-  was 171.2 µs. Requests coarsen when the visible working set exceeds its
+  1,024 instances over 100 frames. The earlier median planning time was 163.1 µs
+  and p95 was 171.2 µs. Combined texture budgeting measured 171.8 µs median
+  and 181.9 µs p95 on the same synthetic CPU fixture. Requests coarsen when the visible working set exceeds its
   share of available slots. The test excludes page reads, GPU uploads and drawing.
   Oversized UV ranges stop enumerating pages once the slot budget is exceeded.
   Run `cargo test --release -p gana_runtime --lib projected_virtual_requests_scale_benchmark -- --ignored --nocapture`.
@@ -112,7 +113,15 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   884 µs for the regions of one mip 6 page. This excludes GPU transfers, IO
   and drawing. Coarse updates may cover large regions. Run
   `cargo test --release -p gana_runtime --lib virtual_page_table_region_benchmark -- --ignored --nocapture`.
-  Production GPU qualification remains open.
+  A moving Windows release reference uses 64 UV patches, four 1024-square
+  products and 180 frames. On RTX 4070, per-mesh budgeting produced 254 uploads
+  and 194 evictions. Budgeting the combined per-texture working set including
+  ancestors produced 64 uploads and 4 evictions. Preparation CPU p95 was
+  142.5 µs in the later run, with a maximum additional global mip bias of 3.
+  The bias reduces detail under pressure. IO scheduling can change counts between
+  runs. GPU query intervals cover the whole frame. Run
+  `cargo test --release -p gana_player --test virtual_texture_profile moving_virtual_texture_profile_gpu -- --ignored --nocapture`.
+  Broader hardware, visual quality and sustained production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

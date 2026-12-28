@@ -122,6 +122,67 @@ fn budgeted_axes(
     }
 }
 
+#[derive(Clone, Copy)]
+struct TextureDemand {
+    bounds: [[f32; 2]; 2],
+    mip: u8,
+    pixels: f32,
+}
+
+// Budget the union of all visible UV patches for a texture, including the
+// ancestors needed for fallback. Per-mesh budgets can oversubscribe the atlas.
+fn texture_working_set(
+    texture: u64,
+    info: VirtualTextureInfo,
+    demands: &[TextureDemand],
+    slots: usize,
+) -> (BTreeMap<TexturePage, f32>, u8) {
+    if slots == 0 {
+        return (BTreeMap::new(), info.root());
+    }
+    for bias in 0..=info.root() {
+        let mut occupied = BTreeSet::new();
+        let mut leaves = BTreeMap::<TexturePage, f32>::new();
+        let mut overflow = false;
+        'demands: for demand in demands {
+            let mip = demand.mip.saturating_add(bias).min(info.root());
+            let (mip, xs, ys) = budgeted_axes(info, demand.bounds, mip, slots);
+            if mip == info.root() {
+                continue;
+            }
+            let total = xs.len().saturating_mul(ys.len());
+            let priority = demand.pixels / total.max(1) as f32;
+            for &y in &ys {
+                for &x in &xs {
+                    let page = TexturePage { texture, mip, x, y };
+                    leaves
+                        .entry(page)
+                        .and_modify(|p| *p = p.max(priority))
+                        .or_insert(priority);
+                    let mut ancestor = page;
+                    while ancestor.mip < info.root() {
+                        occupied.insert(ancestor);
+                        if occupied.len() > slots {
+                            overflow = true;
+                            break 'demands;
+                        }
+                        ancestor = TexturePage {
+                            mip: ancestor.mip + 1,
+                            x: ancestor.x / 2,
+                            y: ancestor.y / 2,
+                            ..ancestor
+                        };
+                    }
+                }
+            }
+        }
+        if !overflow {
+            return (leaves, bias);
+        }
+    }
+    (BTreeMap::new(), info.root())
+}
+
 pub(crate) struct RequestView<'a> {
     pub scene: &'a Scene,
     pub geometry: &'a Scene,
@@ -134,12 +195,16 @@ pub(crate) struct RequestView<'a> {
 pub(crate) struct RequestPlanner {
     projection: TextureProjection,
     bounds: BTreeMap<u64, [[f32; 2]; 2]>,
-    frame: u64,
+    coarsened_textures: usize,
+    max_mip_bias: u8,
 }
 
 impl RequestPlanner {
+    pub fn quality_pressure(&self) -> (usize, u8) {
+        (self.coarsened_textures, self.max_mip_bias)
+    }
     /// Plan bounded requests using visible batches and conservative mesh UV bounds.
-    /// A rotating starting page distributes work across large UV ranges over frames.
+    /// Each texture's combined visible working set is budgeted before prioritization.
     pub fn plan(
         &mut self,
         registry: &SceneVirtualTextures,
@@ -154,7 +219,8 @@ impl RequestPlanner {
             matrix,
             viewport,
         } = view;
-        self.frame = self.frame.wrapping_add(1);
+        self.coarsened_textures = 0;
+        self.max_mip_bias = 0;
         let mut by_mesh = BTreeMap::<u64, BTreeSet<u64>>::new();
         for binding in &scene.virtual_texture_bindings {
             if let Some(id) = registry.texture(binding.mesh, binding.material, binding.channel) {
@@ -176,7 +242,7 @@ impl RequestPlanner {
             .collect();
         let available = slots.saturating_sub(registry.textures().count());
         let share = available / visible_textures.len().max(1);
-        let mut candidates = TopRequests::new(limit);
+        let mut demands = BTreeMap::<u64, Vec<TextureDemand>>::new();
         for &mesh in &meshes {
             let Some(textures) = by_mesh.get(&mesh) else {
                 continue;
@@ -203,26 +269,23 @@ impl RequestPlanner {
                 let info = registry
                     .info(texture)
                     .ok_or("Missing virtual texture metadata")?;
-                let (mip, xs, ys) = budgeted_axes(info, bounds, requested_mip(info, pixels), share);
-                if mip == info.root() {
-                    continue;
-                }
-                let total = xs.len().saturating_mul(ys.len());
-                if total == 0 {
-                    continue;
-                }
-                let start = (self.frame.wrapping_mul(limit as u64) % total as u64) as usize;
-                let priority = (pixels[0] * pixels[1]).clamp(1., 1e12) / total as f32;
-                for offset in 0..total.min(limit) {
-                    let index = (start + offset) % total;
-                    let page = TexturePage {
-                        texture,
-                        mip,
-                        x: xs[index % xs.len()],
-                        y: ys[index / xs.len()],
-                    };
-                    candidates.insert(page, !registry.is_resident(page), priority);
-                }
+                demands.entry(texture).or_default().push(TextureDemand {
+                    bounds,
+                    mip: requested_mip(info, pixels),
+                    pixels: (pixels[0] * pixels[1]).clamp(1., 1e12),
+                });
+            }
+        }
+        let mut candidates = TopRequests::new(limit);
+        for (texture, demands) in demands {
+            let info = registry
+                .info(texture)
+                .ok_or("Missing virtual texture metadata")?;
+            let (pages, bias) = texture_working_set(texture, info, &demands, share);
+            self.coarsened_textures += usize::from(bias > 0);
+            self.max_mip_bias = self.max_mip_bias.max(bias);
+            for (page, priority) in pages {
+                candidates.insert(page, !registry.is_resident(page), priority);
             }
         }
         self.bounds.retain(|id, _| meshes.contains(id));
@@ -282,6 +345,48 @@ mod tests {
             budgeted_axes(info, [[0., 0.], [1., 1.]], 0, 0).0,
             info.root()
         );
+    }
+
+    #[test]
+    fn combined_uv_patches_fit_the_texture_share_with_ancestors() {
+        let info = VirtualTextureInfo {
+            width: 1024,
+            height: 1024,
+            tile: 64,
+        };
+        let demands: Vec<_> = (0..64)
+            .map(|i| {
+                let u = (i % 8) as f32 / 8.;
+                let v = (i / 8) as f32 / 8.;
+                TextureDemand {
+                    bounds: [[u, v], [u + 0.125, v + 0.125]],
+                    mip: 0,
+                    pixels: 100.,
+                }
+            })
+            .collect();
+        let (pages, bias) = texture_working_set(7, info, &demands, 15);
+        assert!(bias > 0);
+        assert!(!pages.is_empty());
+        assert!(pages.keys().all(|p| p.mip > 0));
+        let mut occupied = BTreeSet::new();
+        for &page in pages.keys() {
+            let mut p = page;
+            while p.mip < info.root() {
+                occupied.insert(p);
+                p = TexturePage {
+                    mip: p.mip + 1,
+                    x: p.x / 2,
+                    y: p.y / 2,
+                    ..p
+                };
+            }
+        }
+        assert!(occupied.len() <= 15);
+        assert!(texture_working_set(7, info, &demands, 0).0.is_empty());
+        let (single, bias) = texture_working_set(7, info, &demands[..1], 64);
+        assert_eq!(bias, 0);
+        assert!(single.keys().all(|p| p.mip == 0));
     }
 
     #[test]

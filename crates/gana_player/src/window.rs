@@ -319,6 +319,9 @@ fn run_inner(
         };
         let mut lights = PlayerLighting::new(&mut program, clustered);
         let mut profile = FrameProfile::new(profile_frames)?;
+        if let Some(textures) = &mut virtual_textures {
+            textures.set_profiling(profile.is_some());
+        }
         let (mut yaw, mut pitch) = package
             .scene
             .player_start
@@ -795,6 +798,7 @@ fn run_inner(
                     worker.cancel()?;
                 }
             }
+            let mut virtual_frame = gana_runtime::GlVirtualTextureFrame::default();
             if let Some(PreparedHlod {
                 scene,
                 tree,
@@ -832,6 +836,7 @@ fn run_inner(
                         |_| true,
                     )?;
                     virtual_pages_uploaded += streaming.uploaded;
+                    virtual_frame = streaming;
                 } else {
                     renderer.render_world_hlod(
                         scene,
@@ -883,6 +888,7 @@ fn run_inner(
                         |_| true,
                     )?;
                     virtual_pages_uploaded += streaming.uploaded;
+                    virtual_frame = streaming;
                 } else {
                     renderer.render_world_hlod(
                         session.scene(),
@@ -915,6 +921,7 @@ fn run_inner(
                         |id| session.object_visible(id),
                     )?;
                     virtual_pages_uploaded += streaming.uploaded;
+                    virtual_frame = streaming;
                 } else if session.graph_state().is_some() {
                     renderer.render_world_filtered(
                         session.scene(),
@@ -937,6 +944,9 @@ fn run_inner(
                         &frame,
                     )?;
                 }
+            }
+            if let (Some(profile), Some(textures)) = (&mut profile, &virtual_textures) {
+                profile.record_virtual_textures(virtual_frame, textures.memory());
             }
             if let Some(virtual_textures) = &virtual_textures {
                 let errors = virtual_textures.errors();

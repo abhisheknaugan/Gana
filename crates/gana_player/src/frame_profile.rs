@@ -2,7 +2,8 @@
 use crate::gl;
 use crate::pass_timer::PassTimer;
 use gana_runtime::{
-    GlFrameTimer, GlTransferCapture, GlTransferStats, GlVegetationFrame, WorldStreamMetrics,
+    GlFrameTimer, GlTransferCapture, GlTransferStats, GlVegetationFrame, GlVirtualTextureFrame,
+    GlVirtualTextureMemory, WorldStreamMetrics,
 };
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,8 @@ pub(crate) struct FrameProfile {
     vegetation_gpu: BTreeMap<u64, u64>,
     vegetation_work: Vec<VegetationWork>,
     current_vegetation: VegetationWork,
+    virtual_work: Vec<Option<(GlVirtualTextureFrame, GlVirtualTextureMemory)>>,
+    current_virtual: Option<(GlVirtualTextureFrame, GlVirtualTextureMemory)>,
     transfers: Vec<GlTransferStats>,
     capture: Option<GlTransferCapture>,
     gpu: BTreeMap<u64, u64>,
@@ -94,6 +97,8 @@ impl FrameProfile {
             vegetation_gpu: BTreeMap::new(),
             vegetation_work: Vec::with_capacity(target),
             current_vegetation: VegetationWork::default(),
+            virtual_work: Vec::with_capacity(target),
+            current_virtual: None,
             transfers: Vec::with_capacity(target),
             capture: None,
             gpu: BTreeMap::new(),
@@ -179,6 +184,14 @@ impl FrameProfile {
         };
     }
 
+    pub(crate) fn record_virtual_textures(
+        &mut self,
+        frame: GlVirtualTextureFrame,
+        memory: GlVirtualTextureMemory,
+    ) {
+        self.current_virtual = Some((frame, memory));
+    }
+
     pub(crate) fn presented(&mut self) -> Result<(), String> {
         let start = self.cycle.take().ok_or("Frame cycle was not started")?;
         if self.cpu.len() != self.wall.len() + 1 {
@@ -208,6 +221,7 @@ impl FrameProfile {
             .push(std::mem::take(&mut self.vegetation_ns));
         self.vegetation_work
             .push(std::mem::take(&mut self.current_vegetation));
+        self.virtual_work.push(self.current_virtual.take());
         self.transfers
             .push(self.capture.take().ok_or("No transfer capture")?.finish());
         if self.querying {
@@ -250,7 +264,7 @@ impl FrameProfile {
         if self.wall.len() != self.cpu.len() || self.residency.len() != self.cpu.len() {
             return Err("Frame profile contains an unpresented frame".into());
         }
-        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes,shadow_gpu_ns");
+        println!("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes,shadow_gpu_ns,virtual_prepare_ns,virtual_requested,virtual_scheduled,virtual_uploaded,virtual_evicted,virtual_page_bytes,virtual_table_bytes,virtual_table_regions,virtual_atlas_payload,virtual_table_payload,virtual_coarsened_textures,virtual_max_mip_bias");
         for (frame, cpu) in self.cpu.iter().enumerate() {
             let gpu = self
                 .gpu
@@ -266,6 +280,7 @@ impl FrameProfile {
                 .map_or(String::new(), u64::to_string);
             let transfer = self.transfers[frame];
             let vegetation = self.vegetation_work[frame];
+            let virtual_csv = virtual_csv(self.virtual_work[frame]);
             let uploads = transfer
                 .bytes
                 .into_iter()
@@ -275,7 +290,7 @@ impl FrameProfile {
                 .collect::<Vec<_>>()
                 .join(",");
             println!(
-                "{frame},{cpu},{gpu},{},{},{uploads},{},{},{vegetation_gpu},{},{},{},{},{},{shadow_gpu}",
+                "{frame},{cpu},{gpu},{},{},{uploads},{},{},{vegetation_gpu},{},{},{},{},{},{shadow_gpu},{virtual_csv}",
                 self.wall[frame],
                 self.residency[frame],
                 self.shadow[frame],
@@ -305,6 +320,22 @@ impl FrameProfile {
         let shadow_gpu = summary(&mut self.shadow_gpu.values().copied().collect());
         let vegetation_cpu = summary(&mut self.vegetation_cpu.clone());
         let vegetation_gpu = summary(&mut self.vegetation_gpu.values().copied().collect());
+        let virtual_cpu = summary(
+            &mut self
+                .virtual_work
+                .iter()
+                .flatten()
+                .filter_map(|(frame, _)| frame.prepare_cpu_ns)
+                .collect(),
+        );
+        let virtual_bytes = self
+            .virtual_work
+            .iter()
+            .flatten()
+            .fold(0usize, |sum, (frame, _)| {
+                sum.saturating_add(frame.page_bytes)
+                    .saturating_add(frame.table_bytes)
+            });
         eprintln!(
             "Frame profile ns p50/p95/p99/max: CPU {cpu:?}, GPU {gpu:?}, wall {wall:?}, residency {residency:?}, shadow {shadow:?}, GPU samples {}/{}",
             self.gpu.len(),
@@ -322,6 +353,9 @@ impl FrameProfile {
             "Vegetation ns p50/p95/p99/max: CPU {vegetation_cpu:?}, GPU {vegetation_gpu:?}, GPU samples {}",
             self.vegetation_gpu.len()
         );
+        if self.virtual_work.iter().any(Option::is_some) {
+            eprintln!("Virtual texture preparation ns p50/p95/p99/max: {virtual_cpu:?}, submitted payload {virtual_bytes} bytes");
+        }
         if let Some(stream) = streaming {
             eprintln!(
                 "World streaming: loaded {}, failed {}, worker samples {}, queue p50/p95 {:?}/{:?}, worker p50/p95/max {:?}/{:?}/{:?}, load p50/p95/max {:?}/{:?}/{:?}",
@@ -335,6 +369,59 @@ impl FrameProfile {
     }
 }
 
+fn virtual_csv(work: Option<(GlVirtualTextureFrame, GlVirtualTextureMemory)>) -> String {
+    let (frame, memory) = work.unwrap_or_default();
+    let cpu = frame
+        .prepare_cpu_ns
+        .map_or(String::new(), |ns| ns.to_string());
+    format!(
+        "{cpu},{},{},{},{},{},{},{},{},{},{},{}",
+        frame.requested,
+        frame.scheduled,
+        frame.uploaded,
+        frame.evicted,
+        frame.page_bytes,
+        frame.table_bytes,
+        frame.table_regions,
+        memory.atlas_bytes,
+        memory.table_bytes,
+        frame.coarsened_textures,
+        frame.max_mip_bias
+    )
+}
+
 fn nanos(duration: Duration) -> u64 {
     duration.as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtual_csv_preserves_missing_timing_and_payload_units() {
+        assert_eq!(virtual_csv(None), ",0,0,0,0,0,0,0,0,0,0,0");
+        let frame = GlVirtualTextureFrame {
+            requested: 4,
+            scheduled: 3,
+            uploaded: 2,
+            evicted: 1,
+            page_bytes: 8192,
+            table_bytes: 128,
+            table_regions: 3,
+            coarsened_textures: 2,
+            max_mip_bias: 1,
+            prepare_cpu_ns: Some(900),
+            ..Default::default()
+        };
+        let memory = GlVirtualTextureMemory {
+            atlas_bytes: 65536,
+            table_bytes: 4096,
+            slots: 8,
+        };
+        assert_eq!(
+            virtual_csv(Some((frame, memory))),
+            "900,4,3,2,1,8192,128,3,65536,4096,2,1"
+        );
+    }
 }

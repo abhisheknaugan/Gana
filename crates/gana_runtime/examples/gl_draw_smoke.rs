@@ -1118,6 +1118,7 @@ mod windows {
                     },
                 )?
             };
+            streaming.set_profiling(true);
             let batches = [RenderBatch {
                 mesh: id,
                 ..textured_batches[0].clone()
@@ -1132,6 +1133,13 @@ mod windows {
                     [128, 128],
                 )?;
                 if stats.uploaded > 0 {
+                    if stats.prepare_cpu_ns.is_none()
+                        || stats.page_bytes != stats.uploaded * 32 * 32 * 4
+                        || stats.table_bytes == 0
+                        || stats.table_regions < stats.tables_uploaded
+                    {
+                        return Err(format!("Invalid virtual texture frame metrics: {stats:?}"));
+                    }
                     break;
                 }
                 if std::time::Instant::now() >= deadline {

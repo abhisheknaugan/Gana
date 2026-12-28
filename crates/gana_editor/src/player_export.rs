@@ -246,6 +246,67 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
         if !stdout.contains("Player virtual texture streaming verified") {
             return Err("Exported player did not verify virtual texture streaming".into());
         }
+        // Capture a second run to files so the profile cannot fill a pipe while
+        // the process is being monitored. The package uses the same checked asset.
+        let csv_path = scratch.join("virtual-profile.csv");
+        let log_path = scratch.join("virtual-profile.log");
+        let mut capture = Command::new(&player)
+            .args(["--profile-frames", "60"])
+            .stdout(std::fs::File::create(&csv_path).map_err(|e| e.to_string())?)
+            .stderr(std::fs::File::create(&log_path).map_err(|e| e.to_string())?)
+            .spawn()
+            .map_err(|e| format!("Could not profile exported player: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let status = loop {
+            match capture.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => break status,
+                None if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+                None => {
+                    let _ = capture.kill();
+                    let _ = capture.wait();
+                    return Err("Exported player profile timed out".into());
+                }
+            }
+        };
+        if !status.success() {
+            return Err(format!(
+                "Exported player profile failed: {}",
+                std::fs::read_to_string(&log_path).unwrap_or_default()
+            ));
+        }
+        let csv = std::fs::read_to_string(&csv_path).map_err(|e| e.to_string())?;
+        let mut lines = csv.lines();
+        let header = lines
+            .find(|line| line.starts_with("frame,cpu_render_ns,"))
+            .ok_or("Player profile is missing its CSV header")?;
+        let columns: Vec<_> = header.split(',').collect();
+        let column = |name| {
+            columns
+                .iter()
+                .position(|value| *value == name)
+                .ok_or_else(|| format!("Player profile is missing {name}"))
+        };
+        let cpu = column("virtual_prepare_ns")?;
+        let uploaded = column("virtual_uploaded")?;
+        let bytes = column("virtual_table_bytes")?;
+        let atlas = column("virtual_atlas_payload")?;
+        let rows: Vec<Vec<_>> = lines.map(|line| line.split(',').collect()).collect();
+        let positive = |index: usize| {
+            rows.iter().any(|row| {
+                row.get(index)
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .is_some_and(|value| value > 0)
+            })
+        };
+        if rows.len() != 60
+            || !positive(cpu)
+            || !positive(uploaded)
+            || !positive(bytes)
+            || !positive(atlas)
+        {
+            return Err("Player profile did not report virtual texture work".into());
+        }
+        println!("Exported player virtual texture profile verified (60 frames)");
         Ok(())
     })();
     let cleanup = std::fs::remove_dir_all(&scratch).map_err(|error| error.to_string());

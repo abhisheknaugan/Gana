@@ -55,6 +55,13 @@ with subimage operations. A table is unavailable for binding until every dirty
 region succeeds, and failed updates retain their dirty pages for retry. Coarse
 pages can still affect large regions. Full table generation remains the reference
 path for initialization and validation.
+The player can enable render-thread preparation timing for frame captures.
+Per-frame counters distinguish physical page payload, table region payload,
+evictions and allocated atlas and table storage. They exclude driver overhead.
+The request planner budgets the union of visible UV patches per texture,
+including fallback ancestors. It increases the global mip bias when that union
+exceeds its share of the atlas. This can reduce detail on nearby patches, so
+profiling reports the number of coarsened textures and maximum global bias.
 GPU budgets include atlas layouts and tables. Shadow rendering reuses the same
 residency and invalidates its cache when mappings change. The editor uses the
 same streamer for visible material bindings and invalidates shadow caches when

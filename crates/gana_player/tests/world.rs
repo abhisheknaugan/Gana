@@ -1998,6 +1998,19 @@ fn world_cli_checks_routes_and_rejects_invalid_arguments() {
 }
 
 #[cfg(windows)]
+fn profile_rows(stdout: &str) -> Vec<&str> {
+    let mut lines = stdout.lines();
+    let header = lines
+        .find(|line| line.starts_with("frame,cpu_render_ns,"))
+        .expect("profile header");
+    assert!(header.contains(",shadow_gpu_ns,virtual_prepare_ns,"));
+    let count = header.split(',').count();
+    let rows: Vec<_> = lines.filter(|line| !line.is_empty()).collect();
+    assert!(rows.iter().all(|row| row.split(',').count() == count));
+    rows
+}
+
+#[cfg(windows)]
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session"]
 fn dense_vegetation_frame_profile_gpu() {
@@ -2041,10 +2054,7 @@ fn dense_vegetation_profile(moving: bool) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let (_, csv) = stdout
-        .split_once("vegetation_instance_bytes,shadow_gpu_ns\n")
-        .expect("profile header");
-    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    let rows = profile_rows(&stdout);
     assert_eq!(rows.len(), 180);
     let mut peak_visible = 0;
     let mut peak_tested = 0;
@@ -2061,7 +2071,7 @@ fn dense_vegetation_profile(moving: bool) {
     let mut shadow_gpu_samples = 0;
     for (index, row) in rows.into_iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 26);
+        assert_eq!(columns.len(), 38);
         let pending = columns[20].parse::<usize>().unwrap();
         let frame_loaded = columns[21].parse::<usize>().unwrap();
         loaded += frame_loaded;
@@ -2153,15 +2163,12 @@ fn vegetation_frame_profile_gpu() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let (_, csv) = stdout
-        .split_once("vegetation_instance_bytes,shadow_gpu_ns\n")
-        .expect("profile header");
-    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    let rows = profile_rows(&stdout);
     assert_eq!(rows.len(), 8, "{stdout}");
     let mut gpu_samples = 0;
     for row in rows {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 26);
+        assert_eq!(columns.len(), 38);
         assert!(columns[18].parse::<u64>().unwrap() > 0);
         if !columns[19].is_empty() {
             columns[19].parse::<u64>().unwrap();
@@ -2190,16 +2197,13 @@ fn world_frame_profile_gpu() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let (_, csv) = stdout
-        .split_once("frame,cpu_render_ns,gpu_render_ns,wall_ns,residency_ns,mesh_bytes,instance_bytes,texture_bytes,cluster_bytes,mesh_upload_ns,instance_upload_ns,texture_upload_ns,cluster_upload_ns,mesh_uploads,instance_uploads,texture_uploads,cluster_uploads,shadow_cpu_ns,vegetation_cpu_ns,vegetation_gpu_ns,vegetation_pending,vegetation_loaded,vegetation_tested,vegetation_visible,vegetation_instance_bytes,shadow_gpu_ns")
-        .expect("profile header");
-    let rows: Vec<_> = csv.lines().filter(|line| !line.is_empty()).collect();
+    let rows = profile_rows(&stdout);
     assert_eq!(rows.len(), 8, "{stdout}");
     let mut gpu_samples = 0;
     let mut mesh_bytes = 0;
     for (frame, row) in rows.iter().enumerate() {
         let columns: Vec<_> = row.split(',').collect();
-        assert_eq!(columns.len(), 26);
+        assert_eq!(columns.len(), 38);
         assert_eq!(columns[0].parse::<usize>().unwrap(), frame);
         assert!(columns[1].parse::<u64>().unwrap() > 0);
         if !columns[2].is_empty() {

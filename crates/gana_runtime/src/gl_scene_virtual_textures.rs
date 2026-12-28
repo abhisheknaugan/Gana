@@ -113,6 +113,16 @@ pub struct GlVirtualTextureFrame {
     pub scheduled: usize,
     pub uploaded: usize,
     pub tables_uploaded: usize,
+    /// RGBA payload submitted to the physical atlas and page tables.
+    pub page_bytes: usize,
+    pub table_bytes: usize,
+    pub table_regions: usize,
+    pub evicted: usize,
+    /// Additional mip bias applied to fit combined visible texture demand.
+    pub coarsened_textures: usize,
+    pub max_mip_bias: u8,
+    /// Render-thread preparation time, recorded only when profiling is enabled.
+    pub prepare_cpu_ns: Option<u64>,
 }
 
 /// Estimated GPU payload, excluding driver overhead and CPU page buffers.
@@ -164,6 +174,7 @@ pub struct GlSceneVirtualTextures {
     planner: RequestPlanner,
     config: GlVirtualTextureConfig,
     memory: GlVirtualTextureMemory,
+    profiling: bool,
 }
 
 impl PreparedGlVirtualTextures {
@@ -292,6 +303,11 @@ impl GlSceneVirtualTextures {
         self.memory
     }
 
+    /// Enable timing for explicit profiling runs. Normal rendering avoids clock reads.
+    pub fn set_profiling(&mut self, enabled: bool) {
+        self.profiling = enabled;
+    }
+
     fn install(&mut self, uploads: Vec<VirtualPageUpload>) -> Result<usize, String> {
         let count = uploads.len();
         let mut failure = None;
@@ -323,7 +339,7 @@ impl GlSceneVirtualTextures {
         Ok(count)
     }
 
-    fn refresh_tables(&mut self) -> Result<usize, String> {
+    fn refresh_tables(&mut self, stats: &mut GlVirtualTextureFrame) -> Result<(), String> {
         let mut textures = BTreeSet::new();
         for &page in &self.dirty {
             let info = self
@@ -341,6 +357,8 @@ impl GlSceneVirtualTextures {
                 .expect("registered atlas");
             for region in self.registry.page_table_regions(page)? {
                 atlas.upload_table_region(&region, info)?;
+                stats.table_regions += 1;
+                stats.table_bytes = stats.table_bytes.saturating_add(region.pixels.len());
             }
             textures.insert(page.texture);
         }
@@ -353,7 +371,8 @@ impl GlSceneVirtualTextures {
                 .finish_table_regions(id);
         }
         self.dirty.clear();
-        Ok(textures.len())
+        stats.tables_uploaded = textures.len();
+        Ok(())
     }
 
     /// Request visible pages, poll background reads and upload within frame budgets.
@@ -365,6 +384,7 @@ impl GlSceneVirtualTextures {
         matrix: [f32; 16],
         viewport: [u32; 2],
     ) -> Result<GlVirtualTextureFrame, String> {
+        let start = self.profiling.then(std::time::Instant::now);
         if !self.registry.matches_scene(scene) {
             return Err("Rebuild virtual textures after changing scene bindings".into());
         }
@@ -385,13 +405,20 @@ impl GlSceneVirtualTextures {
             requested: requests.len(),
             ..Default::default()
         };
+        (stats.coarsened_textures, stats.max_mip_bias) = self.planner.quality_pressure();
         for (page, priority) in requests {
             self.registry.request(page, priority);
         }
         stats.scheduled = self.registry.schedule(self.config.in_flight)?;
         let uploads = self.registry.poll(self.config.uploads_per_frame);
+        for upload in &uploads {
+            stats.page_bytes = stats.page_bytes.saturating_add(upload.image.pixels().len());
+            stats.evicted += usize::from(upload.install.evicted.is_some());
+        }
         stats.uploaded = self.install(uploads)?;
-        stats.tables_uploaded = self.refresh_tables()?;
+        self.refresh_tables(&mut stats)?;
+        stats.prepare_cpu_ns =
+            start.map(|start| start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
         Ok(stats)
     }
 
@@ -478,6 +505,7 @@ impl GlVirtualTextureInstall {
                 planner: RequestPlanner::default(),
                 config,
                 memory,
+                profiling: false,
             },
         }
     }

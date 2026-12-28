@@ -44,6 +44,9 @@ GPU installation is spread across frames. Production GPU qualification remains o
 Page changes now update affected table regions, with full-table comparison tests
 and Windows GPU readback coverage. Coarse updates and sustained GPU workloads
 still require qualification.
+The player frame profiler now records virtual texture preparation, upload
+payloads, evictions and residency. A disk-backed moving GPU reference exercises
+the standalone runtime path. Broader hardware and sustained pressure remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements
