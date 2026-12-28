@@ -1,6 +1,6 @@
 //! Synthetic CPU benchmark for runtime static-mesh frustum batching.
 use gana_core::{Mesh, MeshAsset, Scene, SceneObject, Transform, WorldTransformCache};
-use gana_runtime::{RenderBatcher, ViewFrustum};
+use gana_runtime::{InstanceUploadTracker, RenderBatcher, ViewFrustum};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -219,6 +219,33 @@ fn run() -> Result<(), String> {
             return Err("Frustum benchmark workload changed between samples".into());
         }
     }
+    let (x, frustum) = views[0];
+    let mut upload_batches =
+        culled_batcher.build_in_frustum(&scene, [x, 0., 0.], &frustum, 1024)?;
+    let mut uploads = InstanceUploadTracker::default();
+    uploads.update(&upload_batches);
+    let mut unchanged_samples = Vec::with_capacity(samples);
+    let mut changed_samples = Vec::with_capacity(samples);
+    for index in 0..samples {
+        let start = Instant::now();
+        let updates = uploads.update(&upload_batches);
+        unchanged_samples.push(start.elapsed());
+        if !updates.is_empty() {
+            return Err("Unchanged upload unexpectedly produced updates".into());
+        }
+        upload_batches[0].instances[0].world.translation[0] = index as f32 + 10.;
+        let start = Instant::now();
+        let updates = uploads.update(&upload_batches);
+        changed_samples.push(start.elapsed());
+        if updates.len() != 1 {
+            return Err("Sparse upload did not produce exactly one update".into());
+        }
+    }
+    println!(
+        "Instance tracking CPU unchanged p50 {:.3} ms, one changed slot p50 {:.3} ms",
+        median(&mut unchanged_samples).as_secs_f64() * 1000.,
+        median(&mut changed_samples).as_secs_f64() * 1000.
+    );
     println!(
         "World transform CPU full p50 {:.3} ms, cached p50 {:.3} ms",
         median(&mut full_transform_samples).as_secs_f64() * 1000.,

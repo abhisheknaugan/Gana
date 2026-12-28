@@ -1447,3 +1447,5 @@ Runtime visibility now refits dense changes bottom-up and tracks a surface-area 
 Visibility traversal now accepts fully enclosed BVH subtrees without testing every leaf bound. Invalid bounds remain conservative. Focused classification tests cover inside, intersecting, outside and invalid bounds. Representative R01 timing qualification remains open.
 
 Runtime render batches now reuse the scene world-transform cache across frames. Pose edits recompose affected descendants and layout changes rebuild the cache. Scenes without LOD chains bypass per-object distance selection and LOD history.
+
+Runtime visibility reuses immutable transform snapshots and still checks mesh bindings and bounds. Static batching indexes larger asset catalogs, groups terrain IDs for lookup and transfers instance storage into output batches. Upload tracking shares unchanged snapshots while preserving transactional updates and device recovery.

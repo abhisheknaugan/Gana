@@ -2,8 +2,9 @@ use crate::MeshLodSelector;
 use gana_core::{
     Affine, Material, Mesh, Scene, Transform, VegetationInstance, WorldTransformCache,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderInstance {
@@ -99,7 +100,7 @@ pub enum InstanceBufferUpdate {
 /// Tracks changed instance slots for a renderer. Ranges refer to the current batch's instances.
 #[derive(Default)]
 pub struct InstanceUploadTracker {
-    previous: BTreeMap<InstanceBufferKey, Vec<RenderInstance>>,
+    previous: BTreeMap<InstanceBufferKey, Arc<[RenderInstance]>>,
     force_write: bool,
 }
 
@@ -136,6 +137,16 @@ impl InstanceUploadTracker {
         let mut next = BTreeMap::new();
         let mut updates = Vec::new();
         for (key, batch) in keyed_batches(batches) {
+            let unchanged = self
+                .previous
+                .get(&key)
+                .filter(|snapshot| snapshot.as_ref() == batch.instances.as_slice());
+            if let Some(snapshot) = unchanged {
+                next.insert(key, Arc::clone(snapshot));
+                if !self.force_write {
+                    continue;
+                }
+            }
             let old = if self.force_write {
                 None
             } else {
@@ -160,7 +171,9 @@ impl InstanceUploadTracker {
                     ranges,
                 });
             }
-            next.insert(key, batch.instances.clone());
+            if unchanged.is_none() {
+                next.insert(key, Arc::from(batch.instances.as_slice()));
+            }
         }
         for key in self.previous.keys().filter(|key| !next.contains_key(key)) {
             updates.push(InstanceBufferUpdate::Remove(*key));
@@ -364,7 +377,8 @@ impl RenderBatcher {
             return Err("Invalid render batch settings".into());
         }
         let world = self.transforms.resolve(scene)?;
-        let (candidates, indexed_objects) = self.visibility.candidates(scene, &world, frustum);
+        let (candidates, indexed_objects) =
+            self.visibility.candidates_resolved(scene, &world, frustum);
         stats.broadphase_candidates = candidates.len();
         stats.broadphase_rejected = indexed_objects.saturating_sub(candidates.len());
         let batches = self.build_filtered_with_world(
@@ -419,22 +433,33 @@ impl RenderBatcher {
         mut bounds_visible: impl FnMut(&Mesh, Affine) -> bool,
     ) -> Result<Vec<RenderBatch>, String> {
         self.lod.begin_frame();
+        // Avoid a linear asset search for every instance in content-heavy scenes.
+        // Small scenes keep the inexpensive slice lookup.
+        let assets = (scene.assets.len() > 8).then(|| {
+            let mut by_id = HashMap::with_capacity(scene.assets.len());
+            for asset in &scene.assets {
+                by_id.entry(asset.id).or_insert(asset);
+            }
+            by_id
+        });
+        let terrain_meshes: HashSet<_> =
+            scene.terrains.iter().map(|terrain| terrain.mesh).collect();
         let mut groups = BTreeMap::<(u64, Option<[u32; 9]>, bool), RenderBatch>::new();
         for (index, world) in objects {
             let object = &scene.objects[index];
             if !visible(object.id)
-                || scene
-                    .terrains
-                    .iter()
-                    .any(|terrain| Some(terrain.mesh) == object.mesh)
+                || object
+                    .mesh
+                    .is_some_and(|mesh| terrain_meshes.contains(&mesh))
             {
                 continue;
             }
             let Some(mesh) = self.lod.select(scene, object, world, camera) else {
                 continue;
             };
-            let asset = scene
-                .asset(mesh)
+            let asset = assets
+                .as_ref()
+                .map_or_else(|| scene.asset(mesh), |index| index.get(&mesh).copied())
                 .or_else(|| {
                     let cube = gana_core::builtin_cube_asset();
                     (cube.id == mesh).then_some(cube)
@@ -469,12 +494,17 @@ impl RenderBatcher {
         }
         let mut result = Vec::new();
         for batch in groups.into_values() {
-            for chunk in batch.instances.chunks(max_instances) {
+            if batch.instances.len() <= max_instances {
+                result.push(batch);
+                continue;
+            }
+            let mut instances = batch.instances.into_iter();
+            while instances.len() > 0 {
                 result.push(RenderBatch {
                     mesh: batch.mesh,
                     material: batch.material,
                     mirrored: batch.mirrored,
-                    instances: chunk.to_vec(),
+                    instances: instances.by_ref().take(max_instances).collect(),
                 });
             }
         }
@@ -547,6 +577,37 @@ mod tests {
             batcher.transforms.last_update(),
             WorldTransformUpdate::Rebuilt { objects: 2 }
         );
+    }
+
+    #[test]
+    fn content_heavy_batches_resolve_each_mesh_and_report_missing_assets() {
+        let mut scene = Scene::default();
+        let mut ids = Vec::new();
+        for i in 0..12 {
+            let mesh = Mesh::new(
+                vec![[0., 0., 0.], [i as f32 + 1., 0., 0.], [0., 1., 0.]],
+                vec![[0, 1, 2]],
+            )
+            .unwrap();
+            let id = scene
+                .add_asset(MeshAsset::new(format!("Mesh {i}"), mesh).unwrap())
+                .unwrap();
+            ids.push(id);
+            scene.objects.push(SceneObject {
+                id: i + 1,
+                parent: None,
+                mesh: Some(id),
+                material: None,
+                name: format!("Object {i}"),
+                transform: Transform::default(),
+            });
+        }
+        let mut batcher = RenderBatcher::default();
+        let batches = batcher.build(&scene, [0.; 3], |_| true, 16).unwrap();
+        assert_eq!(batches.len(), ids.len());
+        assert!(batches.iter().all(|batch| ids.contains(&batch.mesh)));
+        scene.objects[0].mesh = Some(u64::MAX);
+        assert!(batcher.build(&scene, [0.; 3], |_| true, 16).is_err());
     }
 
     #[test]
@@ -843,6 +904,37 @@ mod tests {
             }]
         );
         assert_eq!(tracker.update(&[]), [InstanceBufferUpdate::Remove(key)]);
+    }
+
+    #[test]
+    fn staged_uploads_share_unchanged_snapshots_and_isolate_edits() {
+        let mut batches = vec![RenderBatch {
+            mesh: 1,
+            material: None,
+            mirrored: false,
+            instances: vec![RenderInstance {
+                object: 1,
+                world: Affine::default(),
+            }],
+        }];
+        let mut tracker = InstanceUploadTracker::default();
+        tracker.update(&batches);
+        let key = *tracker.previous.keys().next().unwrap();
+        let (updates, staged) = tracker.stage(&batches);
+        assert!(updates.is_empty());
+        assert!(Arc::ptr_eq(&tracker.previous[&key], &staged.previous[&key]));
+        batches[0].instances[0].world.translation[0] = 3.;
+        let (updates, changed) = tracker.stage(&batches);
+        assert_eq!(updates.len(), 1);
+        assert!(!Arc::ptr_eq(
+            &tracker.previous[&key],
+            &changed.previous[&key]
+        ));
+        assert_eq!(tracker.previous[&key][0].world.translation[0], 0.);
+        tracker.invalidate_device_state();
+        let (updates, rewritten) = tracker.stage(&batches);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(rewritten.previous[&key][0].world.translation[0], 3.);
     }
     #[test]
     fn separates_mirrored_overrides_and_limits_batches() {

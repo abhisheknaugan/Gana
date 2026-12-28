@@ -289,14 +289,44 @@ pub(crate) struct RuntimeVisibility {
     indexed_objects: usize,
     refits: u32,
     query: Option<(crate::ViewFrustum, Arc<[usize]>)>,
+    resolved_transforms: Option<Arc<[Affine]>>,
 }
 
 impl RuntimeVisibility {
+    /// Reuse the immutable world snapshot to avoid rescanning unchanged poses.
+    /// Mesh bindings and bounds are still checked independently.
+    pub(crate) fn candidates_resolved(
+        &mut self,
+        scene: &Scene,
+        transforms: &Arc<[Affine]>,
+        frustum: &crate::ViewFrustum,
+    ) -> (Arc<[usize]>, usize) {
+        let unchanged = self
+            .resolved_transforms
+            .as_ref()
+            .is_some_and(|previous| Arc::ptr_eq(previous, transforms));
+        let result = self.candidates_inner(scene, transforms, frustum, unchanged);
+        self.resolved_transforms = Some(Arc::clone(transforms));
+        result
+    }
+
+    #[cfg(test)]
     pub(crate) fn candidates(
         &mut self,
         scene: &Scene,
         transforms: &[Affine],
         frustum: &crate::ViewFrustum,
+    ) -> (Arc<[usize]>, usize) {
+        self.resolved_transforms = None;
+        self.candidates_inner(scene, transforms, frustum, false)
+    }
+
+    fn candidates_inner(
+        &mut self,
+        scene: &Scene,
+        transforms: &[Affine],
+        frustum: &crate::ViewFrustum,
+        unchanged: bool,
     ) -> (Arc<[usize]>, usize) {
         let same_layout = self.tree.is_some()
             && self.objects.len() == scene.objects.len()
@@ -321,7 +351,9 @@ impl RuntimeVisibility {
                 .all(|(old, object)| old.0 == object.mesh);
         let mut refitted = false;
         let mut tree_changed = false;
-        if same_layout {
+        if same_layout && unchanged {
+            refitted = true;
+        } else if same_layout {
             let changed: Vec<_> = self
                 .objects
                 .iter()
@@ -426,6 +458,50 @@ mod tests {
             vec![[0, 1, 2]],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn resolved_snapshots_reuse_queries_but_recheck_mesh_bindings() {
+        let mut scene = Scene::default();
+        let small = scene
+            .add_asset(MeshAsset::new("small".into(), triangle(0., 0.1)).unwrap())
+            .unwrap();
+        let offset = scene
+            .add_asset(MeshAsset::new("offset".into(), triangle(4., 0.1)).unwrap())
+            .unwrap();
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(small),
+            material: None,
+            name: "object".into(),
+            transform: Transform::default(),
+        });
+        let mut transforms = gana_core::WorldTransformCache::default();
+        let mut visibility = RuntimeVisibility::default();
+        let view = frustum();
+        let world = transforms.resolve(&scene).unwrap();
+        let (first, _) = visibility.candidates_resolved(&scene, &world, &view);
+        let (cached, _) = visibility.candidates_resolved(&scene, &world, &view);
+        assert!(Arc::ptr_eq(&first, &cached));
+        assert_eq!(first.as_ref(), &[0]);
+        scene.objects[0].mesh = Some(offset);
+        let same_world = transforms.resolve(&scene).unwrap();
+        assert!(Arc::ptr_eq(&world, &same_world));
+        assert!(visibility
+            .candidates_resolved(&scene, &same_world, &view)
+            .0
+            .is_empty());
+        scene.objects[0].transform.position[0] = -4.;
+        let moved = transforms.resolve(&scene).unwrap();
+        assert!(!Arc::ptr_eq(&same_world, &moved));
+        assert_eq!(
+            visibility
+                .candidates_resolved(&scene, &moved, &view)
+                .0
+                .as_ref(),
+            &[0]
+        );
     }
 
     #[test]

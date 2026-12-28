@@ -3803,3 +3803,5 @@ Visibility traversal now accepts fully enclosed BVH subtrees without testing eve
 The frustum benchmark also times a linear bounds scan with matching visible batches and checks object IDs against the indexed path. A synthetic Windows release run with 65,536 objects, three moving views and 15 samples measured linear CPU p50 14.159 ms and p95 14.315 ms, indexed p50 8.045 ms and p95 8.501 ms. Cold indexed cost was 31.084 ms. This measures CPU batching only and does not qualify GPU performance.
 
 Runtime render batches now reuse the scene world-transform cache across frames. Pose edits recompose affected descendants and layout changes rebuild the cache. Scenes without LOD chains bypass per-object distance selection and LOD history.
+
+Runtime visibility reuses immutable transform snapshots and still checks mesh bindings and bounds. Static batching indexes larger asset catalogs, groups terrain IDs for lookup and transfers instance storage into output batches. Upload tracking shares unchanged snapshots while preserving transactional updates and device recovery.
