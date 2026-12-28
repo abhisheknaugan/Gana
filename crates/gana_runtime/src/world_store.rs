@@ -610,7 +610,10 @@ mod tests {
     #[test]
     fn asset_bundle_world_streams_shared_mesh_revisions() {
         use crate::{StreamedWorld, WorldMeshCacheBudget, WorldStreamOptions};
-        use gana_core::{Mesh, MeshAsset, SceneObject, Transform};
+        use gana_core::{
+            Material, MaterialTextureChannel, Mesh, MeshAsset, SceneObject, Transform,
+            VirtualTextureBinding,
+        };
         let root =
             std::env::temp_dir().join(format!("gana-world-mesh-stream-{}", std::process::id()));
         let mut scene = Scene::default();
@@ -622,10 +625,19 @@ mod tests {
                         vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
                         vec![[0, 1, 2]],
                     )
+                    .and_then(|mesh| mesh.with_materials(vec![Material::default()], vec![0]))
                     .unwrap(),
                 )
                 .unwrap(),
             )
+            .unwrap();
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                mesh,
+                material: 0,
+                channel: MaterialTextureChannel::BaseColor,
+                manifest: "textures/triangle.gvt".into(),
+            })
             .unwrap();
         for (id, x) in [(1, 1.), (2, 21.)] {
             let transform = Transform {
@@ -674,6 +686,10 @@ mod tests {
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             }
+            assert_eq!(
+                world.snapshot().unwrap().virtual_texture_bindings,
+                scene.virtual_texture_bindings
+            );
         }
         let stats = world.mesh_cache_stats().unwrap();
         assert_eq!(stats.documents_read, 1);

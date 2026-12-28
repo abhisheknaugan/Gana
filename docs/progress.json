@@ -5221,6 +5221,16 @@
             "evidence": "crates/gana_core/src/world_cells.rs#combine_deduplicates_shared_assets_and_rejects_duplicate_objects"
           },
           {
+            "name": "Preserve virtual material bindings across world cells",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#virtual_bindings_follow_shared_meshes_across_cells"
+          },
+          {
+            "name": "Retain vegetation material bindings in the global world scene",
+            "status": "done",
+            "evidence": "crates/gana_core/src/world_cells.rs#vegetation_virtual_bindings_remain_global_without_resident_cells"
+          },
+          {
             "name": "Install and unload validated cell scenes at runtime",
             "status": "done",
             "evidence": "crates/gana_runtime/src/world_runtime.rs#streamed_world_installs_unloads_and_retries_repaired_cells"

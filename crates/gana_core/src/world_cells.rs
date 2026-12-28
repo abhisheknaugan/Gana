@@ -42,6 +42,7 @@ impl WorldSceneCells {
             return Err("World global scene contains cell data".into());
         }
         global.validate_vegetation_bindings()?;
+        global.validate_virtual_texture_bindings()?;
         if global.assets.iter().any(|asset| {
             !global
                 .vegetation_mesh_bindings
@@ -56,6 +57,11 @@ impl WorldSceneCells {
         let mut chains = BTreeMap::new();
         let mut terrains = BTreeMap::new();
         let mut audio = BTreeMap::new();
+        let mut virtual_bindings: BTreeMap<_, _> = global
+            .virtual_texture_bindings
+            .iter()
+            .map(|binding| (binding.key(), binding.clone()))
+            .collect();
         for cell in cells {
             if cell.continuous_box_collisions
                 || !cell.point_lights.is_empty()
@@ -67,6 +73,14 @@ impl WorldSceneCells {
                 || cell.visual_ui.is_some()
             {
                 return Err("World cell contains global data".into());
+            }
+            cell.validate_virtual_texture_bindings()?;
+            for binding in &cell.virtual_texture_bindings {
+                if let Some(previous) = virtual_bindings.insert(binding.key(), binding.clone()) {
+                    if previous != *binding {
+                        return Err("Conflicting world virtual texture bindings".into());
+                    }
+                }
             }
             result.objects.extend(cell.objects.iter().cloned());
             result
@@ -128,6 +142,7 @@ impl WorldSceneCells {
             }
         }
         result.audio_clips = audio.into_values().collect();
+        result.virtual_texture_bindings = virtual_bindings.into_values().collect();
         result.assets = assets.into_values().collect();
         result.asset_sources = sources.into_values().collect();
         result.lod_chains = chains.into_values().collect();
@@ -138,6 +153,7 @@ impl WorldSceneCells {
         result.prefab_links.sort_by_key(|l| l.root);
         result.world_transforms()?;
         result.validate_assets()?;
+        result.validate_virtual_texture_bindings()?;
         result.validate_terrains()?;
         result.validate_box_colliders()?;
         result.validate_box_collision_filters()?;
@@ -162,6 +178,7 @@ impl WorldSceneCells {
         owner: CellCoord,
     ) -> Result<Option<PartitionBounds>, String> {
         scene.validate_assets()?;
+        scene.validate_virtual_texture_bindings()?;
         scene.validate_box_colliders()?;
         scene.validate_box_collision_filters()?;
         scene.validate_box_distance_limits()?;
@@ -208,6 +225,7 @@ impl WorldSceneCells {
 
     pub fn split(scene: &Scene, cell_size: f64) -> Result<Self, String> {
         scene.validate_assets()?;
+        scene.validate_virtual_texture_bindings()?;
         scene.validate_box_colliders()?;
         scene.validate_box_collision_filters()?;
         scene.validate_mesh_ray_colliders()?;
@@ -339,6 +357,10 @@ impl WorldSceneCells {
         let sources: HashMap<_, _> = scene.asset_sources.iter().map(|s| (s.mesh, s)).collect();
         let terrains: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, t)).collect();
         let chains: HashMap<_, _> = scene.lod_chains.iter().map(|c| (c.base, c)).collect();
+        let mut bindings: HashMap<_, Vec<_>> = HashMap::new();
+        for binding in &scene.virtual_texture_bindings {
+            bindings.entry(binding.mesh).or_default().push(binding);
+        }
         for cell in cells.values_mut() {
             let clips: BTreeSet<_> = cell.audio_emitters.iter().map(|e| e.clip).collect();
             cell.audio_clips = scene
@@ -366,12 +388,19 @@ impl WorldSceneCells {
                 .iter()
                 .filter_map(|id| sources.get(id).map(|s| (*s).clone()))
                 .collect();
+            cell.virtual_texture_bindings = meshes
+                .iter()
+                .filter_map(|id| bindings.get(id))
+                .flatten()
+                .map(|binding| (*binding).clone())
+                .collect();
             cell.terrains = meshes
                 .iter()
                 .filter_map(|id| terrains.get(id).map(|t| (*t).clone()))
                 .collect();
             cell.world_transforms()?;
             cell.validate_assets()?;
+            cell.validate_virtual_texture_bindings()?;
             cell.validate_box_colliders()?;
             cell.validate_box_collision_filters()?;
             cell.validate_box_distance_limits()?;
@@ -390,6 +419,17 @@ impl WorldSceneCells {
                         .vegetation_mesh_bindings
                         .iter()
                         .any(|b| b.mesh == a.id)
+                })
+                .cloned()
+                .collect(),
+            virtual_texture_bindings: scene
+                .virtual_texture_bindings
+                .iter()
+                .filter(|binding| {
+                    scene
+                        .vegetation_mesh_bindings
+                        .iter()
+                        .any(|b| b.mesh == binding.mesh)
                 })
                 .cloned()
                 .collect(),
@@ -516,6 +556,121 @@ mod tests {
             WorldSceneCells::combine(&split.global, [split.cells.values().next().unwrap(); 2])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn virtual_bindings_follow_shared_meshes_across_cells() {
+        use crate::{Material, MaterialTextureChannel, Mesh, MeshAsset, VirtualTextureBinding};
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0])
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Shared".into(), mesh).unwrap())
+            .unwrap();
+        for (id_object, x) in [(1, 1.), (2, 21.)] {
+            scene.objects.push(SceneObject {
+                id: id_object,
+                parent: None,
+                mesh: Some(id),
+                material: None,
+                name: "Shared instance".into(),
+                transform: Transform {
+                    position: [x, 0., 1.],
+                    ..Default::default()
+                },
+            });
+        }
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel: MaterialTextureChannel::BaseColor,
+                manifest: "textures/rock.gvt".into(),
+            })
+            .unwrap();
+        let split = WorldSceneCells::split(&scene, 10.).unwrap();
+        assert_eq!(split.cells.len(), 2);
+        assert!(split
+            .cells
+            .values()
+            .all(|cell| cell.virtual_texture_bindings == scene.virtual_texture_bindings));
+        let resident =
+            WorldSceneCells::combine(&split.global, split.cells.values().take(1)).unwrap();
+        assert_eq!(
+            resident.virtual_texture_bindings,
+            scene.virtual_texture_bindings
+        );
+        let combined = WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(combined, scene);
+        let mut changed = split.cells.values().last().unwrap().clone();
+        changed.virtual_texture_bindings[0].manifest = "textures/other.gvt".into();
+        assert!(WorldSceneCells::combine(
+            &split.global,
+            [split.cells.values().next().unwrap(), &changed]
+        )
+        .unwrap_err()
+        .contains("Conflicting world virtual texture"));
+    }
+
+    #[test]
+    fn vegetation_virtual_bindings_remain_global_without_resident_cells() {
+        use crate::{
+            Material, MaterialTextureChannel, Mesh, MeshAsset, VegetationLod,
+            VegetationMeshBinding, VegetationProfile, VegetationSettings, VegetationSpecies,
+            VirtualTextureBinding,
+        };
+        let mut scene = Scene::default();
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0])
+        .unwrap();
+        let id = scene
+            .add_asset(MeshAsset::new("Tree".into(), mesh).unwrap())
+            .unwrap();
+        scene.vegetation_profile = Some(
+            VegetationProfile::new(
+                VegetationSettings {
+                    spacing: 2.,
+                    density: 0.7,
+                    max_slope_degrees: 35.,
+                    seed: 42,
+                },
+                vec![VegetationSpecies {
+                    id: 1,
+                    weight: 1.,
+                    scale: [0.8, 1.2],
+                }],
+                VegetationLod::new(10., 30., 50., 0.2, 8).unwrap(),
+            )
+            .unwrap(),
+        );
+        scene.vegetation_mesh_bindings.push(VegetationMeshBinding {
+            species: 1,
+            mesh: id,
+        });
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel: MaterialTextureChannel::BaseColor,
+                manifest: "textures/tree.gvt".into(),
+            })
+            .unwrap();
+        let split = WorldSceneCells::split(&scene, 10.).unwrap();
+        assert!(split.cells.is_empty());
+        assert_eq!(
+            split.global.virtual_texture_bindings,
+            scene.virtual_texture_bindings
+        );
+        assert_eq!(WorldSceneCells::combine(&split.global, []).unwrap(), scene);
     }
 
     #[test]

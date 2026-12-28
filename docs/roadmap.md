@@ -1369,3 +1369,9 @@ Scene profiling now supports repeatable moving-camera captures. The dense moving
 The default Scene sidebar places Details below the outline. Local lights are selectable and editable there. Content opens on request.
 
 The editor previews and imports tiled heightmaps with editable sampling. Seam sculpting, collision and scene reload have focused coverage. Representative streamed traversal qualification remains open under V1-09.
+
+World partitioning preserves virtual material bindings with each referenced mesh.
+Vegetation bindings remain in the global scene. Resident snapshots deduplicate
+shared channels and reject conflicts. A disk-backed world test checks bindings
+after streaming between cells. Virtual page rendering and product packaging for
+streamed world previews remain open under V1-04 and V1-11.

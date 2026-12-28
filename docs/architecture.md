@@ -3669,3 +3669,9 @@ Scene profiling can translate the render camera over a deterministic XZ segment 
 The default editor dock stacks Scene above Details in the right sidebar. Local light selection uses contextual property rows. Content is an independent bottom drawer opened on request. Layout version 8 migrates older layouts to the shared right sidebar with Content closed.
 
 The editor heightmap preview plans tiles with the core grid validator. A worker builds the scene transaction and the editor checks the source scene before installation. Base data estimates exclude caches and GPU allocations.
+
+World scene partitioning copies virtual material references with each cell's
+mesh dependencies and retains vegetation mesh references globally. Combining
+resident cells deduplicates identical channel bindings and rejects conflicting
+manifests. References remain project-relative. Streamed world product packaging
+and virtual page rendering require separate integration.

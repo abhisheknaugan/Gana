@@ -36,7 +36,7 @@ for large assets, reuse, migration and missing dependencies. See audit B01 to B0
 
 **Open G01.** The browser enumerates project models and embedded mesh assets. Its item types do not include standalone audio or textures. See [browser items](../crates/gana_editor/src/browser.rs) and [catalog filtering](../crates/gana_assets/src/project.rs).
 
-Exercise typed previews, dependency failures and stable IDs across reimport for each supported asset type.
+Exercise typed previews, dependency failures and stable IDs across reimport for each supported asset type. World partitioning now preserves virtual material bindings for cell meshes and global vegetation. The streamed world preview still needs virtual page rendering and portable product packaging.
 
 ## V1-05
 
@@ -75,6 +75,8 @@ Verify a representative streamed terrain with collision during traversal on each
 Connect species, seeded placement, exclusions and density editing to saved scenes. Verify viewport and player submission under traversal budgets.
 
 ## V1-11
+
+World cell snapshots retain virtual material bindings and reject conflicting shared channels. Streamed preview rendering and product packaging for those bindings remain open.
 
 Cell counts and decoded cell estimates do not cover global data, transient
 copies or all GPU allocations. Coordinated residency and pressure recovery

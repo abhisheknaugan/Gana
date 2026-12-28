@@ -48,7 +48,7 @@ pub struct VirtualTextureBinding {
 }
 
 impl VirtualTextureBinding {
-    fn key(&self) -> (u64, u32, MaterialTextureChannel) {
+    pub(crate) fn key(&self) -> (u64, u32, MaterialTextureChannel) {
         (self.mesh, self.material, self.channel)
     }
 
