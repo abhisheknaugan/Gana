@@ -5,5 +5,5 @@ F03	assets	crates/gana_assets/src/registry.rs	Former per-asset dependency ceilin
 F04	audio	crates/gana_core/src/audio.rs	Aggregate audio authoring ceilings removed. Voice virtualization and residency profiling remain under review.	S02	investigating	docs/engineering-evidence/audio-scene-scale.md
 F05	animation	crates/gana_core/src/animation_document.rs	Skeletal document ceilings removed. Dense playback and residency remain under review.	C01	investigating	docs/engineering-evidence/animation-scale.md
 F06	effects	crates/gana_core/src/particles.rs	Particle authoring ceilings removed; runtime scaling and qualification remain open.	F01	investigating	docs/engineering-evidence/particle-scale.md
-F07	core	crates/gana_runtime/src/save_game.rs	MAX_BYTES requires review for persistent world saves and recovery.	W03	open	-
+F07	core	crates/gana_runtime/src/save_game.rs	Save payload ceilings removed; incremental persistence and large-scale recovery qualification remain open.	W03	investigating	docs/engineering-evidence/save-scale.md
 F08	animation	crates/gana_core/src/morph_animation.rs	Morph document and channel ceilings removed; dense playback and residency remain under review.	C01	investigating	docs/engineering-evidence/morph-scale.md

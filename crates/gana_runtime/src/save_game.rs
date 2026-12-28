@@ -1,4 +1,4 @@
-//! Versioned local saves with bounded reads, atomic replacement and explicit recovery.
+//! Versioned local saves with validated reads, atomic replacement and explicit recovery.
 use std::{
     collections::BTreeSet,
     fmt,
@@ -8,11 +8,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_SLOTS: usize = 4096;
-const MAX_DIRECTORY_ENTRIES: usize = 65536;
-const DEFAULT_CATALOG_BYTES: u64 = 256 * 1024 * 1024;
 const HEADER_BYTES: usize = 16;
+const EXTENDED_HEADER_BYTES: usize = 20;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 const fn crc_table() -> [u32; 256] {
@@ -34,11 +31,14 @@ const fn crc_table() -> [u32; 256] {
 const CRC_TABLE: [u32; 256] = crc_table();
 
 fn checksum(data: &[u8]) -> u32 {
-    let mut crc = !0_u32;
+    !checksum_update(!0_u32, data)
+}
+
+fn checksum_update(mut crc: u32, data: &[u8]) -> u32 {
     for &byte in data {
         crc = (crc >> 8) ^ CRC_TABLE[((crc ^ u32::from(byte)) & 255) as usize];
     }
-    !crc
+    crc
 }
 
 fn valid_slot(slot: &str) -> bool {
@@ -92,25 +92,60 @@ fn read_exact(file: &mut File, bytes: &mut [u8]) -> Result<(), ReadError> {
     })
 }
 
-fn read_save(path: &Path) -> Result<(u32, Vec<u8>), ReadError> {
+fn read_record(path: &Path, collect: bool) -> Result<(u32, usize, Vec<u8>), ReadError> {
     let mut file = File::open(path)?;
+    let file_size = file.metadata()?.len();
     let mut header = [0; HEADER_BYTES];
     read_exact(&mut file, &mut header)?;
-    if &header[..4] != b"GSAV" {
-        return Err(ReadError::Invalid);
-    }
     let version = u32::from_le_bytes(header[4..8].try_into().unwrap());
-    let size = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
-    let crc = u32::from_le_bytes(header[12..16].try_into().unwrap());
-    if version == 0 || size > MAX_BYTES {
+    let (size, crc, header_size) = match &header[..4] {
+        b"GSAV" => (
+            u64::from(u32::from_le_bytes(header[8..12].try_into().unwrap())),
+            u32::from_le_bytes(header[12..16].try_into().unwrap()),
+            HEADER_BYTES,
+        ),
+        b"GS64" => {
+            let mut tail = [0; 4];
+            read_exact(&mut file, &mut tail)?;
+            let mut length = [0; 8];
+            length[..4].copy_from_slice(&header[8..12]);
+            length[4..].copy_from_slice(&header[12..16]);
+            (
+                u64::from_le_bytes(length),
+                u32::from_le_bytes(tail),
+                EXTENDED_HEADER_BYTES,
+            )
+        }
+        _ => return Err(ReadError::Invalid),
+    };
+    if version == 0 || size.checked_add(header_size as u64) != Some(file_size) {
         return Err(ReadError::Invalid);
     }
-    let mut data = vec![0; size];
-    read_exact(&mut file, &mut data)?;
+    let size = usize::try_from(size).map_err(|_| ReadError::Invalid)?;
+    let mut data = Vec::new();
+    let mut buffer = [0; 65536];
+    let mut remaining = size;
+    let mut state = !0_u32;
+    while remaining != 0 {
+        let count = remaining.min(buffer.len());
+        read_exact(&mut file, &mut buffer[..count])?;
+        state = checksum_update(state, &buffer[..count]);
+        if collect {
+            data.try_reserve(count)
+                .map_err(|e| ReadError::Io(io::Error::other(e)))?;
+            data.extend_from_slice(&buffer[..count]);
+        }
+        remaining -= count;
+    }
     let mut trailing = [0];
-    if file.read(&mut trailing)? != 0 || checksum(&data) != crc {
+    if file.read(&mut trailing)? != 0 || !state != crc {
         return Err(ReadError::Invalid);
     }
+    Ok((version, size, data))
+}
+
+fn read_save(path: &Path) -> Result<(u32, Vec<u8>), ReadError> {
+    let (version, _, data) = read_record(path, true)?;
     Ok((version, data))
 }
 
@@ -120,7 +155,7 @@ fn backup_may_be_newer(path: &Path, version: u32) -> Result<bool, ReadError> {
     let mut file = File::open(path)?;
     let mut header = [0; HEADER_BYTES];
     read_exact(&mut file, &mut header)?;
-    if &header[..4] != b"GSAV" {
+    if &header[..4] != b"GSAV" && &header[..4] != b"GS64" {
         return Err(ReadError::Invalid);
     }
     Ok(u32::from_le_bytes(header[4..8].try_into().unwrap()) > version)
@@ -141,6 +176,34 @@ fn sync_directory(root: &Path) -> io::Result<()> {
 // The temporary file shares the destination directory, so rename stays on the
 // same filesystem. A failed directory sync can occur after the rename commits.
 fn write_atomic(root: &Path, path: &Path, version: u32, data: &[u8]) -> io::Result<()> {
+    write_atomic_with(root, path, None, |file| {
+        if let Ok(size) = u32::try_from(data.len()) {
+            file.write_all(b"GSAV")?;
+            file.write_all(&version.to_le_bytes())?;
+            file.write_all(&size.to_le_bytes())?;
+        } else {
+            file.write_all(b"GS64")?;
+            file.write_all(&version.to_le_bytes())?;
+            file.write_all(&(data.len() as u64).to_le_bytes())?;
+        }
+        file.write_all(&checksum(data).to_le_bytes())?;
+        file.write_all(data)
+    })
+}
+
+fn copy_atomic(root: &Path, path: &Path, source: &Path, max_version: u32) -> io::Result<()> {
+    write_atomic_with(root, path, Some(max_version), |file| {
+        io::copy(&mut File::open(source)?, file)?;
+        Ok(())
+    })
+}
+
+fn write_atomic_with(
+    root: &Path,
+    path: &Path,
+    validate_version: Option<u32>,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temporary = None;
     for _ in 0..32 {
         let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
@@ -165,13 +228,16 @@ fn write_atomic(root: &Path, path: &Path, version: u32, data: &[u8]) -> io::Resu
         )
     })?;
     let result = (|| {
-        file.write_all(b"GSAV")?;
-        file.write_all(&version.to_le_bytes())?;
-        file.write_all(&(data.len() as u32).to_le_bytes())?;
-        file.write_all(&checksum(data).to_le_bytes())?;
-        file.write_all(data)?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
+        if let Some(max_version) = validate_version {
+            let (version, _, _) =
+                read_record(&temp, false).map_err(|e| io::Error::other(e.to_string()))?;
+            if version > max_version {
+                return Err(io::Error::other("Refusing to copy a newer save"));
+            }
+        }
         fs::rename(&temp, path)?;
         sync_directory(root)
     })();
@@ -277,9 +343,6 @@ pub(crate) fn encode_game_payload(
     for (label, section) in [("world-changes", changes), ("behavior", behavior)] {
         writeln!(&mut payload, "{label} {}", section.len()).map_err(|e| e.to_string())?;
         payload.push_str(&section);
-        if payload.len() > MAX_BYTES {
-            return Err("Game session exceeds save size limit".into());
-        }
     }
     Ok(payload)
 }
@@ -289,8 +352,8 @@ pub(crate) fn decode_game_payload<'a>(
     world_id: u128,
     catalog: &gana_core::WorldCellCatalog,
 ) -> Result<(crate::WorldChanges, Option<&'a str>), String> {
-    if world_id == 0 || text.len() > MAX_BYTES {
-        return Err("Invalid world identity or game session size".into());
+    if world_id == 0 {
+        return Err("Invalid world identity".into());
     }
     let body = text
         .strip_prefix("gana-game-session 1\nworld ")
@@ -391,9 +454,6 @@ impl SaveStore {
     /// A corrupt primary never replaces an existing backup.
     pub fn save(&self, slot: &str, data: &[u8]) -> Result<(), String> {
         let path = self.path(slot)?;
-        if data.len() > MAX_BYTES {
-            return Err("Save exceeds size limit".into());
-        }
         let _lock = self.lock(slot)?;
         match backup_may_be_newer(&self.backup_path(slot), self.version) {
             Ok(true) => return Err("Refusing to overwrite a newer save backup".into()),
@@ -401,14 +461,12 @@ impl SaveStore {
             Err(error) if error.unavailable_or_corrupt() => {}
             Err(error) => return Err(error.to_string()),
         }
-        match read_save(&path) {
-            Ok((version, _)) if version > self.version => {
+        match read_record(&path, false) {
+            Ok((version, _, _)) if version > self.version => {
                 return Err("Refusing to overwrite a newer save version".into())
             }
-            Ok((version, previous)) => {
-                write_atomic(&self.root, &self.backup_path(slot), version, &previous)
-                    .map_err(|e| format!("Could not preserve save backup: {e}"))?
-            }
+            Ok(_) => copy_atomic(&self.root, &self.backup_path(slot), &path, self.version)
+                .map_err(|e| format!("Could not preserve save backup: {e}"))?,
             Err(error) if error.unavailable_or_corrupt() => {}
             Err(error) => return Err(error.to_string()),
         }
@@ -558,19 +616,20 @@ impl SaveStore {
     pub fn restore_backup(&self, slot: &str) -> Result<(), String> {
         let path = self.path(slot)?;
         let _lock = self.lock(slot)?;
-        match read_save(&path) {
+        match read_record(&path, false) {
             Ok(_) => return Err("Primary save is valid; restoration refused".into()),
             Err(error) if error.unavailable_or_corrupt() => {}
             Err(error) => return Err(error.to_string()),
         }
-        let (version, data) = read_save(&self.backup_path(slot)).map_err(|e| e.to_string())?;
-        write_atomic(&self.root, &path, version, &data).map_err(|e| e.to_string())
+        let backup = self.backup_path(slot);
+        read_record(&backup, false).map_err(|e| e.to_string())?;
+        copy_atomic(&self.root, &path, &backup, u32::MAX).map_err(|e| e.to_string())
     }
 
     /// List validated slots and backups, including corrupt entries for recovery UI.
-    /// Directory and slot limits bound work and memory on unexpected folders.
+    /// Payload checksums are verified in chunks without loading full saves.
     pub fn list_slots(&self) -> Result<Vec<SaveSlotInfo>, String> {
-        self.list_slots_with_limit(DEFAULT_CATALOG_BYTES)
+        self.list_slots_with_limit(u64::MAX)
     }
 
     /// Limit the total file bytes read while verifying the slot catalog.
@@ -581,10 +640,7 @@ impl SaveStore {
             Err(e) => return Err(e.to_string()),
         };
         let mut slots = BTreeSet::new();
-        for (count, entry) in entries.enumerate() {
-            if count >= MAX_DIRECTORY_ENTRIES {
-                return Err("Save directory entry limit exceeded".into());
-            }
+        for entry in entries {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
                 continue;
@@ -596,9 +652,6 @@ impl SaveStore {
                 .or_else(|| name.strip_suffix(".gana-save"));
             if let Some(slot) = slot.filter(|slot| valid_slot(slot)) {
                 slots.insert(slot.to_owned());
-                if slots.len() > MAX_SLOTS {
-                    return Err("Save slot limit exceeded".into());
-                }
             }
         }
         let mut remaining = max_bytes;
@@ -608,17 +661,11 @@ impl SaveStore {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(SaveSlotState::Missing),
                 Err(e) => return Err(e.to_string()),
             };
-            if size > (MAX_BYTES + HEADER_BYTES) as u64 {
-                return Ok(SaveSlotState::Corrupt);
-            }
             remaining = remaining
                 .checked_sub(size)
                 .ok_or("Save catalog verification byte limit exceeded")?;
-            match read_save(path) {
-                Ok((version, data)) => Ok(SaveSlotState::Valid {
-                    version,
-                    bytes: data.len(),
-                }),
+            match read_record(path, false) {
+                Ok((version, bytes, _)) => Ok(SaveSlotState::Valid { version, bytes }),
                 Err(ReadError::Invalid) => Ok(SaveSlotState::Corrupt),
                 Err(ReadError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
                     Ok(SaveSlotState::Missing)
@@ -650,14 +697,11 @@ pub fn migrate_save(
     mut data: Vec<u8>,
     mut migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<u8>, String> {
-    if version == 0 || version > target || target - version > 1024 || data.len() > MAX_BYTES {
+    if version == 0 || version > target || target - version > 1024 {
         return Err("Unsupported save version".into());
     }
     while version < target {
         data = migrate(version, &data)?;
-        if data.len() > MAX_BYTES {
-            return Err("Migrated save exceeds size limit".into());
-        }
         version += 1;
     }
     Ok(data)
@@ -779,7 +823,59 @@ mod tests {
         }
         assert!(store.save("CON", b"x").is_err());
         assert!(store.save("lpt1", b"x").is_err());
-        assert!(store.save("slot", &vec![0; MAX_BYTES + 1]).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn large_save_round_trips_and_catalog_verifies_without_payload_residency() {
+        let (root, store) = store(1);
+        let data: Vec<_> = (0..16 * 1024 * 1024 + 1).map(|i| (i % 251) as u8).collect();
+        store.save("large", &data).unwrap();
+        assert_eq!(store.load("large").unwrap().1, data);
+        let slots = store.list_slots().unwrap();
+        assert_eq!(
+            slots[0].primary,
+            SaveSlotState::Valid {
+                version: 1,
+                bytes: data.len()
+            }
+        );
+        assert!(store.list_slots_with_limit(1024).is_err());
+        store.save("large", b"next").unwrap();
+        let recovered = read_save(&store.backup_path("large")).ok().unwrap();
+        assert_eq!(recovered.1, data);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn extended_save_headers_are_validated_and_recoverable() {
+        let (root, store) = store(3);
+        fs::create_dir_all(&root).unwrap();
+        let path = store.path("extended").unwrap();
+        let payload = b"extended payload";
+        let mut record = Vec::new();
+        record.extend_from_slice(b"GS64");
+        record.extend_from_slice(&3_u32.to_le_bytes());
+        record.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        record.extend_from_slice(&checksum(payload).to_le_bytes());
+        record.extend_from_slice(payload);
+        fs::write(&path, &record).unwrap();
+        assert_eq!(store.load("extended").unwrap(), (3, payload.to_vec()));
+        store.save("extended", b"replacement").unwrap();
+        assert_eq!(
+            read_save(&store.backup_path("extended")).ok().unwrap().1,
+            payload
+        );
+        record[12..16].fill(255);
+        fs::write(&path, record).unwrap();
+        assert!(store.load("extended").is_err());
+        assert_eq!(
+            store
+                .load_with_recovery("extended", SaveRecovery::AllowBackup)
+                .unwrap()
+                .data,
+            payload
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

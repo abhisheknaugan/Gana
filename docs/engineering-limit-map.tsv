@@ -82,9 +82,6 @@ crates/gana_runtime/src/replication.rs	MAX_COMPONENT_BYTES	4096	network
 crates/gana_runtime/src/replication.rs	MAX_ENTITIES	4096	network
 crates/gana_runtime/src/replication.rs	MAX_WORLD_BYTES	16 * 1024 * 1024	network
 crates/gana_runtime/src/retarget_map.rs	MAX_BYTES	2 * 1024 * 1024	animation
-crates/gana_runtime/src/save_game.rs	MAX_BYTES	16 * 1024 * 1024	world
-crates/gana_runtime/src/save_game.rs	MAX_DIRECTORY_ENTRIES	65536	world
-crates/gana_runtime/src/save_game.rs	MAX_SLOTS	4096	world
 crates/gana_runtime/src/scene_behavior_bundle.rs	MAX_BYTES	50 * 1024 * 1024	behavior
 crates/gana_runtime/src/scene_behavior_checkpoint.rs	MAX_BYTES	80 * 1024 * 1024	behavior
 crates/gana_runtime/src/scene_behavior_document.rs	MAX_BINDINGS	4096	behavior
