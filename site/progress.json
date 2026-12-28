@@ -1253,6 +1253,26 @@
             "evidence": "crates/gana_assets/src/virtual_texture.rs#portable_bundle_preserves_products_and_rejects_conflicts"
           },
           {
+            "name": "Load and validate packaged virtual texture manifests in the player",
+            "status": "done",
+            "evidence": "crates/gana_player/src/lib.rs#loads_packaged_virtual_sources_and_rejects_missing_manifests"
+          },
+          {
+            "name": "Budget virtual atlases across tile sizes and texture usages",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/gl_scene_virtual_textures.rs#atlas_budget_accounts_for_group_layout_and_pinned_roots"
+          },
+          {
+            "name": "Bound and prioritize projected virtual texture requests",
+            "status": "done",
+            "evidence": "crates/gana_runtime/src/virtual_texture_projection.rs#request_selection_is_bounded_and_prioritizes_missing_pages"
+          },
+          {
+            "name": "Stream exported virtual materials in the standalone player",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/player_export.rs#smoke_launch"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

@@ -275,7 +275,42 @@ fn run_inner(
                 particles::ParticleSprites::new()?,
             ))
         };
-        let mut textures = GlTextureDevice::new(textures, 128 * 1024 * 1024);
+        let texture_api = textures;
+        let mut textures = GlTextureDevice::new(texture_api, 128 * 1024 * 1024);
+        let mut virtual_textures = if session.scene().virtual_texture_bindings.is_empty() {
+            None
+        } else {
+            let mut max_side = 0;
+            glGetIntegerv(0x0d33, &mut max_side);
+            let config = gana_runtime::GlVirtualTextureConfig {
+                max_texture_side: u32::try_from(max_side)
+                    .map_err(|_| "Invalid OpenGL texture limit")?,
+                ..Default::default()
+            }
+            .fit_atlases(
+                package.virtual_textures.values().map(|source| {
+                    (
+                        gana_core::VirtualTextureSource::dimensions(source.as_ref()).2,
+                        gana_core::VirtualTextureSource::usage(source.as_ref()),
+                    )
+                }),
+                package.virtual_textures.len(),
+            )?;
+            Some(gana_runtime::GlSceneVirtualTextures::new(
+                texture_api,
+                gl::virtual_sub_image()?,
+                config,
+                session.scene(),
+                |path| {
+                    package
+                        .virtual_textures
+                        .get(path)
+                        .cloned()
+                        .map(|source| source as std::sync::Arc<dyn gana_core::VirtualTextureSource>)
+                        .ok_or_else(|| format!("Missing packaged virtual texture {path}"))
+                },
+            )?)
+        };
         let mut terrain = SceneTerrain::with_frame_budgets(32, 16, 64)?;
         let mut hlod = if package.hlod.is_empty() {
             None
@@ -316,6 +351,8 @@ fn run_inner(
         };
         SetWindowTextW(window.hwnd, wide(default_title).as_ptr());
         let mut frames = 0;
+        let mut virtual_pages_uploaded = 0usize;
+        let mut reported_virtual_errors = std::collections::BTreeSet::new();
         let smoke_hlod_deadline = Instant::now() + std::time::Duration::from_secs(15);
         'render: loop {
             if let Some(profile) = &mut profile {
@@ -665,28 +702,31 @@ fn run_inner(
             textures.begin_frame();
             let shadow = match &mut profile {
                 Some(profile) => profile.measure_shadow(|| {
-                    shadows.render(
+                    shadows.render_with_virtual(
                         ShadowSource::Session(&mut session),
                         camera,
                         &frame,
                         &mut textures,
+                        virtual_textures.as_mut(),
                     )
                 })?,
-                None => shadows.render(
+                None => shadows.render_with_virtual(
                     ShadowSource::Session(&mut session),
                     camera,
                     &frame,
                     &mut textures,
+                    virtual_textures.as_mut(),
                 )?,
             };
             if smoke && frames == 0 {
                 let (ready, before) = shadows.cache_status();
                 if ready {
-                    shadows.render(
+                    shadows.render_with_virtual(
                         ShadowSource::Session(&mut session),
                         camera,
                         &frame,
                         &mut textures,
+                        virtual_textures.as_mut(),
                     )?;
                     if shadows.cache_status().1 != before + 1 {
                         return Err("Stable shadow map was not reused".into());
@@ -767,21 +807,44 @@ fn run_inner(
                 scene.objects.clone_from(&session.scene().objects);
                 scene.objects.extend(distant_objects.iter().cloned());
                 scene.lighting.clone_from(&session.scene().lighting);
+                scene
+                    .virtual_texture_bindings
+                    .clone_from(&session.scene().virtual_texture_bindings);
                 let selection = tree.select(position)?;
                 if smoke && !selection.proxies.is_empty() {
                     smoke_hlod_selected = true;
                 }
-                renderer.render_world_hlod(
-                    scene,
-                    &mut terrain,
-                    gana_runtime::GlHlodWorldView {
-                        terrain: view,
-                        selection: &selection,
-                        material: &frame,
-                    },
-                    &mut textures,
-                    &program,
-                )?;
+                if let Some(virtual_textures) = &mut virtual_textures {
+                    let (_, _, streaming) = renderer.render_world_virtual(
+                        scene,
+                        &mut terrain,
+                        gana_runtime::GlVirtualWorldView {
+                            terrain: view,
+                            material: &frame,
+                            selection: Some(&selection),
+                            viewport: Some([width as u32, height as u32]),
+                        },
+                        &mut gana_runtime::GlWorldVirtualBindings {
+                            textures: &mut textures,
+                            virtual_textures,
+                        },
+                        &program,
+                        |_| true,
+                    )?;
+                    virtual_pages_uploaded += streaming.uploaded;
+                } else {
+                    renderer.render_world_hlod(
+                        scene,
+                        &mut terrain,
+                        gana_runtime::GlHlodWorldView {
+                            terrain: view,
+                            selection: &selection,
+                            material: &frame,
+                        },
+                        &mut textures,
+                        &program,
+                    )?;
+                }
                 if smoke && !distant_objects.is_empty() {
                     let frustum =
                         gana_runtime::ViewFrustum::from_view_projection(view.view_projection)?;
@@ -802,19 +865,57 @@ fn run_inner(
                 }
             } else if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
-                renderer.render_world_hlod(
-                    session.scene(),
-                    &mut terrain,
-                    gana_runtime::GlHlodWorldView {
-                        terrain: view,
-                        selection: &selection,
-                        material: &frame,
-                    },
-                    &mut textures,
-                    &program,
-                )?;
+                if let Some(virtual_textures) = &mut virtual_textures {
+                    let (_, _, streaming) = renderer.render_world_virtual(
+                        session.scene(),
+                        &mut terrain,
+                        gana_runtime::GlVirtualWorldView {
+                            terrain: view,
+                            material: &frame,
+                            selection: Some(&selection),
+                            viewport: Some([width as u32, height as u32]),
+                        },
+                        &mut gana_runtime::GlWorldVirtualBindings {
+                            textures: &mut textures,
+                            virtual_textures,
+                        },
+                        &program,
+                        |_| true,
+                    )?;
+                    virtual_pages_uploaded += streaming.uploaded;
+                } else {
+                    renderer.render_world_hlod(
+                        session.scene(),
+                        &mut terrain,
+                        gana_runtime::GlHlodWorldView {
+                            terrain: view,
+                            selection: &selection,
+                            material: &frame,
+                        },
+                        &mut textures,
+                        &program,
+                    )?;
+                }
             } else {
-                if session.graph_state().is_some() {
+                if let Some(virtual_textures) = &mut virtual_textures {
+                    let (_, _, streaming) = renderer.render_world_virtual(
+                        session.scene(),
+                        &mut terrain,
+                        gana_runtime::GlVirtualWorldView {
+                            terrain: view,
+                            material: &frame,
+                            selection: None,
+                            viewport: Some([width as u32, height as u32]),
+                        },
+                        &mut gana_runtime::GlWorldVirtualBindings {
+                            textures: &mut textures,
+                            virtual_textures,
+                        },
+                        &program,
+                        |id| session.object_visible(id),
+                    )?;
+                    virtual_pages_uploaded += streaming.uploaded;
+                } else if session.graph_state().is_some() {
                     renderer.render_world_filtered(
                         session.scene(),
                         &mut terrain,
@@ -835,6 +936,17 @@ fn run_inner(
                         &program,
                         &frame,
                     )?;
+                }
+            }
+            if let Some(virtual_textures) = &virtual_textures {
+                let errors = virtual_textures.errors();
+                reported_virtual_errors.retain(|page| errors.contains_key(page));
+                for (page, error) in errors {
+                    if reported_virtual_errors.insert(*page) {
+                        eprintln!(
+                            "Virtual texture page {page:?} failed, using its fallback: {error}"
+                        );
+                    }
                 }
             }
             if let Some(renderer) = &mut vegetation {
@@ -872,7 +984,13 @@ fn run_inner(
                     &textures,
                     lights.payload_bytes(),
                 );
-                println!("Player GPU payload: {} bytes", memory.total());
+                let virtual_bytes = virtual_textures
+                    .as_ref()
+                    .map_or(0, |textures| textures.memory().total());
+                println!(
+                    "Player GPU payload: {} bytes",
+                    memory.total().saturating_add(virtual_bytes)
+                );
             }
             if smoke && (game.is_none() || session.ui().is_some()) && frames == 0 {
                 let mut ui_pixel = [0u8; 4];
@@ -939,6 +1057,16 @@ fn run_inner(
                 }
             }
             if smoke && frames >= 3 {
+                if virtual_textures.is_some() && virtual_pages_uploaded == 0 {
+                    if Instant::now() >= smoke_hlod_deadline {
+                        return Err("Timed out waiting for virtual texture page streaming".into());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    continue;
+                }
+                if virtual_textures.is_some() {
+                    println!("Player virtual texture streaming verified");
+                }
                 if !smoke_geometry_checked
                     || terrain.surface_deferred_objects() > 0
                     || terrain.pending_seam_objects() > 0

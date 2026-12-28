@@ -24,6 +24,12 @@ macro_rules! gl {
 }
 
 /// # Safety
+/// The player OpenGL context must be current when using the entry point.
+pub unsafe fn virtual_sub_image() -> Result<gana_runtime::GlTexSubImage2D, String> {
+    Ok(gl!("glTexSubImage2D", gana_runtime::GlTexSubImage2D))
+}
+
+/// # Safety
 /// The player OpenGL context must be current through use and destruction.
 pub unsafe fn cluster_api() -> Result<gana_runtime::GlClusterApi, String> {
     Ok(gana_runtime::GlClusterApi {

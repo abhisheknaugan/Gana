@@ -11,8 +11,8 @@ checked preview mip in the background and displays it through the existing
 material shaders. Preview images are up to 1024 pixels per side. The viewport
 reports missing project folders, failed reads and preview cache pressure.
 Scene bundles include referenced virtual products and can be reopened from a
-different folder. The runtime also supports opt-in virtual scene drawing. Full viewport page
-streaming and player integration remain open.
+different folder. Export Game includes the referenced products for the standalone
+player. Full editor viewport page streaming remains open.
 
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or

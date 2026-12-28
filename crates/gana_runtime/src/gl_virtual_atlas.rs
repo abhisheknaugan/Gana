@@ -2,7 +2,12 @@
 use super::{GlTextureApi, RGBA, RGBA8, SRGB8_ALPHA8, TEXTURE_2D, UNSIGNED_BYTE};
 use crate::{TexturePage, VirtualMaterialMap, VirtualPageTable, VirtualPageUpload};
 use gana_core::TextureUsage;
-use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::c_void,
+    marker::PhantomData,
+    rc::Rc,
+};
 
 pub type GlTexSubImage2D =
     unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
@@ -12,14 +17,14 @@ pub struct GlVirtualAtlas {
     api: GlTextureApi,
     sub_image: GlTexSubImage2D,
     atlas: u32,
-    table: u32,
+    tables: BTreeMap<u64, u32>,
+    valid_tables: BTreeSet<u64>,
     tile: u32,
     slots: usize,
     columns: u32,
     max_side: u32,
     usage: TextureUsage,
     pages: BTreeMap<usize, TexturePage>,
-    table_texture: Option<u64>,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -59,13 +64,13 @@ impl GlVirtualAtlas {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
-        let mut names = [0u32; 2];
+        let mut names = [0u32; 1];
         unsafe {
-            (api.gen_textures)(2, names.as_mut_ptr());
+            (api.gen_textures)(1, names.as_mut_ptr());
         }
         if names.contains(&0) {
             unsafe {
-                (api.delete_textures)(2, names.as_ptr());
+                (api.delete_textures)(1, names.as_ptr());
             }
             return Err("OpenGL failed to create virtual atlas textures".into());
         }
@@ -99,7 +104,7 @@ impl GlVirtualAtlas {
         let error = unsafe { (api.get_error)() };
         if error != 0 {
             unsafe {
-                (api.delete_textures)(2, names.as_ptr());
+                (api.delete_textures)(1, names.as_ptr());
             }
             return Err(format!(
                 "OpenGL virtual atlas allocation error 0x{error:04x}"
@@ -109,14 +114,14 @@ impl GlVirtualAtlas {
             api,
             sub_image,
             atlas: names[0],
-            table: names[1],
+            tables: BTreeMap::new(),
+            valid_tables: BTreeSet::new(),
             tile,
             slots,
             columns,
             max_side,
             usage,
             pages: BTreeMap::new(),
-            table_texture: None,
             _thread: PhantomData,
         })
     }
@@ -161,7 +166,10 @@ impl GlVirtualAtlas {
             return Err(format!("OpenGL virtual page upload error 0x{error:04x}"));
         }
         self.pages.insert(slot, upload.page);
-        self.table_texture = None;
+        self.valid_tables.remove(&upload.page.texture);
+        if let Some(evicted) = upload.install.evicted {
+            self.valid_tables.remove(&evicted.texture);
+        }
         Ok(())
     }
 
@@ -221,8 +229,29 @@ impl GlVirtualAtlas {
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
+        let name = if let Some(&name) = self.tables.get(&table.texture) {
+            name
+        } else {
+            let mut name = 0;
+            unsafe {
+                (self.api.gen_textures)(1, &mut name);
+            }
+            if name == 0 {
+                return Err("OpenGL failed to create a virtual page table".into());
+            }
+            unsafe {
+                (self.api.bind_texture)(TEXTURE_2D, name);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2600);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2600);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x812f);
+                (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x812f);
+            }
+            self.tables.insert(table.texture, name);
+            name
+        };
+        self.valid_tables.remove(&table.texture);
         unsafe {
-            (self.api.bind_texture)(TEXTURE_2D, self.table);
+            (self.api.bind_texture)(TEXTURE_2D, name);
             (self.api.tex_image_2d)(
                 TEXTURE_2D,
                 0,
@@ -238,10 +267,9 @@ impl GlVirtualAtlas {
         }
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
-            self.table_texture = None;
             return Err(format!("OpenGL page table upload error 0x{error:04x}"));
         }
-        self.table_texture = Some(table.texture);
+        self.valid_tables.insert(table.texture);
         Ok(())
     }
 
@@ -250,9 +278,13 @@ impl GlVirtualAtlas {
     }
 
     fn bind_channel(&self, texture: u64, map: VirtualMaterialMap) -> Result<(), String> {
-        if self.table_texture != Some(texture) {
+        let Some(&table) = self
+            .tables
+            .get(&texture)
+            .filter(|_| self.valid_tables.contains(&texture))
+        else {
             return Err("Virtual page table is not current".into());
-        }
+        };
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
@@ -261,7 +293,7 @@ impl GlVirtualAtlas {
             (self.api.active_texture)(0x84c0 + map.index() as u32);
             (self.api.bind_texture)(TEXTURE_2D, self.atlas);
             (self.api.active_texture)(0x84c0 + 10 + map.index() as u32);
-            (self.api.bind_texture)(TEXTURE_2D, self.table);
+            (self.api.bind_texture)(TEXTURE_2D, table);
             (self.api.active_texture)(0x84c0);
         }
         let error = unsafe { (self.api.get_error)() };
@@ -281,15 +313,19 @@ impl GlVirtualAtlas {
     }
 
     pub fn remove(&mut self, slot: usize) {
-        self.pages.remove(&slot);
-        self.table_texture = None;
+        if let Some(page) = self.pages.remove(&slot) {
+            self.valid_tables.remove(&page.texture);
+        }
     }
 }
 
 impl Drop for GlVirtualAtlas {
     fn drop(&mut self) {
         unsafe {
-            (self.api.delete_textures)(2, [self.atlas, self.table].as_ptr());
+            (self.api.delete_textures)(1, &self.atlas);
+            for name in self.tables.values() {
+                (self.api.delete_textures)(1, name);
+            }
         }
     }
 }

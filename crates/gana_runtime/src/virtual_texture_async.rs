@@ -33,6 +33,20 @@ pub struct AsyncVirtualTextureStreamer {
 }
 
 impl AsyncVirtualTextureStreamer {
+    /// Prime the initial root pages before any asynchronous requests are issued.
+    pub(super) fn prime_roots(&mut self) -> Result<Vec<VirtualPageUpload>, String> {
+        if !self.in_flight.is_empty() || !self.ready.is_empty() || self.stream.cache.frame != 0 {
+            return Err("Virtual roots must be primed before the first frame".into());
+        }
+        let uploads = self.stream.update(self.registrations.len());
+        if uploads.len() != self.registrations.len() {
+            return Err(format!(
+                "Cannot load all virtual texture roots: {:?}",
+                self.stream.errors()
+            ));
+        }
+        Ok(uploads)
+    }
     pub fn new(slots: usize, max_in_flight: usize) -> Result<Self, String> {
         let stream = VirtualTextureStreamer::new(slots).ok_or("Invalid virtual slots")?;
         if max_in_flight == 0 || max_in_flight > 65536 {

@@ -4,14 +4,17 @@ use gana_runtime::{
     Action, HlodGroup, HlodTree, PlaySession, SceneBehaviorBundle, SimulationLodConfig,
 };
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub struct GamePackage {
     pub scene: Scene,
     pub hlod: Vec<HlodGroup>,
     pub behaviors: Option<SceneBehaviorBundle>,
+    pub virtual_textures: BTreeMap<String, Arc<gana_assets::FileVirtualTexture>>,
 }
 
 fn read_bounded(path: &Path, limit: usize) -> Result<String, String> {
@@ -38,6 +41,16 @@ pub fn packaged_scene_path(executable: &Path) -> Result<PathBuf, String> {
 impl GamePackage {
     pub fn load(path: &Path) -> Result<Self, String> {
         let scene = scene_io::decode(&read_bounded(path, scene_io::MAX_SCENE_BYTES)?)?;
+        let mut virtual_textures = BTreeMap::new();
+        if !scene.virtual_texture_bindings.is_empty() {
+            let root = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            for resolved in gana_assets::resolve_virtual_texture_bindings(&scene, root)? {
+                virtual_textures.insert(resolved.binding.manifest, resolved.source);
+            }
+        }
         if let Some(text) = &scene.localization_catalog {
             gana_runtime::LocalizationCatalog::decode(text)?;
         }
@@ -60,6 +73,7 @@ impl GamePackage {
             scene,
             hlod,
             behaviors,
+            virtual_textures,
         })
     }
 
@@ -120,6 +134,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loads_packaged_virtual_sources_and_rejects_missing_manifests() {
+        use gana_core::{
+            Material, MaterialTextureChannel, Mesh, MeshAsset, Texture, TextureUsage,
+            VirtualTextureBinding, VirtualTextureSource,
+        };
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-player-virtual-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let input = root.join("source.png");
+        let image = Texture::new(64, 64, [30, 60, 90, 255].repeat(64 * 64)).unwrap();
+        std::fs::write(&input, gana_assets::encode_png_texture(&image)).unwrap();
+        gana_assets::build_virtual_texture(&input, &root.join("product"), 32, TextureUsage::Color)
+            .unwrap();
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        scene
+            .set_virtual_texture_binding(VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel: MaterialTextureChannel::BaseColor,
+                manifest: "product/pages.gvt".into(),
+            })
+            .unwrap();
+        let level = root.join("main.gana-scene");
+        scene_io::save(&level, &scene).unwrap();
+        let package = GamePackage::load(&level).unwrap();
+        assert_eq!(
+            package.virtual_textures["product/pages.gvt"]
+                .read_page(0, 0, 0)
+                .unwrap()
+                .pixels()[..4],
+            [30, 60, 90, 255]
+        );
+        std::fs::remove_file(root.join("product/pages.gvt")).unwrap();
+        assert!(GamePackage::load(&level).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn resolves_packaged_scene_relative_to_executable() {
         assert_eq!(
             packaged_scene_path(Path::new("game/bin/player.exe")).unwrap(),
@@ -145,6 +210,7 @@ mod tests {
             scene: Scene::default(),
             hlod: vec![],
             behaviors: None,
+            virtual_textures: BTreeMap::new(),
         };
         let mut session = package.start().unwrap();
         session.advance(1. / 60.).unwrap();

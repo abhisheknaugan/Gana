@@ -38,6 +38,7 @@ mod gl_material_program;
 mod gl_mesh_device;
 mod gl_scene_renderer;
 mod gl_scene_state;
+mod gl_scene_virtual_textures;
 mod gl_surface_mip_stream;
 mod gl_texture_device;
 mod gl_tone_mapper;
@@ -133,6 +134,7 @@ mod vegetation_stream;
 mod vehicle;
 mod view_frustum;
 mod virtual_texture;
+mod virtual_texture_projection;
 mod waypoints;
 mod world_audit;
 mod world_change_audit;
@@ -220,10 +222,14 @@ pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
     GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,
-    GlStreamedSurfaceBindings, GlVirtualSurfaceBindings, GlWorldMipLimits, GlWorldMipRetention,
-    GlWorldMipSourceResolver, GlWorldMipStreaming, GlWorldView,
+    GlStreamedSurfaceBindings, GlVirtualSurfaceBindings, GlVirtualWorldView, GlWorldMipLimits,
+    GlWorldMipRetention, GlWorldMipSourceResolver, GlWorldMipStreaming, GlWorldView,
+    GlWorldVirtualBindings,
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
+pub use gl_scene_virtual_textures::{
+    GlSceneVirtualTextures, GlVirtualTextureConfig, GlVirtualTextureFrame, GlVirtualTextureMemory,
+};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};
 pub use gl_texture_device::{
     GlMipTextureDevice, GlTexSubImage2D, GlTextureApi, GlTextureDevice, GlTextureMemory,

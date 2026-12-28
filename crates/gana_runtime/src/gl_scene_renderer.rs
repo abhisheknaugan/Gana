@@ -110,6 +110,20 @@ pub struct GlVirtualSurfaceBindings<'a> {
     pub bind_atlas: &'a mut dyn FnMut(u64, crate::VirtualMaterialMap) -> Result<u32, String>,
 }
 
+/// Camera and optional HLOD selection for a virtual-textured world frame.
+pub struct GlVirtualWorldView<'a> {
+    pub terrain: crate::WorldTerrainView,
+    pub material: &'a MaterialFrame,
+    pub selection: Option<&'a crate::HlodSelection>,
+    /// None reuses the current residency, for example in a shadow pass.
+    pub viewport: Option<[u32; 2]>,
+}
+
+pub struct GlWorldVirtualBindings<'a> {
+    pub textures: &'a mut GlTextureDevice,
+    pub virtual_textures: &'a mut crate::GlSceneVirtualTextures,
+}
+
 struct SceneDrawSelection<'a> {
     batches: &'a [RenderBatch],
     transparent: Option<bool>,
@@ -381,6 +395,98 @@ impl GlSceneRenderer {
         };
         let rendered = self.render(&prepared.scene, &prepared.batches, textures, program, frame)?;
         Ok((rendered, stats))
+    }
+
+    /// Prepare terrain and visible meshes, stream their virtual pages, then draw.
+    pub fn render_world_virtual(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlVirtualWorldView<'_>,
+        surfaces: &mut GlWorldVirtualBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        mut visible: impl FnMut(u64) -> bool,
+    ) -> Result<
+        (
+            GlSceneFrame,
+            crate::WorldTerrainStats,
+            crate::GlVirtualTextureFrame,
+        ),
+        String,
+    > {
+        validate_world_camera(view.terrain, view.material)?;
+        if !surfaces.virtual_textures.registry().matches_scene(scene) {
+            return Err("Rebuild virtual textures after changing scene bindings".into());
+        }
+        let mut prepared = if let Some(selection) = view.selection {
+            let proxies: Vec<_> = selection.proxies.iter().map(|p| p.mesh).collect();
+            let mut prepared = terrain.prepare_world_render_with_assets(
+                &mut self.batcher,
+                scene,
+                view.terrain,
+                &proxies,
+            )?;
+            let frustum = ViewFrustum::from_view_projection(view.terrain.view_projection)?;
+            crate::apply_hlod_selection(
+                &prepared.scene,
+                &mut prepared.batches,
+                selection,
+                &frustum,
+            )?;
+            prepared
+        } else {
+            terrain.prepare_world_render(&mut self.batcher, scene, view.terrain)?
+        };
+        let terrain_objects: std::collections::HashSet<_> = scene
+            .objects
+            .iter()
+            .filter(|object| object.mesh.is_some_and(|id| scene.terrain(id).is_some()))
+            .map(|object| object.id)
+            .collect();
+        let mut visible_terrain_instances = 0;
+        for batch in &mut prepared.batches {
+            batch.instances.retain(|instance| {
+                let keep = visible(instance.object);
+                if keep && terrain_objects.contains(&instance.object) {
+                    visible_terrain_instances += 1;
+                }
+                keep
+            });
+        }
+        prepared.batches.retain(|batch| !batch.instances.is_empty());
+        let stats = crate::WorldTerrainStats {
+            loaded_chunks: prepared.loaded_chunks,
+            rebuilt_chunks: prepared.rebuilt_chunks,
+            removed_chunks: prepared.removed_chunks,
+            visible_terrain_instances,
+        };
+        let streaming = if let Some(viewport) = view.viewport {
+            surfaces.virtual_textures.prepare_frame(
+                scene,
+                &prepared.scene,
+                &prepared.batches,
+                view.material.view_projection,
+                viewport,
+            )?
+        } else {
+            Default::default()
+        };
+        let virtual_textures = &*surfaces.virtual_textures;
+        let mut bind = |id, channel| virtual_textures.bind(id, channel);
+        let mut bindings = GlVirtualSurfaceBindings {
+            textures: surfaces.textures,
+            scene_textures: virtual_textures.registry(),
+            bind_atlas: &mut bind,
+        };
+        let rendered = self.render_virtual_selected(
+            &prepared.scene,
+            &prepared.batches,
+            &mut bindings,
+            program,
+            view.material,
+            None,
+        )?;
+        Ok((rendered, stats, streaming))
     }
 
     /// Render terrain and static meshes using a previously selected HLOD view.

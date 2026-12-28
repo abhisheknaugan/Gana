@@ -38,9 +38,10 @@ project-relative virtual texture bindings. The asset resolver checks manifest
 usage against the channel. To assign a product, open its containing asset folder,
 inspect a mesh asset and choose Edit material slot. Select the channel's manifest
 inside the asset folder. The opt-in scene renderer supports virtual channels
-through caller-owned atlas bindings. The editor viewport displays a background
-preview mip up to 1024 pixels per side. Full virtual page streaming in the
-viewport and player integration remain open.
+through atlas bindings. Export Game copies the referenced products into the
+game's assets folder. The standalone player streams checked pages and keeps
+resident ancestors as fallback. The editor viewport displays a background
+preview mip up to 1024 pixels per side. Full editor viewport streaming remains open.
 Save Scene Bundle copies referenced virtual products into the bundle at their
 relative paths. Opening the relocated bundle resolves those products locally.
 Updating a bundle verifies existing products and rejects conflicting content

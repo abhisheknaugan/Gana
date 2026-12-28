@@ -1173,6 +1173,7 @@ impl StreamedGame {
             scene: gana_runtime::localize_streamed_scene(game.preview.scene(), game.origin)?,
             hlod: Vec::new(),
             behaviors: None,
+            virtual_textures: Default::default(),
         };
         gana_runtime::PlaySession::validate_streamed_static_scene(&package.scene)?;
         let ids = game.graph_objects.keys().copied().collect();

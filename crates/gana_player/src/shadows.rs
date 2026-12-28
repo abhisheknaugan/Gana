@@ -56,6 +56,7 @@ struct CasterSnapshot {
     profile: Option<gana_core::VegetationProfile>,
     bindings: Vec<gana_core::VegetationMeshBinding>,
     density: Option<Arc<gana_core::VegetationDensityMap>>,
+    virtual_bindings: Vec<gana_core::VirtualTextureBinding>,
 }
 
 impl CasterSnapshot {
@@ -82,11 +83,13 @@ impl CasterSnapshot {
             profile: scene.vegetation_profile.clone(),
             bindings: scene.vegetation_mesh_bindings.clone(),
             density: scene.vegetation_density.clone(),
+            virtual_bindings: scene.virtual_texture_bindings.clone(),
         }
     }
 
     fn matches(&self, scene: &Scene, visible: impl Fn(u64) -> bool) -> bool {
         self.objects.len() == scene.objects.len()
+            && self.virtual_bindings == scene.virtual_texture_bindings
             && self.objects.iter().zip(&scene.objects).all(|(a, b)| {
                 a.id == b.id
                     && a.parent == b.parent
@@ -124,6 +127,7 @@ struct ShadowViewKey {
     vertical_fov: f32,
     viewport_height: u32,
     session: Option<(usize, Option<[f64; 3]>)>,
+    virtual_revision: Option<u64>,
 }
 
 /// Anchor the projection and LOD inputs to a grid of shadow texels. A group of
@@ -251,10 +255,21 @@ impl PlayerShadows {
 
     pub fn render(
         &mut self,
+        source: ShadowSource<'_>,
+        camera: RenderCamera,
+        frame: &MaterialFrame,
+        textures: &mut GlTextureDevice,
+    ) -> Result<Option<DirectionalShadow>, String> {
+        self.render_with_virtual(source, camera, frame, textures, None)
+    }
+
+    pub fn render_with_virtual(
+        &mut self,
         mut source: ShadowSource<'_>,
         camera: RenderCamera,
         frame: &MaterialFrame,
         textures: &mut GlTextureDevice,
+        mut virtual_textures: Option<&mut gana_runtime::GlSceneVirtualTextures>,
     ) -> Result<Option<DirectionalShadow>, String> {
         let lighting = match &source {
             ShadowSource::Scene(scene) => scene.lighting,
@@ -293,6 +308,9 @@ impl PlayerShadows {
             vertical_fov: view.lod.vertical_fov,
             viewport_height: view.lod.viewport_height,
             session: source.session_frame(),
+            virtual_revision: virtual_textures
+                .as_ref()
+                .map(|textures| textures.revision()),
         };
         let target = self.target.as_ref().unwrap();
         if self.cached.as_ref().is_some_and(|cache| {
@@ -313,27 +331,65 @@ impl PlayerShadows {
             let mut vegetation_settled = true;
             match &mut source {
                 ShadowSource::Scene(scene) => {
-                    (_, terrain) = self.scene.render_world(
-                        scene,
-                        &mut self.terrain,
-                        view,
-                        textures,
-                        &self.depth,
-                        &depth_frame,
-                    )?;
+                    if let Some(virtual_textures) = virtual_textures.as_deref_mut() {
+                        (_, terrain, _) = self.scene.render_world_virtual(
+                            scene,
+                            &mut self.terrain,
+                            gana_runtime::GlVirtualWorldView {
+                                terrain: view,
+                                material: &depth_frame,
+                                selection: None,
+                                viewport: None,
+                            },
+                            &mut gana_runtime::GlWorldVirtualBindings {
+                                textures,
+                                virtual_textures,
+                            },
+                            &self.depth,
+                            |_| true,
+                        )?;
+                    } else {
+                        (_, terrain) = self.scene.render_world(
+                            scene,
+                            &mut self.terrain,
+                            view,
+                            textures,
+                            &self.depth,
+                            &depth_frame,
+                        )?;
+                    }
                 }
                 ShadowSource::Session(session) => {
-                    (_, terrain) = self.scene.render_world_filtered(
-                        session.scene(),
-                        &mut self.terrain,
-                        GlWorldView {
-                            terrain: view,
-                            material: &depth_frame,
-                        },
-                        textures,
-                        &self.depth,
-                        |id| session.object_visible(id),
-                    )?;
+                    if let Some(virtual_textures) = virtual_textures {
+                        (_, terrain, _) = self.scene.render_world_virtual(
+                            session.scene(),
+                            &mut self.terrain,
+                            gana_runtime::GlVirtualWorldView {
+                                terrain: view,
+                                material: &depth_frame,
+                                selection: None,
+                                viewport: None,
+                            },
+                            &mut gana_runtime::GlWorldVirtualBindings {
+                                textures,
+                                virtual_textures,
+                            },
+                            &self.depth,
+                            |id| session.object_visible(id),
+                        )?;
+                    } else {
+                        (_, terrain) = self.scene.render_world_filtered(
+                            session.scene(),
+                            &mut self.terrain,
+                            GlWorldView {
+                                terrain: view,
+                                material: &depth_frame,
+                            },
+                            textures,
+                            &self.depth,
+                            |id| session.object_visible(id),
+                        )?;
+                    }
                     if session.scene().vegetation_profile.is_some() {
                         if self.vegetation.is_none() {
                             self.vegetation = Some(unsafe {

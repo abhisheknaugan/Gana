@@ -88,8 +88,16 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   preview mip assembled from checked pages on a worker. Windows GPU readback
   verifies the preview upload. Bundle saves copy checked products, and updates
   reject conflicts with existing products. A relocation test verifies local
-  resolution and failed-copy isolation. Full viewport page streaming, player
-  integration and production GPU qualification remain open.
+  resolution and failed-copy isolation. Game export includes the products.
+  The standalone player primes roots and streams projected pages through bounded
+  GPU atlases. It reuses residency for depth rendering and reports failed reads.
+  Windows pixel smoke covers shared atlas tables and exported player streaming.
+  A Windows release CPU run planned requests for 32 synthetic textures across
+  1,024 instances over 100 frames. Median planning time was 163 µs and p95
+  was 190.2 µs. Requests coarsen when the visible working set exceeds its
+  share of available slots. The test excludes page reads, GPU uploads and drawing.
+  Run `cargo test --release -p gana_runtime --lib projected_virtual_requests_scale_benchmark -- --ignored --nocapture`.
+  Full editor viewport streaming and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

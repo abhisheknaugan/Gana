@@ -16,6 +16,18 @@ mod windows {
     type Handle = *mut c_void;
 
     struct TestVirtualSource(gana_core::TextureUsage);
+    struct SolidVirtualSource([u8; 4]);
+    impl gana_core::VirtualTextureSource for SolidVirtualSource {
+        fn dimensions(&self) -> (u32, u32, u32) {
+            (64, 64, 32)
+        }
+        fn usage(&self) -> gana_core::TextureUsage {
+            gana_core::TextureUsage::Color
+        }
+        fn read_page(&self, _: u8, _: u32, _: u32) -> Result<Texture, String> {
+            Texture::new(32, 32, self.0.repeat(32 * 32))
+        }
+    }
     impl gana_core::VirtualTextureSource for TestVirtualSource {
         fn dimensions(&self) -> (u32, u32, u32) {
             (64, 64, 32)
@@ -1051,6 +1063,106 @@ mod windows {
             {
                 return Err("Stale virtual scene registration was accepted".into());
             }
+        }
+        // Two different textures share one physical atlas and retain separate tables.
+        {
+            let mesh = Mesh::new(
+                vec![[-0.6, -0.6, 0.], [0.6, -0.6, 0.], [0., 0.6, 0.]],
+                vec![[0, 1, 2]],
+            )?
+            .with_materials(
+                vec![Material {
+                    emissive: [1.; 3],
+                    ..Default::default()
+                }],
+                vec![0],
+            )?;
+            let mut scene = Scene::default();
+            let id = scene.add_asset(MeshAsset::new("streamed triangle".into(), mesh)?)?;
+            for (channel, manifest) in [
+                (
+                    gana_core::MaterialTextureChannel::BaseColor,
+                    "base/pages.gvt",
+                ),
+                (
+                    gana_core::MaterialTextureChannel::Emissive,
+                    "emission/pages.gvt",
+                ),
+            ] {
+                scene.set_virtual_texture_binding(gana_core::VirtualTextureBinding {
+                    mesh: id,
+                    material: 0,
+                    channel,
+                    manifest: manifest.into(),
+                })?;
+            }
+            let config = gana_runtime::GlVirtualTextureConfig {
+                slots: 32,
+                max_texture_side: max_side as u32,
+                ..Default::default()
+            };
+            let mut streaming = unsafe {
+                gana_runtime::GlSceneVirtualTextures::new(
+                    texture_api,
+                    sub_image,
+                    config,
+                    &scene,
+                    |path| {
+                        let color = if path.starts_with("base/") {
+                            [255, 0, 0, 255]
+                        } else {
+                            [0, 255, 0, 255]
+                        };
+                        Ok(std::sync::Arc::new(SolidVirtualSource(color)))
+                    },
+                )?
+            };
+            let batches = [RenderBatch {
+                mesh: id,
+                ..textured_batches[0].clone()
+            }];
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let stats = streaming.prepare_frame(
+                    &scene,
+                    &scene,
+                    &batches,
+                    frame.view_projection,
+                    [128, 128],
+                )?;
+                if stats.uploaded > 0 {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("Virtual fine pages did not stream".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            material_program.bind_frame(&MaterialFrame {
+                light_color: [0.; 3],
+                ambient_color: [1.; 3],
+                ..frame
+            })?;
+            let mut bind = |texture, channel| streaming.bind(texture, channel);
+            let mut surfaces = gana_runtime::GlVirtualSurfaceBindings {
+                textures: &mut textures,
+                scene_textures: streaming.registry(),
+                bind_atlas: &mut bind,
+            };
+            let mut renderer =
+                unsafe { gana_runtime::GlSceneRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+            unsafe {
+                glClear(0x4000);
+            }
+            renderer.render_virtual(&scene, &batches, &mut surfaces, &material_program, &frame)?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            if pixel[0] < 80 || pixel[1] < 150 || pixel[2] > 30 {
+                return Err(format!("Shared virtual atlas readback failed: {pixel:?}"));
+            }
+            material_program.bind_frame(&frame)?;
         }
         drop(atlas);
         let plain = gana_runtime::RenderSurface {

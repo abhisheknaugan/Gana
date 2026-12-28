@@ -3755,7 +3755,20 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                     .map_err(|e| e.to_string())
                     .and_then(|exe| {
                         let player = crate::player_export::player_executable(&exe)?;
-                        crate::player_export::export(&parent, &player, &e.scene, &e.hlod_groups)
+                        let roots = e.virtual_texture_roots();
+                        let roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
+                        if e.scene.virtual_texture_bindings.is_empty() {
+                            crate::player_export::export(&parent, &player, &e.scene, &e.hlod_groups)
+                        } else {
+                            crate::player_export::export_with_resources(
+                                &parent,
+                                &player,
+                                &e.scene,
+                                &e.hlod_groups,
+                                None,
+                                &roots,
+                            )
+                        }
                     });
                 match result {
                     Ok(path) => e.status = format!("Game exported to {}", path.display()),

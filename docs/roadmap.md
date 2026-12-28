@@ -35,7 +35,9 @@ documents preserve validated material references and the asset layer resolves
 their manifests. Opt-in scene rendering binds registered virtual channels.
 The inspector assigns and removes validated virtual material maps with undo.
 The viewport displays background-loaded preview mips. Scene bundles copy checked
-virtual products for relocation. Full viewport streaming and player integration remain open.
+virtual products for relocation. Game export includes these products, and the
+standalone player streams projected pages with shared atlases and separate tables.
+Full editor viewport streaming and production GPU qualification remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

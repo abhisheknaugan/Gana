@@ -18,7 +18,7 @@ pub fn player_executable(editor: &Path) -> Result<PathBuf, String> {
 }
 
 fn package_smoke_scene() -> Result<Scene, String> {
-    use gana_core::{BoxBody, BoxCollider, Mesh, MeshAsset, SceneObject, Transform};
+    use gana_core::{BoxBody, BoxCollider, Material, Mesh, MeshAsset, SceneObject, Transform};
     use gana_runtime::{ExecLink, ExecPort, Graph, GraphNode, NodeKind};
 
     let graph = Graph {
@@ -59,7 +59,8 @@ fn package_smoke_scene() -> Result<Scene, String> {
     let mesh = Mesh::new(
         vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
         vec![[0, 1, 2]],
-    )?;
+    )?
+    .with_materials(vec![Material::default()], vec![0])?;
     let asset = scene.add_asset(MeshAsset::new("Smoke triangle".into(), mesh)?)?;
     scene.objects.push(SceneObject {
         id: 3,
@@ -130,6 +131,9 @@ fn verify_package_smoke_scene(game: &Path) -> Result<(), String> {
     let path = game.join("assets/main.gana-scene");
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let scene = scene_io::decode(&text)?;
+    if !scene.virtual_texture_bindings.is_empty() {
+        gana_assets::resolve_virtual_texture_bindings(&scene, &game.join("assets"))?;
+    }
     let report = gana_runtime::run_headless(&scene, 120)?;
     if report.graph_signals != 120 {
         return Err("Exported headless scene did not emit expected signals".into());
@@ -171,7 +175,24 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
     ));
     std::fs::create_dir(&scratch).map_err(|error| error.to_string())?;
     let result = (|| -> Result<(), String> {
-        let game = export(&scratch, executable, &package_smoke_scene()?, &[])?;
+        let mut scene = package_smoke_scene()?;
+        let image = gana_core::Texture::new(64, 64, [220, 60, 20, 255].repeat(64 * 64))?;
+        let source = scratch.join("source.png");
+        std::fs::write(&source, gana_assets::encode_png_texture(&image))
+            .map_err(|e| e.to_string())?;
+        gana_assets::build_virtual_texture(
+            &source,
+            &scratch.join("virtual"),
+            32,
+            gana_core::TextureUsage::Color,
+        )?;
+        scene.set_virtual_texture_binding(gana_core::VirtualTextureBinding {
+            mesh: scene.assets[0].id,
+            material: 0,
+            channel: gana_core::MaterialTextureChannel::BaseColor,
+            manifest: "virtual/pages.gvt".into(),
+        })?;
+        let game = export_with_resources(&scratch, executable, &scene, &[], None, &[&scratch])?;
         verify_package_smoke_scene(&game)?;
         let player = game.join("bin").join("gana_player.exe");
         let mut child = Command::new(&player)
@@ -222,6 +243,9 @@ pub fn smoke_launch(executable: &Path) -> Result<(), String> {
         if !stdout.contains("Player shadow cache reuse verified") {
             return Err("Exported player did not verify shadow cache reuse".into());
         }
+        if !stdout.contains("Player virtual texture streaming verified") {
+            return Err("Exported player did not verify virtual texture streaming".into());
+        }
         Ok(())
     })();
     let cleanup = std::fs::remove_dir_all(&scratch).map_err(|error| error.to_string());
@@ -247,6 +271,18 @@ pub fn export_with_behaviors(
     scene: &Scene,
     hlod: &[gana_runtime::HlodGroup],
     behaviors: Option<&gana_runtime::SceneBehaviorBundle>,
+) -> Result<PathBuf, String> {
+    export_with_resources(parent, executable, scene, hlod, behaviors, &[])
+}
+
+/// Export checked virtual products alongside the standalone scene.
+pub fn export_with_resources(
+    parent: &Path,
+    executable: &Path,
+    scene: &Scene,
+    hlod: &[gana_runtime::HlodGroup],
+    behaviors: Option<&gana_runtime::SceneBehaviorBundle>,
+    source_roots: &[&Path],
 ) -> Result<PathBuf, String> {
     let behavior_data = behaviors
         .map(|bundle| {
@@ -280,6 +316,7 @@ pub fn export_with_behaviors(
     let result = (|| -> Result<(), String> {
         std::fs::create_dir(&bin).map_err(|e| e.to_string())?;
         std::fs::create_dir(&assets).map_err(|e| e.to_string())?;
+        gana_assets::copy_scene_virtual_textures(scene, source_roots, &assets)?;
         std::fs::copy(executable, &player).map_err(|e| e.to_string())?;
         scene_io::save_text(&level, &data)?;
         if let Some(text) = &hlod_data {
@@ -291,13 +328,13 @@ pub fn export_with_behaviors(
         Ok(())
     })();
     if let Err(error) = result {
-        let _ = std::fs::remove_file(&level);
-        let _ = std::fs::remove_file(&hlod_path);
-        let _ = std::fs::remove_file(&behavior_path);
-        let _ = std::fs::remove_file(&player);
-        let _ = std::fs::remove_dir(&assets);
-        let _ = std::fs::remove_dir(&bin);
-        let _ = std::fs::remove_dir(&root);
+        if let (Ok(root), Ok(parent)) = (root.canonicalize(), parent.canonicalize()) {
+            if root.parent() == Some(parent.as_path())
+                && root.file_name().is_some_and(|n| n == "Gana Game")
+            {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
         return Err(error);
     }
     Ok(root)
@@ -306,6 +343,57 @@ pub fn export_with_behaviors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_copies_virtual_products_and_cleans_up_failed_exports() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-export-virtual-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join("player.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let input = root.join("source.png");
+        let image = gana_core::Texture::new(64, 64, [80, 40, 20, 255].repeat(64 * 64)).unwrap();
+        std::fs::write(&input, gana_assets::encode_png_texture(&image)).unwrap();
+        gana_assets::build_virtual_texture(
+            &input,
+            &root.join("product"),
+            32,
+            gana_core::TextureUsage::Color,
+        )
+        .unwrap();
+        let mut scene = package_smoke_scene().unwrap();
+        scene
+            .set_virtual_texture_binding(gana_core::VirtualTextureBinding {
+                mesh: scene.assets[0].id,
+                material: 0,
+                channel: gana_core::MaterialTextureChannel::BaseColor,
+                manifest: "product/pages.gvt".into(),
+            })
+            .unwrap();
+        assert!(export_with_resources(&root, &exe, &scene, &[], None, &[]).is_err());
+        assert!(!root.join("Gana Game").exists());
+        let game = export_with_resources(&root, &exe, &scene, &[], None, &[&root]).unwrap();
+        std::fs::rename(root.join("product"), root.join("source-moved")).unwrap();
+        verify_package_smoke_scene(&game).unwrap();
+        let restored = scene_io::decode(
+            &std::fs::read_to_string(game.join("assets/main.gana-scene")).unwrap(),
+        )
+        .unwrap();
+        let products =
+            gana_assets::resolve_virtual_texture_bindings(&restored, &game.join("assets")).unwrap();
+        use gana_core::VirtualTextureSource;
+        assert_eq!(
+            products[0].source.read_page(0, 0, 0).unwrap().pixels()[..4],
+            [80, 40, 20, 255]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn exported_smoke_fixture_runs_authored_gameplay() {

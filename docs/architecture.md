@@ -45,10 +45,14 @@ The mesh inspector assigns and removes validated virtual material maps with undo
 The runtime scene registry assigns shared IDs to manifests, validates channel
 usage and schedules asynchronous page reads. Opt-in scene rendering binds
 registered channels per material range, including base color in depth passes.
-The caller installs GPU tables and binds the matching atlas. The editor
+The standalone player loads packaged manifests and uses `GlSceneVirtualTextures`
+to prime roots, schedule projected requests and upload pages and tables. Atlas
+groups share physical slots by tile size and usage. Each texture retains its own
+table, allowing multiple channels in one atlas to be sampled together. GPU
+budgets include atlas layouts and tables. Shadow rendering reuses the same
+residency and invalidates its cache when mappings change. The editor still
 assembles bounded preview mips on a background worker and uploads them through
-its existing material texture cache. Full viewport page streaming and player
-integration remain open.
+its existing material texture cache. Full editor viewport streaming remains open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

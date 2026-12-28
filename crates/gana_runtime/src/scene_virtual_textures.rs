@@ -3,7 +3,7 @@ use super::{
     AsyncVirtualTextureStreamer, TexturePage, VirtualPageTable, VirtualPageUpload,
     VirtualTextureInfo,
 };
-use gana_core::{MaterialTextureChannel, Scene, VirtualTextureSource};
+use gana_core::{MaterialTextureChannel, Scene, TextureUsage, VirtualTextureSource};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ pub struct SceneVirtualTextures {
     bindings: BTreeMap<(u64, u32, MaterialTextureChannel), u64>,
     manifests: BTreeMap<String, u64>,
     info: BTreeMap<u64, VirtualTextureInfo>,
+    usage: BTreeMap<u64, TextureUsage>,
     stream: AsyncVirtualTextureStreamer,
 }
 
@@ -32,11 +33,13 @@ impl SceneVirtualTextures {
             manifests.insert(binding.manifest.as_str(), None);
         }
         let mut info = BTreeMap::new();
+        let mut usages = BTreeMap::new();
         for (index, (manifest, id)) in manifests.iter_mut().enumerate() {
             let texture = index as u64 + 1;
             let source = load(manifest)?;
             let (width, height, tile) = source.dimensions();
             let usage = source.usage();
+            usages.insert(texture, usage);
             if !stream.register(texture, source) {
                 return Err(format!(
                     "Cannot register virtual texture {manifest} within the residency budget"
@@ -71,6 +74,7 @@ impl SceneVirtualTextures {
                 .map(|(path, entry)| (path.to_owned(), entry.expect("registered manifest").0))
                 .collect(),
             info,
+            usage: usages,
             stream,
         })
     }
@@ -103,6 +107,22 @@ impl SceneVirtualTextures {
 
     pub fn info(&self, texture: u64) -> Option<VirtualTextureInfo> {
         self.info.get(&texture).copied()
+    }
+
+    pub fn textures(&self) -> impl Iterator<Item = (u64, VirtualTextureInfo, TextureUsage)> + '_ {
+        self.info
+            .iter()
+            .map(|(&id, &info)| (id, info, self.usage[&id]))
+    }
+
+    pub fn is_resident(&self, page: TexturePage) -> bool {
+        self.stream
+            .resolve(page)
+            .is_some_and(|(resident, _)| resident == page)
+    }
+
+    pub(crate) fn prime_roots(&mut self) -> Result<Vec<VirtualPageUpload>, String> {
+        self.stream.prime_roots()
     }
 
     pub fn begin_frame(&mut self) {
