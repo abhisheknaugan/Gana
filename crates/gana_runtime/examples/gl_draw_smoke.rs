@@ -110,6 +110,8 @@ mod windows {
         fn glGetError() -> u32;
         fn glEnable(cap: u32);
         fn glDisable(cap: u32);
+        fn glDrawArrays(mode: u32, first: i32, count: i32);
+        fn glColorMask(r: u8, g: u8, b: u8, a: u8);
         fn glDepthMask(enabled: u8);
         fn glBlendFunc(source: u32, destination: u32);
         fn glGenTextures(n: i32, names: *mut u32);
@@ -1340,7 +1342,27 @@ mod windows {
             viewport: glViewport,
             get_error: glGetError,
         };
-        let generate_mipmap = proc!("glGenerateMipmap", unsafe extern "system" fn(u32));
+        let filter_api = gana_runtime::GlToneMapApi {
+            program: material_api,
+            gen_vertex_arrays: proc!(
+                "glGenVertexArrays",
+                unsafe extern "system" fn(i32, *mut u32)
+            ),
+            delete_vertex_arrays: proc!(
+                "glDeleteVertexArrays",
+                unsafe extern "system" fn(i32, *const u32)
+            ),
+            bind_vertex_array: proc!("glBindVertexArray", unsafe extern "system" fn(u32)),
+            active_texture: proc!("glActiveTexture", unsafe extern "system" fn(u32)),
+            bind_texture: glBindTexture,
+            draw_arrays: glDrawArrays,
+            is_enabled: glIsEnabled,
+            enable: glEnable,
+            disable: glDisable,
+            get_integer_v: glGetIntegerv,
+            get_boolean_v: glGetBooleanv,
+            color_mask: glColorMask,
+        };
         let probe = std::rc::Rc::new(unsafe {
             gana_runtime::GlReflectionProbe::new(
                 hdr_api,
@@ -1350,8 +1372,8 @@ mod windows {
                     face_size: 64,
                     clip: [0.1, 100.],
                 },
-                64 * 64 * 6 * 20,
-                generate_mipmap,
+                64 * 64 * 6 * 24,
+                filter_api.into(),
             )?
         });
         probe.capture(

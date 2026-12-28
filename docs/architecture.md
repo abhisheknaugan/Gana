@@ -3776,10 +3776,10 @@ Implicit cubes share the editor's rounded cube mesh. Runtime visibility,
 batching, mesh uploads and world render snapshots resolve this geometry
 without changing the authored scene or cloning it per frame.
 
-Power-of-two reflection faces now generate a bounded mip chain after capture.
-The last level is a 3 by 2 atlas with one texel per face. The material shader
-selects a level from roughness and clamps sampling to the face at both
-interpolated levels. Non-power-of-two faces retain the five-tap filter.
-The mip chain uses ordinary GPU downsampling. It does not implement GGX
-importance sampling or cross-face convolution. Its color payload is included
-in the probe budget and reported byte count.
+Power-of-two reflection captures use a separate color-only target for GGX
+prefiltering. A 64-sample Hammersley sequence integrates directions across
+the six source faces at each roughness level. Level zero copies the sharp
+capture. The material shader interpolates independently clamped levels.
+Non-power-of-two faces retain the five-tap filter. Source and filtered target
+payloads count against the probe budget. The player and editor reuse matching
+targets and filter programs on refresh. Convolution remains synchronous.

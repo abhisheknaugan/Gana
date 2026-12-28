@@ -20,6 +20,7 @@ const DEPTH: u32 = 0x0100;
 
 struct Resources {
     target: GlHdrTargetApi,
+    filter: gana_runtime::GlToneMapApi,
     program: GlMaterialProgram,
     renderer: GlSceneRenderer,
     textures: GlTextureDevice,
@@ -54,14 +55,15 @@ thread_local! {
 
 impl Resources {
     unsafe fn new() -> Result<Self, String> {
-        let (target, mapper) = unsafe { crate::gl_api::apis()? };
+        let (target, filter) = unsafe { crate::gl_api::apis()? };
         let (buffers, draws, textures) = unsafe { crate::gl_api::draw_apis()? };
         Ok(Self {
             target,
-            program: unsafe { GlMaterialProgram::new(mapper.program)? },
+            filter,
+            program: unsafe { GlMaterialProgram::new(filter.program)? },
             renderer: unsafe { GlSceneRenderer::new(buffers, draws, 128 << 20, 64 << 20)? },
             textures: unsafe { GlTextureDevice::new(textures, 256 << 20) },
-            sky: unsafe { GlSkyProgram::new(mapper.program)? },
+            sky: unsafe { GlSkyProgram::new(filter.program)? },
         })
     }
 }
@@ -106,20 +108,26 @@ impl Candidate {
         resources: &mut Resources,
         settings: SceneReflectionProbe,
         output: [u32; 2],
+        previous: Option<Rc<GlReflectionProbe>>,
     ) -> Result<Rc<GlReflectionProbe>, String> {
         let capture_scene = self.scene.with_builtin_cube_meshes();
-        let probe = Rc::new(unsafe {
-            GlReflectionProbe::new(
-                resources.target,
-                settings.into(),
-                512 << 20,
-                crate::gl_api::load::<unsafe extern "system" fn(u32)>(b"glGenerateMipmap\0")?,
-            )?
-        });
+        let probe = if let Some(probe) = previous.filter(|p| p.settings() == settings.into()) {
+            probe
+        } else {
+            Rc::new(unsafe {
+                GlReflectionProbe::new(
+                    resources.target,
+                    settings.into(),
+                    512 << 20,
+                    resources.filter.into(),
+                )?
+            })
+        };
         let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
         let mut lights = MaterialLightSelector::default();
         let Resources {
             target: _,
+            filter: _,
             program,
             renderer,
             textures,
@@ -241,7 +249,6 @@ pub fn update(
             .as_ref()
             .is_some_and(|c| same_capture_scene(&c.scene, scene) && c.hidden == *hidden)
         {
-            state.probe = None;
             state.candidate = Some(Candidate {
                 scene: scene.clone(),
                 hidden: hidden.clone(),
@@ -269,6 +276,7 @@ pub fn update(
                         resources.as_mut().expect("resources initialized"),
                         settings,
                         output,
+                        probe.clone(),
                     )
                     .map(Some)
             })();
@@ -282,15 +290,18 @@ pub fn update(
                 }
                 Err(error) => {
                     eprintln!("Editor reflection capture unavailable: {error}");
+                    *probe = None;
                     candidate.finished = true;
                     candidate.vegetation = None;
                 }
             }
         }
-        probe
-            .as_ref()
-            .and_then(|p| p.texture())
-            .map(|texture| (texture, settings))
+        candidate.finished.then_some(()).and_then(|_| {
+            probe
+                .as_ref()
+                .and_then(|p| p.texture())
+                .map(|texture| (texture, settings))
+        })
     })
 }
 

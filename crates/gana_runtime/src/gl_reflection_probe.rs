@@ -1,12 +1,186 @@
 //! Explicitly refreshed, box-projected HDR scene reflection capture.
 use crate::{
-    GlHdrTarget, GlHdrTargetApi, GlMaterialProgram, GlSceneRenderer, GlSceneView, GlTextureDevice,
-    MaterialLightSelector, RenderCamera,
+    GlHdrTarget, GlHdrTargetApi, GlMaterialApi, GlMaterialProgram, GlSceneRenderer, GlSceneView,
+    GlTextureDevice, GlToneMapApi, MaterialLightSelector, RenderCamera,
 };
-use std::cell::Cell;
+use std::{cell::Cell, marker::PhantomData, rc::Rc};
+
+/// Fullscreen draw and state entry points for reflection convolution.
+#[derive(Clone, Copy)]
+pub struct GlProbeFilterApi {
+    pub program: GlMaterialApi,
+    pub gen_vertex_arrays: unsafe extern "system" fn(i32, *mut u32),
+    pub delete_vertex_arrays: unsafe extern "system" fn(i32, *const u32),
+    pub bind_vertex_array: unsafe extern "system" fn(u32),
+    pub active_texture: unsafe extern "system" fn(u32),
+    pub bind_texture: unsafe extern "system" fn(u32, u32),
+    pub draw_arrays: unsafe extern "system" fn(u32, i32, i32),
+    pub is_enabled: unsafe extern "system" fn(u32) -> u8,
+    pub enable: unsafe extern "system" fn(u32),
+    pub disable: unsafe extern "system" fn(u32),
+    pub get_integer_v: unsafe extern "system" fn(u32, *mut i32),
+    pub get_boolean_v: unsafe extern "system" fn(u32, *mut u8),
+    pub color_mask: unsafe extern "system" fn(u8, u8, u8, u8),
+}
+
+impl From<GlToneMapApi> for GlProbeFilterApi {
+    fn from(api: GlToneMapApi) -> Self {
+        Self {
+            program: api.program,
+            gen_vertex_arrays: api.gen_vertex_arrays,
+            delete_vertex_arrays: api.delete_vertex_arrays,
+            bind_vertex_array: api.bind_vertex_array,
+            active_texture: api.active_texture,
+            bind_texture: api.bind_texture,
+            draw_arrays: api.draw_arrays,
+            is_enabled: api.is_enabled,
+            enable: api.enable,
+            disable: api.disable,
+            get_integer_v: api.get_integer_v,
+            get_boolean_v: api.get_boolean_v,
+            color_mask: api.color_mask,
+        }
+    }
+}
+
+struct ProbePrefilter {
+    target: GlHdrTarget,
+    api: GlProbeFilterApi,
+    program: u32,
+    vao: u32,
+    uniforms: [i32; 4],
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl ProbePrefilter {
+    unsafe fn new(
+        target_api: GlHdrTargetApi,
+        api: GlProbeFilterApi,
+        size: u32,
+        budget: usize,
+    ) -> Result<Self, String> {
+        let mut target = unsafe { GlHdrTarget::color_only(target_api, budget) };
+        target.resize(size * 3, size * 2)?;
+        target.allocate_color_mips(size.ilog2())?;
+        let program = crate::gl_material_program::compile_gl_program(
+            api.program,
+            include_str!("../shaders/tone_map.vert"),
+            include_str!("../shaders/reflection_prefilter.frag"),
+        )?;
+        let mut vao = 0;
+        let uniforms = [
+            c"source_atlas",
+            c"source_size",
+            c"output_size",
+            c"roughness",
+        ]
+        .map(|name| unsafe { (api.program.uniform_location)(program, name.as_ptr().cast()) });
+        unsafe {
+            (api.gen_vertex_arrays)(1, &mut vao);
+        }
+        let error = unsafe { (api.program.get_error)() };
+        if vao == 0 || uniforms.iter().any(|&u| u < 0) || error != 0 {
+            unsafe {
+                if vao != 0 {
+                    (api.delete_vertex_arrays)(1, &vao);
+                }
+                (api.program.delete_program)(program);
+            }
+            return Err(format!(
+                "Reflection filter initialization failed, OpenGL error 0x{error:04x}"
+            ));
+        }
+        Ok(Self {
+            target,
+            api,
+            program,
+            vao,
+            uniforms,
+            _thread: PhantomData,
+        })
+    }
+
+    fn bytes(&self, size: u32) -> usize {
+        self.target.bytes()
+            + (1..=size.ilog2())
+                .map(|level| {
+                    let side = (size >> level) as usize;
+                    side * side * 6 * 8
+                })
+                .sum::<usize>()
+    }
+
+    fn render(&self, source: u32, size: u32, output: [u32; 2]) -> Result<(), String> {
+        let api = self.api;
+        let error = unsafe { (api.program.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        let states = [0x0b71, 0x0be2, 0x0c11, 0x0b90, 0x0b44, 0x8c89];
+        let mut enabled = [0; 6];
+        let mut mask = [0; 4];
+        let (mut active, mut texture, mut program, mut vao) = (0, 0, 0, 0);
+        unsafe {
+            (api.get_integer_v)(0x84e0, &mut active);
+            (api.get_integer_v)(0x8b8d, &mut program);
+            (api.get_integer_v)(0x85b5, &mut vao);
+            (api.active_texture)(0x84c0);
+            (api.get_integer_v)(0x8069, &mut texture);
+            (api.get_boolean_v)(0x0c23, mask.as_mut_ptr());
+            (api.color_mask)(1, 1, 1, 1);
+            for (i, state) in states.into_iter().enumerate() {
+                enabled[i] = (api.is_enabled)(state);
+                (api.disable)(state);
+            }
+            (api.program.use_program)(self.program);
+            (api.program.uniform_1i)(self.uniforms[0], 0);
+            (api.program.uniform_1f)(self.uniforms[1], size as f32);
+            (api.bind_texture)(0x0de1, source);
+            (api.bind_vertex_array)(self.vao);
+        }
+        let result = (|| {
+            for level in 0..=size.ilog2() {
+                self.target.begin_color_level(level)?;
+                unsafe {
+                    (api.program.uniform_1f)(self.uniforms[2], (size >> level) as f32);
+                    (api.program.uniform_1f)(self.uniforms[3], level as f32 / size.ilog2() as f32);
+                    (api.draw_arrays)(0x0004, 0, 3);
+                }
+            }
+            let error = unsafe { (api.program.get_error)() };
+            if error != 0 {
+                return Err(format!("Reflection filter draw error 0x{error:04x}"));
+            }
+            Ok(())
+        })();
+        let restore = self.target.end(output);
+        unsafe {
+            (api.bind_vertex_array)(vao as u32);
+            (api.bind_texture)(0x0de1, texture as u32);
+            (api.program.use_program)(program as u32);
+            (api.active_texture)(active as u32);
+            (api.color_mask)(mask[0], mask[1], mask[2], mask[3]);
+            for (i, state) in states.into_iter().enumerate() {
+                if enabled[i] != 0 {
+                    (api.enable)(state);
+                }
+            }
+        }
+        result.and(restore)
+    }
+}
+
+impl Drop for ProbePrefilter {
+    fn drop(&mut self) {
+        unsafe {
+            (self.api.delete_vertex_arrays)(1, &self.vao);
+            (self.api.program.delete_program)(self.program);
+        }
+    }
+}
 
 /// The box controls the influence region and parallax correction in world space.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReflectionProbeSettings {
     pub center: [f32; 3],
     pub half_extents: [f32; 3],
@@ -65,9 +239,9 @@ impl ReflectionProbeSettings {
 /// impose six extra scene renders on every frame.
 pub struct GlReflectionProbe {
     target: GlHdrTarget,
+    filter: Option<ProbePrefilter>,
     settings: ReflectionProbeSettings,
     ready: Cell<bool>,
-    generate_mipmap: unsafe extern "system" fn(u32),
 }
 
 /// Resources for capturing the static mesh portion of a scene.
@@ -86,30 +260,35 @@ impl GlReflectionProbe {
         api: GlHdrTargetApi,
         settings: ReflectionProbeSettings,
         byte_budget: usize,
-        generate_mipmap: unsafe extern "system" fn(u32),
+        filter_api: GlProbeFilterApi,
     ) -> Result<Self, String> {
         settings.validate()?;
-        let levels = if settings.face_size.is_power_of_two() {
-            settings.face_size.ilog2()
+        let size = settings.face_size;
+        let filter_bytes: usize = if size.is_power_of_two() {
+            (0..=size.ilog2())
+                .map(|level| {
+                    let side = (size >> level) as usize;
+                    side * side * 6 * 8
+                })
+                .sum()
         } else {
             0
         };
-        let mip_bytes: usize = (1..=levels)
-            .map(|level| {
-                let side = (settings.face_size >> level) as usize;
-                side * side * 6 * 8
-            })
-            .sum();
         let target_budget = byte_budget
-            .checked_sub(mip_bytes)
+            .checked_sub(filter_bytes)
             .ok_or("Reflection mip budget exceeded")?;
         let mut target = unsafe { GlHdrTarget::new(api, target_budget) };
         target.resize(settings.face_size * 3, settings.face_size * 2)?;
+        let filter = if filter_bytes != 0 {
+            Some(unsafe { ProbePrefilter::new(api, filter_api, size, filter_bytes)? })
+        } else {
+            None
+        };
         Ok(Self {
             target,
+            filter,
             settings,
             ready: Cell::new(false),
-            generate_mipmap,
         })
     }
 
@@ -117,23 +296,20 @@ impl GlReflectionProbe {
         self.settings
     }
     pub fn bytes(&self) -> usize {
-        let levels = if self.settings.face_size.is_power_of_two() {
-            self.settings.face_size.ilog2()
-        } else {
-            0
-        };
         self.target.bytes()
-            + (1..=levels)
-                .map(|level| {
-                    let side = (self.settings.face_size >> level) as usize;
-                    side * side * 6 * 8
-                })
-                .sum::<usize>()
+            + self
+                .filter
+                .as_ref()
+                .map_or(0, |f| f.bytes(self.settings.face_size))
     }
     pub fn texture(&self) -> Option<u32> {
         self.ready
             .get()
-            .then(|| self.target.color_texture())
+            .then(|| {
+                self.filter
+                    .as_ref()
+                    .map_or_else(|| self.target.color_texture(), |f| f.target.color_texture())
+            })
             .flatten()
     }
 
@@ -165,9 +341,14 @@ impl GlReflectionProbe {
         })();
         let restore = self.target.end(output);
         capture.and(restore)?;
-        if self.settings.face_size.is_power_of_two() {
-            self.target
-                .generate_color_mips(self.settings.face_size.ilog2(), self.generate_mipmap)?;
+        if let Some(filter) = &self.filter {
+            filter.render(
+                self.target
+                    .color_texture()
+                    .ok_or("Missing reflection source")?,
+                self.settings.face_size,
+                output,
+            )?;
         }
         self.ready.set(true);
         Ok(())

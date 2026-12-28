@@ -224,7 +224,9 @@ pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
-pub use gl_reflection_probe::{GlReflectionProbe, GlReflectionScene, ReflectionProbeSettings};
+pub use gl_reflection_probe::{
+    GlProbeFilterApi, GlReflectionProbe, GlReflectionScene, ReflectionProbeSettings,
+};
 pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
     GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,

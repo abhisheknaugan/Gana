@@ -43,6 +43,7 @@ pub struct GlHdrTarget {
     names: Names,
     size: [u32; 2],
     budget: usize,
+    with_depth: bool,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -55,7 +56,15 @@ impl GlHdrTarget {
             names: Names::default(),
             size: [0; 2],
             budget,
+            with_depth: true,
             _thread: PhantomData,
+        }
+    }
+
+    pub(crate) unsafe fn color_only(api: GlHdrTargetApi, budget: usize) -> Self {
+        Self {
+            with_depth: false,
+            ..unsafe { Self::new(api, budget) }
         }
     }
 
@@ -66,27 +75,71 @@ impl GlHdrTarget {
         (self.names.color != 0).then_some(self.names.color)
     }
     pub fn bytes(&self) -> usize {
-        self.size[0] as usize * self.size[1] as usize * 12
+        self.size[0] as usize * self.size[1] as usize * if self.with_depth { 12 } else { 8 }
     }
 
-    /// Build a bounded mip chain for the color attachment. The caller chooses
-    /// a level at which atlas tiles still occupy whole texels.
-    pub fn generate_color_mips(
-        &self,
-        max_level: u32,
-        generate: unsafe extern "system" fn(u32),
-    ) -> Result<(), String> {
+    pub(crate) fn allocate_color_mips(&self, max_level: u32) -> Result<(), String> {
+        if self.with_depth
+            || max_level >= 32
+            || (self.size[0] >> max_level) == 0
+            || (self.size[1] >> max_level) == 0
+        {
+            return Err("Invalid color mip target".into());
+        }
         let color = self.color_texture().ok_or("HDR target is not allocated")?;
         unsafe {
             (self.api.bind_texture)(TEXTURE_2D, color);
+            for level in 1..=max_level {
+                (self.api.tex_image_2d)(
+                    TEXTURE_2D,
+                    level as i32,
+                    0x881a,
+                    (self.size[0] >> level) as i32,
+                    (self.size[1] >> level) as i32,
+                    0,
+                    0x1908,
+                    0x1406,
+                    std::ptr::null(),
+                );
+            }
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x813d, max_level as i32);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2801, 0x2703);
-            generate(TEXTURE_2D);
             (self.api.bind_texture)(TEXTURE_2D, 0);
         }
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
-            return Err(format!("HDR mip generation error 0x{error:04x}"));
+            return Err(format!("Color mip allocation error 0x{error:04x}"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_color_level(&self, level: u32) -> Result<(), String> {
+        if self.with_depth
+            || level >= 32
+            || (self.size[0] >> level) == 0
+            || (self.size[1] >> level) == 0
+        {
+            return Err("Invalid color mip level".into());
+        }
+        unsafe {
+            (self.api.bind_framebuffer)(FRAMEBUFFER, self.names.framebuffer);
+            (self.api.framebuffer_texture_2d)(
+                FRAMEBUFFER,
+                COLOR_ATTACHMENT,
+                TEXTURE_2D,
+                self.names.color,
+                level as i32,
+            );
+            let status = (self.api.check_framebuffer_status)(FRAMEBUFFER);
+            if status != COMPLETE {
+                return Err(format!("Color mip framebuffer incomplete 0x{status:04x}"));
+            }
+            (self.api.viewport)(
+                0,
+                0,
+                (self.size[0] >> level) as i32,
+                (self.size[1] >> level) as i32,
+            );
         }
         Ok(())
     }
@@ -113,7 +166,7 @@ impl GlHdrTarget {
         }
         let bytes = (width as usize)
             .checked_mul(height as usize)
-            .and_then(|n| n.checked_mul(12))
+            .and_then(|n| n.checked_mul(if self.with_depth { 12 } else { 8 }))
             .filter(|n| *n <= self.budget)
             .ok_or("HDR target budget exceeded")?;
         if bytes == self.bytes() && self.size == [width, height] {
@@ -128,8 +181,10 @@ impl GlHdrTarget {
         unsafe {
             (self.api.gen_framebuffers)(1, &mut names.framebuffer);
             (self.api.gen_textures)(1, &mut names.color);
-            (self.api.gen_renderbuffers)(1, &mut names.depth);
-            if names.framebuffer == 0 || names.color == 0 || names.depth == 0 {
+            if self.with_depth {
+                (self.api.gen_renderbuffers)(1, &mut names.depth);
+            }
+            if names.framebuffer == 0 || names.color == 0 || (self.with_depth && names.depth == 0) {
                 self.delete(names);
                 return Err("OpenGL failed to create HDR target".into());
             }
@@ -149,8 +204,10 @@ impl GlHdrTarget {
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2601);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x812f);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x812f);
-            (self.api.bind_renderbuffer)(RENDERBUFFER, names.depth);
-            (self.api.renderbuffer_storage)(RENDERBUFFER, 0x81a6, width as i32, height as i32);
+            if self.with_depth {
+                (self.api.bind_renderbuffer)(RENDERBUFFER, names.depth);
+                (self.api.renderbuffer_storage)(RENDERBUFFER, 0x81a6, width as i32, height as i32);
+            }
             (self.api.bind_framebuffer)(FRAMEBUFFER, names.framebuffer);
             (self.api.framebuffer_texture_2d)(
                 FRAMEBUFFER,
@@ -159,12 +216,14 @@ impl GlHdrTarget {
                 names.color,
                 0,
             );
-            (self.api.framebuffer_renderbuffer)(
-                FRAMEBUFFER,
-                DEPTH_ATTACHMENT,
-                RENDERBUFFER,
-                names.depth,
-            );
+            if self.with_depth {
+                (self.api.framebuffer_renderbuffer)(
+                    FRAMEBUFFER,
+                    DEPTH_ATTACHMENT,
+                    RENDERBUFFER,
+                    names.depth,
+                );
+            }
             status = (self.api.check_framebuffer_status)(FRAMEBUFFER);
             (self.api.bind_framebuffer)(FRAMEBUFFER, 0);
             (self.api.bind_renderbuffer)(RENDERBUFFER, 0);

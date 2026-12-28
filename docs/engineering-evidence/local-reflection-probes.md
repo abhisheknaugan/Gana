@@ -18,9 +18,9 @@ graphics state it changes. Capture restores the default framebuffer and the
 provided output viewport. Failed captures invalidate the probe.
 
 The shader corrects reflection directions against the influence box and
-fades at its boundary. It uses a single sample for sharp reflections and
-a small face-clamped filter for rougher surfaces. This is an approximation,
-with possible face-edge seams. While a probe is active its atlas shares the
+fades at its boundary. Power-of-two captures use GGX-prefiltered levels.
+Non-power-of-two captures use a five-tap face-clamped filter. Atlas edge
+interpolation can still show seams. While a probe is active its atlas shares the
 cloud lookup texture unit, so the fallback outside its box uses the broad
 sky and ground colors.
 
@@ -29,8 +29,8 @@ scene settings change, then reuses the texture. Capture failure is logged and
 the procedural environment remains active. The capture contains static mesh
 assets, terrain prepared within the capture budgets, scene vegetation and the
 procedural sky when enabled. Objects present in the scene are captured at
-their current pose. Later motion does not refresh the atlas. Terrain
-preparation can defer work when the capture budgets are exhausted.
+their current pose. The player refreshes on relevant motion and graph visibility
+changes. Terrain preparation can defer work when capture budgets are exhausted.
 
 The streamed-world preview also captures resident cells near the probe.
 It compares their stable cell identities after residency changes and waits
@@ -89,20 +89,45 @@ visibility refits. Gameplay capture respects graph visibility overrides.
 Movement sampling occurs at most every 250 ms and movement-triggered captures
 occur at most once per second. This scheduling bound does not establish a frame-time budget.
 
-## Remaining work
+## GGX filtering
 
-Multiple
-overlapping probes, authored HDR environments,
-GGX prefiltering, cross-face convolution, cross-backend parity and representative GPU
-timing remain open.
+Power-of-two captures use a separate RGBA16F color target with levels through
+the 3 by 2 atlas. The filter copies level zero and integrates 64 GGX
+importance samples per texel at the remaining levels. Each sample selects
+its source face by direction, including across face boundaries. The material
+shader interpolates adjacent levels with independent face clamps. This avoids
+sampling unrelated atlas tiles. Filtering near face boundaries remains an
+approximation and can show seams. The filter uses a fixed sample count and
+does not implement a full physically based BRDF integration.
 
-Power-of-two faces generate mip levels through the 3 by 2 atlas level.
-The shader clamps each sample to the coarser level's face bounds.
-The GPU downsample is a box-filter approximation and does not convolve
-across faces. Non-power-of-two faces use the original five-tap shader.
-The probe budget includes the additional color mip payload.
+The probe budget includes source color and depth plus all filtered color
+levels. Matching resources are reused during player and editor refreshes.
+Non-power-of-two faces retain the five-tap path.
 
-Run `cargo test -p gana_player reflection_mips_keep_faces_separate --offline -- --ignored --nocapture`
-for native mip isolation and budget checks. Run
+Run `cargo test -p gana_player reflection_prefilter_crosses_faces --offline -- --ignored --nocapture`
+for native orientation, cross-face and budget checks. Run
 `cargo run -p gana_runtime --example gl_draw_smoke --offline`
 for smooth and rough material readback.
+
+## Synthetic timing
+
+Run `cargo test -p gana_player reflection_prefilter_benchmark --offline -- --ignored --nocapture`.
+This measures synchronized wall time for a cleared source atlas and the
+prefilter, excluding scene rendering, allocation and shader compilation.
+One warmup and five timed iterations on the NVIDIA GeForce RTX 4070 with
+OpenGL 4.6 and the development build produced the following results.
+
+| Face size | Median | Maximum | Payload bytes |
+| --- | --- | --- | --- |
+| 64 | 0.311 ms | 0.541 ms | 557,040 |
+| 128 | 0.399 ms | 0.589 ms | 2,228,208 |
+| 256 | 0.460 ms | 0.584 ms | 8,912,880 |
+
+These short synthetic measurements do not qualify representative scene
+capture costs or other hardware. Six-face scene rendering and filtering
+remain synchronous.
+
+## Remaining work
+
+Multiple overlapping probes, authored HDR environments, cross-backend parity
+and representative GPU timing remain open.

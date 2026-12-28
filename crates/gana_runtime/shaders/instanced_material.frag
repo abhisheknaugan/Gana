@@ -223,14 +223,19 @@ vec3 probe_sample(vec3 direction, float roughness) {
     vec2 uv = p * 0.5 + 0.5;
     vec2 tile = vec2(float(face % 3), float(face / 3));
     float inset = 0.5 / reflection_probe_size;
-    // Power-of-two faces retain whole tiles through the last 3 by 2 level.
-    // Clamp for the coarser of the two sampled levels to avoid adjacent faces.
+    // Clamp each GGX level independently to avoid neighboring atlas tiles.
     float max_lod = floor(log2(reflection_probe_size));
     if (exp2(max_lod) == reflection_probe_size) {
-        float lod = clamp(roughness * roughness * max_lod, 0.0, max_lod);
-        float mip_inset = 0.5 * exp2(ceil(lod)) / reflection_probe_size;
-        vec2 local = clamp(uv, vec2(mip_inset), vec2(1.0 - mip_inset));
-        return textureLod(reflection_probe_atlas, (tile + local) / vec2(3.0, 2.0), lod).rgb;
+        float lod = clamp(roughness * max_lod, 0.0, max_lod);
+        float lo = floor(lod);
+        float hi = min(lo + 1.0, max_lod);
+        float lo_inset = 0.5 * exp2(lo) / reflection_probe_size;
+        float hi_inset = 0.5 * exp2(hi) / reflection_probe_size;
+        vec2 lo_uv = clamp(uv, vec2(lo_inset), vec2(1.0 - lo_inset));
+        vec2 hi_uv = clamp(uv, vec2(hi_inset), vec2(1.0 - hi_inset));
+        vec3 lower = textureLod(reflection_probe_atlas, (tile + lo_uv) / vec2(3.0, 2.0), lo).rgb;
+        vec3 upper = textureLod(reflection_probe_atlas, (tile + hi_uv) / vec2(3.0, 2.0), hi).rgb;
+        return mix(lower, upper, fract(lod));
     }
     float radius = roughness * roughness * 0.08;
     if (radius < inset) {

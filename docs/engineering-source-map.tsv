@@ -245,6 +245,7 @@ crates/gana_runtime/examples/world_traversal.rs	world
 crates/gana_runtime/shaders/directional_depth.frag	render
 crates/gana_runtime/shaders/instanced_material.frag	render
 crates/gana_runtime/shaders/instanced_material.vert	render
+crates/gana_runtime/shaders/reflection_prefilter.frag	render
 crates/gana_runtime/shaders/tone_map.frag	render
 crates/gana_runtime/shaders/tone_map.vert	render
 crates/gana_runtime/shaders/virtual_sampling.glsl	render

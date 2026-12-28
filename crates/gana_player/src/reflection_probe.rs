@@ -65,12 +65,8 @@ unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
     })
 }
 
-unsafe fn mipmap_api() -> Result<unsafe extern "system" fn(u32), String> {
-    let pointer = unsafe { gl::wglGetProcAddress(c"glGenerateMipmap".as_ptr().cast()) };
-    if pointer.is_null() || pointer as usize <= 3 || pointer as usize == usize::MAX {
-        return Err("Missing OpenGL mip generation entry point".into());
-    }
-    Ok(unsafe { std::mem::transmute::<*const c_void, unsafe extern "system" fn(u32)>(pointer) })
+unsafe fn filter_api(api: GlMaterialApi) -> Result<gana_runtime::GlProbeFilterApi, String> {
+    Ok(unsafe { crate::gl::hdr_apis(api)? }.1.into())
 }
 
 #[derive(Default)]
@@ -633,14 +629,22 @@ impl PlayerReflectionProbe {
             if max_side <= 0 || settings.face_size * 3 > max_side as u32 {
                 return Err("Reflection atlas exceeds the device texture size".into());
             }
-            let probe = Rc::new(unsafe {
-                GlReflectionProbe::new(
-                    target_api()?,
-                    settings.into(),
-                    512 * 1024 * 1024,
-                    mipmap_api()?,
-                )?
-            });
+            // Reuse the capture targets and filter program for motion refreshes.
+            // Capture is synchronous, so the old atlas is only unbound here.
+            let probe = if self.installed == Some(settings) {
+                program
+                    .set_reflection_probe(None)?
+                    .ok_or("Missing installed reflection probe")?
+            } else {
+                Rc::new(unsafe {
+                    GlReflectionProbe::new(
+                        target_api()?,
+                        settings.into(),
+                        512 * 1024 * 1024,
+                        filter_api(api)?,
+                    )?
+                })
+            };
             let capture_program = unsafe { GlMaterialProgram::new(api)? };
             let mut sky = None;
             let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
@@ -758,14 +762,68 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "Synthetic synchronized GPU benchmark requiring Windows OpenGL"]
+    fn reflection_prefilter_benchmark() {
+        #[link(name = "opengl32")]
+        extern "system" {
+            fn glFinish();
+            fn glGetString(name: u32) -> *const u8;
+        }
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let renderer = glGetString(0x1f01);
+            assert!(!renderer.is_null());
+            println!(
+                "OpenGL renderer {}",
+                std::ffi::CStr::from_ptr(renderer.cast()).to_string_lossy()
+            );
+            let filter = filter_api(crate::gl::material_api().unwrap()).unwrap();
+            for size in [64, 128, 256] {
+                let settings = gana_runtime::ReflectionProbeSettings {
+                    center: [0.; 3],
+                    half_extents: [1.; 3],
+                    face_size: size,
+                    clip: [0.1, 10.],
+                };
+                let probe =
+                    GlReflectionProbe::new(target_api().unwrap(), settings, 512 << 20, filter)
+                        .unwrap();
+                let mut times = Vec::new();
+                for iteration in 0..6 {
+                    glFinish();
+                    let start = Instant::now();
+                    probe
+                        .capture(
+                            [128; 2],
+                            || {
+                                gl::glClearColor(0.2, 0.4, 0.8, 1.);
+                                gl::glClear(0x4100);
+                                Ok(())
+                            },
+                            |_, _| Ok(()),
+                        )
+                        .unwrap();
+                    glFinish();
+                    if iteration > 0 {
+                        times.push(start.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+                times.sort_by(f64::total_cmp);
+                println!("Synthetic reflection capture and GGX filter {size}: median {:.3} ms, max {:.3} ms, {} bytes", times[2], times[4], probe.bytes());
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "Requires a Windows OpenGL driver and desktop session"]
-    fn reflection_mips_keep_faces_separate() {
+    fn reflection_prefilter_crosses_faces() {
         #[link(name = "opengl32")]
         extern "system" {
             fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
         }
         let _window = crate::window::Window::create(false).unwrap();
         unsafe {
+            let filter = filter_api(crate::gl::material_api().unwrap()).unwrap();
             let settings = gana_runtime::ReflectionProbeSettings {
                 center: [0.; 3],
                 half_extents: [1.; 3],
@@ -776,7 +834,7 @@ mod tests {
                 target_api().unwrap(),
                 settings,
                 32 * 32 * 6 * 12,
-                mipmap_api().unwrap()
+                filter
             )
             .is_err());
             let non_power = GlReflectionProbe::new(
@@ -786,18 +844,13 @@ mod tests {
                     ..settings
                 },
                 33 * 33 * 6 * 12,
-                mipmap_api().unwrap(),
+                filter,
             )
             .unwrap();
             assert_eq!(non_power.bytes(), 33 * 33 * 6 * 12);
             drop(non_power);
-            let probe = GlReflectionProbe::new(
-                target_api().unwrap(),
-                settings,
-                1 << 20,
-                mipmap_api().unwrap(),
-            )
-            .unwrap();
+            let probe =
+                GlReflectionProbe::new(target_api().unwrap(), settings, 1 << 20, filter).unwrap();
             assert!(probe.bytes() > 32 * 32 * 6 * 12);
             probe
                 .capture(
@@ -809,25 +862,58 @@ mod tests {
                     },
                     |face, _| {
                         gl::glEnable(0x0c11);
-                        gl::glScissor((face as i32 % 3) * 32, (face as i32 / 3) * 32, 32, 32);
-                        gl::glClearColor(face as f32 + 1., 0., 0., 1.);
-                        gl::glClear(0x4000);
+                        for y in 0..2 {
+                            for x in 0..2 {
+                                gl::glScissor(
+                                    (face as i32 % 3) * 32 + x * 16,
+                                    (face as i32 / 3) * 32 + y * 16,
+                                    16,
+                                    16,
+                                );
+                                gl::glClearColor(face as f32 + 1., x as f32, y as f32, 1.);
+                                gl::glClear(0x4000);
+                            }
+                        }
                         gl::glDisable(0x0c11);
+                        if face == 5 {
+                            gl::glEnable(0x0c11);
+                            gl::glColorMask(0, 1, 0, 1);
+                        }
                         Ok(())
                     },
                 )
                 .unwrap();
+            assert_ne!(gl::glIsEnabled(0x0c11), 0);
+            let mut mask = [0u8; 4];
+            gl::glGetBooleanv(0x0c23, mask.as_mut_ptr());
+            assert_eq!(mask, [0, 1, 0, 1]);
+            gl::glDisable(0x0c11);
+            gl::glColorMask(1, 1, 1, 1);
             gl::glBindTexture(0x0de1, probe.texture().unwrap());
+            let mut base = vec![0f32; 32 * 3 * 32 * 2 * 4];
+            glGetTexImage(0x0de1, 0, 0x1908, 0x1406, base.as_mut_ptr().cast());
             let mut last = [0f32; 3 * 2 * 4];
             glGetTexImage(0x0de1, 5, 0x1908, 0x1406, last.as_mut_ptr().cast());
             gl::glBindTexture(0x0de1, 0);
             assert_eq!(gl::glGetError(), 0);
-            for (face, pixel) in last.as_chunks::<4>().0.iter().enumerate() {
-                assert!(
-                    (pixel[0] - (face as f32 + 1.)).abs() < 0.01,
-                    "face {face}: {pixel:?}"
-                );
+            for face in 0..6 {
+                for y in 0..2 {
+                    for x in 0..2 {
+                        let index =
+                            (((face / 3 * 32 + y * 16 + 8) * 96) + face % 3 * 32 + x * 16 + 8) * 4;
+                        assert!(
+                            (base[index] - (face as f32 + 1.)).abs() < 0.01,
+                            "face {face}"
+                        );
+                        assert!((base[index + 1] - x as f32).abs() < 0.01, "face {face} x");
+                        assert!((base[index + 2] - y as f32).abs() < 0.01, "face {face} y");
+                    }
+                }
             }
+            assert!(
+                last[0] > 1.1 && last[0] < 5.9,
+                "cross-face filter: {last:?}"
+            );
         }
     }
 
@@ -957,6 +1043,10 @@ mod tests {
             };
             let before = read(&mut player, &session, &mut renderer, &mut textures);
             assert_eq!(player.capture_serial, 1);
+            let original = program.set_reflection_probe(None).unwrap().unwrap();
+            program
+                .set_reflection_probe(Some(original.clone()))
+                .unwrap();
             session
                 .set_kinematic_positions(&[(1, [4., 1., 0.])])
                 .unwrap();
@@ -965,6 +1055,9 @@ mod tests {
             player.motion.last_check = Some(past);
             let after = read(&mut player, &session, &mut renderer, &mut textures);
             assert_eq!(player.capture_serial, 2);
+            let refreshed = program.set_reflection_probe(None).unwrap().unwrap();
+            assert!(Rc::ptr_eq(&original, &refreshed));
+            program.set_reflection_probe(Some(refreshed)).unwrap();
             assert!(before.iter().zip(after).any(|(a, b)| (a - b).abs() > 0.01));
         }
     }
