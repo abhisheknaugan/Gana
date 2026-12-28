@@ -18,6 +18,165 @@ use gana_runtime::{
     TextureProjection, ToneMapper, ViewFrustum,
 };
 
+/// Check linear HDR response against analytic GGX at several light angles.
+/// Narrow metallic lobes must retain their peak at normal incidence.
+unsafe fn material_response_smoke(
+    target: &mut GlHdrTarget,
+    material_api: GlMaterialApi,
+) -> Result<(), String> {
+    target.resize(8, 8)?;
+    let (buffers, draws, textures) = unsafe { draw_apis()? };
+    let program = unsafe { GlMaterialProgram::new(material_api)? };
+    let mut renderer = unsafe { GlSceneRenderer::new(buffers, draws, 1024 * 1024, 1024 * 1024)? };
+    let mut textures = unsafe { GlTextureDevice::new(textures, 1024 * 1024) };
+    let mesh = Mesh::new(
+        vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+        vec![[0, 1, 2], [0, 2, 3]],
+    )?;
+    let mut scene = Scene::default();
+    let id = scene.add_asset(MeshAsset::new("material calibration".into(), mesh)?)?;
+    scene.objects.push(SceneObject {
+        id: 1,
+        mesh: Some(id),
+        parent: None,
+        material: None,
+        name: "material calibration".into(),
+        transform: Transform::default(),
+    });
+    // Pixel (4, 4) in the 8 by 8 identity projection is at (0.125, 0.125).
+    let frame = MaterialFrame {
+        view_projection: [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ],
+        eye: [0.125, 0.125, 2.],
+        light_direction: [0., 0., 1.],
+        light_color: [1.; 3],
+        ambient_color: [0.; 3],
+        sky_color: [0.; 3],
+        ground_color: [0.; 3],
+        environment_reflection: 0.,
+        cloud_coverage: 0.,
+        fog: Default::default(),
+        surface_wetness: 0.,
+        local_lights: Default::default(),
+    };
+    let clear: unsafe extern "system" fn(u32, i32, *const f32) =
+        unsafe { load(b"glClearBufferfv\0")? };
+    for cosine in [1.0_f32, 0.95, 0.7, 0.2] {
+        let frame = MaterialFrame {
+            light_direction: [(1. - cosine * cosine).sqrt(), 0., cosine],
+            ..frame
+        };
+        for metallic in [0., 1.] {
+            for roughness in [0.1_f32, 0.25, 0.5, 1.] {
+                scene.objects[0].material = Some(Material {
+                    base_color: [0.8, 0.4, 0.2, 1.],
+                    roughness,
+                    metallic,
+                    ..Default::default()
+                });
+                target.begin()?;
+                unsafe {
+                    for state in [0x0b71, 0x0b44, 0x0be2, 0x0c11, 0x0b90] {
+                        crate::native::glDisable(state);
+                    }
+                    crate::native::glColorMask(1, 1, 1, 1);
+                    clear(0x1800, 0, [0.0_f32; 4].as_ptr());
+                }
+                renderer.render_culled(
+                    &scene,
+                    &mut textures,
+                    &program,
+                    GlSceneView {
+                        max_instances: 16,
+                        material_frame: frame,
+                    },
+                )?;
+                let mut pixel = [0.0_f32; 4];
+                unsafe { glReadPixels(4, 4, 1, 1, 0x1908, 0x1406, pixel.as_mut_ptr().cast()) };
+                let base = [0.8_f32, 0.4, 0.2];
+                for channel in 0..3 {
+                    let f0 = 0.04 * (1. - metallic) + base[channel] * metallic;
+                    let vh = ((1. + cosine) * 0.5).sqrt();
+                    let fresnel = f0 + (1. - f0) * (1. - vh).powi(5);
+                    let alpha2 = roughness.powi(4);
+                    let d = 1. - vh * vh + vh * vh * alpha2;
+                    let distribution = alpha2 / (std::f32::consts::PI * d * d);
+                    let visibility =
+                        0.5 / (cosine + (cosine * cosine * (1. - alpha2) + alpha2).sqrt());
+                    let expected = ((1. - fresnel) * (1. - metallic) * base[channel]
+                        / std::f32::consts::PI
+                        + distribution * visibility * fresnel)
+                        * cosine;
+                    if !pixel[channel].is_finite()
+                        || (pixel[channel] - expected).abs() > 0.003 + 0.015 * expected
+                    {
+                        return Err(format!("GGX response mismatch at light cosine {cosine}, metallic {metallic}, roughness {roughness}, channel {channel}: {} versus {expected}", pixel[channel]));
+                    }
+                }
+            }
+        }
+    }
+    // A varying vertex normal should broaden a subpixel specular highlight.
+    let z = 0.75_f32.sqrt();
+    let length = (0.0625_f32.powi(2) + z * z).sqrt();
+    let normal = [0.0625 / length, 0., z / length];
+    let frame = MaterialFrame {
+        eye: [0.125 + 2. * normal[0], 0.125, 2. * normal[2]],
+        light_direction: normal,
+        ..frame
+    };
+    let mut highlights = [0.0_f32; 2];
+    for (index, normals) in [
+        vec![normal; 4],
+        vec![[-0.5, 0., z], [0.5, 0., z], [0.5, 0., z], [-0.5, 0., z]],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mesh = Mesh::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        )?
+        .with_vertex_normals(normals)?;
+        let id = scene.add_asset(MeshAsset::new(format!("normal filter {index}"), mesh)?)?;
+        scene.objects[0].mesh = Some(id);
+        scene.objects[0].material = Some(Material {
+            base_color: [0.8, 0.4, 0.2, 1.],
+            roughness: 0.1,
+            metallic: 1.,
+            ..Default::default()
+        });
+        target.begin()?;
+        unsafe { clear(0x1800, 0, [0.0_f32; 4].as_ptr()) };
+        renderer.render_culled(
+            &scene,
+            &mut textures,
+            &program,
+            GlSceneView {
+                max_instances: 16,
+                material_frame: frame,
+            },
+        )?;
+        let mut pixel = [0.0_f32; 4];
+        unsafe { glReadPixels(4, 4, 1, 1, 0x1908, 0x1406, pixel.as_mut_ptr().cast()) };
+        highlights[index] = pixel[0];
+    }
+    if !highlights.iter().all(|x| x.is_finite())
+        || highlights[0] < 1.
+        || highlights[1] <= 0.
+        || highlights[1] >= highlights[0] * 0.25
+    {
+        return Err(format!(
+            "Normal variation did not broaden the highlight: {highlights:?}"
+        ));
+    }
+    println!("Runtime normal-filter highlight samples {highlights:?}");
+    target.end([8, 8])?;
+    println!("Runtime GGX HDR calibration passed for 32 material and light settings");
+    Ok(())
+}
+
 /// Compare the bounded uniform path with a clustered frame containing more
 /// than four lights, then restore the uniform path on the same program.
 unsafe fn clustered_light_smoke(
@@ -1921,6 +2080,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     let _mesh_pixel =
         unsafe { mesh_to_hdr_smoke(&mut target, &mapper, material_api, width, height)? };
     unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
+    unsafe { material_response_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(

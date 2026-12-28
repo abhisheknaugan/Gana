@@ -253,20 +253,30 @@ vec3 local_reflection(vec3 fallback, vec3 direction, float roughness) {
     float blend_width = max(min(reflection_probe_extents.x, min(reflection_probe_extents.y, reflection_probe_extents.z)) * 0.1, 0.0001);
     return mix(fallback, probe_sample(corrected, roughness), smoothstep(0.0, blend_width, edge));
 }
+// Filter unresolved normal variation into the microfacet distribution. The
+// fourth power is GGX alpha squared, rather than perceptual roughness.
+float filtered_roughness(vec3 n, float r) {
+    vec3 dx = dFdx(n), dy = dFdy(n);
+    float variance = 0.5 * (dot(dx, dx) + dot(dy, dy));
+    float alpha = r * r;
+    return pow(clamp(alpha * alpha + min(2.0 * variance, 0.25), 0.000004100625, 1.0), 0.25);
+}
 vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radiance) {
     float nl = max(dot(n, l), 0.0);
     if (nl <= 0.0) return vec3(0);
     vec3 h = safe_normal(v + l, n);
-    float nv = max(dot(n, v), 0.0001);
-    float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+    float nv = clamp(dot(n, v), 0.0001, 1.0);
+    float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
     float a = r * r, a2 = a * a;
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    float distribution = a2 / max(PI * d * d, 0.000001);
-    float k = (r + 1.0) * (r + 1.0) / 8.0;
-    float geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float d = max(1.0 - nh * nh, 0.0) + nh * nh * a2;
+    float distribution = a2 / (PI * d * d);
+    // Height-correlated Smith GGX visibility includes the 4 N.V N.L divisor.
+    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    float visibility = 0.5 / max(gv + gl, 0.000001);
     vec3 f0 = mix(vec3(water_surface != 0 ? 0.02 : 0.04), base, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    vec3 specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
+    vec3 specular = distribution * visibility * fresnel;
     vec3 diffuse = (1.0 - fresnel) * (1.0 - m) * base / PI;
     return (diffuse + specular) * radiance * nl;
 }
@@ -342,6 +352,7 @@ void main() {
     float r = clamp(roughness * mr.x * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
     vec3 n = water_surface != 0 ? water_normal() : surface_normal();
+    r = filtered_roughness(n, r);
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
     vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color) * directional_visibility(n, l);
@@ -353,7 +364,7 @@ void main() {
             direct += local_light(spot_position[i], spot_color[i], n, v, base.rgb, r, m, spot_direction[i], spot_cone[i], true);
         }
     }
-    float nv = max(dot(n, v), 0.0001);
+    float nv = clamp(dot(n, v), 0.0001, 1.0);
     vec3 f0 = mix(vec3(water_surface != 0 ? 0.02 : 0.04), base.rgb, m);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
     float ao = has_occlusion != 0 ? mix(1.0, ((virtual_mask & 16) != 0 ? virtual_sample(uv, occlusion_map, virtual_occlusion_table, virtual_sizes[4], virtual_settings[4]) : texture(occlusion_map, uv)).r, occlusion_strength) : 1.0;

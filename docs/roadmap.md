@@ -2,6 +2,10 @@
 
 The active direction is the [engineering reform](engineering-reform.md). Its [goal register](engineering-goals.tsv) tracks construction, integration and qualification. The V1 material below is retained for historical reference.
 
+Direct material lighting now uses height-correlated Smith GGX and filtered
+roughness. The [HDR calibration](engineering-evidence/material-ggx.md) covers
+32 settings. Moving textured surfaces and GPU cost still need qualification.
+
 The OpenGL runtime now supports explicit HDR scene-probe capture and
 box-projected material reflections. One probe can be authored in Environment
 Details and captured by the Windows player and streamed preview. Editor preview,
