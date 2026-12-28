@@ -1,5 +1,5 @@
 //! Versioned scene particle records.
-use crate::{ParticleSettings, Scene, SceneParticleEmitter, MAX_SCENE_PARTICLE_EMITTERS};
+use crate::{ParticleSettings, Scene, SceneParticleEmitter};
 use std::{collections::HashMap, fmt::Write};
 
 pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
@@ -143,7 +143,7 @@ pub(crate) fn decode_line(
             return Err("Invalid particle option".into());
         }
     }
-    if p[0] != "particle-emitter" || scene.particle_emitters.len() >= MAX_SCENE_PARTICLE_EMITTERS {
+    if p[0] != "particle-emitter" {
         return Err("Invalid particle emitter record".into());
     }
     let object = p[1].parse().map_err(|_| "Invalid particle object")?;

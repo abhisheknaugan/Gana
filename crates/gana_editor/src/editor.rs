@@ -2467,18 +2467,6 @@ impl Editor {
             return;
         }
         let settings = gana_core::ParticleSettings::default();
-        let capacity: usize = self
-            .scene
-            .particle_emitters
-            .iter()
-            .map(|e| e.settings.capacity)
-            .sum();
-        if self.scene.particle_emitters.len() >= gana_core::MAX_SCENE_PARTICLE_EMITTERS
-            || capacity + settings.capacity > gana_core::MAX_SCENE_PARTICLES
-        {
-            self.status = "Scene particle limit reached".into();
-            return;
-        }
         self.checkpoint();
         self.scene
             .particle_emitters
@@ -5735,20 +5723,6 @@ impl Editor {
                     })
             })
             .collect();
-        let total_capacity: usize = self
-            .scene
-            .particle_emitters
-            .iter()
-            .chain(&particles)
-            .map(|e| e.settings.capacity)
-            .sum();
-        if self.scene.particle_emitters.len() + particles.len()
-            > gana_core::MAX_SCENE_PARTICLE_EMITTERS
-            || total_capacity > gana_core::MAX_SCENE_PARTICLES
-        {
-            self.status = "Scene particle limit reached".into();
-            return;
-        }
         let audio: Vec<_> = self
             .scene
             .audio_emitters
@@ -7633,22 +7607,7 @@ impl Editor {
                 return;
             };
             let mut next = self.scene.particle_emitters[index].clone();
-            let result =
-                crate::particle_fields::apply(&mut next, channel, &edit.text).and_then(|()| {
-                    let other: usize = self
-                        .scene
-                        .particle_emitters
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != index)
-                        .map(|(_, e)| e.settings.capacity)
-                        .sum();
-                    if other + next.settings.capacity > gana_core::MAX_SCENE_PARTICLES {
-                        Err("Scene particle limit reached".into())
-                    } else {
-                        Ok(())
-                    }
-                });
+            let result = crate::particle_fields::apply(&mut next, channel, &edit.text);
             match result {
                 Ok(()) if next != self.scene.particle_emitters[index] => {
                     self.checkpoint();

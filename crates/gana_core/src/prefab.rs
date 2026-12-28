@@ -1820,7 +1820,7 @@ mod tests {
         empty.sync_linked(&mut scene, root, false).unwrap();
         assert!(scene.particle_emitters.is_empty());
 
-        // Fill the budget with independent objects, then reject a sync that exceeds it.
+        // Independent emitters must survive a sync beyond the former scene budget.
         for id in 100..110 {
             scene.objects.push(object(id, None, 0.));
             scene.particle_emitters.push(crate::SceneParticleEmitter {
@@ -1833,9 +1833,12 @@ mod tests {
                 },
             });
         }
-        let before = scene.clone();
-        assert!(added.sync_linked(&mut scene, root, false).is_err());
-        assert_eq!(scene, before);
+        let independent = scene.particle_emitters.clone();
+        added.sync_linked(&mut scene, root, false).unwrap();
+        assert_eq!(scene.particle_emitters.len(), independent.len() + 1);
+        assert!(independent
+            .iter()
+            .all(|e| scene.particle_emitters.contains(e)));
     }
 
     #[test]

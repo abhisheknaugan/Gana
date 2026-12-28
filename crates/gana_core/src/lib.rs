@@ -73,10 +73,7 @@ pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
-pub use particles::{
-    ParticleSettings, ParticleSprite, SceneParticleEmitter, MAX_SCENE_PARTICLES,
-    MAX_SCENE_PARTICLE_EMITTERS,
-};
+pub use particles::{ParticleSettings, ParticleSprite, SceneParticleEmitter};
 pub use scene_organization::{SceneFolder, SceneOrganization};
 pub use skeleton::{Joint, JointPose, Rotation, Skeleton, SkinWeights};
 pub use sources::{AssetSource, MeshDependents, MeshUsage, SourceSection};

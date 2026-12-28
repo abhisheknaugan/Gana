@@ -2,6 +2,9 @@
 
 ## Direction
 
+The [particle scale evidence](engineering-evidence/particle-scale.md) records
+the removed authoring ceilings and remaining runtime qualification work.
+
 Gana targets realistic, scalable open-world production in Rust. The active program covers the entire developer workflow from source content through authoring, simulation, rendering, packaging and operation. The former V1 scope and its evidence remain available as historical records. Their checklist percentages do not qualify the new goals.
 
 The [engineering dashboard](https://abhisheknaugan.github.io/Gana/engineering.html) tracks the new acceptance goals. The [goal register](engineering-goals.tsv) is the source of truth. The [domain map](engineering-domains.tsv), [integration contracts](engineering-contracts.tsv), [source map](engineering-source-map.tsv) and [limit map](engineering-limit-map.tsv) connect goals to the current code and known named bounds.

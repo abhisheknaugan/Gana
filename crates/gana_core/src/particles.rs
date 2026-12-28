@@ -58,7 +58,7 @@ impl ParticleSettings {
         {
             return Err("Particle sprite texture must be at most 256 by 256 pixels".into());
         }
-        if !(1..=100_000).contains(&self.capacity)
+        if self.capacity == 0
             || !self.rate.is_finite()
             || !(0. ..=1e6).contains(&self.rate)
             || !range(self.lifetime)
@@ -110,14 +110,8 @@ pub struct SceneParticleEmitter {
     pub settings: ParticleSettings,
 }
 
-pub const MAX_SCENE_PARTICLE_EMITTERS: usize = 256;
-pub const MAX_SCENE_PARTICLES: usize = 1_000_000;
-
 impl crate::Scene {
     pub fn validate_particles(&self) -> Result<(), String> {
-        if self.particle_emitters.len() > MAX_SCENE_PARTICLE_EMITTERS {
-            return Err("Too many scene particle emitters".into());
-        }
         let objects: HashSet<_> = self.objects.iter().map(|o| o.id).collect();
         let mut seen = HashSet::new();
         let mut capacity = 0usize;
@@ -130,9 +124,6 @@ impl crate::Scene {
                 .checked_add(emitter.settings.capacity)
                 .ok_or("Particle capacity overflow")?;
         }
-        if capacity > MAX_SCENE_PARTICLES {
-            return Err("Scene particle capacity exceeded".into());
-        }
         Ok(())
     }
 }
@@ -142,6 +133,32 @@ mod tests {
     use crate::{
         scene_io, ParticleSettings, Scene, SceneObject, SceneParticleEmitter, WorldSceneCells,
     };
+
+    #[test]
+    fn particle_scene_exceeds_legacy_emitter_and_capacity_limits() {
+        let mut scene = Scene::default();
+        for id in 1..=257 {
+            scene.objects.push(SceneObject {
+                id,
+                name: format!("Effect {id}"),
+                parent: None,
+                mesh: None,
+                material: None,
+                transform: Default::default(),
+            });
+            scene.particle_emitters.push(SceneParticleEmitter {
+                object: id,
+                seed: id,
+                autostart: false,
+                settings: ParticleSettings {
+                    capacity: 100_001,
+                    ..Default::default()
+                },
+            });
+        }
+        let text = scene_io::encode(&scene).unwrap();
+        assert_eq!(scene_io::decode(&text).unwrap(), scene);
+    }
 
     #[test]
     fn particle_scene_round_trips_and_partitions() {

@@ -56,10 +56,9 @@ pub struct ParticleEmitter {
 impl ParticleEmitter {
     pub fn new(settings: EmitterSettings, seed: u64) -> Result<Self, String> {
         settings.validate()?;
-        let capacity = settings.capacity;
         Ok(Self {
             settings,
-            particles: Vec::with_capacity(capacity),
+            particles: Vec::new(),
             seed: seed.max(1),
             random: seed.max(1),
             emission: 0.,
@@ -177,6 +176,9 @@ impl ParticleEmitter {
             return Err("Invalid emitter position".into());
         }
         let count = count.min(self.settings.capacity - self.particles.len());
+        self.particles
+            .try_reserve(count)
+            .map_err(|_| "Insufficient memory for live particles")?;
         for _ in 0..count {
             self.spawn(origin, mul(velocity, self.settings.inherit_velocity));
         }
@@ -322,6 +324,21 @@ impl ParticleEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_particle_capacity_allocates_only_for_live_particles() {
+        let mut emitter = ParticleEmitter::new(
+            EmitterSettings {
+                capacity: 1_000_001,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(emitter.particles.capacity(), 0);
+        assert_eq!(emitter.burst(100_001, [0.; 3]).unwrap(), 100_001);
+        assert_eq!(emitter.live_count(), 100_001);
+        assert!(emitter.particles.capacity() < 1_000_001);
+    }
     #[test]
     fn extracted_particles_keep_the_custom_sprite_identity() {
         let texture = gana_core::Texture::new(1, 1, vec![255; 4]).unwrap();
