@@ -1957,21 +1957,32 @@ fn inspect_project_impact(hwnd: Handle, e: &mut Editor) {
 }
 
 fn save_dependency_index(hwnd: Handle, e: &mut Editor) {
+    if e.dependency_job.is_some() {
+        e.status = "A dependency snapshot operation is already running".into();
+        return;
+    }
+    let registry = match e.project_registry.dependency_snapshot() {
+        Ok(registry) => registry,
+        Err(error) => {
+            e.status = error;
+            return;
+        }
+    };
     let Some(path) = choose_dialog(
         hwnd, true,
         wide("Gana dependency snapshot (*.gana-dependencies)\0*.gana-dependencies\0All files (*.*)\0*.*\0"),
         wide("Export dependency snapshot"), "gana-dependencies",
     ) else { return; };
-    match e.project_registry.save_dependency_index(&path) {
-        Ok(()) => e.status = "Dependency snapshot exported".into(),
-        Err(error) => {
-            e.status = "Dependency snapshot export failed".into();
-            alert(hwnd, &error);
-        }
-    }
+    start_dependency_job(hwnd, e, || {
+        crate::dependency_job::DependencyJob::export(registry, path)
+    });
 }
 
 fn inspect_disk_dependency_impact(hwnd: Handle, e: &mut Editor) {
+    if e.dependency_job.is_some() {
+        e.status = "A dependency snapshot operation is already running".into();
+        return;
+    }
     let source = if let Some(index) = e.content_focus {
         e.content_catalog
             .as_ref()
@@ -1991,23 +2002,48 @@ fn inspect_disk_dependency_impact(hwnd: Handle, e: &mut Editor) {
         wide("Gana dependency snapshot (*.gana-dependencies)\0*.gana-dependencies\0All files (*.*)\0*.*\0"),
         wide("Open dependency snapshot"), "gana-dependencies",
     ) else { return; };
-    let result = (|| {
-        let mut index = gana_assets::DiskDependencyIndex::open(&path)?;
-        let id = index
-            .find(&source)?
-            .ok_or("Source is absent from this snapshot")?;
-        let affected = index.affected_by_many([id])?;
-        let mut report = format!("Source: {source}\nAffected assets ({})", affected.len());
-        for id in affected.iter().take(50) {
-            report.push_str(&format!("\n{}", index.source(*id)?));
+    start_dependency_job(hwnd, e, || {
+        crate::dependency_job::DependencyJob::inspect(path, source)
+    });
+}
+
+fn start_dependency_job(
+    hwnd: Handle,
+    e: &mut Editor,
+    start: impl FnOnce() -> Result<crate::dependency_job::DependencyJob, String>,
+) {
+    if unsafe { SetTimer(hwnd, 17, 100, 0) } == 0 {
+        e.status = "Could not start dependency operation polling".into();
+        return;
+    }
+    match start() {
+        Ok(job) => {
+            e.dependency_job = Some(job);
+            e.status = "Processing dependency snapshot in background".into();
         }
-        if affected.len() > 50 {
-            report.push_str("\nAdditional entries omitted.");
+        Err(error) => {
+            unsafe {
+                KillTimer(hwnd, 17);
+            }
+            e.status = error;
         }
-        Ok::<_, String>(report)
-    })();
+    }
+}
+
+fn poll_dependency_job(hwnd: Handle, e: &mut Editor) -> bool {
+    use crate::dependency_job::Outcome;
+    let Some(result) = e.dependency_job.as_ref().and_then(|job| job.poll()) else {
+        return false;
+    };
+    e.dependency_job = None;
+    unsafe {
+        KillTimer(hwnd, 17);
+    }
     match result {
-        Ok(report) => {
+        Ok(Outcome::Exported(path)) => {
+            e.status = format!("Dependency snapshot exported to {}", path.display())
+        }
+        Ok(Outcome::Impact(report)) => {
             unsafe {
                 MessageBoxW(
                     hwnd,
@@ -2019,10 +2055,11 @@ fn inspect_disk_dependency_impact(hwnd: Handle, e: &mut Editor) {
             e.status = "Dependency snapshot impact shown".into();
         }
         Err(error) => {
-            e.status = "Dependency snapshot unavailable".into();
+            e.status = "Dependency snapshot operation failed".into();
             alert(hwnd, &error);
         }
     }
+    true
 }
 
 fn inspect_file_impact(hwnd: Handle, e: &mut Editor) {
@@ -7868,6 +7905,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 e.window_maximized = wp == 2;
             }
             CLOSE => {
+                if e.dependency_job.as_ref().is_some_and(|job| job.exporting()) {
+                    e.status = "Wait for the dependency snapshot export to finish".into();
+                    invalidate(hwnd);
+                    return true;
+                }
                 if can_discard_project_registry(hwnd, e) && can_discard(hwnd, e) {
                     detached::close(win);
                     DestroyWindow(hwnd);
@@ -8491,6 +8533,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                 {
                     KillTimer(hwnd, 16);
                 }
+            }
+            TIMER if wp == 17 => {
+                if poll_dependency_job(hwnd, e) { invalidate(hwnd); }
             }
             TIMER if wp == 15 => {
                 if !poll_project_scan(Some(hwnd), e) {

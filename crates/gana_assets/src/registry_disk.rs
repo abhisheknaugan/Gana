@@ -372,6 +372,55 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "Large synthetic dependency graph, run in release mode"]
+    fn large_dependency_graph_scale_benchmark() {
+        let path = std::env::temp_dir().join(format!("gana-graph-scale-{}", std::process::id()));
+        let start = std::time::Instant::now();
+        let mut registry = AssetRegistry::default();
+        let textures: Vec<_> = (0..1024)
+            .map(|i| registry.register(&format!("textures/{i}.png")).unwrap())
+            .collect();
+        let mut materials = Vec::new();
+        for i in 0..8192 {
+            let id = registry.register(&format!("materials/{i}.mat")).unwrap();
+            registry
+                .set_dependencies(id, &[textures[i % 1024], textures[(i * 17 + 1) % 1024]])
+                .unwrap();
+            materials.push(id);
+        }
+        let mut models = Vec::new();
+        for i in 0..240_784 {
+            let id = registry.register(&format!("models/{i}.glb")).unwrap();
+            let deps = [0, 1, 2, 3].map(|n| materials[(i * 31 + n * 997) % materials.len()]);
+            registry.set_dependencies(id, &deps).unwrap();
+            models.push(id);
+        }
+        let build = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut staged = registry.clone();
+        let snapshot = start.elapsed();
+        let start = std::time::Instant::now();
+        for &model in models.iter().take(128) {
+            staged.set_dependencies(model, &[]).unwrap();
+        }
+        let edits = start.elapsed();
+        let start = std::time::Instant::now();
+        registry.save_dependency_index(&path).unwrap();
+        let save = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut disk = DiskDependencyIndex::open(&path).unwrap();
+        let open = start.elapsed();
+        let start = std::time::Instant::now();
+        let affected = disk.affected_by_many([textures[0]]).unwrap();
+        let query = start.elapsed();
+        assert_eq!(affected, registry.affected_by(textures[0]).unwrap());
+        assert_ne!(staged.affected_by(textures[0]).unwrap(), affected);
+        eprintln!("250,000 assets, layered textures/materials/models: build {build:?}, snapshot {snapshot:?}, 128 edits {edits:?}, export {save:?}, open {open:?}, {} affected in {query:?}, {} bytes", affected.len(), std::fs::metadata(&path).unwrap().len());
+        drop(disk);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     #[ignore = "Synthetic dependency snapshot benchmark, run in release mode"]
     fn disk_dependency_query_benchmark() {
         let path =

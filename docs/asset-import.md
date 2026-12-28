@@ -21,8 +21,8 @@ The snapshot keeps paths, forward edges, reverse edges and lookup tables on
 disk. The reader caches up to 32 pages of 64 ID rows. Opening validates the
 row table in a sequential pass. The affected result set occupies memory
 proportional to the reachable graph. Export currently starts from the editable
-in-memory registry. Snapshot inspection and export run synchronously in the
-editor. The snapshot does not replace the editable registry or update itself.
+in-memory registry. Snapshot inspection and export run on a background worker.
+The snapshot does not replace the editable registry or update itself.
 
 The editor indexes focused models in the background and shares registry
 snapshots with its file watcher. Registry saves detect external changes using

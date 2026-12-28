@@ -881,6 +881,11 @@
             "evidence": "crates/gana_assets/src/registry.rs#registry_snapshots_isolate_paths_edges_and_serialization"
           },
           {
+            "name": "Export and inspect dependency snapshots in the background",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dependency_job.rs#background_export_and_inspection_use_the_captured_snapshot"
+          },
+          {
             "name": "Validate content sources without writing cache files",
             "status": "done",
             "evidence": "crates/gana_assets/src/validation.rs#validates_real_sources_and_rejects_paths_outside_the_project"

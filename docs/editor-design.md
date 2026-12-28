@@ -372,5 +372,6 @@ Open disk-backed asset catalog in the File menu to select a catalog and its sour
 Tools > Export dependency snapshot saves the current registry for read-only
 impact queries. Select a model or media source and use Inspect dependency
 snapshot in Details to choose a snapshot. Export again after registry changes.
-Snapshot export and inspection currently run on the editor thread.
+Snapshot export and inspection run in the background. The editor waits for an
+active export to finish before closing.
 Index focused project model runs on the background indexing worker.

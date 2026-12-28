@@ -13,6 +13,8 @@ mod catalog_scan;
 #[cfg(any(windows, test))]
 mod character_preview;
 #[cfg(any(windows, test))]
+mod dependency_job;
+#[cfg(any(windows, test))]
 mod details;
 #[cfg(any(windows, test))]
 mod dock;

@@ -2946,6 +2946,11 @@ reachable result set. Export streams from the editable registry, which still
 resides in memory. The editor can export and inspect snapshots independently
 of its live dependency queries.
 
+Snapshot export captures a shared immutable registry handle. Export and disk
+impact inspection run on a worker and return results through a channel.
+The editor permits one snapshot operation at a time and waits for an active
+export before closing so the atomic file publication can finish.
+
 The editor shares immutable registry snapshots with the indexing worker and
 file watcher. Registry maps use 64 copy-on-write shards. A snapshot shares
 untouched shards and dependency sets. Mutations copy the affected shards and
