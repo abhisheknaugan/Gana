@@ -101,6 +101,20 @@ pub struct GlProjectedSurfaceBindings<'a> {
     pub projection: &'a TextureProjection,
 }
 
+/// Scene virtual textures and the caller's GPU atlas binding operation.
+/// The callback binds the requested texture's current page table and physical
+/// atlas, then returns the atlas column count. It must fail if not ready.
+pub struct GlVirtualSurfaceBindings<'a> {
+    pub textures: &'a mut GlTextureDevice,
+    pub scene_textures: &'a crate::SceneVirtualTextures,
+    pub bind_atlas: &'a mut dyn FnMut(u64, crate::VirtualMaterialMap) -> Result<u32, String>,
+}
+
+struct SceneDrawSelection<'a> {
+    batches: &'a [RenderBatch],
+    transparent: Option<bool>,
+}
+
 /// Per-frame limits for world texture projection and mip uploads.
 #[derive(Clone, Copy, Debug)]
 pub struct GlWorldMipLimits {
@@ -548,6 +562,126 @@ impl GlSceneRenderer {
         self.render_selected(scene, batches, textures, program, frame, None)
     }
 
+    /// Draw scene material channels using registered virtual textures.
+    /// Nonvirtual channels continue to use the ordinary texture device.
+    pub fn render_virtual(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        surfaces: &mut GlVirtualSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+    ) -> Result<GlSceneFrame, String> {
+        if !surfaces.scene_textures.matches_scene(scene) {
+            return Err(
+                "Rebuild virtual texture registrations after changing scene bindings".into(),
+            );
+        }
+        self.render_virtual_selected(scene, batches, surfaces, program, frame, None)
+    }
+
+    /// Draw opaque and transparent passes with the same virtual registrations.
+    pub fn render_ordered_virtual(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        surfaces: &mut GlVirtualSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
+        if !surfaces.scene_textures.matches_scene(scene) {
+            return Err(
+                "Rebuild virtual texture registrations after changing scene bindings".into(),
+            );
+        }
+        let uploaded = self.prepare_ordered_meshes(scene, plan)?;
+        render_passes(state, |transparent| {
+            let batches = if transparent {
+                &plan.transparent
+            } else {
+                &plan.opaque
+            };
+            self.render_virtual_selected(
+                scene,
+                batches,
+                surfaces,
+                program,
+                frame,
+                Some(transparent),
+            )
+        })
+        .map(|frames| record_ordered_uploads(frames, plan, uploaded))
+    }
+
+    fn render_virtual_selected(
+        &mut self,
+        scene: &Scene,
+        batches: &[RenderBatch],
+        surfaces: &mut GlVirtualSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        transparent: Option<bool>,
+    ) -> Result<GlSceneFrame, String> {
+        use crate::VirtualMaterialMap as Map;
+        let result = self.render_with(
+            scene,
+            SceneDrawSelection {
+                batches,
+                transparent,
+            },
+            program,
+            frame,
+            |id, slot, mesh, mut surface| {
+                if let Some(slot) = slot {
+                    let virtual_channel =
+                        |channel| surfaces.scene_textures.texture(id, slot, channel).is_some();
+                    if virtual_channel(Map::BaseColor) {
+                        surface.base = None;
+                    }
+                    if virtual_channel(Map::Normal) {
+                        surface.normal = None;
+                    }
+                    if virtual_channel(Map::MetallicRoughness) {
+                        surface.metallic_roughness = None;
+                    }
+                    if virtual_channel(Map::Emissive) {
+                        surface.extra.emissive = None;
+                    }
+                    if virtual_channel(Map::Occlusion) {
+                        surface.extra.occlusion = None;
+                    }
+                }
+                surfaces.textures.bind_surface(mesh, surface)
+            },
+            |mesh, slot| {
+                let Some(slot) = slot else { return Ok(()) };
+                for channel in [
+                    Map::BaseColor,
+                    Map::Normal,
+                    Map::MetallicRoughness,
+                    Map::Emissive,
+                    Map::Occlusion,
+                ] {
+                    if program.is_depth() && channel != Map::BaseColor {
+                        continue;
+                    }
+                    if let Some(texture) = surfaces.scene_textures.texture(mesh, slot, channel) {
+                        let info = surfaces
+                            .scene_textures
+                            .info(texture)
+                            .ok_or("Missing virtual texture metadata")?;
+                        let columns = (surfaces.bind_atlas)(texture, channel)?;
+                        program.bind_virtual_map(channel, info, columns)?;
+                    }
+                }
+                Ok(())
+            },
+        );
+        let cleanup = surfaces.textures.unbind_surface();
+        finish_surface_render(result, cleanup)
+    }
+
     fn render_selected(
         &mut self,
         scene: &Scene,
@@ -559,11 +693,14 @@ impl GlSceneRenderer {
     ) -> Result<GlSceneFrame, String> {
         let result = self.render_with(
             scene,
-            batches,
+            SceneDrawSelection {
+                batches,
+                transparent,
+            },
             program,
             frame,
-            transparent,
-            |_, mesh, surface| textures.bind_surface(mesh, surface),
+            |_, _, mesh, surface| textures.bind_surface(mesh, surface),
+            |_, _| Ok(()),
         );
         let cleanup = textures.unbind_surface();
         finish_surface_render(result, cleanup)
@@ -621,11 +758,13 @@ impl GlSceneRenderer {
     ) -> Result<GlSceneFrame, String> {
         let result = self.render_with(
             scene,
-            batches,
+            SceneDrawSelection {
+                batches,
+                transparent,
+            },
             program,
             frame,
-            transparent,
-            |_, mesh, surface| {
+            |_, _, mesh, surface| {
                 let levels = SurfaceMipStream::projected_levels(
                     mesh,
                     surface,
@@ -635,6 +774,7 @@ impl GlSceneRenderer {
                     .device
                     .bind_surface(textures.stream, mesh, surface, levels)
             },
+            |_, _| Ok(()),
         );
         let cleanup = textures.device.unbind_surface();
         finish_surface_render(result, cleanup)
@@ -704,11 +844,13 @@ impl GlSceneRenderer {
         let (device, stream) = surfaces.textures.bindings();
         let result = self.render_with(
             scene,
-            batches,
+            SceneDrawSelection {
+                batches,
+                transparent,
+            },
             program,
             frame,
-            transparent,
-            |id, mesh, surface| {
+            |id, _, mesh, surface| {
                 let pixels = surfaces
                     .projection
                     .pixels(id)
@@ -716,6 +858,7 @@ impl GlSceneRenderer {
                 let levels = SurfaceMipStream::projected_levels(mesh, surface, pixels)?;
                 device.bind_surface(stream, mesh, surface, levels)
             },
+            |_, _| Ok(()),
         );
         let cleanup = device.unbind_surface();
         finish_surface_render(result, cleanup)
@@ -724,12 +867,21 @@ impl GlSceneRenderer {
     fn render_with(
         &mut self,
         scene: &Scene,
-        batches: &[RenderBatch],
+        selection: SceneDrawSelection<'_>,
         program: &crate::GlMaterialProgram,
         frame: &MaterialFrame,
-        transparent: Option<bool>,
-        mut bind: impl FnMut(u64, &Mesh, RenderSurface) -> Result<SurfaceTextureSet, String>,
+        mut bind: impl FnMut(
+            u64,
+            Option<u32>,
+            &Mesh,
+            RenderSurface,
+        ) -> Result<SurfaceTextureSet, String>,
+        mut after_bind: impl FnMut(u64, Option<u32>) -> Result<(), String>,
     ) -> Result<GlSceneFrame, String> {
+        let SceneDrawSelection {
+            batches,
+            transparent,
+        } = selection;
         let result = (|| {
             let keep: Vec<_> = if self.mesh_retention == GlSceneMeshRetention::VisibleBatches
                 && transparent.is_none()
@@ -766,8 +918,9 @@ impl GlSceneRenderer {
                         .ok_or("Missing scene mesh source")?;
                     let surface =
                         crate::resolve_render_surface(mesh, range.material, override_material);
-                    let maps = bind(key.mesh, mesh, surface)?;
-                    program.bind_surface(surface, maps)
+                    let maps = bind(key.mesh, range.material, mesh, surface)?;
+                    program.bind_surface(surface, maps)?;
+                    after_bind(key.mesh, range.material)
                 },
             )?;
             Ok(GlSceneFrame {

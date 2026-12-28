@@ -39,11 +39,12 @@ The editor can compile selected PNG content into a virtual texture product on a
 background worker. Scene records can reference project-relative manifests by mesh,
 material slot and channel. The asset resolver validates manifest usage and shares
 sources across bindings. Bundles preserve the references and require the project
-root to resolve them. Product copying, editor assignment and automatic render
-binding remain open.
-  The runtime scene registry assigns shared IDs to manifests, validates channel
-  usage and schedules asynchronous page reads. GPU table installation and draw
-  binding remain caller owned.
+root to resolve them. Product copying and editor assignment remain open.
+The runtime scene registry assigns shared IDs to manifests, validates channel
+usage and schedules asynchronous page reads. Opt-in scene rendering binds
+registered channels per material range, including base color in depth passes.
+The caller installs GPU tables and binds the matching atlas. Application
+viewport and player integration remain open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

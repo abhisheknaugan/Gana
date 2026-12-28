@@ -767,6 +767,7 @@ mod windows {
         if fallback[0] < 80 || u16::from(fallback[0]) < u16::from(fallback[1]) + 50 {
             return Err(format!("Virtual fallback failed: {fallback:?}"));
         }
+
         for y in 0..2 {
             for x in 0..2 {
                 virtual_stream.request(
@@ -972,6 +973,84 @@ mod windows {
             return Err(format!(
                 "Simultaneous virtual material channels failed: {combined:?}"
             ));
+        }
+        material_program.bind_frame(&frame)?;
+        // Exercise persistent scene bindings through the actual scene renderer.
+        {
+            let mut scene = Scene::default();
+            let id =
+                scene.add_asset(MeshAsset::new("virtual triangle".into(), textured.clone())?)?;
+            scene.set_virtual_texture_binding(gana_core::VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel: gana_core::MaterialTextureChannel::BaseColor,
+                manifest: "textures/test.gvt".into(),
+            })?;
+            let mut registrations = gana_runtime::SceneVirtualTextures::new(&scene, 5, 2, |_| {
+                Ok(std::sync::Arc::new(TestVirtualSource(
+                    gana_core::TextureUsage::Color,
+                )))
+            })?;
+            let mut scene_atlas = unsafe {
+                gana_runtime::GlVirtualAtlas::new(
+                    texture_api,
+                    sub_image,
+                    32,
+                    5,
+                    3,
+                    max_side as u32,
+                    gana_core::TextureUsage::Color,
+                )?
+            };
+            registrations.schedule(1)?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let uploads = registrations.poll(1);
+                if let Some(upload) = uploads.first() {
+                    scene_atlas.install(upload)?;
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("Virtual scene root did not load".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            scene_atlas.set_table(&registrations.page_table(1, 64)?)?;
+            let mut bind_atlas = |texture, channel| {
+                scene_atlas.bind_map(texture, channel)?;
+                Ok(scene_atlas.columns())
+            };
+            // The embedded green base must not be uploaded for a virtual channel.
+            let mut fallback_textures = unsafe { GlTextureDevice::new(texture_api, 0) };
+            let mut surfaces = gana_runtime::GlVirtualSurfaceBindings {
+                textures: &mut fallback_textures,
+                scene_textures: &registrations,
+                bind_atlas: &mut bind_atlas,
+            };
+            let mut renderer =
+                unsafe { gana_runtime::GlSceneRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+            let batches = [RenderBatch {
+                mesh: id,
+                ..textured_batches[0].clone()
+            }];
+            unsafe {
+                glClear(0x4000);
+            }
+            renderer.render_virtual(&scene, &batches, &mut surfaces, &material_program, &frame)?;
+            let mut pixel = [0u8; 4];
+            unsafe {
+                glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast());
+            }
+            if pixel[0] < 80 || u16::from(pixel[0]) < u16::from(pixel[1]) + 50 {
+                return Err(format!("Scene virtual binding readback failed: {pixel:?}"));
+            }
+            scene.virtual_texture_bindings.clear();
+            if renderer
+                .render_virtual(&scene, &batches, &mut surfaces, &material_program, &frame)
+                .is_ok()
+            {
+                return Err("Stale virtual scene registration was accepted".into());
+            }
         }
         drop(atlas);
         let plain = gana_runtime::RenderSurface {

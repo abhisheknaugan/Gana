@@ -80,10 +80,11 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   project-relative material bindings, with validated shared source resolution.
   Reimport remaps bindings or rejects incompatible material slots. A runtime
   scene registry deduplicates manifest registrations, checks channel usage and
-  connects scene slots to the asynchronous page streamer. It does not yet
-  install GPU tables or bind scene draws automatically. Editor assignment,
-  bundle product copying, automatic render binding and production
-  GPU qualification remain open.
+  connects scene slots to the asynchronous page streamer. Opt-in scene draws
+  bind virtual channels after ordinary material factors. The caller installs
+  GPU tables and binds atlases. A WGL smoke verifies scene readback and rejects
+  stale registrations. Editor assignment, application integration, bundle product
+  copying and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

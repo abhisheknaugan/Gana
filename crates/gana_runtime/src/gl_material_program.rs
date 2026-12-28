@@ -209,6 +209,9 @@ const UNIFORMS: [&str; 59] = [
 ];
 
 impl GlMaterialProgram {
+    pub(crate) fn is_depth(&self) -> bool {
+        self.depth
+    }
     /// # Safety
     /// The functions must belong to the context kept current on this thread
     /// for construction, use and destruction.

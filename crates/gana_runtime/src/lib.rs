@@ -220,8 +220,8 @@ pub use gl_mesh_device::GlMeshDevice;
 pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
     GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,
-    GlStreamedSurfaceBindings, GlWorldMipLimits, GlWorldMipRetention, GlWorldMipSourceResolver,
-    GlWorldMipStreaming, GlWorldView,
+    GlStreamedSurfaceBindings, GlVirtualSurfaceBindings, GlWorldMipLimits, GlWorldMipRetention,
+    GlWorldMipSourceResolver, GlWorldMipStreaming, GlWorldView,
 };
 pub use gl_scene_state::{GlSceneState, GlSceneStateApi};
 pub use gl_surface_mip_stream::{GlMipUploadStats, GlSurfaceMipStream};

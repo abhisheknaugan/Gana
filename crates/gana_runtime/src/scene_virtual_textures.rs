@@ -4,13 +4,14 @@ use super::{
     VirtualTextureInfo,
 };
 use gana_core::{MaterialTextureChannel, Scene, VirtualTextureSource};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A scene-local registration table. IDs remain stable for this instance and
 /// are shared by all material channels referencing the same manifest.
 pub struct SceneVirtualTextures {
     bindings: BTreeMap<(u64, u32, MaterialTextureChannel), u64>,
+    manifests: BTreeMap<String, u64>,
     info: BTreeMap<u64, VirtualTextureInfo>,
     stream: AsyncVirtualTextureStreamer,
 }
@@ -65,8 +66,29 @@ impl SceneVirtualTextures {
         }
         Ok(Self {
             bindings,
+            manifests: manifests
+                .into_iter()
+                .map(|(path, entry)| (path.to_owned(), entry.expect("registered manifest").0))
+                .collect(),
             info,
             stream,
+        })
+    }
+
+    /// Rebuild the registry when scene bindings change. Material factors and
+    /// unrelated scene edits do not require rebuilding it.
+    pub fn matches_scene(&self, scene: &Scene) -> bool {
+        if self.bindings.len() != scene.virtual_texture_bindings.len() {
+            return false;
+        }
+        let mut seen = BTreeSet::new();
+        scene.virtual_texture_bindings.iter().all(|binding| {
+            let key = (binding.mesh, binding.material, binding.channel);
+            seen.insert(key)
+                && self
+                    .bindings
+                    .get(&key)
+                    .is_some_and(|id| self.manifests.get(&binding.manifest) == Some(id))
         })
     }
 
@@ -194,6 +216,14 @@ mod tests {
             Some(id)
         );
         assert_eq!(loads, 1);
+        assert!(textures.matches_scene(&scene));
+        let mut reordered = scene.clone();
+        reordered.virtual_texture_bindings.reverse();
+        assert!(textures.matches_scene(&reordered));
+        reordered.virtual_texture_bindings[0].manifest = "textures/changed.gvt".into();
+        assert!(!textures.matches_scene(&reordered));
+        reordered.virtual_texture_bindings[0] = reordered.virtual_texture_bindings[1].clone();
+        assert!(!textures.matches_scene(&reordered));
         assert_eq!(reads.load(Ordering::SeqCst), 0);
         assert_eq!(textures.info(id).unwrap().width, 64);
         assert_eq!(textures.schedule(1).unwrap(), 1);

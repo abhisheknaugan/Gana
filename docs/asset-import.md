@@ -35,7 +35,9 @@ texture build action in its inspector. Choose a new output folder name in the
 save dialog. The background build uses 256 pixel pages and reports the manifest
 path when finished. Existing folders are preserved. Scene documents can store
 project-relative virtual texture bindings. The asset resolver checks manifest
-usage against the channel. Editor assignment and automatic rendering remain open.
+usage against the channel. The opt-in scene renderer supports virtual channels
+through caller-owned atlas bindings. Editor assignment and application viewport
+integration remain open.
 Bundles preserve references without copying the product directories.
 
 The runtime `VirtualTextureStreamer` accepts this source and returns page

@@ -32,8 +32,8 @@ metallic-roughness, emissive and occlusion channels. An optional background read
 queues checked pages and leaves GPU uploads on the calling thread. The content
 inspector builds color, normal and data products in the background. Scene
 documents preserve validated material references and the asset layer resolves
-their manifests. Editor assignment, bundle copying and automatic render binding
-remain open.
+their manifests. Opt-in scene rendering binds registered virtual channels.
+Editor assignment, bundle copying and application integration remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements
