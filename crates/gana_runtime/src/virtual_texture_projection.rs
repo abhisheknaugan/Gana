@@ -52,11 +52,11 @@ impl TopRequests {
 }
 
 // Include a texel of padding for bilinear filtering and wrap across UV seams.
-fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32) -> Vec<u32> {
+fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32, limit: usize) -> Option<Vec<u32>> {
     let count = dimension.div_ceil(tile);
     let span = max - min;
     if !span.is_finite() || span >= 1. || span < 0. {
-        return (0..count).collect();
+        return (count as usize <= limit).then(|| (0..count).collect());
     }
     let start = f64::from(min.rem_euclid(1.));
     let end = start + f64::from(span);
@@ -69,10 +69,15 @@ fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32) -> Vec<u32> {
         let lo = lo.max(0);
         let hi = hi.min(dimension - 1);
         if lo <= hi {
-            pages.extend((lo / tile..=hi / tile).map(|x| x as u32));
+            for page in lo / tile..=hi / tile {
+                pages.insert(page as u32);
+                if pages.len() > limit {
+                    return None;
+                }
+            }
         }
     }
-    pages.into_iter().collect()
+    Some(pages.into_iter().collect())
 }
 
 fn requested_mip(info: VirtualTextureInfo, pixels: [f32; 2]) -> u8 {
@@ -92,21 +97,26 @@ fn budgeted_axes(
 ) -> (u8, Vec<u32>, Vec<u32>) {
     loop {
         let scale = 1u32 << mip;
+        let axis_limit = (slots / 2).max(1);
         let xs = axis_pages(
             bounds[0][0],
             bounds[1][0],
             info.width.div_ceil(scale),
             info.tile,
+            axis_limit,
         );
         let ys = axis_pages(
             bounds[0][1],
             bounds[1][1],
             info.height.div_ceil(scale),
             info.tile,
+            axis_limit,
         );
-        let pages = xs.len().saturating_mul(ys.len());
-        if mip == info.root() || pages.saturating_mul(2) <= slots {
-            return (mip, xs, ys);
+        if let (Some(xs), Some(ys)) = (xs, ys) {
+            let pages = xs.len().saturating_mul(ys.len());
+            if mip == info.root() || pages.saturating_mul(2) <= slots {
+                return (mip, xs, ys);
+            }
         }
         mip += 1;
     }
@@ -239,9 +249,11 @@ mod tests {
 
     #[test]
     fn wrapped_bounds_include_filter_neighbors_and_non_power_of_two_edges() {
-        assert_eq!(axis_pages(0.98, 1.02, 100, 32), vec![0, 3]);
-        assert_eq!(axis_pages(-2., 0., 100, 32), vec![0, 1, 2, 3]);
-        assert_eq!(axis_pages(0.4, 0.41, 100, 32), vec![1]);
+        assert_eq!(axis_pages(0.98, 1.02, 100, 32, 4), Some(vec![0, 3]));
+        assert_eq!(axis_pages(-2., 0., 100, 32, 4), Some(vec![0, 1, 2, 3]));
+        assert_eq!(axis_pages(0.4, 0.41, 100, 32, 4), Some(vec![1]));
+        assert_eq!(axis_pages(-2., 0., 1 << 20, 4, 16), None);
+        assert_eq!(axis_pages(0.01, 0.99, 1 << 20, 4, 16), None);
     }
 
     #[test]
