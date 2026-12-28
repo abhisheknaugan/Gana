@@ -21,6 +21,13 @@ demotion count is available through `GlTextureMemory`. If even the smallest
 mips cannot fit, planning fails before any uploads. Maps can promote on later
 safe use when space permits.
 
+The static scene renderer now prepares the union of visible mesh material maps
+before drawing, including both ordered passes. The texture device plans and
+pins that working set against the remaining frame budget. Shared keys are
+counted once. Planning uses a priority heap to reduce the largest chains and
+performs safe demotions before uploads. Other consumers already used in the
+frame remain pinned. Call `begin_frame` once per frame when sharing a device.
+
 Eviction is planned before upload and committed after a successful upload.
 Allocation or upload failure leaves previously cached textures usable. The
 driver may temporarily hold the new chain alongside the old entries.
@@ -29,7 +36,8 @@ Tests cover rectangular and odd dimensions, exact budgets, oversized chains,
 shared material budgets, protected frame entries and upload failure while
 eviction is required. The budget measures payload
 bytes and excludes driver overhead. The cache still rejects simultaneous
-working sets that exceed its budget. Current-frame maps remain pinned.
+working sets whose minimum mip payload exceeds its budget. Current-frame maps
+remain pinned. Separate rendering consumers can still compete for the budget.
 Hardware maximum texture dimensions,
 out-of-core decoding, projected quality selection and visual qualification
 remain open. The separate mip streaming and virtual page paths support other

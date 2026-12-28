@@ -5,7 +5,7 @@ use crate::{
 };
 use gana_core::{Mesh, Scene, Texture, TextureUsage};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
     ffi::c_void,
     marker::PhantomData,
     rc::Rc,
@@ -59,14 +59,21 @@ fn surface_chain_budgets(
         })
         .collect::<Option<_>>()?;
     let mut total: u128 = costs.iter().map(|&bytes| bytes as u128).sum();
+    let mut largest: BinaryHeap<_> = costs
+        .iter()
+        .enumerate()
+        .filter(|(_, bytes)| **bytes > 4)
+        .map(|(i, &bytes)| (bytes, i))
+        .collect();
     while total > available as u128 {
-        let index = (0..costs.len())
-            .filter(|&i| costs[i] > 4)
-            .max_by_key(|&i| costs[i])?;
+        let (_, index) = largest.pop()?;
         let image = images[index].1;
         let (_, smaller) = resident_chain(image.width(), image.height(), costs[index] - 1)?;
         total -= (costs[index] - smaller) as u128;
         costs[index] = smaller;
+        if smaller > 4 {
+            largest.push((smaller, index));
+        }
     }
     Some(costs)
 }
@@ -304,6 +311,66 @@ impl GlTextureDevice {
 
     pub fn ensure(&mut self, key: SurfaceTextureKey, source: &Texture) -> Result<bool, String> {
         self.ensure_protected(key, source, &BTreeSet::new())
+    }
+
+    /// Plan and pin the union of visible material textures before drawing.
+    /// Call `begin_frame` once per frame before preparing multiple consumers.
+    /// If no frame has begun, this starts the first one. Earlier consumers'
+    /// current-frame entries remain pinned and count against the budget.
+    pub fn prepare_frame_textures<'a>(
+        &mut self,
+        sources: impl IntoIterator<Item = (SurfaceTextureKey, &'a Texture)>,
+    ) -> Result<(), String> {
+        let mut images = BTreeMap::new();
+        for (key, image) in sources {
+            if key.content != image.content_id() {
+                return Err("Texture content key mismatch".into());
+            }
+            if images.insert(key, image).is_some_and(|old| old != image)
+                || self
+                    .entries
+                    .get(&key)
+                    .is_some_and(|entry| entry.source != *image)
+            {
+                return Err("Texture content ID collision".into());
+            }
+        }
+        if self.frame.is_none() {
+            self.begin_frame();
+        }
+        let protected: BTreeSet<_> = images.keys().copied().collect();
+        let adjustable: Vec<_> = images
+            .into_iter()
+            .filter(|(key, _)| {
+                self.entries
+                    .get(key)
+                    .is_none_or(|entry| entry.frame != self.frame)
+            })
+            .collect();
+        let available = self.budget.saturating_sub(self.frame_bytes);
+        let budgets = surface_chain_budgets(&adjustable, available).ok_or_else(|| {
+            self.pressure_failures = self.pressure_failures.saturating_add(1);
+            "Visible texture roots exceed the remaining frame budget".to_owned()
+        })?;
+        let mut plan: Vec<_> = adjustable
+            .into_iter()
+            .zip(budgets)
+            .map(|((key, image), budget)| {
+                let level = resident_chain(image.width(), image.height(), budget)
+                    .unwrap()
+                    .0;
+                let demoting = self
+                    .entries
+                    .get(&key)
+                    .is_some_and(|entry| level > entry.base_mip);
+                (demoting, key, image, budget)
+            })
+            .collect();
+        plan.sort_by_key(|(demoting, _, _, _)| !demoting);
+        for (_, key, image, budget) in plan {
+            self.ensure_at_budget(key, image, &protected, budget, true)?;
+        }
+        Ok(())
     }
 
     fn ensure_protected(
@@ -717,6 +784,52 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn frame_plan_shares_budget_across_surfaces_and_pins_consumers() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let images: Vec<_> = (0..3)
+            .map(|i| Texture::new(4, 4, vec![i; 64]).unwrap())
+            .collect();
+        let keys: Vec<_> = images
+            .iter()
+            .map(|image| SurfaceTextureKey {
+                content: image.content_id(),
+                usage: TextureUsage::Color,
+            })
+            .collect();
+        let mut device = unsafe { GlTextureDevice::new(api, 40) };
+        device.begin_frame();
+        device
+            .prepare_frame_textures(keys[..2].iter().copied().zip(&images))
+            .unwrap();
+        assert_eq!(device.bytes(), 40);
+        assert_eq!(device.resident_base_mip(keys[0]), Some(1));
+        assert_eq!(device.resident_base_mip(keys[1]), Some(1));
+        let names = [device.name(keys[0]), device.name(keys[1])];
+        device
+            .prepare_frame_textures(keys[..2].iter().copied().zip(&images))
+            .unwrap();
+        assert!(device
+            .prepare_frame_textures([(keys[2], &images[2])])
+            .is_err());
+        assert_eq!([device.name(keys[0]), device.name(keys[1])], names);
+        device.begin_frame();
+        device
+            .prepare_frame_textures([(keys[2], &images[2])])
+            .unwrap();
+        assert!(device.name(keys[2]).is_some());
+        assert!(device.bytes() <= 40);
     }
 
     #[test]

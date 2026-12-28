@@ -197,6 +197,30 @@ fn finish_surface_render<T>(
     }
 }
 
+// Material overrides change factors only, so a mesh's used slots determine
+// its texture set across all batches and both ordered passes.
+fn prepare_scene_textures<'a>(
+    scene: &'a Scene,
+    batches: impl Iterator<Item = &'a RenderBatch>,
+    textures: &mut GlTextureDevice,
+) -> Result<(), String> {
+    let ids: std::collections::BTreeSet<_> = batches
+        .filter(|b| !b.instances.is_empty())
+        .map(|b| b.mesh)
+        .collect();
+    let assets: std::collections::BTreeMap<_, _> =
+        scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
+    let mut images = Vec::new();
+    for id in ids {
+        let mesh = assets.get(&id).ok_or("Missing scene mesh source")?;
+        for &slot in mesh.used_material_slots() {
+            let surface = crate::resolve_render_surface(mesh, Some(slot), None);
+            images.extend(SurfaceTextureSet::images(mesh, surface)?);
+        }
+    }
+    textures.prepare_frame_textures(images)
+}
+
 fn record_ordered_uploads(
     mut frames: (GlSceneFrame, GlSceneFrame),
     plan: &crate::RenderPassPlan,
@@ -237,6 +261,7 @@ impl GlSceneRenderer {
         state: impl FnMut(GlScenePass) -> Result<(), String>,
     ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
+        prepare_scene_textures(scene, plan.batches(), textures)?;
         render_passes(state, |transparent| {
             let batches = if transparent {
                 &plan.transparent
@@ -797,6 +822,9 @@ impl GlSceneRenderer {
         frame: &MaterialFrame,
         transparent: Option<bool>,
     ) -> Result<GlSceneFrame, String> {
+        if transparent.is_none() {
+            prepare_scene_textures(scene, batches.iter(), textures)?;
+        }
         let result = self.render_with(
             scene,
             SceneDrawSelection {
