@@ -158,9 +158,9 @@ pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };
 pub use virtual_texture::{
-    build_virtual_texture, copy_scene_virtual_textures, resolve_virtual_texture_bindings,
-    save_bundle_with_virtual_textures, update_bundle_with_virtual_textures, FileVirtualTexture,
-    ResolvedVirtualTextureBinding,
+    build_virtual_texture, copy_scene_virtual_textures, export_world_with_virtual_textures,
+    resolve_virtual_texture_bindings, save_bundle_with_virtual_textures,
+    update_bundle_with_virtual_textures, FileVirtualTexture, ResolvedVirtualTextureBinding,
 };
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]

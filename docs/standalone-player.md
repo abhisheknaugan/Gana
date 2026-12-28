@@ -430,3 +430,9 @@ Vegetation profile CSV also reports pending and loaded chunks, tested and visibl
 For a repeatable moving scene capture, use "--profile-frames 180 --profile-traverse 300 0" with "--scene PATH". The two offsets are world X and Z units from the initial camera. The camera translates linearly over the rendered frames at fixed elevation relative to its normal pose. Simulation advances at 1/60 second per frame and interactive movement and pointer input are ignored. Escape still closes the player. This option is for scene captures and does not drive streamed world gameplay or move the character.
 
 Run the dense moving reference check with "cargo test --release -p gana_player --test world moving_vegetation_frame_profile_gpu -- --ignored --nocapture". It requires an interactive Windows OpenGL session.
+
+For a world with virtual material bindings, export a portable directory with
+`cargo run -p gana_player --bin gana_world_export_portable -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE`.
+Use `--asset-root DIRECTORY` when products live in a separate project folder.
+The export verifies products before publishing. Streamed world preview virtual
+page rendering remains open.

@@ -157,6 +157,7 @@ crates/gana_example_plugin/src/lib.rs	Extensions / Plugins
 crates/gana_player/src/bin/gana_speed_verify.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_vehicle_verify.rs	Runtime / Standalone player
 crates/gana_player/src/bin/gana_walk_verify.rs	Runtime / Standalone player
+crates/gana_player/src/bin/gana_world_export_portable.rs	Delivery / Command line
 crates/gana_player/src/frame_profile.rs	Runtime / Standalone player
 crates/gana_player/src/gl.rs	Runtime / Standalone player
 crates/gana_player/src/layer_script.rs	Runtime / Standalone player

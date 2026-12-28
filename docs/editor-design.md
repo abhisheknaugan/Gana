@@ -399,3 +399,8 @@ active export to finish before closing.
 Index focused project model runs on the background indexing worker.
 
 Import heightmap in command search opens a preview for binary PGM and grayscale PNG. Set tile side, sample spacing and the height range, then import. The preview shows the tile grid and an estimate of base height and mesh data. The estimate excludes caches and GPU allocations. Tile generation runs in the background and installs as one undoable scene edit. Grayscale PNG heightmaps support up to 4097 samples per side and preserve 16-bit samples. Texture import retains its separate limits. The PNG source bound includes 1 MiB for container overhead.
+
+Export World writes a new world directory with verified virtual texture
+products from the open scene bundle or project content folder. Export fails
+without publishing the destination if a required product is missing or invalid.
+Streamed world preview virtual page rendering remains open.

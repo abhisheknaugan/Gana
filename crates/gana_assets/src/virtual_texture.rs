@@ -490,6 +490,47 @@ pub fn save_bundle_with_virtual_textures(
     result
 }
 
+/// Publish a new world directory and its referenced virtual texture products.
+/// The caller builds the world in the supplied staging directory. Failed builds
+/// and failed product copies leave the destination unpublished.
+pub fn export_world_with_virtual_textures(
+    directory: &Path,
+    scene: &gana_core::Scene,
+    source_roots: &[&Path],
+    build: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    if std::fs::symlink_metadata(directory).is_ok() {
+        return Err("World destination already exists".into());
+    }
+    scene.validate_virtual_texture_bindings()?;
+    let parent = directory
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let staging = parent.join(format!(".gana-world-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let world = staging.join("world");
+        build(&world)?;
+        copy_scene_virtual_textures(scene, source_roots, &world)?;
+        if std::fs::symlink_metadata(directory).is_ok() {
+            return Err("World destination already exists".into());
+        }
+        std::fs::rename(world, directory).map_err(|e| e.to_string())
+    })();
+    if let (Ok(staged), Ok(parent)) = (staging.canonicalize(), parent.canonicalize()) {
+        if staged.parent() == Some(parent.as_path()) && staged.file_name() == staging.file_name() {
+            let _ = std::fs::remove_dir_all(staged);
+        }
+    }
+    result
+}
+
 /// Install products before replacing the bundle manifest. Old products remain
 /// available to readers holding the previous manifest.
 pub fn update_bundle_with_virtual_textures(

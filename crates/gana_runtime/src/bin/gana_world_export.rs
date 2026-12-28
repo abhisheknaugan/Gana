@@ -154,6 +154,12 @@ fn run() -> Result<(), String> {
     }
     let size: f64 = size.to_str().ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
     let scene = read_scene(Path::new(input))?;
+    if !scene.virtual_texture_bindings.is_empty() {
+        return Err(
+            "Use gana_world_export_portable from gana_player to include virtual texture products"
+                .into(),
+        );
+    }
     if let Some(limit) = max_cell_bytes {
         let plan = if asset_bundles {
             WorldBundle::plan_asset_bundle_export(&scene, size)?

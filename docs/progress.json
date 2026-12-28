@@ -5226,6 +5226,11 @@
             "evidence": "crates/gana_core/src/world_cells.rs#virtual_bindings_follow_shared_meshes_across_cells"
           },
           {
+            "name": "Export portable worlds with verified virtual texture products",
+            "status": "done",
+            "evidence": "crates/gana_player/tests/world_virtual_export.rs#portable_world_export_copies_products_before_publishing"
+          },
+          {
             "name": "Retain vegetation material bindings in the global world scene",
             "status": "done",
             "evidence": "crates/gana_core/src/world_cells.rs#vegetation_virtual_bindings_remain_global_without_resident_cells"

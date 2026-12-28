@@ -1375,3 +1375,7 @@ Vegetation bindings remain in the global scene. Resident snapshots deduplicate
 shared channels and reject conflicts. A disk-backed world test checks bindings
 after streaming between cells. Virtual page rendering and product packaging for
 streamed world previews remain open under V1-04 and V1-11.
+
+The editor world export and portable world export command now copy and verify
+virtual texture products before publishing the world directory. Streamed preview
+virtual page rendering remains open under V1-04 and V1-11.

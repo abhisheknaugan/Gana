@@ -3675,3 +3675,11 @@ mesh dependencies and retains vegetation mesh references globally. Combining
 resident cells deduplicates identical channel bindings and rejects conflicting
 manifests. References remain project-relative. Streamed world product packaging
 and virtual page rendering require separate integration.
+
+Portable world export stages the runtime world bundle and uses the asset layer
+to copy and verify virtual texture products before publishing the directory.
+The runtime library remains independent of asset import. Use
+`cargo run -p gana_player --bin gana_world_export_portable -- SCENE_OR_BUNDLE NEW_DIRECTORY CELL_SIZE`
+and optionally supply `--asset-root DIRECTORY` for project-relative products.
+The runtime-only export command rejects virtual bindings during export.
+Virtual page rendering in streamed world previews remains open.

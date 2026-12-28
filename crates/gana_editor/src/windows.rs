@@ -1476,17 +1476,23 @@ fn export_world_bundle(hwnd: Handle, e: &mut Editor) {
         return;
     };
     let root = parent.join("Gana World");
-    e.status = match gana_runtime::WorldBundle::export_new_with_asset_bundles(
-        &root,
-        &e.scene,
-        e.world_cell_size,
-    ) {
-        Ok(_) => format!("World exported to {}", root.display()),
-        Err(error) => {
-            alert(hwnd, &error);
-            error
-        }
-    };
+    let roots = e.virtual_texture_roots();
+    let roots: Vec<_> = roots.iter().map(|path| path.as_path()).collect();
+    e.status =
+        match gana_assets::export_world_with_virtual_textures(&root, &e.scene, &roots, |staging| {
+            gana_runtime::WorldBundle::export_new_with_asset_bundles(
+                staging,
+                &e.scene,
+                e.world_cell_size,
+            )
+            .map(|_| ())
+        }) {
+            Ok(_) => format!("World exported to {}", root.display()),
+            Err(error) => {
+                alert(hwnd, &error);
+                error
+            }
+        };
 }
 fn show_project_assets(e: &mut Editor) {
     if e.project_catalog.is_none() {
