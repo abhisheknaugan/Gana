@@ -31,6 +31,8 @@ The Windows player uses distance-cascaded directional shadows with independent t
 
 The [scene reflection probe](docs/engineering-evidence/local-reflection-probes.md) can be configured in Environment Details and captured by the Windows player. Editor viewport preview remains in development.
 
+The Windows player uses simulation time for water waves. See the [water rendering evidence](docs/engineering-evidence/sky-water-rendering.md).
+
 Weather timelines drive cloud cover, visibility and surface wetness in the Windows player. See the [editor design guide](docs/editor-design.md) for authoring controls.
 For runtime persistence, see [local save games](docs/save-games.md).
 Authored box collision filters work in rigid previews, play sessions and prefabs. Their

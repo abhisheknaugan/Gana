@@ -1,5 +1,7 @@
 # Development roadmap
 
+Water wave rendering now follows simulation time in the Windows player. Depth, shoreline interaction and representative qualification remain open. See the [water evidence](engineering-evidence/sky-water-rendering.md).
+
 Runtime directional shadows use three distance cascades with independent tile refresh. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) tracks GPU cost and visual qualification still required.
 
 The active direction is the [engineering reform](engineering-reform.md). Its [goal register](engineering-goals.tsv) tracks construction, integration and qualification. The V1 material below is retained for historical reference.
@@ -555,7 +557,7 @@ The Windows editor can preview a selected water surface with Toggle selected wat
 
 PlaySession uses the scene wave field for water queries. Wave time advances only by successful fixed simulation ticks, including explicit paused steps. Session callers can replace the wave field without changing the scene. The runtime exposes the wave field and time for rendering integrations. Full fluid simulation remains open.
 
-The Windows play and exported-player renderer samples the play session's wave field and simulation time. Visible water instances share one transient local mesh per draw. Pausing freezes the waves and stepping advances them. The default surface is translucent and does not cast a shadow.
+The Windows player binds the play session's wave field and simulation time to the material shader. Pausing freezes the waves and stepping advances them. The editor play preview uses a transient local wave mesh. The default surface is translucent and does not cast a shadow.
 
 WaterSurfaceIndex snapshots water transforms for repeated queries. Rebuild the index after moving water objects or their parents. The index preserves the same hit selection as direct scene queries. Run cargo run --release -p gana_core --example water_bench for a synthetic comparison.
 

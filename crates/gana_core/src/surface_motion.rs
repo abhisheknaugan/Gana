@@ -19,8 +19,42 @@ impl Default for WaterWaves {
 }
 
 impl WaterWaves {
+    /// Maximum spectrum size supported by the current material shader.
+    pub const MAX_WAVES: usize = 16;
+
     pub fn waves(&self) -> &[WaterWave] {
         &self.waves
+    }
+
+    fn temporal_phase(wave: &WaterWave, time: f64) -> Result<f64, String> {
+        let phase = f64::from(wave.phase)
+            - std::f64::consts::TAU / f64::from(wave.wavelength) * f64::from(wave.speed) * time;
+        if !phase.is_finite() {
+            return Err("Water phase overflow".into());
+        }
+        Ok(phase.rem_euclid(std::f64::consts::TAU))
+    }
+
+    /// Bounded phase offsets for rendering the same field as `sample`.
+    /// Reduction occurs in f64 before conversion to GPU precision.
+    pub fn phases_at(&self, time: f64) -> Result<Vec<f32>, String> {
+        let mut phases = vec![0.; self.waves.len()];
+        self.write_phases_at(time, &mut phases)?;
+        Ok(phases)
+    }
+
+    /// Write phase offsets into caller-owned storage for repeated rendering.
+    pub fn write_phases_at(&self, time: f64, phases: &mut [f32]) -> Result<(), String> {
+        if !time.is_finite() {
+            return Err("Invalid water time".into());
+        }
+        if phases.len() != self.waves.len() {
+            return Err("Water phase count does not match wave count".into());
+        }
+        for (wave, phase) in self.waves.iter().zip(phases) {
+            *phase = Self::temporal_phase(wave, time)? as f32;
+        }
+        Ok(())
     }
 
     /// Scale wavelengths together while preserving their relative proportions.
@@ -71,7 +105,7 @@ impl WaterWaves {
     }
 
     pub fn new(mut waves: Vec<WaterWave>) -> Result<Self, String> {
-        if waves.len() > 16 {
+        if waves.len() > Self::MAX_WAVES {
             return Err("Too many water waves".into());
         }
         for wave in &mut waves {
@@ -105,9 +139,8 @@ impl WaterWaves {
             let k = std::f64::consts::TAU / f64::from(wave.wavelength);
             let phase = k
                 * (f64::from(x) * f64::from(wave.direction[0])
-                    + f64::from(z) * f64::from(wave.direction[1])
-                    - f64::from(wave.speed) * time)
-                + f64::from(wave.phase);
+                    + f64::from(z) * f64::from(wave.direction[1]))
+                + Self::temporal_phase(wave, time)?;
             if !phase.is_finite() {
                 return Err("Water phase overflow".into());
             }
@@ -160,6 +193,60 @@ impl VegetationWind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_phases_match_samples_after_long_sessions() {
+        let waves = WaterWaves::gentle();
+        for time in [0., 0.125, -7., 1e9, 1e9 + 1. / 60.] {
+            let phases = waves.phases_at(time).unwrap();
+            let (height, normal) = waves.sample(0.17, -0.31, time).unwrap();
+            let (mut h, mut dx, mut dz) = (0., 0., 0.);
+            for (wave, phase) in waves.waves().iter().zip(phases) {
+                assert!((0. ..=std::f32::consts::TAU).contains(&phase));
+                let k = std::f32::consts::TAU / wave.wavelength;
+                let p = k * (0.17 * wave.direction[0] - 0.31 * wave.direction[1]) + phase;
+                let (s, c) = p.sin_cos();
+                h += wave.amplitude * s;
+                dx += wave.amplitude * k * c * wave.direction[0];
+                dz += wave.amplitude * k * c * wave.direction[1];
+            }
+            let length = (dx * dx + 1. + dz * dz).sqrt();
+            let gpu_normal = [-dx / length, 1. / length, -dz / length];
+            assert!((height - h).abs() < 1e-6);
+            assert!(normal
+                .into_iter()
+                .zip(gpu_normal)
+                .all(|(a, b)| (a - b).abs() < 1e-6));
+        }
+        assert_ne!(
+            waves.phases_at(1e9).unwrap(),
+            waves.phases_at(1e9 + 1. / 60.).unwrap()
+        );
+        assert!(waves.phases_at(f64::NAN).is_err());
+        assert!(waves.write_phases_at(0., &mut [0.]).is_err());
+        assert!(WaterWaves::new(vec![])
+            .unwrap()
+            .phases_at(f64::INFINITY)
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "Synthetic water phase upload preparation benchmark"]
+    fn water_phase_packing_benchmark() {
+        let wave = WaterWaves::gentle().waves()[0];
+        let waves = WaterWaves::new(vec![wave; 16]).unwrap();
+        let mut phases = [0.; 16];
+        let start = std::time::Instant::now();
+        for frame in 0..100_000 {
+            waves
+                .write_phases_at(frame as f64 / 60., &mut phases)
+                .unwrap();
+            std::hint::black_box(&phases);
+        }
+        println!(
+            "Water phase packing 16 waves, 100000 frames: {:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn wave_transforms_preserve_relative_properties_and_reject_invalid_inputs() {
         let waves = WaterWaves::gentle();

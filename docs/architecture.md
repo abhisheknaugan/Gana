@@ -1,5 +1,7 @@
 # Gana architecture
 
+The Windows player binds the session wave field and clock to the material program. Bounded f64 phase offsets preserve GPU precision during long sessions. See the [water evidence](engineering-evidence/sky-water-rendering.md).
+
 The Windows player uses a three-tile directional shadow atlas with independently refreshed tiles, distance blending and a single-map allocation fallback. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) records cache behavior and remaining qualification.
 
 The current engineering direction and cross-system boundaries are recorded in the [engineering reform](engineering-reform.md) and [integration contracts](engineering-contracts.tsv). The implementation notes below describe the existing foundation.

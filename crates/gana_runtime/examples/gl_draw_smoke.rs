@@ -2091,6 +2091,74 @@ mod windows {
             )?;
         }
         material_program.set_directional_shadow(None);
+        // Simulation time drives water consistently across draws and long sessions.
+        let water_waves = gana_core::WaterWaves::new(vec![gana_core::WaterWave {
+            direction: [1., 0.],
+            amplitude: 0.15,
+            wavelength: 1.,
+            speed: 1.,
+            phase: 0.,
+        }])?;
+        let empty_waves = gana_core::WaterWaves::new(vec![])?;
+        let water_frame = MaterialFrame {
+            eye: [0., 2., 3.],
+            light_direction: [0., 1., 1.],
+            ..frame
+        };
+        let mut water_samples = [[0u8; 4]; 5];
+        for (i, time) in [0., 0., 0.25, 1e9, 1e9 + 0.25].into_iter().enumerate() {
+            material_program.set_water_state(time, &water_waves)?;
+            material_program.bind_frame(&water_frame)?;
+            unsafe {
+                glClear(0x4000);
+            }
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &textured_batches,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    material_program
+                        .bind_surface(surface, textures.bind_surface(&textured, surface)?)?;
+                    material_program.bind_water(&empty_waves, 0.)
+                },
+            )?;
+            unsafe {
+                glReadPixels(
+                    64,
+                    64,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    water_samples[i].as_mut_ptr().cast(),
+                );
+            }
+        }
+        let difference = |a: [u8; 4], b: [u8; 4]| {
+            a.into_iter()
+                .zip(b)
+                .map(|(x, y)| x.abs_diff(y))
+                .max()
+                .unwrap()
+        };
+        if difference(water_samples[0], water_samples[1]) > 1
+            || difference(water_samples[0], water_samples[3]) > 2
+            || difference(water_samples[2], water_samples[4]) > 2
+            || difference(water_samples[0], water_samples[2]) < 3
+        {
+            return Err(format!(
+                "Water simulation phase readback failed: {water_samples:?}"
+            ));
+        }
+        if material_program
+            .set_water_state(f64::NAN, &water_waves)
+            .is_ok()
+        {
+            return Err("Invalid water time was accepted".into());
+        }
+        material_program.clear_water_state();
         let cutout = Mesh::new(
             vec![[-0.6, -0.6, 0.], [0.6, -0.6, 0.], [0., 0.6, 0.]],
             vec![[0, 1, 2]],

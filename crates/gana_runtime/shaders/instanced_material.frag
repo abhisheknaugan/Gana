@@ -40,7 +40,6 @@ uniform vec3 fog_params;
 uniform float surface_wetness;
 uniform int water_surface;
 uniform int water_wave_count;
-uniform float water_seconds;
 uniform vec4 water_waves[16];
 uniform vec4 water_motion[16];
 uniform vec4 base_color;
@@ -142,7 +141,7 @@ vec3 water_normal() {
     for (int i = 0; i < water_wave_count; ++i) {
         vec4 wave = water_waves[i];
         float k = 6.28318530718 / wave.w;
-        float phase = k * (dot(local_xz, wave.xy) - water_motion[i].x * water_seconds) + water_motion[i].y;
+        float phase = k * dot(local_xz, wave.xy) + water_motion[i].y;
         // Filter subpixel waves at grazing angles to prevent shimmering.
         float footprint = fwidth(phase);
         float weight = 1.0 - smoothstep(0.6, 3.0, footprint);

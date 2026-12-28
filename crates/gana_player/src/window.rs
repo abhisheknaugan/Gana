@@ -719,6 +719,7 @@ fn run_inner(
                 streamed.update(session.scene(), &mut virtual_textures, profile.is_some())?;
             }
             let hour = 12. + weather_start.elapsed().as_secs_f64() / 60.;
+            program.set_water_state(session.water_seconds(), session.water_waves())?;
             reflection_probe.update_session(
                 crate::reflection_probe::SessionProbeView {
                     session: &session,

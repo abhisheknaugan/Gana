@@ -131,7 +131,10 @@ pub struct GlMaterialProgram {
     reflection_clouds: Option<crate::reflection_clouds::GlReflectionClouds>,
     reflection_probe: std::cell::RefCell<Option<Rc<crate::GlReflectionProbe>>>,
     water_started: std::time::Instant,
+    water_state: std::cell::RefCell<Option<(f64, gana_core::WaterWaves)>>,
+    water_frame_seconds: std::cell::Cell<f64>,
     water_waves: std::cell::RefCell<Option<gana_core::WaterWaves>>,
+    water_uploaded_time: std::cell::Cell<Option<f64>>,
     virtual_mask: std::cell::Cell<i32>,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
@@ -163,7 +166,7 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 78] = [
+const UNIFORMS: [&str; 77] = [
     "reflection_probe_atlas",
     "reflection_probe_enabled",
     "reflection_probe_center",
@@ -173,7 +176,6 @@ const UNIFORMS: [&str; 78] = [
     "cloud_coverage",
     "water_surface",
     "water_wave_count",
-    "water_seconds",
     "water_waves[0]",
     "water_motion[0]",
     "shadow_enabled",
@@ -306,7 +308,10 @@ impl GlMaterialProgram {
             reflection_clouds: None,
             reflection_probe: std::cell::RefCell::new(None),
             water_started: std::time::Instant::now(),
+            water_state: std::cell::RefCell::new(None),
+            water_frame_seconds: std::cell::Cell::new(0.),
             water_waves: std::cell::RefCell::new(None),
+            water_uploaded_time: std::cell::Cell::new(None),
             virtual_mask: std::cell::Cell::new(0),
             uniforms,
             frame_ready: std::cell::Cell::new(false),
@@ -369,6 +374,36 @@ impl GlMaterialProgram {
     /// Rebind the material frame before drawing.
     pub fn set_directional_shadow(&self, shadow: Option<crate::DirectionalShadow>) {
         self.shadow.set(shadow);
+        self.frame_ready.set(false);
+    }
+
+    /// Use the simulation's water time and wave field for subsequent draws.
+    /// Bind the next frame after changing this state.
+    pub fn set_water_state(
+        &self,
+        seconds: f64,
+        waves: &gana_core::WaterWaves,
+    ) -> Result<(), String> {
+        if !seconds.is_finite() {
+            return Err("Invalid water time".into());
+        }
+        self.frame_ready.set(false);
+        let mut state = self.water_state.borrow_mut();
+        match state.as_mut() {
+            Some((time, current)) => {
+                *time = seconds;
+                if current != waves {
+                    *current = waves.clone();
+                }
+            }
+            None => *state = Some((seconds, waves.clone())),
+        }
+        Ok(())
+    }
+
+    /// Return to the material program's realtime preview clock and scene waves.
+    pub fn clear_water_state(&self) {
+        *self.water_state.borrow_mut() = None;
         self.frame_ready.set(false);
     }
 
@@ -443,6 +478,11 @@ impl GlMaterialProgram {
     /// Bind the program and upload frame uniforms. Leaves the program active.
     pub fn bind_frame(&self, frame: &MaterialFrame) -> Result<(), String> {
         self.frame_ready.set(false);
+        self.water_frame_seconds
+            .set(self.water_state.borrow().as_ref().map_or_else(
+                || self.water_started.elapsed().as_secs_f64(),
+                |(time, _)| *time,
+            ));
         frame.validate()?;
         self.check()?;
         unsafe {
@@ -636,24 +676,26 @@ impl GlMaterialProgram {
         if self.depth {
             return Ok(());
         }
+        let state = self.water_state.borrow();
+        let waves = state.as_ref().map_or(waves, |(_, waves)| waves);
+        let seconds = self.water_frame_seconds.get();
         let mut cached = self.water_waves.borrow_mut();
+        let changed = cached.as_ref() != Some(waves);
+        let update_phase = changed || self.water_uploaded_time.get() != Some(seconds);
+        let mut phases = [0.; gana_core::WaterWaves::MAX_WAVES];
+        if update_phase {
+            waves.write_phases_at(seconds, &mut phases[..waves.waves().len()])?;
+        }
         unsafe {
             (self.api.uniform_1i)(self.location("water_surface"), 1);
             (self.api.uniform_1f)(self.location("cloud_coverage"), cloud_coverage);
-            (self.api.uniform_1f)(
-                self.location("water_seconds"),
-                self.water_started.elapsed().as_secs_f32(),
-            );
-            if cached.as_ref() != Some(waves) {
+            if changed {
+                *cached = None;
+                self.water_uploaded_time.set(None);
                 let shapes: Vec<_> = waves
                     .waves()
                     .iter()
                     .map(|w| [w.direction[0], w.direction[1], w.amplitude, w.wavelength])
-                    .collect();
-                let motion: Vec<_> = waves
-                    .waves()
-                    .iter()
-                    .map(|w| [w.speed, w.phase, 0., 0.])
                     .collect();
                 (self.api.uniform_1i)(self.location("water_wave_count"), shapes.len() as i32);
                 if !shapes.is_empty() {
@@ -662,6 +704,19 @@ impl GlMaterialProgram {
                         shapes.len() as i32,
                         shapes.as_ptr().cast(),
                     );
+                }
+                self.check()?;
+                *cached = Some(waves.clone());
+            }
+            if update_phase {
+                self.water_uploaded_time.set(None);
+                let mut motion = [[0.; 4]; gana_core::WaterWaves::MAX_WAVES];
+                let count = waves.waves().len();
+                for (value, phase) in motion[..count].iter_mut().zip(phases) {
+                    value[1] = phase;
+                }
+                let motion = &motion[..count];
+                if !motion.is_empty() {
                     (self.api.uniform_4fv)(
                         self.location("water_motion[0]"),
                         motion.len() as i32,
@@ -669,7 +724,7 @@ impl GlMaterialProgram {
                     );
                 }
                 self.check()?;
-                *cached = Some(waves.clone());
+                self.water_uploaded_time.set(Some(seconds));
             }
         }
         self.check()
