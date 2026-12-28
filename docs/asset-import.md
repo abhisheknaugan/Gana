@@ -34,13 +34,21 @@ The runtime `VirtualTextureStreamer` accepts this source and returns page
 uploads for `GlVirtualPageDevice`. Request pages using `TexturePage` coordinates.
 Upload returned pages in order before drawing. If an upload fails, remove its
 device slot and invalidate the page in the streamer before retrying. Release
-device slots returned by unregister or invalidate. Reads currently run on the
-calling thread. For opt-in base-color rendering, install uploads into
-`GlVirtualAtlas`, upload the streamer's page table with `set_table`, then bind
-the atlas and call `GlMaterialProgram::bind_virtual_base` after `bind_surface`.
-Use the streamer revision to avoid rebuilding unchanged tables. The material and
-directional depth shaders filter across page boundaries. Automatic editor
-assignment, other material roles and asynchronous reads remain open.
+device slots returned by unregister or invalidate. The synchronous streamer reads
+on the calling thread. Alternatively, create an `AsyncVirtualTextureStreamer`
+with a slot count and read queue capacity. Call `begin_frame`, request pages,
+then call `schedule` and `poll` each frame. Upload the returned pages on the
+render thread. Check `errors` and use `retry` after correcting a source.
+Unregistering discards late results. `shutdown` joins the worker and may wait
+for an active read. Dropping the streamer does not wait.
+
+For opt-in rendering, install uploads into `GlVirtualAtlas`, upload each page
+table with `set_table`, then bind each atlas with `bind_map` and enable the
+matching channel with `GlMaterialProgram::bind_virtual_map` after `bind_surface`.
+Prepare tables before binding textures. Use the streamer revision to avoid
+rebuilding unchanged tables. The material and directional depth shaders filter
+across page boundaries. Directional depth uses base color. Automatic editor
+assignment remains open.
 
 The sample dependency workflow test copies the checked-in OBJ, MTL and texture
 files to a temporary project. It verifies material change detection, transitive

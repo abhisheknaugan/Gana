@@ -28,8 +28,9 @@ per side. Automatic tiled material sampling remains open under B04.
 Virtual texture products now feed the runtime page cache and OpenGL page device.
 Opt-in base-color and shadow sampling now resolve and filter across atlas pages.
 The material shader supports simultaneous virtual base-color, normal,
-metallic-roughness, emissive and occlusion channels. Automatic editor assignment
-and asynchronous reads remain open.
+metallic-roughness, emissive and occlusion channels. An optional background reader
+queues checked pages and leaves GPU uploads on the calling thread. Automatic editor
+assignment remains open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

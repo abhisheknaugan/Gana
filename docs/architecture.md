@@ -30,8 +30,12 @@ own atlas and table, or use an ordinary texture. Atlas usage must match the
 channel's color space. The atlas occupies the channel's texture unit and its
 table uses units 10 through 14. Prepare all tables before binding surface textures,
 then bind each atlas and enable its channel on the material program. Directional
-depth samples virtual base color only. Automatic scene assignment and asynchronous
-reads remain open.
+depth samples virtual base color only. `AsyncVirtualTextureStreamer` queues
+bounded page reads on a worker and installs completed pages on the calling thread.
+Unregistering cancels the registration's queued work and discards late results,
+including after ID reuse. An active source read can finish after cancellation.
+Dropping the streamer does not wait for IO. Explicit shutdown joins the worker.
+Automatic scene assignment remains open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

@@ -3,6 +3,10 @@ use gana_core::{Texture, TextureUsage, VirtualTextureSource};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[path = "virtual_texture_async.rs"]
+mod async_stream;
+pub use async_stream::AsyncVirtualTextureStreamer;
+
 /// The material channel sampled from a virtual atlas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VirtualMaterialMap {
@@ -394,6 +398,18 @@ pub struct VirtualPageUpload {
     pub image: Texture,
 }
 
+fn read_checked_page(
+    source: &dyn VirtualTextureSource,
+    page: TexturePage,
+    tile: u32,
+) -> Result<Texture, String> {
+    let image = source.read_page(page.mip, page.x, page.y)?;
+    if image.width() != tile || image.height() != tile {
+        return Err("Invalid virtual texture page dimensions".into());
+    }
+    Ok(image)
+}
+
 /// Connect file-backed page sources to the existing virtual residency cache.
 pub struct VirtualTextureStreamer {
     cache: VirtualTextureCache,
@@ -462,14 +478,7 @@ impl VirtualTextureStreamer {
             attempts += 1;
             let source = &self.sources[&page.texture];
             let tile = source.dimensions().2;
-            let image = source
-                .read_page(page.mip, page.x, page.y)
-                .and_then(|image| {
-                    if image.width() != tile || image.height() != tile {
-                        return Err("Invalid virtual texture page dimensions".into());
-                    }
-                    Ok(image)
-                });
+            let image = read_checked_page(source.as_ref(), page, tile);
             match image {
                 Ok(image) => {
                     if let Some(install) = self.cache.install(page) {

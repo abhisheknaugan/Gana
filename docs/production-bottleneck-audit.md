@@ -68,8 +68,14 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   readback. The shader can bind all five virtual channels together using the
   material texture units and five page-table units. A WGL readback verifies
   simultaneous base-color and emissive sampling with all channels bound.
-  Automatic editor assignment, asynchronous reads and production GPU qualification
-  remain open.
+  An optional worker now reads checked pages with a bounded queue. Cancellation
+  discards stale results and failed reads retain the resident ancestor. A Windows
+  release fixture with 341 pages from a generated 512x512 texture measured 23.8 ms on the
+  synchronous caller versus 1.64 ms in asynchronous scheduling and polling calls.
+  Async wall time was 23.5 ms. The synchronous run ran first and may warm the OS
+  cache. GPU uploads and source generation are excluded. Run
+  `cargo test --release -p gana_runtime --test virtual_texture_workflow async_virtual_page_read_benchmark -- --ignored --nocapture`.
+  Automatic editor assignment and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain
