@@ -3,7 +3,10 @@
 Enable the environment background in the scene to render the procedural sky
 in the Windows player and streamed world preview. The pass follows camera
 orientation and scene exposure. Static clouds and the sun use the same shader
-as the editor. Weather transitions and fog parity remain open.
+as the editor. Height fog settings are saved with the scene and applied to
+shaded geometry in the Windows player. Set them under Environment lighting,
+Height fog. Density zero disables fog. Weather transitions and matched visual
+capture qualification remain open.
 
 The player runs a scene without starting the editor. On Windows, build the
 editor and player together so export can find the sibling executable.

@@ -1537,6 +1537,7 @@ pub enum Field {
     Material(usize),
     Lighting(usize),
     Environment(usize),
+    Fog(usize),
     PostProcessing(usize),
     Contact(usize),
     PointLight(usize),
@@ -1713,6 +1714,7 @@ pub struct Editor {
     pub material_view: bool,
     pub lighting_view: bool,
     pub environment_view: bool,
+    pub fog_view: bool,
     pub post_view: bool,
     pub point_light_index: Option<usize>,
     pub spot_light_index: Option<usize>,
@@ -1871,6 +1873,7 @@ impl Default for Editor {
             material_view: false,
             lighting_view: false,
             environment_view: false,
+            fog_view: false,
             post_view: false,
             point_light_index: None,
             spot_light_index: None,
@@ -6633,6 +6636,16 @@ impl Editor {
             }
             return;
         }
+        if let Field::Fog(index) = field {
+            if let Some(value) = self.scene.lighting.fog.values().get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.4}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::Environment(index) = field {
             if let Some(value) = self.scene.lighting.environment.values().get(index) {
                 self.edit = Some(Edit {
@@ -6679,6 +6692,7 @@ impl Editor {
                 | Field::VegetationSpecies(..)
                 | Field::Lighting(_)
                 | Field::Environment(_)
+                | Field::Fog(_)
                 | Field::PostProcessing(_)
                 | Field::Contact(_)
                 | Field::PointLight(_)
@@ -6781,7 +6795,22 @@ impl Editor {
     pub fn show_environment(&mut self) {
         self.show_lighting();
         self.environment_view = true;
+        self.fog_view = false;
         self.status = "Environment lighting".into();
+    }
+
+    pub fn show_fog(&mut self) {
+        self.show_environment();
+        self.fog_view = true;
+        self.status = "Height fog".into();
+    }
+
+    pub fn set_fog(&mut self, fog: gana_core::FogSettings) {
+        if fog.validate().is_ok() && self.scene.lighting.fog != fog {
+            self.checkpoint();
+            self.scene.lighting.fog = fog;
+            self.status = "Height fog updated".into();
+        }
     }
     pub fn toggle_environment_background(&mut self) {
         let mut environment = self.scene.lighting.environment;
@@ -7687,6 +7716,22 @@ impl Editor {
                 });
             match result {
                 Ok(()) => self.set_post_processing(post),
+                Err(error) => self.status = error,
+            }
+            return;
+        }
+        if let Field::Fog(index) = edit.field {
+            let mut values = self.scene.lighting.fog.values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid fog value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(index).ok_or("Invalid fog field")? = value;
+                    gana_core::FogSettings::from_values(values)
+                });
+            match result {
+                Ok(fog) => self.set_fog(fog),
                 Err(error) => self.status = error,
             }
             return;
@@ -11018,6 +11063,23 @@ mod tests {
         assert_eq!(e.scene.lighting.environment.reflection, 1.);
         e.show_lighting();
         assert!(!e.environment_view);
+    }
+
+    #[test]
+    fn fog_edit_validates_and_undoes() {
+        let mut e = Editor::default();
+        e.show_fog();
+        assert!(e.environment_view && e.fog_view);
+        e.begin_edit(Field::Fog(3));
+        e.edit.as_mut().unwrap().text = "0.02".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.fog.density, 0.02);
+        e.begin_edit(Field::Fog(3));
+        e.edit.as_mut().unwrap().text = "NaN".into();
+        e.commit_edit();
+        assert_eq!(e.scene.lighting.fog.density, 0.02);
+        e.undo();
+        assert_eq!(e.scene.lighting.fog.density, 0.);
     }
 
     #[test]

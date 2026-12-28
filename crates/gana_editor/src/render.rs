@@ -2049,7 +2049,7 @@ fn world(
     HLOD_DRAWS.with(|count| count.set(0));
     TERRAIN_DRAWS.with(|count| count.set(0));
     let (right, up, forward) = e.camera.basis();
-    normal_preview::set_view_up([right.1, up.1, -forward.1]);
+    normal_preview::set_view_up([right.1, up.1, -forward.1], e.camera.position.1);
     LIGHT_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
         history.0 = light_selection::select(
@@ -4917,6 +4917,31 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             );
         }
         label(base, x + 12., 724., "Scene light settings", 0.75);
+    } else if e.lighting_view && e.environment_view && e.fog_view {
+        label(base, x + 12., 300., "Height fog", 0.9);
+        for (index, (name, value)) in [
+            "Color R",
+            "Color G",
+            "Color B",
+            "Density",
+            "Base height",
+            "Falloff",
+        ]
+        .into_iter()
+        .zip(e.scene.lighting.fog.values())
+        .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.4}"),
+                Field::Fog(index),
+            );
+        }
+        label(base, x + 12., 542., "Back to environment", 0.8);
     } else if e.lighting_view && e.environment_view {
         label(base, x + 12., 300., "Linear RGB", 0.65);
         for (index, (name, value)) in [
@@ -4974,7 +4999,7 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             border(left, 584., 72., 26., 0.25);
             label(base, left + 6., 589., name, 0.95);
         }
-        label(base, x + 12., 623., "Scene light settings", 0.75);
+        label(base, x + 12., 623., "Height fog", 0.9);
     } else if let Some(i) = e
         .spot_light_index
         .filter(|&i| e.lighting_view && i < e.scene.spot_lights.len())

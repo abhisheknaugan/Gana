@@ -40,6 +40,7 @@ pub struct MaterialFrame {
     pub sky_color: [f32; 3],
     pub ground_color: [f32; 3],
     pub environment_reflection: f32,
+    pub fog: gana_core::FogSettings,
     pub local_lights: crate::MaterialLocalLights,
 }
 
@@ -61,6 +62,7 @@ impl MaterialFrame {
             sky_color: lighting.environment.sky,
             ground_color: lighting.environment.ground,
             environment_reflection: lighting.environment.reflection,
+            fog: lighting.fog,
             local_lights: Default::default(),
         };
         frame.validate()?;
@@ -82,6 +84,7 @@ impl MaterialFrame {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.fog.validate()?;
         if !self
             .view_projection
             .iter()
@@ -146,7 +149,7 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 59] = [
+const UNIFORMS: [&str; 61] = [
     "shadow_enabled",
     "shadow_map",
     "shadow_clip",
@@ -174,6 +177,8 @@ const UNIFORMS: [&str; 59] = [
     "sky_color",
     "ground_color",
     "environment_reflection",
+    "fog_color",
+    "fog_params",
     "base_color",
     "emissive",
     "roughness",
@@ -405,6 +410,7 @@ impl GlMaterialProgram {
                 ("ambient_color", &frame.ambient_color),
                 ("sky_color", &frame.sky_color),
                 ("ground_color", &frame.ground_color),
+                ("fog_color", &frame.fog.color),
             ] {
                 (self.api.uniform_3fv)(self.location(name), 1, value.as_ptr());
             }
@@ -412,6 +418,8 @@ impl GlMaterialProgram {
                 self.location("environment_reflection"),
                 frame.environment_reflection,
             );
+            let fog_params = [frame.fog.density, frame.fog.base_height, frame.fog.falloff];
+            (self.api.uniform_3fv)(self.location("fog_params"), 1, fog_params.as_ptr());
             (self.api.uniform_1i)(
                 self.location("cluster_enabled"),
                 i32::from(self.clustered.is_some()),

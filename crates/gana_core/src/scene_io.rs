@@ -1388,6 +1388,10 @@ fn encode_with_terrain_refs(
     } else {
         format!("{HEADER}\n")
     };
+    if scene.lighting.fog != crate::FogSettings::default() {
+        let end = out.find('\n').ok_or("Invalid scene header")?;
+        out.replace_range(..end, "gana-scene 65");
+    }
     crate::scene_organization::encode(&scene.organization, &mut out);
     if scene.continuous_box_collisions {
         out.push_str("scene-continuous-boxes 1\n");
@@ -1516,6 +1520,15 @@ fn encode_with_terrain_refs(
         u8::from(scene.lighting.environment.background)
     )
     .map_err(|e| e.to_string())?;
+    if scene.lighting.fog != crate::FogSettings::default() {
+        let fog = scene.lighting.fog;
+        writeln!(
+            &mut out,
+            "scene-fog {} {} {} {} {} {}",
+            fog.color[0], fog.color[1], fog.color[2], fog.density, fog.base_height, fog.falloff
+        )
+        .map_err(|e| e.to_string())?;
+    }
     let post = scene.post_processing;
     writeln!(
         &mut out,
@@ -1729,6 +1742,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 65") => 65,
         Some("gana-scene 64") => 64,
         Some("gana-scene 63") => 63,
         Some("gana-scene 62") => 62,
@@ -1802,6 +1816,7 @@ fn decode_with_terrains(
     let mut has_continuous_boxes = false;
     let mut has_lighting = false;
     let mut has_environment = false;
+    let mut has_fog = false;
     let mut has_post_processing = false;
     let mut has_hud = false;
     let mut particle_textures = std::collections::HashMap::new();
@@ -2175,6 +2190,29 @@ fn decode_with_terrains(
             }
             scene.post_processing.validate()?;
             has_post_processing = true;
+            continue;
+        }
+        if version >= 65 && line.starts_with("scene-fog ") {
+            if has_fog {
+                return Err("Duplicate scene fog".into());
+            }
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != 6 {
+                return Err("Invalid scene fog".into());
+            }
+            let mut v = [0.; 6];
+            for (value, part) in v.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid scene fog")?;
+            }
+            let fog = crate::FogSettings {
+                color: [v[0], v[1], v[2]],
+                density: v[3],
+                base_height: v[4],
+                falloff: v[5],
+            };
+            fog.validate()?;
+            scene.lighting.fog = fog;
+            has_fog = true;
             continue;
         }
         if version >= 31 && line.starts_with("environment-light ") {
@@ -3681,6 +3719,31 @@ mod tests {
             .replace(line, "");
         assert_eq!(decode(&legacy).unwrap().post_processing, Default::default());
         scene.post_processing.strength = -1.;
+        assert!(encode(&scene).is_err());
+    }
+
+    #[test]
+    fn height_fog_round_trips_and_rejects_invalid_values() {
+        let mut scene = Scene::default();
+        scene.lighting.fog =
+            crate::FogSettings::from_values([0.2, 0.4, 0.6, 0.015, 120., 0.03]).unwrap();
+        let encoded = encode(&scene).unwrap();
+        assert!(encoded.starts_with("gana-scene 65\n"));
+        assert_eq!(decode(&encoded).unwrap(), scene);
+        let fog = encoded
+            .lines()
+            .find(|line| line.starts_with("scene-fog "))
+            .unwrap();
+        assert!(decode(&encoded.replace(fog, "scene-fog 0 0 0 NaN 0 0")).is_err());
+        assert!(decode(&format!("{encoded}\n{fog}\n")).is_err());
+        assert_eq!(
+            decode(&encode(&Scene::default()).unwrap())
+                .unwrap()
+                .lighting
+                .fog,
+            Default::default()
+        );
+        scene.lighting.fog.falloff = f32::INFINITY;
         assert!(encode(&scene).is_err());
     }
 

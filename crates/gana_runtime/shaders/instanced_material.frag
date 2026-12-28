@@ -26,6 +26,8 @@ uniform vec3 ambient_color;
 uniform vec3 sky_color;
 uniform vec3 ground_color;
 uniform float environment_reflection;
+uniform vec3 fog_color;
+uniform vec3 fog_params;
 uniform vec4 base_color;
 uniform vec3 emissive;
 uniform float roughness;
@@ -208,5 +210,16 @@ void main() {
     environment = mix(environment, (sky_color + ground_color) * 0.5, r * r);
     vec3 indirect = ambient_color * (hemisphere * base.rgb * (1.0 - m)
         + environment * fresnel * environment_reflection) * ao;
-    color = vec4(direct + indirect + emission, base.a);
+    vec3 lit = direct + indirect + emission;
+    if (fog_params.x > 0.0) {
+        float start_height = eye_position.y - fog_params.y;
+        float end_height = world_position.y - fog_params.y;
+        float low_height = min(start_height, end_height);
+        float dh = abs(end_height - start_height) * fog_params.z;
+        float average = dh < 0.001 ? 1.0 - dh * 0.5 : (1.0 - exp(-min(dh, 80.0))) / dh;
+        float optical = fog_params.x * length(world_position - eye_position)
+            * exp(clamp(-fog_params.z * low_height, -50.0, 50.0)) * average;
+        lit = mix(fog_color, lit, exp(-min(optical, 80.0)));
+    }
+    color = vec4(lit, base.a);
 }

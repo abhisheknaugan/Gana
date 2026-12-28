@@ -8131,6 +8131,21 @@
             "evidence": "crates/gana_runtime/src/environment.rs#fog_is_symmetric_and_sun_is_above_at_noon"
           },
           {
+            "name": "Persist and validate authored height fog",
+            "status": "done",
+            "evidence": "crates/gana_core/src/scene_io.rs#height_fog_round_trips_and_rejects_invalid_values"
+          },
+          {
+            "name": "Edit height fog with validation and undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#fog_edit_validates_and_undoes"
+          },
+          {
+            "name": "Render height fog in the Windows material shader",
+            "status": "done",
+            "evidence": "crates/gana_runtime/examples/gl_draw_smoke.rs#Height fog readback failed"
+          },
+          {
             "name": "Implement, test and document Fog",
             "status": "todo"
           }

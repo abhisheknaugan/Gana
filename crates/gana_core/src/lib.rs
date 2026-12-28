@@ -64,8 +64,8 @@ pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
 pub use joint_offsets::JointRotationOffsets;
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
-    Antialiasing, EnvironmentLighting, PointLight, PostProcessing, RenderQuality, SceneLighting,
-    ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
+    Antialiasing, EnvironmentLighting, FogSettings, PointLight, PostProcessing, RenderQuality,
+    SceneLighting, ShadowQuality, SpotLight, MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS,
 };
 pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture, OcclusionTexture, SurfaceTextures};

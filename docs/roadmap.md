@@ -10,7 +10,9 @@ The [production bottleneck audit](production-bottleneck-audit.md) records
 capacity limits, resource pressure risks and seven delivery workstreams.
 Windows player and world preview now render the shared procedural sky when
 enabled. A hidden OpenGL readback checks sun direction, camera and exposure.
-Matched visual captures and weather integration remain open under R01.
+Height fog is editable in Environment lighting and persists in scene format 65.
+The editor and Windows material shaders apply it to geometry. Matched visual
+captures, other runtime targets and weather integration remain open under R01.
 V1-04 and V1-05 use a maintained reverse dependency index for reimport queries.
 Source discovery runs in batches on a cancellable editor worker without fixed
 total entry and model counts. Registry IO streams records without aggregate

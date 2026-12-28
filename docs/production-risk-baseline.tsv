@@ -83,7 +83,7 @@ crates/gana_plugins/src/lib.rs	unsafe	8
 crates/gana_plugins/src/platform.rs	platform	2
 crates/gana_plugins/src/platform.rs	unsafe	7
 crates/gana_runtime/examples/gl_draw_smoke.rs	platform	2
-crates/gana_runtime/examples/gl_draw_smoke.rs	unsafe	111
+crates/gana_runtime/examples/gl_draw_smoke.rs	unsafe	113
 crates/gana_runtime/examples/gl_instance_smoke.rs	platform	2
 crates/gana_runtime/examples/gl_instance_smoke.rs	unsafe	19
 crates/gana_runtime/src/character.rs	ignored	1

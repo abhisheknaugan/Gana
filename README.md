@@ -14,6 +14,8 @@ Gana is an open-source game engine built in Rust for realistic open-world games.
 </p>
 
 For the Windows editor workspaces and controls, see the [editor guide](docs/guide.md) and [editor UX architecture](docs/editor-ux-architecture.md).
+
+Scene environment lighting includes editable height fog. See [editor design](docs/editor-design.md) for its controls and current runtime coverage.
 For runtime persistence, see [local save games](docs/save-games.md).
 Authored box collision filters work in rigid previews, play sessions and prefabs. Their
 current limits are documented in the [architecture](docs/architecture.md).

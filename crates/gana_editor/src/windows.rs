@@ -5066,6 +5066,22 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     return;
                 }
                 if e.environment_view {
+                    if e.fog_view {
+                        for channel in 0..6 {
+                            let top = 326 + channel as i32 * 34;
+                            if (top..top + 26).contains(&y) && x >= vw + 136 {
+                                e.begin_edit(Field::Fog(channel));
+                            }
+                        }
+                        if (536..566).contains(&y) {
+                            e.show_environment();
+                        }
+                        return;
+                    }
+                    if (616..650).contains(&y) {
+                        e.show_fog();
+                        return;
+                    }
                     for channel in 0..7 {
                         let top = 326 + channel as i32 * 34;
                         if (top..top + 26).contains(&y) && x >= vw + 136 {

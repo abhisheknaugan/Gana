@@ -667,6 +667,7 @@ mod windows {
             sky_color: [1.; 3],
             ground_color: [1.; 3],
             environment_reflection: 0.,
+            fog: Default::default(),
             local_lights: Default::default(),
         };
         let surface = gana_runtime::resolve_render_surface(&textured, Some(0), None);
@@ -712,6 +713,38 @@ mod windows {
         if u16::from(lit[1]) < u16::from(lit[0]) + 50 {
             return Err(format!("PBR material readback failed: {lit:?}"));
         }
+        let fogged = MaterialFrame {
+            fog: gana_core::FogSettings {
+                color: [1., 0., 0.],
+                density: 1.,
+                base_height: 0.,
+                falloff: 0.,
+            },
+            ..frame
+        };
+        material_program.bind_frame(&fogged)?;
+        unsafe {
+            glClear(0x4000);
+        }
+        draw.draw_batches(
+            &meshes,
+            &instances,
+            &textured_batches,
+            |_, range, material| {
+                let surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                let keys = textures.bind_surface(&textured, surface)?;
+                material_program.bind_surface(surface, keys)
+            },
+        )?;
+        let mut fog_pixel = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, fog_pixel.as_mut_ptr().cast());
+        }
+        if fog_pixel[0] < 200 || fog_pixel[1] > 50 {
+            return Err(format!("Height fog readback failed: {fog_pixel:?}"));
+        }
+        material_program.bind_frame(&frame)?;
         // Exercise virtual fallback and bilinear filtering across the UV wrap seam.
         let sub_image = proc!("glTexSubImage2D", gana_runtime::GlTexSubImage2D);
         let mut max_side = 0;
@@ -1328,6 +1361,7 @@ mod windows {
             sky_color: [1.; 3],
             ground_color: [1.; 3],
             environment_reflection: 0.,
+            fog: Default::default(),
             local_lights: Default::default(),
         };
         unsafe {

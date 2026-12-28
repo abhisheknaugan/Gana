@@ -181,6 +181,61 @@ impl EnvironmentLighting {
     }
 }
 
+/// Exponential height fog in world units. Zero density disables the effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FogSettings {
+    pub color: [f32; 3],
+    pub density: f32,
+    pub base_height: f32,
+    pub falloff: f32,
+}
+
+impl Default for FogSettings {
+    fn default() -> Self {
+        Self {
+            color: [0.55, 0.68, 0.8],
+            density: 0.,
+            base_height: 0.,
+            falloff: 0.02,
+        }
+    }
+}
+
+impl FogSettings {
+    pub fn values(self) -> [f32; 6] {
+        [
+            self.color[0],
+            self.color[1],
+            self.color[2],
+            self.density,
+            self.base_height,
+            self.falloff,
+        ]
+    }
+    pub fn from_values(v: [f32; 6]) -> Result<Self, String> {
+        let fog = Self {
+            color: [v[0], v[1], v[2]],
+            density: v[3],
+            base_height: v[4],
+            falloff: v[5],
+        };
+        fog.validate()?;
+        Ok(fog)
+    }
+    pub fn validate(self) -> Result<(), String> {
+        if !self.color.iter().all(|v| (0.0..=1.0).contains(v))
+            || !(0.0..=1.0).contains(&self.density)
+            || !self.base_height.is_finite()
+            || !(0.0..=1.0).contains(&self.falloff)
+        {
+            return Err(
+                "Fog requires RGB, density and falloff from 0 to 1 and a finite height".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Scene-wide directional light. Direction points from surfaces toward the light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneLighting {
@@ -192,6 +247,7 @@ pub struct SceneLighting {
     pub shadows: bool,
     pub shadow_quality: ShadowQuality,
     pub environment: EnvironmentLighting,
+    pub fog: FogSettings,
 }
 
 impl Default for SceneLighting {
@@ -204,6 +260,7 @@ impl Default for SceneLighting {
             shadows: true,
             shadow_quality: ShadowQuality::default(),
             environment: EnvironmentLighting::default(),
+            fog: FogSettings::default(),
         }
     }
 }
@@ -226,12 +283,14 @@ impl SceneLighting {
             shadows: true,
             shadow_quality: ShadowQuality::default(),
             environment: EnvironmentLighting::default(),
+            fog: FogSettings::default(),
         };
         light.validate()?;
         Ok(light)
     }
     pub fn validate(self) -> Result<(), String> {
         self.environment.validate()?;
+        self.fog.validate()?;
         if !self
             .direction
             .iter()

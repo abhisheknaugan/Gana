@@ -149,6 +149,8 @@ uniform vec3 view_up;
 uniform vec3 environment_sky;
 uniform vec3 environment_ground;
 uniform float environment_reflection;
+uniform vec3 fog_color;
+uniform vec3 fog_params;
 uniform int point_count;
 uniform vec4 point_position[4];
 uniform vec4 point_color[4];
@@ -395,6 +397,16 @@ void main() {
     vec3 emission = emissive;
     if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
     vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
+    if (fog_params.x > 0.0) {
+        float start_height = -fog_params.y;
+        float end_height = dot(eye_pos, view_up) - fog_params.y;
+        float low_height = min(start_height, end_height);
+        float dh = abs(end_height - start_height) * fog_params.z;
+        float average = dh < 0.001 ? 1.0 - dh * 0.5 : (1.0 - exp(-min(dh, 80.0))) / dh;
+        float optical = fog_params.x * length(eye_pos)
+            * exp(clamp(-fog_params.z * low_height, -50.0, 50.0)) * average;
+        hdr = mix(fog_color * exp2(exposure), hdr, exp(-min(optical, 80.0)));
+    }
     if (linear_output != 0) {
         gl_FragColor = water_composite(hdr, alpha, n);
         return;
@@ -477,6 +489,8 @@ struct Api {
     environment_sky: i32,
     environment_ground: i32,
     environment_reflection: i32,
+    fog_color: i32,
+    fog_params: i32,
     point_count: i32,
     point_position: [i32; 4],
     point_color: [i32; 4],
@@ -500,6 +514,7 @@ struct Api {
     shadow_count: i32,
     last_shadow: Option<Binding>,
     last_light: Option<SceneLighting>,
+    last_fog_params: Option<[f32; 3]>,
     last_material: Option<Material>,
 }
 
@@ -679,6 +694,8 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         environment_sky: loc("environment_sky"),
         environment_ground: loc("environment_ground"),
         environment_reflection: loc("environment_reflection"),
+        fog_color: loc("fog_color"),
+        fog_params: loc("fog_params"),
         point_count: loc("point_count"),
         point_position: std::array::from_fn(|i| loc(&format!("point_position[{i}]"))),
         point_color: std::array::from_fn(|i| loc(&format!("point_color[{i}]"))),
@@ -706,6 +723,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         shadow_count: loc("shadow_count"),
         last_shadow: None,
         last_light: None,
+        last_fog_params: None,
         last_material: None,
     })
 }
@@ -722,6 +740,7 @@ thread_local! {
     static SPOTS: Cell<SpotBindings> = const { Cell::new(SpotBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4], directions: [[0.; 4]; 4], inner: [0.; 4] }) };
     static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
     static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
+    static CAMERA_HEIGHT: Cell<f32> = const { Cell::new(0.) };
     static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
     static FORCE_UPLOAD: Cell<bool> = const { Cell::new(false) };
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
@@ -804,8 +823,9 @@ pub fn set_point_lights(lights: &[gana_core::PointLight], view: [f32; 16]) {
     POINTS.set(points);
 }
 
-pub fn set_view_up(up: [f32; 3]) {
+pub fn set_view_up(up: [f32; 3], camera_height: f32) {
     VIEW_UP.set(up);
+    CAMERA_HEIGHT.set(camera_height);
 }
 
 pub fn force_uniform_upload(force: bool) {
@@ -993,6 +1013,20 @@ pub fn enable_mode(
                 api.last_spots = Some(spots);
             }
             let up = VIEW_UP.get();
+            let fog = light.fog;
+            let fog_params = [
+                fog.density,
+                if fog.density > 0. {
+                    fog.base_height - CAMERA_HEIGHT.get()
+                } else {
+                    0.
+                },
+                fog.falloff,
+            ];
+            if FORCE_UPLOAD.get() || api.last_fog_params != Some(fog_params) {
+                (api.uniform3f)(api.fog_params, fog_params[0], fog_params[1], fog_params[2]);
+                api.last_fog_params = Some(fog_params);
+            }
             if FORCE_UPLOAD.get() || api.last_view_up != Some(up) {
                 (api.uniform3f)(api.view_up, up[0], up[1], up[2]);
                 api.last_view_up = Some(up);
@@ -1004,6 +1038,7 @@ pub fn enable_mode(
                 (api.uniform1f)(api.ambient, light.ambient);
                 (api.uniform1f)(api.exposure, light.exposure);
                 let env = light.environment;
+                (api.uniform3f)(api.fog_color, fog.color[0], fog.color[1], fog.color[2]);
                 (api.uniform3f)(api.environment_sky, env.sky[0], env.sky[1], env.sky[2]);
                 (api.uniform3f)(
                     api.environment_ground,

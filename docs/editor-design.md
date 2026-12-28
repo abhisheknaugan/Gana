@@ -1,5 +1,10 @@
 # Editor design
 
+Open Environment lighting and select Height fog to edit the fog color, density,
+base height and falloff. Density zero disables fog. Edits validate before
+commit and support undo. The settings are stored with the scene and apply
+to shaded geometry in the Windows player.
+
 Select a PNG in the content browser to build a color, normal or data virtual
 texture from its inspector. Choose a new output folder name. The editor builds
 the page pyramid in the background and reports the manifest path on completion.
