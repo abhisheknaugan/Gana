@@ -1,7 +1,7 @@
 //! Persistent source identities and dependency relationships for project content.
 //! Paths are portable project-relative names. Filesystem resolution is the caller's responsibility.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,9 +12,6 @@ pub use disk::DiskDependencyIndex;
 mod shared;
 pub use shared::SharedMap;
 
-const MAX_DEPENDENCIES: usize = 4_096;
-// One ID, hex-encoded portable path, and at most MAX_DEPENDENCIES u64 IDs.
-const MAX_RECORD_BYTES: usize = 2048 + MAX_DEPENDENCIES * 21 + 24;
 const HEADER: &str = "gana-asset-registry 1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -255,9 +252,6 @@ impl AssetRegistry {
     /// Replace dependencies atomically, rejecting missing IDs and cycles.
     pub fn set_dependencies(&mut self, id: AssetId, deps: &[AssetId]) -> Result<(), String> {
         self.assets.get(&id).ok_or("Unknown asset ID")?;
-        if deps.len() > MAX_DEPENDENCIES {
-            return Err("Too many dependencies".into());
-        }
         let unique: BTreeSet<_> = deps.iter().copied().collect();
         if *self.assets[&id].dependencies == unique {
             return Ok(());
@@ -352,13 +346,21 @@ impl AssetRegistry {
     fn read_from(mut reader: impl BufRead) -> Result<Self, String> {
         fn record(reader: &mut impl BufRead) -> Result<Option<String>, String> {
             let mut bytes = Vec::new();
-            reader
-                .by_ref()
-                .take((MAX_RECORD_BYTES + 1) as u64)
-                .read_until(b'\n', &mut bytes)
-                .map_err(|e| e.to_string())?;
-            if bytes.len() > MAX_RECORD_BYTES {
-                return Err("Asset registry record exceeds size limit".into());
+            loop {
+                let available = reader.fill_buf().map_err(|e| e.to_string())?;
+                if available.is_empty() {
+                    break;
+                }
+                let newline = available.iter().position(|&byte| byte == b'\n');
+                let count = newline.map_or(available.len(), |index| index + 1);
+                bytes
+                    .try_reserve(count)
+                    .map_err(|_| "Insufficient memory for registry record")?;
+                bytes.extend_from_slice(&available[..count]);
+                reader.consume(count);
+                if newline.is_some() {
+                    break;
+                }
             }
             if bytes.is_empty() {
                 return Ok(None);
@@ -408,10 +410,7 @@ impl AssetRegistry {
             if !fields[2].is_empty() {
                 for dep in fields[2].split(',') {
                     let dep = AssetId(dep.parse::<u64>().map_err(|_| "Invalid dependency ID")?);
-                    if dep.0 == 0
-                        || !dependencies.insert(dep)
-                        || dependencies.len() > MAX_DEPENDENCIES
-                    {
+                    if dep.0 == 0 || !dependencies.insert(dep) {
                         return Err("Invalid or duplicate dependency".into());
                     }
                 }
@@ -827,14 +826,34 @@ mod tests {
     }
 
     #[test]
-    fn streaming_reader_bounds_records_and_accepts_legacy_lines() {
+    fn streaming_reader_accepts_legacy_lines_and_rejects_malformed_records() {
         let text = "gana-asset-registry 1\r\n1\t61\t\r\n2\t62\t1";
         let registry = AssetRegistry::decode(text).unwrap();
         assert_eq!(registry.affected_by(AssetId(1)).unwrap().len(), 2);
-        let oversized = format!("{HEADER}\n{}\n", "x".repeat(MAX_RECORD_BYTES));
+        let oversized = format!("{HEADER}\n{}\n", "x".repeat(100_000));
         assert!(AssetRegistry::decode(&oversized).is_err());
         let invalid = b"gana-asset-registry 1\n1\t\xff\t\n";
         assert!(AssetRegistry::read_from(std::io::Cursor::new(invalid)).is_err());
+    }
+
+    #[test]
+    fn large_dependency_fanout_round_trips() {
+        let mut registry = AssetRegistry::default();
+        let root = registry.register("scene/root").unwrap();
+        let deps: Vec<_> = (0..5000)
+            .map(|i| registry.register(&format!("assets/{i}")).unwrap())
+            .collect();
+        registry.set_dependencies(root, &deps).unwrap();
+        let restored = AssetRegistry::decode(&registry.encode().unwrap()).unwrap();
+        assert_eq!(restored, registry);
+        assert_eq!(restored.affected_by(deps[4999]).unwrap().len(), 2);
+        let path = std::env::temp_dir().join(format!("gana-fanout-{}.idx", std::process::id()));
+        registry.save_dependency_index(&path).unwrap();
+        let mut index = DiskDependencyIndex::open(&path).unwrap();
+        assert_eq!(index.dependencies(root).unwrap().len(), 5000);
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+        assert!(registry.set_dependencies(deps[0], &[root]).is_err());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Read-only dependency snapshots with an on-disk ID table and adjacency lists.
-use super::{path_key, AssetId, AssetRegistry, MAX_DEPENDENCIES};
+use super::{path_key, AssetId, AssetRegistry};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -186,7 +186,7 @@ impl DiskDependencyIndex {
                 || row.reverse != reverse
                 || row.path_len == 0
                 || row.path_len > 1024
-                || row.forward_len > MAX_DEPENDENCIES as u64
+                || row.forward_len > count
                 || row.reverse_len > count
             {
                 return Err("Invalid dependency index table".into());
@@ -256,7 +256,7 @@ impl DiskDependencyIndex {
                     if row.path_len == 0
                         || row.path_len > 1024
                         || add(row.path, row.path_len)? > self.paths
-                        || row.forward_len > MAX_DEPENDENCIES as u64
+                        || row.forward_len > self.count
                         || add(row.forward, row.forward_len)? > self.edges
                         || add(row.reverse, row.reverse_len)? > self.edges
                     {
