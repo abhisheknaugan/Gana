@@ -115,6 +115,19 @@ pub struct StreamedProbeView<'a> {
     pub output: [u32; 2],
 }
 
+pub struct GameProbeView<'a> {
+    pub game: &'a gana_player::world::StreamedGame,
+    pub scene: &'a Scene,
+    pub output: [u32; 2],
+}
+
+struct ResidentProbeView<'a> {
+    world: &'a gana_player::world::WorldPreview,
+    scene: &'a Scene,
+    generation: u64,
+    output: [u32; 2],
+}
+
 impl PlayerReflectionProbe {
     /// Refresh after relevant resident cells settle. The capture may contain
     /// a subset of catalog cells when the streaming budget cannot hold all
@@ -130,28 +143,76 @@ impl PlayerReflectionProbe {
         renderer: &mut GlSceneRenderer,
         textures: &mut GlTextureDevice,
     ) -> Result<(), String> {
-        let Some(probe) = view.world.scene().reflection_probe else {
+        unsafe {
+            self.update_resident(
+                ResidentProbeView {
+                    world: view.world,
+                    scene: view.world.scene(),
+                    generation: view.world.residency_generation(),
+                    output: view.output,
+                },
+                api,
+                program,
+                renderer,
+                textures,
+            )
+        }
+    }
+
+    /// Capture the installed gameplay scene in its current local coordinate frame.
+    ///
+    /// # Safety
+    /// The player GL context must remain current through capture and cleanup.
+    pub unsafe fn update_game_streamed(
+        &mut self,
+        view: GameProbeView<'_>,
+        api: GlMaterialApi,
+        program: &GlMaterialProgram,
+        renderer: &mut GlSceneRenderer,
+        textures: &mut GlTextureDevice,
+    ) -> Result<(), String> {
+        unsafe {
+            self.update_resident(
+                ResidentProbeView {
+                    world: view.game.reflection_probe_world(),
+                    scene: view.scene,
+                    generation: view.game.scene_generation(),
+                    output: view.output,
+                },
+                api,
+                program,
+                renderer,
+                textures,
+            )
+        }
+    }
+
+    unsafe fn update_resident(
+        &mut self,
+        view: ResidentProbeView<'_>,
+        api: GlMaterialApi,
+        program: &GlMaterialProgram,
+        renderer: &mut GlSceneRenderer,
+        textures: &mut GlTextureDevice,
+    ) -> Result<(), String> {
+        let (Some(world_probe), Some(probe)) = (
+            view.world.scene().reflection_probe,
+            view.scene.reflection_probe,
+        ) else {
             self.stream_schedule = StreamProbeSchedule::default();
             self.stream_residency = None;
             return unsafe {
-                self.update(
-                    view.world.scene(),
-                    view.output,
-                    api,
-                    program,
-                    renderer,
-                    textures,
-                )
+                self.update(view.scene, view.output, api, program, renderer, textures)
             };
         };
-        let generation = view.world.residency_generation();
+        let generation = view.generation;
         if !self
             .stream_residency
             .as_ref()
-            .is_some_and(|(p, g, _, _)| *p == probe && *g == generation)
+            .is_some_and(|(p, g, _, _)| *p == world_probe && *g == generation)
         {
-            let (required, resident) = view.world.reflection_probe_residency(probe)?;
-            self.stream_residency = Some((probe, generation, required, resident));
+            let (required, resident) = view.world.reflection_probe_residency(world_probe)?;
+            self.stream_residency = Some((world_probe, generation, required, resident));
         }
         let (_, _, required, resident) = self.stream_residency.as_ref().expect("residency checked");
         if *required > 0 && resident.is_empty() {
@@ -168,16 +229,7 @@ impl PlayerReflectionProbe {
         }
         let resident = resident.clone();
         self.attempted = None;
-        unsafe {
-            self.update(
-                view.world.scene(),
-                view.output,
-                api,
-                program,
-                renderer,
-                textures,
-            )
-        }?;
+        unsafe { self.update(view.scene, view.output, api, program, renderer, textures) }?;
         self.stream_schedule.complete(probe, &resident);
         Ok(())
     }
@@ -409,6 +461,34 @@ mod tests {
                 &probe,
                 &program.set_reflection_probe(None).unwrap().unwrap()
             ));
+            let (game, _, session) = gana_player::world::StreamedGame::start(&bundle).unwrap();
+            let mut gameplay_probe = PlayerReflectionProbe::default();
+            loop {
+                gameplay_probe
+                    .update_game_streamed(
+                        GameProbeView {
+                            game: &game,
+                            scene: session.scene(),
+                            output: [128; 2],
+                        },
+                        api,
+                        &program,
+                        &mut renderer,
+                        &mut textures,
+                    )
+                    .unwrap();
+                if gameplay_probe.stream_schedule.completed.is_some() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "gameplay probe did not settle");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(program
+                .set_reflection_probe(None)
+                .unwrap()
+                .unwrap()
+                .texture()
+                .is_some());
         }
     }
 

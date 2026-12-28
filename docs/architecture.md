@@ -3750,3 +3750,8 @@ validation and device budgets remain in force. The current scene codec and
 terrain importer still materialize data in memory. Incremental storage and
 representative streaming qualification remain open under W01. See the
 [scene scale evidence](engineering-evidence/scene-scale.md) for tests and limits.
+
+Streamed gameplay captures reflection probes from the installed local scene
+using world-coordinate cell residency. Origin shifts also shift probe centers.
+Captures refresh after relevant cells settle. Dynamic objects and vegetation
+remain outside the capture path.

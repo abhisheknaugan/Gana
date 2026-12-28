@@ -3773,6 +3773,10 @@ mod tests {
             yaw: 0.,
             pitch: 0.,
         });
+        scene.reflection_probe = Some(gana_core::SceneReflectionProbe {
+            center: [32., 4., 12.],
+            ..Default::default()
+        });
         let catalog = WorldSceneCells::split(&scene, 100.)
             .unwrap()
             .catalog()
@@ -3789,6 +3793,7 @@ mod tests {
         let before = play.streamed_body_migrations().unwrap()[0].position;
         play.replace_streamed_static_scene(&Scene {
             scene_camera: scene.scene_camera,
+            reflection_probe: scene.reflection_probe,
             ..Default::default()
         })
         .unwrap();
@@ -3800,7 +3805,12 @@ mod tests {
         assert!(play
             .rebase_streamed_origin_with_effects(&mut wrong, [4096., 0., 0.], None, None, None)
             .is_err());
+        assert_eq!(
+            play.scene.reflection_probe.unwrap().center,
+            [-3040., 4., 12.]
+        );
         let local = localize_streamed_scene(&scene, origin).unwrap();
+        assert_eq!(local.reflection_probe, play.scene.reflection_probe);
         play.replace_streamed_static_scene(&local).unwrap();
         let migration = play.streamed_body_migrations().unwrap()[0];
         assert_eq!(migration.source, source);
@@ -3812,6 +3822,7 @@ mod tests {
         play.replace_streamed_static_scene(&localize_streamed_scene(&scene, origin).unwrap())
             .unwrap();
         assert_eq!(play.scene.scene_camera, scene.scene_camera);
+        assert_eq!(play.scene.reflection_probe, scene.reflection_probe);
     }
 
     #[test]

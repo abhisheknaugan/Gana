@@ -1485,6 +1485,11 @@ impl StreamedGame {
         self.scene_generation
     }
 
+    /// World-coordinate catalog and residency used to select probe capture cells.
+    pub fn reflection_probe_world(&self) -> &WorldPreview {
+        &self.preview
+    }
+
     /// Wait until resident collision and presentation reflect pending world changes.
     pub fn wait_for_session(
         &mut self,

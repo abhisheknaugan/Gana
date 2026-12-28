@@ -1412,3 +1412,7 @@ world preview and streamed player prepare virtual materials on a worker and
 install GPU resources incrementally. Known manifests retain their page cache
 across cell changes. New manifests require a registry rebuild. Sustained
 traversal and GPU qualification remain open under V1-04 and V1-11.
+
+Streamed gameplay now refreshes local reflection captures after relevant cells
+settle, including after an origin shift. Dynamic refresh, vegetation capture
+and representative GPU timing remain open.

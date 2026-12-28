@@ -45,6 +45,10 @@ pub(crate) fn shift_scene(
         camera.position = shifted_position(camera.position, delta)?;
         camera.validate()?;
     }
+    if let Some(probe) = &mut scene.reflection_probe {
+        probe.center = shifted_position(probe.center, delta)?;
+        probe.validate()?;
+    }
     for light in &mut scene.point_lights {
         light.position = shifted_position(light.position, delta)?;
         light.validate()?;

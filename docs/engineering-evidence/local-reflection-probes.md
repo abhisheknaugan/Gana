@@ -39,6 +39,11 @@ streaming budget cannot hold every cell in range. When no relevant cells are
 resident, the preview uses the procedural fallback. Virtual texture detail
 and vegetation are not captured by this path.
 
+Streamed gameplay uses the installed local scene for capture and the
+world-coordinate catalog for cell selection. It follows the same settling
+schedule as the preview. Origin shifts move the probe center with scene
+geometry. The installed scene can contain only a subset of the capture range.
+
 In the editor, select Environment in the scene outline and choose Add
 reflection probe in Details. Edit the position, half extents, clip distances
 and face resolution there. Remove and edit operations support undo. Save the
@@ -62,7 +67,7 @@ The streamed capture lifecycle can be checked with
 
 ## Remaining work
 
-Editor viewport preview, streamed gameplay capture, dynamic refresh, multiple
+Editor viewport preview, dynamic refresh, multiple
 overlapping probes, authored HDR environments, vegetation capture,
 prefiltered roughness levels, cross-backend parity and representative GPU
 timing remain open.
