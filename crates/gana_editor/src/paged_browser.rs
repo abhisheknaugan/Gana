@@ -49,6 +49,10 @@ impl PagedBrowser {
         self.catalog.borrow_mut().asset(index)
     }
 
+    pub fn index_source(&self) -> (&Path, u64) {
+        (&self.index, self.catalog.borrow().len())
+    }
+
     pub fn error(&self) -> Option<String> {
         self.error.borrow().clone()
     }

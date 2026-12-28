@@ -15,7 +15,8 @@ asset, byte or edge caps. Partitioned catalog metadata and larger project
 validation remain open under B03.
 The asset library and CLI can build and query disk-backed source pages.
 The editor opens these pages for browsing and individual source inspection.
-Disk-backed dependency metadata and bulk indexing remain open under B03.
+Bulk indexing streams disk-backed records. Disk-backed dependency metadata
+and representative scale validation remain open under B03.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

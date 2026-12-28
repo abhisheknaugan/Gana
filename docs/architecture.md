@@ -2936,8 +2936,9 @@ and streaming searches through the asset library and CLI. The editor can open
 this catalog and read visible records on demand. Selecting a record installs
 only that source in the existing inspector and import paths. Search runs on a
 cancellable worker with a separate catalog reader and retains matching record
-positions. The index must be rebuilt after source changes. Bulk indexing still
-uses the in-memory folder catalog. Dependency metadata remains in memory.
+positions. The index must be rebuilt after source changes. Bulk indexing
+streams records on the registry worker and skips nonmodel entries. A catalog
+read failure discards the staged registry. Dependency metadata remains in memory.
 See [asset import](asset-import.md) for usage.
 The editor caches matching source indices for the active browser query and
 invalidates them when a catalog is replaced. Visible names are materialized

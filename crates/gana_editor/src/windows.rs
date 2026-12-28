@@ -1527,8 +1527,20 @@ fn can_discard_project_registry(hwnd: Handle, e: &mut Editor) -> bool {
 }
 
 fn start_project_index(hwnd: Handle, e: &mut Editor) {
-    if e.paged_catalog.is_some() {
-        e.status = "Bulk indexing requires an asset folder catalog".into();
+    if let Some(paged) = &e.paged_catalog {
+        let (index, count) = paged.index_source();
+        match e
+            .project_registry
+            .start_paged_index(index, &paged.root, count)
+        {
+            Ok(()) => {
+                e.status = "Indexing disk-backed catalog in background".into();
+                unsafe {
+                    SetTimer(hwnd, 8, 100, 0);
+                }
+            }
+            Err(error) => e.status = error,
+        }
         return;
     }
     let Some(catalog) = e.project_catalog.as_ref() else {

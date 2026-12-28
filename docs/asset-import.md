@@ -22,7 +22,8 @@ the indexed records and loads the selected record into Details. Model import
 and media inspection use the selected source folder. Search runs in a
 cancellable worker and returns results in catalog order. Search results retain
 record positions in memory. Rebuild and reopen the index after source changes.
-Bulk model indexing currently requires Open asset folder.
+Index all project models streams the catalog on a background worker and skips
+media records. Cancellation discards unpublished registry changes.
 
 ## Audio and content browser
 

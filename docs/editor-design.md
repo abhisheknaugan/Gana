@@ -367,4 +367,4 @@ The Takes panel supports Up and Down to focus rows, Page Up and Page Down to mov
 
 ## Disk-backed content browsing
 
-Open disk-backed asset catalog in the File menu to select a catalog and its source folder. The Content browser pages records on demand. Selecting a source opens its existing Details controls. Search runs on a cancellable worker and retains matching record positions. Rebuild the catalog after source changes. Bulk indexing uses the regular asset folder workflow.
+Open disk-backed asset catalog in the File menu to select a catalog and its source folder. The Content browser pages records on demand. Selecting a source opens its existing Details controls. Search runs on a cancellable worker and retains matching record positions. Rebuild the catalog after source changes. Index all project models reads records in the background.

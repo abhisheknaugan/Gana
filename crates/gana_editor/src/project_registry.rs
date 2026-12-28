@@ -20,7 +20,7 @@ struct IndexJob {
     completed: Arc<AtomicUsize>,
     total: usize,
     reported: Option<usize>,
-    result: Receiver<IndexResult>,
+    result: Receiver<Result<IndexResult, String>>,
 }
 
 impl Drop for IndexJob {
@@ -268,6 +268,56 @@ impl ProjectRegistry {
             return Err("No project models to index".into());
         }
         let total = paths.len();
+        self.start_index_iter(total, root, move || {
+            Ok(paths.into_iter().map(|path| Ok(Some(path))))
+        })
+    }
+
+    /// Index source records in the worker without collecting all model paths.
+    pub fn start_paged_index(
+        &mut self,
+        index: &Path,
+        root: &Path,
+        count: u64,
+    ) -> Result<(), String> {
+        let total = usize::try_from(count).map_err(|_| "Catalog is too large")?;
+        if total == 0 {
+            return Err("No project sources to index".into());
+        }
+        let index = index.to_owned();
+        self.start_index_iter(total, root.to_owned(), move || {
+            let mut catalog = gana_assets::PagedContentCatalog::open(&index)?;
+            if catalog.len() != count {
+                return Err("Catalog changed. Reopen it before indexing".into());
+            }
+            Ok((0..count).map(move |i| {
+                let asset = catalog.asset(i)?.ok_or("Missing catalog record")?;
+                if asset.kind != gana_assets::ContentKind::Model {
+                    return Ok(None);
+                }
+                let path = asset
+                    .relative_path
+                    .to_str()
+                    .ok_or("Model path must be valid Unicode")?
+                    .replace('\\', "/");
+                Ok(Some((path, None)))
+            }))
+        })
+    }
+
+    fn start_index_iter<F, I>(
+        &mut self,
+        total: usize,
+        root: PathBuf,
+        make_paths: F,
+    ) -> Result<(), String>
+    where
+        F: FnOnce() -> Result<I, String> + Send + 'static,
+        I: Iterator<Item = Result<Option<(String, Option<RefreshExpectation>)>, String>>,
+    {
+        if self.indexing() {
+            return Err("Project indexing is already running".into());
+        }
         let mut registry = self.registry.clone();
         let original = registry.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -278,14 +328,32 @@ impl ProjectRegistry {
         std::thread::Builder::new()
             .name("gana-project-index".into())
             .spawn(move || {
+                let paths = match make_paths() {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        let _ = sender.send(Err(error));
+                        return;
+                    }
+                };
                 let mut indexed = 0;
                 let mut failed = 0;
                 let mut unavailable = 0;
                 let mut errors = Vec::new();
-                for (path, expected_mesh) in paths {
+                for entry in paths {
                     if worker_cancel.load(Ordering::Acquire) {
                         return;
                     }
+                    let (path, expected_mesh) = match entry {
+                        Ok(Some(path)) => path,
+                        Ok(None) => {
+                            worker_completed.fetch_add(1, Ordering::Release);
+                            continue;
+                        }
+                        Err(error) => {
+                            let _ = sender.send(Err(error));
+                            return;
+                        }
+                    };
                     let mut fingerprint = None;
                     let path = if let Some(expected) = expected_mesh {
                         let relative = Self::project_path(&root, &root.join(&path));
@@ -362,13 +430,13 @@ impl ProjectRegistry {
                     worker_completed.fetch_add(1, Ordering::Release);
                 }
                 if !worker_cancel.load(Ordering::Acquire) {
-                    let _ = sender.send(IndexResult {
+                    let _ = sender.send(Ok(IndexResult {
                         registry,
                         indexed,
                         failed,
                         unavailable,
                         errors,
-                    });
+                    }));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -397,7 +465,15 @@ impl ProjectRegistry {
     pub fn poll_index(&mut self) -> Option<IndexUpdate> {
         let job = self.job.as_mut()?;
         match job.result.try_recv() {
-            Ok(mut result) => {
+            Ok(Err(error)) => {
+                self.job.take();
+                let error = match self.start_pending_refresh() {
+                    Ok(()) => error,
+                    Err(refresh) => format!("{error}. Queued registry refresh: {refresh}"),
+                };
+                Some(IndexUpdate::Failed(error))
+            }
+            Ok(Ok(mut result)) => {
                 self.job.take();
                 let changed = self.registry != result.registry;
                 self.dirty |= changed;
@@ -585,6 +661,39 @@ impl ProjectRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paged_index_streams_models_and_preserves_registry_on_catalog_failure() {
+        let root = std::env::temp_dir().join(format!("gana-paged-index-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("model.gltf"), r#"{"asset":{"version":"2.0"}}"#).unwrap();
+        std::fs::write(root.join("sound.wav"), b"audio").unwrap();
+        let index = root.join("sources.gana-catalog");
+        gana_assets::PagedContentCatalog::build(&root, &index).unwrap();
+        let mut registry = ProjectRegistry::default();
+        let wait = |registry: &mut ProjectRegistry| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match registry.poll_index() {
+                    Some(IndexUpdate::Finished {
+                        indexed, failed, ..
+                    }) => break Ok((indexed, failed)),
+                    Some(IndexUpdate::Failed(error)) => break Err(error),
+                    _ => {}
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        registry.start_paged_index(&index, &root, 2).unwrap();
+        assert_eq!(wait(&mut registry).unwrap(), (1, 0));
+        let previous = registry.registry.clone();
+        std::fs::write(&index, b"broken").unwrap();
+        registry.start_paged_index(&index, &root, 2).unwrap();
+        assert!(wait(&mut registry).is_err());
+        assert_eq!(registry.registry, previous);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn section_refresh_checks_fingerprint_before_indexing() {
