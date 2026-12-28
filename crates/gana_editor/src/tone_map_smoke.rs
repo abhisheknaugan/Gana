@@ -1066,21 +1066,25 @@ unsafe fn mesh_to_hdr_smoke(
             },
         });
         let water_frame = MaterialFrame {
+            eye: [0., -1., 2.],
             light_direction: [0.5, 0.3, 1.],
             light_color: [1.; 3],
             ambient_color: [0.7; 3],
             sky_color: [0.7; 3],
             ground_color: [0.3; 3],
+            environment_reflection: 1.,
             ..frame
         };
         let batches = RenderBatcher::default().build(&water, water_frame.eye, |_| true, 128)?;
         let mut samples = Vec::new();
-        for waves in [
-            gana_core::WaterWaves::new(vec![])?,
-            gana_core::WaterWaves::gentle(),
-            gana_core::WaterWaves::new(vec![])?,
+        for (waves, coverage) in [
+            (gana_core::WaterWaves::new(vec![])?, 0.),
+            (gana_core::WaterWaves::gentle(), 0.),
+            (gana_core::WaterWaves::new(vec![])?, 0.),
+            (gana_core::WaterWaves::new(vec![])?, 1.),
         ] {
             water.water_waves = waves;
+            water.lighting.cloud_coverage = coverage;
             target.begin()?;
             unsafe {
                 let clear: unsafe extern "system" fn(u32, i32, *const f32) =
@@ -1114,6 +1118,9 @@ unsafe fn mesh_to_hdr_smoke(
         target.resize(original_size[0], original_size[1])?;
         if samples[0] == samples[1] || samples[0] != samples[2] {
             return Err("Runtime water wave shading or reset did not render correctly".into());
+        }
+        if samples[2] == samples[3] {
+            return Err("Runtime water cloud reflection did not render correctly".into());
         }
         println!("Runtime authored water wave shading and reset smoke passed");
     }

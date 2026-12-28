@@ -8,6 +8,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn water_reflection_uses_the_same_cloud_field_as_the_sky() {
+        let sky = crate::SKY_FRAGMENT
+            .split_once("float hash(vec2 p)")
+            .unwrap()
+            .1
+            .split_once("vec3 encode(vec3 c)")
+            .unwrap()
+            .0;
+        let water = INSTANCED_MATERIAL_FRAGMENT
+            .split_once("float hash(vec2 p)")
+            .unwrap()
+            .1
+            .split_once("vec3 water_environment(vec3 d)")
+            .unwrap()
+            .0;
+        assert_eq!(
+            sky.lines().collect::<Vec<_>>(),
+            water.lines().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn virtual_material_channels_have_independent_sampling_bindings() {
         for (index, map, table) in [
             (0, "base_map", "virtual_table"),

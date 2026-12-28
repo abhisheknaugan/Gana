@@ -20,7 +20,7 @@ struct Api {
     delete_program: One,
     uniform1: Uniform1,
     uniform3: Uniform3,
-    locations: [i32; 10],
+    locations: [i32; 11],
 }
 thread_local! {
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
@@ -86,7 +86,7 @@ unsafe fn initialize() -> Option<Api> {
         eprintln!("Sky shader link failed");
         return None;
     }
-    let names: [&[u8]; 10] = [
+    let names: [&[u8]; 11] = [
         b"rightDir\0",
         b"upDir\0",
         b"forwardDir\0",
@@ -97,6 +97,7 @@ unsafe fn initialize() -> Option<Api> {
         b"tangent\0",
         b"exposure\0",
         b"linearOutput\0",
+        b"cloudCoverage\0",
     ];
     let locations = names.map(|name| location(program, name.as_ptr()));
     Some(Api {
@@ -140,6 +141,7 @@ pub fn draw(camera: Camera, width: i32, height: i32, light: SceneLighting, linea
                 camera.tangent(),
                 light.exposure.exp2(),
                 if linear { 1. } else { 0. },
+                light.cloud_coverage,
             ]
             .into_iter()
             .enumerate()
@@ -175,6 +177,39 @@ pub fn measure(camera: Camera, width: i32, height: i32, light: SceneLighting) ->
     }
     unsafe {
         glViewport(0, 0, width, height);
+    }
+    let sky_camera = Camera {
+        pitch: 0.65,
+        ..camera
+    };
+    let mut coverage_pixels = [[0u8; 4]; 2];
+    for (coverage, pixel) in [0., 1.].into_iter().zip(&mut coverage_pixels) {
+        if !draw(
+            sky_camera,
+            width,
+            height,
+            SceneLighting {
+                cloud_coverage: coverage,
+                ..light
+            },
+            false,
+        ) {
+            return None;
+        }
+        unsafe {
+            glReadPixels(
+                width / 2,
+                height / 2,
+                1,
+                1,
+                0x1908,
+                0x1401,
+                pixel.as_mut_ptr().cast(),
+            );
+        }
+    }
+    if coverage_pixels[0] == coverage_pixels[1] {
+        return None;
     }
     for _ in 0..3 {
         if !draw(camera, width, height, light, false) {

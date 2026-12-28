@@ -156,7 +156,8 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 67] = [
+const UNIFORMS: [&str; 68] = [
+    "cloud_coverage",
     "water_surface",
     "water_wave_count",
     "water_seconds",
@@ -523,9 +524,16 @@ impl GlMaterialProgram {
     }
 
     /// Enable the scene's authored wave normals for the current water surface.
-    pub fn bind_water(&self, waves: &gana_core::WaterWaves) -> Result<(), String> {
+    pub fn bind_water(
+        &self,
+        waves: &gana_core::WaterWaves,
+        cloud_coverage: f32,
+    ) -> Result<(), String> {
         if !self.frame_ready.get() {
             return Err("Bind a valid material frame before water".into());
+        }
+        if !(0.0..=1.0).contains(&cloud_coverage) {
+            return Err("Invalid water cloud coverage".into());
         }
         if self.depth {
             return Ok(());
@@ -533,6 +541,7 @@ impl GlMaterialProgram {
         let mut cached = self.water_waves.borrow_mut();
         unsafe {
             (self.api.uniform_1i)(self.location("water_surface"), 1);
+            (self.api.uniform_1f)(self.location("cloud_coverage"), cloud_coverage);
             (self.api.uniform_1f)(
                 self.location("water_seconds"),
                 self.water_started.elapsed().as_secs_f32(),

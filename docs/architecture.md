@@ -216,7 +216,7 @@ The editor uses runtime APIs to preview scenes and changes. Exported games use t
 - Use versioned scene, asset and save formats with stable identifiers. Keep source assets separate from runtime-ready converted assets.
 - Separate frame rendering from fixed simulation updates. Define ownership and synchronization for work crossing threads, bound queues and test shutdown.
 - Make visual graphs typed and validated. Support events, variables, conditions, functions, reusable graphs, debugging and runtime execution.
-- Start with a rasterized renderer and scalable quality settings. Evaluate `wgpu` for GPU access. Add advanced lighting or ray tracing only when measurements justify them.
+- Start with a rasterized renderer and scalable quality settings. Evaluate `wgpu` for Vulkan and Direct3D 12 using the [backend evaluation plan](engineering-evidence/graphics-backend-evaluation.md). Add advanced lighting or ray tracing when measurements justify them.
 - Stream world regions and assets with explicit memory budgets. Support level of detail, visibility culling and instancing. Measure stalls during traversal.
 - Keep networking optional and define server authority, replication and prediction separately from local simulation.
 - Keep editor controls sparse and discoverable. Use black backgrounds, white text, clear focus, undo and contextual panels. Avoid gradients. Preserve natural scene colors.

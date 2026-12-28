@@ -1153,7 +1153,7 @@ impl GlSceneRenderer {
                     let maps = bind(key.mesh, range.material, mesh, surface)?;
                     program.bind_surface(surface, maps)?;
                     if key.mesh == gana_core::water_mesh_id() {
-                        program.bind_water(&scene.water_waves)?;
+                        program.bind_water(&scene.water_waves, scene.lighting.cloud_coverage)?;
                     }
                     after_bind(key.mesh, range.material)
                 },
