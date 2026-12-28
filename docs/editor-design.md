@@ -6,13 +6,13 @@ the page pyramid in the background and reports the manifest path on completion.
 Existing folders are preserved. Open the asset folder containing the product,
 inspect a mesh asset and choose Edit material slot. Each channel can assign a
 project-relative manifest or remove its existing virtual texture. Assignments
-validate channel usage and support undo and redo. The viewport assembles a
-checked preview mip in the background and displays it through the existing
-material shaders. Preview images are up to 1024 pixels per side. The viewport
-reports missing project folders, failed reads and preview cache pressure.
+validate channel usage and support undo and redo. The viewport streams visible
+pages into shared GPU atlases and uses resident ancestors while finer pages load.
+If initialization fails, the background preview path can display a mip up to
+1024 pixels per side. The viewport reports initialization and binding errors.
 Scene bundles include referenced virtual products and can be reopened from a
 different folder. Export Game includes the referenced products for the standalone
-player. Full editor viewport page streaming remains open.
+player. Production GPU qualification remains open.
 
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or

@@ -1273,6 +1273,11 @@
             "evidence": "crates/gana_editor/src/player_export.rs#smoke_launch"
           },
           {
+            "name": "Stream visible virtual materials in the editor viewport",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/render.rs#virtual_texture_viewport_smoke"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

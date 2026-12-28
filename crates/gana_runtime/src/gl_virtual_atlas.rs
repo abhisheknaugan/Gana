@@ -278,6 +278,15 @@ impl GlVirtualAtlas {
     }
 
     fn bind_channel(&self, texture: u64, map: VirtualMaterialMap) -> Result<(), String> {
+        self.bind_channel_at(texture, map.index() as u32, 10 + map.index() as u32)
+    }
+
+    fn bind_channel_at(
+        &self,
+        texture: u64,
+        atlas_unit: u32,
+        table_unit: u32,
+    ) -> Result<(), String> {
         let Some(&table) = self
             .tables
             .get(&texture)
@@ -290,9 +299,9 @@ impl GlVirtualAtlas {
             return Err(format!("Pending OpenGL error 0x{error:04x}"));
         }
         unsafe {
-            (self.api.active_texture)(0x84c0 + map.index() as u32);
+            (self.api.active_texture)(0x84c0 + atlas_unit);
             (self.api.bind_texture)(TEXTURE_2D, self.atlas);
-            (self.api.active_texture)(0x84c0 + 10 + map.index() as u32);
+            (self.api.active_texture)(0x84c0 + table_unit);
             (self.api.bind_texture)(TEXTURE_2D, table);
             (self.api.active_texture)(0x84c0);
         }
@@ -310,6 +319,24 @@ impl GlVirtualAtlas {
             return Err("Virtual atlas usage does not match the material channel".into());
         }
         self.bind_channel(texture, map)
+    }
+
+    /// Bind to caller-selected units. The caller validates device unit limits.
+    pub fn bind_map_at(
+        &self,
+        texture: u64,
+        map: VirtualMaterialMap,
+        atlas_unit: u32,
+        table_unit: u32,
+    ) -> Result<(), String> {
+        if self.usage != map.usage()
+            || atlas_unit == table_unit
+            || atlas_unit > 31
+            || table_unit > 31
+        {
+            return Err("Invalid virtual atlas binding units or usage".into());
+        }
+        self.bind_channel_at(texture, atlas_unit, table_unit)
     }
 
     pub fn remove(&mut self, slot: usize) {

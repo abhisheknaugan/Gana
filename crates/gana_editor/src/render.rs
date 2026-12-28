@@ -46,6 +46,7 @@ thread_local! {
     static HLOD_DRAWS: Cell<usize> = const { Cell::new(0) };
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
     static VIRTUAL_PREVIEW: RefCell<crate::virtual_texture_preview::VirtualTexturePreview> = Default::default();
+    static VIRTUAL_VIEWPORT: RefCell<crate::virtual_texture_viewport::VirtualTextureViewport> = Default::default();
 }
 
 pub fn vegetation_pending() -> bool {
@@ -149,12 +150,38 @@ fn virtual_texture_id(
     slot: Option<u32>,
     channel: gana_core::MaterialTextureChannel,
 ) -> Option<u32> {
+    if VIRTUAL_VIEWPORT.with(|view| view.borrow().has(mesh, slot, channel)) {
+        return None;
+    }
     let (texture, pending) =
         VIRTUAL_PREVIEW.with(|preview| preview.borrow_mut().request(mesh, slot, channel));
     if pending {
         UPLOAD.with(|budget| budget.borrow_mut().deferred = true);
     }
     texture.and_then(|texture| texture_resource_id(&texture, channel.usage()))
+}
+
+fn material_texture_id(
+    mesh: u64,
+    slot: Option<u32>,
+    channel: gana_core::MaterialTextureChannel,
+    fallback: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    if VIRTUAL_VIEWPORT.with(|view| view.borrow().has(mesh, slot, channel)) {
+        None
+    } else {
+        virtual_texture_id(mesh, slot, channel).or_else(fallback)
+    }
+}
+
+fn bind_virtual_maps(mesh: u64, slot: Option<u32>, instanced: bool, depth: bool) -> bool {
+    let maps = VIRTUAL_VIEWPORT.with(|view| view.borrow_mut().bind(mesh, slot, depth));
+    if maps.is_empty() {
+        return false;
+    }
+    normal_preview::set_virtual_maps(instanced, depth, &maps);
+    maps.iter()
+        .any(|(channel, _, _)| *channel == gana_core::MaterialTextureChannel::BaseColor)
 }
 
 /// Verify the editor preview's file, worker and GPU upload path on a live GL context.
@@ -230,10 +257,163 @@ pub unsafe fn virtual_texture_smoke() -> Result<(), String> {
                 "Virtual preview GPU readback failed with GL {error}: {pixels:?}"
             ));
         }
+        unsafe { virtual_texture_viewport_smoke(&root)? };
         Ok(())
     })();
     VIRTUAL_PREVIEW.with(|preview| *preview.borrow_mut() = Default::default());
+    VIRTUAL_VIEWPORT.with(|view| *view.borrow_mut() = Default::default());
     let _ = std::fs::remove_dir_all(root);
+    result
+}
+
+/// Exercise the editor's real streamed material shader and GPU page uploads.
+unsafe fn virtual_texture_viewport_smoke(root: &std::path::Path) -> Result<(), String> {
+    use gana_core::{MaterialTextureChannel, VirtualTextureBinding};
+    let image = gana_core::Texture::new(64, 64, [16, 40, 220, 255].repeat(64 * 64))?;
+    let input = root.join("stream.png");
+    std::fs::write(&input, gana_assets::encode_png_texture(&image)).map_err(|e| e.to_string())?;
+    gana_assets::build_virtual_texture(&input, &root.join("stream"), 32, TextureUsage::Color)?;
+    let mesh = gana_core::Mesh::new(
+        vec![[-0.9, -0.9, 0.], [0.9, -0.9, 0.], [0., 0.9, 0.]],
+        vec![[0, 1, 2]],
+    )?
+    .with_materials(vec![Material::default()], vec![0])?;
+    let mut scene = gana_core::Scene::default();
+    let id = scene.add_asset(gana_core::MeshAsset::new("Stream".into(), mesh)?)?;
+    scene.set_virtual_texture_binding(VirtualTextureBinding {
+        mesh: id,
+        material: 0,
+        channel: MaterialTextureChannel::BaseColor,
+        manifest: "stream/pages.gvt".into(),
+    })?;
+    let batches = [gana_runtime::RenderBatch {
+        mesh: id,
+        material: None,
+        mirrored: false,
+        instances: vec![gana_runtime::RenderInstance {
+            object: 1,
+            world: gana_core::Affine::from_transform(&Default::default()),
+        }],
+    }];
+    let matrix = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+    let mut view = crate::virtual_texture_viewport::VirtualTextureViewport::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.frame(&scene, vec![root.to_owned()], &batches, matrix, [256, 256]);
+        if let Some(error) = view.warning() {
+            return Err(error.into());
+        }
+        if view.uploaded_pages() > 0 {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("Editor virtual page upload timed out".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let mut viewport = [0; 4];
+    let mut enabled = [0; 4];
+    let caps = [DEPTH_TEST, SCISSOR, 0x0be2, 0x0b44];
+    unsafe {
+        glGetIntegerv(0x0ba2, viewport.as_mut_ptr());
+        for (i, cap) in caps.into_iter().enumerate() {
+            enabled[i] = glIsEnabled(cap);
+            glDisable(cap);
+        }
+        glMatrixMode(PROJECTION);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+    }
+    let result = (|| {
+        if !normal_preview::enable(
+            Default::default(),
+            Material::default(),
+            SceneLighting::default(),
+            None,
+            false,
+        ) {
+            return Err("Editor virtual material shader unavailable".into());
+        }
+        let maps = view.bind(id, Some(0), false);
+        if maps.is_empty() {
+            return Err("Editor virtual material binding failed".into());
+        }
+        normal_preview::set_virtual_maps(false, false, &maps);
+        let mut pixel = [0u8; 4];
+        unsafe {
+            glBegin(0x0004);
+            glNormal3f(0., 0., 1.);
+            glTexCoord2f(0.25, 0.25);
+            glVertex3f(-0.9, -0.9, 0.);
+            glVertex3f(0.9, -0.9, 0.);
+            glVertex3f(0., 0.9, 0.);
+            glEnd();
+            glReadPixels(
+                viewport[0] + viewport[2] / 2,
+                viewport[1] + viewport[3] / 2,
+                1,
+                1,
+                0x1908,
+                0x1401,
+                pixel.as_mut_ptr().cast(),
+            );
+        }
+        let error = unsafe { glGetError() };
+        if error != 0 || pixel[2] <= pixel[0].saturating_add(8) || pixel[2] <= pixel[1] {
+            return Err(format!("Editor streamed pixel {pixel:?}, GL {error}"));
+        }
+        normal_preview::disable();
+        if !normal_preview::enable_depth_single() {
+            return Err("Editor virtual depth shader unavailable".into());
+        }
+        let maps = view.bind(id, Some(0), true);
+        normal_preview::set_virtual_maps(false, true, &maps);
+        if maps.is_empty() || unsafe { glGetError() } != 0 {
+            return Err("Editor virtual depth binding failed".into());
+        }
+        normal_preview::disable();
+        if !normal_preview::enable_mode(
+            Default::default(),
+            Material::default(),
+            SceneLighting::default(),
+            None,
+            false,
+            true,
+        ) {
+            return Err("Editor instanced virtual material shader unavailable".into());
+        }
+        let maps = view.bind(id, Some(0), false);
+        normal_preview::set_virtual_maps(true, false, &maps);
+        normal_preview::disable();
+        if !normal_preview::enable_depth_instances() {
+            return Err("Editor instanced virtual depth shader unavailable".into());
+        }
+        let maps = view.bind(id, Some(0), true);
+        normal_preview::set_virtual_maps(true, true, &maps);
+        if maps.is_empty() || unsafe { glGetError() } != 0 {
+            return Err("Editor instanced virtual depth binding failed".into());
+        }
+        println!("Editor virtual texture streaming and pixel readback verified");
+        Ok(())
+    })();
+    normal_preview::disable();
+    unsafe {
+        glMatrixMode(MODELVIEW);
+        glPopMatrix();
+        glMatrixMode(PROJECTION);
+        glPopMatrix();
+        glMatrixMode(MODELVIEW);
+        for (i, cap) in caps.into_iter().enumerate() {
+            if enabled[i] != 0 {
+                glEnable(cap);
+            } else {
+                glDisable(cap);
+            }
+        }
+    }
     result
 }
 
@@ -1095,16 +1275,21 @@ fn vegetation_depth_material(
     instanced: bool,
 ) -> bool {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material);
-    let base = virtual_texture_id(asset.id, slot, gana_core::MaterialTextureChannel::BaseColor)
-        .or_else(|| texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color));
+    let base = material_texture_id(
+        asset.id,
+        slot,
+        gana_core::MaterialTextureChannel::BaseColor,
+        || texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color),
+    );
     bind_texture(base);
     let enabled = if instanced {
         normal_preview::enable_depth_instances()
     } else {
         normal_preview::enable_depth_single()
     };
+    let virtual_base = enabled && bind_virtual_maps(asset.id, slot, instanced, true);
     if enabled
-        && base.is_some()
+        && (base.is_some() || virtual_base)
         && surface.material.base_color[3] >= 1.
         && !VEGETATION_DEPTH_CUTOUTS_DISABLED.get()
     {
@@ -1354,26 +1539,27 @@ fn bind_mesh_material(
 ) -> (Material, bool) {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material_override);
     use gana_core::MaterialTextureChannel as Channel;
-    let base_id = virtual_texture_id(asset.id, slot, Channel::BaseColor)
-        .or_else(|| texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color));
-    let normal_id = virtual_texture_id(asset.id, slot, Channel::Normal).or_else(|| {
+    let base_id = material_texture_id(asset.id, slot, Channel::BaseColor, || {
+        texture_id(asset, surface.base.map(|i| i as usize), TextureUsage::Color)
+    });
+    let normal_id = material_texture_id(asset.id, slot, Channel::Normal, || {
         surface
             .normal
             .and_then(|n| texture_id(asset, Some(n.texture as usize), TextureUsage::Normal))
     });
-    let metallic_roughness_id = virtual_texture_id(asset.id, slot, Channel::MetallicRoughness)
-        .or_else(|| {
+    let metallic_roughness_id =
+        material_texture_id(asset.id, slot, Channel::MetallicRoughness, || {
             surface
                 .metallic_roughness
                 .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Data))
         });
-    let emissive_id = virtual_texture_id(asset.id, slot, Channel::Emissive).or_else(|| {
+    let emissive_id = material_texture_id(asset.id, slot, Channel::Emissive, || {
         surface
             .extra
             .emissive
             .and_then(|i| texture_id(asset, Some(i as usize), TextureUsage::Color))
     });
-    let occlusion_id = virtual_texture_id(asset.id, slot, Channel::Occlusion).or_else(|| {
+    let occlusion_id = material_texture_id(asset.id, slot, Channel::Occlusion, || {
         surface
             .extra
             .occlusion
@@ -1396,9 +1582,10 @@ fn bind_mesh_material(
         false,
         instanced,
     );
+    let virtual_maps = shader && bind_virtual_maps(asset.id, slot, instanced, false);
     if shader
         && cutout
-        && base_id.is_some()
+        && (base_id.is_some() || virtual_maps)
         && surface.material.base_color[3] >= 1.
         && !VEGETATION_CUTOUTS_DISABLED.get()
     {
@@ -3036,6 +3223,48 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             let hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
             visible.retain(|(i, _)| !hidden.contains(i));
         }
+        let mut virtual_batches = Vec::new();
+        if !e.render_scene().virtual_texture_bindings.is_empty() {
+            let meshes: std::collections::BTreeSet<_> = e
+                .render_scene()
+                .virtual_texture_bindings
+                .iter()
+                .map(|b| b.mesh)
+                .collect();
+            let mut groups = BTreeMap::<u64, Vec<gana_runtime::RenderInstance>>::new();
+            for &(index, asset) in &visible {
+                if let Some(asset) = asset.filter(|asset| meshes.contains(&asset.id)) {
+                    groups
+                        .entry(asset.id)
+                        .or_default()
+                        .push(gana_runtime::RenderInstance {
+                            object: e.render_scene().objects[index].id,
+                            world: transforms[index],
+                        });
+                }
+            }
+            virtual_batches.extend(groups.into_iter().map(|(mesh, instances)| {
+                gana_runtime::RenderBatch {
+                    mesh,
+                    instances,
+                    material: None,
+                    mirrored: false,
+                }
+            }));
+        }
+        if let Ok(camera) = e.camera.render_camera([vw as u32, vh as u32]) {
+            if VIRTUAL_VIEWPORT.with(|view| {
+                view.borrow_mut().frame(
+                    e.render_scene(),
+                    e.virtual_texture_roots(),
+                    &virtual_batches,
+                    camera.view_projection(),
+                    [vw as u32, vh as u32],
+                )
+            }) {
+                shadows::invalidate();
+            }
+        }
         let terrain = TERRAIN.with(|cache| {
             cache.borrow_mut().update(
                 e.render_scene(),
@@ -3238,7 +3467,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
         );
         label(base, vx as f32 + 14., TOP as f32 + 25., &label_text, 0.75);
     }
-    if let Some(warning) = VIRTUAL_PREVIEW.with(|preview| preview.borrow().warning()) {
+    if let Some(warning) = VIRTUAL_VIEWPORT
+        .with(|view| view.borrow().warning().map(str::to_owned))
+        .or_else(|| VIRTUAL_PREVIEW.with(|preview| preview.borrow().warning()))
+    {
         let warning: String = warning.chars().take(100).collect();
         label(base, vx as f32 + 14., TOP as f32 + 50., &warning, 0.85);
     }

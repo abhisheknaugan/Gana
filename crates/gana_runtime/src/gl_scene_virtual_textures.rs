@@ -337,6 +337,29 @@ impl GlSceneVirtualTextures {
         self.registry.errors()
     }
 
+    /// Bind a scene material channel using the caller's texture unit layout.
+    pub fn bind_material_at(
+        &self,
+        mesh: u64,
+        slot: u32,
+        channel: VirtualMaterialMap,
+        atlas_unit: u32,
+        table_unit: u32,
+    ) -> Result<Option<(crate::VirtualTextureInfo, u32)>, String> {
+        let Some(id) = self.registry.texture(mesh, slot, channel) else {
+            return Ok(None);
+        };
+        let key = self.groups.get(&id).ok_or("Unknown virtual texture")?;
+        let atlas = self.atlases.get(key).ok_or("Missing virtual atlas")?;
+        atlas.bind_map_at(id, channel, atlas_unit, table_unit)?;
+        Ok(Some((
+            self.registry
+                .info(id)
+                .ok_or("Missing virtual texture metadata")?,
+            atlas.columns(),
+        )))
+    }
+
     /// Retry a failed page while preserving its resident fallback.
     pub fn retry(&mut self, page: TexturePage) -> bool {
         self.registry.retry(page)

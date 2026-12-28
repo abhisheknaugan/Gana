@@ -7,7 +7,7 @@ use std::{
 };
 
 const VERTEX: &str = r#"
-#version 120
+#version 330 compatibility
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
@@ -20,7 +20,7 @@ void main() {
 }
 "#;
 const INSTANCE_VERTEX: &str = r#"
-#version 120
+#version 330 compatibility
 attribute vec3 vertex_position;
 attribute vec3 vertex_normal;
 attribute vec2 vertex_uv;
@@ -45,7 +45,7 @@ void main() {
 }
 "#;
 const DEPTH_INSTANCE_VERTEX: &str = r#"
-#version 120
+#version 330 compatibility
 attribute vec3 vertex_position;
 attribute vec2 vertex_uv;
 attribute vec4 model0;
@@ -60,7 +60,7 @@ void main() {
 }
 "#;
 const DEPTH_FRAGMENT: &str = r#"
-#version 120
+#version 330 compatibility
 uniform sampler2D base_map;
 uniform float alpha_cutoff;
 varying vec2 uv;
@@ -69,8 +69,51 @@ void main() {
     gl_FragColor = vec4(1.0);
 }
 "#;
+const VIRTUAL_SAMPLING: &str = include_str!("../../gana_runtime/shaders/virtual_sampling.glsl");
+
+fn with_virtual_sampling(fragment: &str, depth: bool) -> String {
+    let declarations = format!("\nuniform sampler2D virtual_tables[5];\nuniform vec3 virtual_sizes[5];\nuniform vec3 virtual_settings[5];\nuniform int virtual_mask;\n{VIRTUAL_SAMPLING}\n");
+    let version_end = fragment
+        .find("#version")
+        .and_then(|start| fragment[start..].find('\n').map(|end| start + end + 1))
+        .expect("shader version");
+    let mut source = format!(
+        "{}{}{}",
+        &fragment[..version_end],
+        declarations,
+        &fragment[version_end..]
+    );
+    for (index, map) in [
+        "base_map",
+        "normal_map",
+        "metallic_roughness_map",
+        "emissive_map",
+        "occlusion_map",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if depth && index != 0 {
+            continue;
+        }
+        let ordinary = format!("texture2D({map}, uv)");
+        let virtual_sample = format!("virtual_sample(uv, {map}, virtual_tables[{index}], virtual_sizes[{index}], virtual_settings[{index}])");
+        source = source.replace(
+            &ordinary,
+            &format!(
+                "((virtual_mask & {}) != 0 ? {virtual_sample} : {ordinary})",
+                1 << index
+            ),
+        );
+    }
+    source = source.replace(
+        "color *= srgb_to_linear(sample_color.rgb);",
+        "color *= (virtual_mask & 1) != 0 ? sample_color.rgb : srgb_to_linear(sample_color.rgb);",
+    );
+    source.replace("srgb_to_linear(((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]) : texture2D(emissive_map, uv)).rgb)", "((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear(texture2D(emissive_map, uv).rgb))")
+}
 const FRAGMENT: &str = r#"
-#version 120
+#version 330 compatibility
 uniform sampler2D base_map;
 uniform sampler2D normal_map;
 uniform sampler2D metallic_roughness_map;
@@ -395,6 +438,10 @@ struct Api {
     uniform4f: Uniform4f,
     uniform3f: Uniform3f,
     program: u32,
+    virtual_mask: i32,
+    virtual_tables: [i32; 5],
+    virtual_sizes: [i32; 5],
+    virtual_settings: [i32; 5],
     base_map: i32,
     normal_map: i32,
     metallic_roughness_map: i32,
@@ -499,7 +546,11 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
     } else {
         VERTEX
     };
-    let fragment = if depth_only { DEPTH_FRAGMENT } else { FRAGMENT };
+    let fragment = with_virtual_sampling(
+        if depth_only { DEPTH_FRAGMENT } else { FRAGMENT },
+        depth_only,
+    );
+    let fragment = fragment.as_str();
     let cache = crate::shader_binary::BinaryCache::new(vertex, fragment, instanced);
     let mut program = create_program();
     if program == 0 {
@@ -589,6 +640,10 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         uniform4f,
         uniform3f,
         program,
+        virtual_mask: loc("virtual_mask"),
+        virtual_tables: std::array::from_fn(|i| loc(&format!("virtual_tables[{i}]"))),
+        virtual_sizes: std::array::from_fn(|i| loc(&format!("virtual_sizes[{i}]"))),
+        virtual_settings: std::array::from_fn(|i| loc(&format!("virtual_settings[{i}]"))),
         base_map: loc("base_map"),
         normal_map: loc("normal_map"),
         metallic_roughness_map: loc("metallic_roughness_map"),
@@ -779,6 +834,58 @@ pub struct PreviewTextures {
     pub has_base: bool,
 }
 
+/// Enable virtual channels after the material or depth program is bound.
+pub fn set_virtual_maps(
+    instanced: bool,
+    depth: bool,
+    maps: &[(
+        gana_core::MaterialTextureChannel,
+        gana_runtime::VirtualTextureInfo,
+        u32,
+    )],
+) {
+    let cell = match (instanced, depth) {
+        (true, true) => &DEPTH_API,
+        (false, true) => &DEPTH_SINGLE_API,
+        (true, false) => &INSTANCE_API,
+        (false, false) => &API,
+    };
+    cell.with(|cell| {
+        let state = cell.borrow();
+        let Some(Some(api)) = state.as_ref() else {
+            return;
+        };
+        let mut mask = 0;
+        unsafe {
+            for &(channel, info, columns) in maps {
+                let index = channel.index();
+                let size = [info.width as f32, info.height as f32, info.tile as f32];
+                let root = info
+                    .width
+                    .max(info.height)
+                    .div_ceil(info.tile)
+                    .next_power_of_two()
+                    .trailing_zeros();
+                (api.uniform3f)(api.virtual_sizes[index], size[0], size[1], size[2]);
+                (api.uniform3f)(api.virtual_settings[index], root as f32, columns as f32, 0.);
+                (api.uniform1i)(api.virtual_tables[index], 10 + index as i32);
+                mask |= 1 << index;
+                let flag = match channel {
+                    gana_core::MaterialTextureChannel::BaseColor => api.has_base,
+                    gana_core::MaterialTextureChannel::Normal => api.has_normal,
+                    gana_core::MaterialTextureChannel::MetallicRoughness => {
+                        api.has_metallic_roughness
+                    }
+                    gana_core::MaterialTextureChannel::Emissive => api.has_emissive_map,
+                    gana_core::MaterialTextureChannel::Occlusion => api.has_occlusion_map,
+                };
+                (api.uniform1i)(flag, 1);
+            }
+            (api.uniform1i)(api.virtual_mask, mask);
+        }
+    });
+}
+
 pub fn enable(
     textures: PreviewTextures,
     material: Material,
@@ -809,6 +916,7 @@ pub fn enable_mode(
         let Some(api) = api else { return false };
         unsafe {
             (api.use_program)(api.program);
+            (api.uniform1i)(api.virtual_mask, 0);
             (api.uniform1i)(api.linear_output, i32::from(crate::bloom::linear_output()));
             (api.uniform1i)(api.water_surface, 0);
             if let Some(id) = textures.normal_id {
@@ -996,6 +1104,7 @@ fn enable_depth(instanced: bool) -> bool {
         };
         unsafe {
             (api.use_program)(api.program);
+            (api.uniform1i)(api.virtual_mask, 0);
             (api.uniform1i)(api.base_map, 0);
             (api.uniform1f)(api.alpha_cutoff, 0.);
         }
@@ -1066,4 +1175,27 @@ pub fn shutdown() {
     DEPTH_SINGLE_API.with(close);
     BOUND_SHADOWS.set(None);
     FORCE_UPLOAD.set(false);
+}
+
+#[cfg(test)]
+mod virtual_shader_tests {
+    use super::*;
+
+    #[test]
+    fn editor_sampling_matches_runtime_and_preserves_color_space() {
+        let runtime = include_str!("../../gana_runtime/shaders/instanced_material.frag");
+        assert!(runtime.contains(VIRTUAL_SAMPLING));
+        let material = with_virtual_sampling(FRAGMENT, false);
+        for index in 0..5 {
+            assert!(material.contains(&format!("virtual_tables[{index}]")));
+            assert!(material.contains(&format!("(virtual_mask & {})", 1 << index)));
+        }
+        assert!(material.contains(
+            "(virtual_mask & 1) != 0 ? sample_color.rgb : srgb_to_linear(sample_color.rgb)"
+        ));
+        assert!(material.contains("virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear"));
+        let depth = with_virtual_sampling(DEPTH_FRAGMENT, true);
+        assert!(depth.contains("virtual_sample(uv, base_map, virtual_tables[0]"));
+        assert!(!depth.contains("virtual_sample(uv, normal_map"));
+    }
 }

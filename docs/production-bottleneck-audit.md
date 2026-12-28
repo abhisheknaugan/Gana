@@ -98,7 +98,10 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   share of available slots. The test excludes page reads, GPU uploads and drawing.
   Oversized UV ranges stop enumerating pages once the slot budget is exceeded.
   Run `cargo test --release -p gana_runtime --lib projected_virtual_requests_scale_benchmark -- --ignored --nocapture`.
-  Full editor viewport streaming and production GPU qualification remain open.
+  The editor now streams visible pages through the same GPU controller. Windows
+  shader pixel readback and depth binding passed. Initialization still opens
+  manifests and primes roots on the render thread. Production GPU qualification
+  remains open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

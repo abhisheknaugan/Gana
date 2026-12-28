@@ -50,9 +50,12 @@ to prime roots, schedule projected requests and upload pages and tables. Atlas
 groups share physical slots by tile size and usage. Each texture retains its own
 table, allowing multiple channels in one atlas to be sampled together. GPU
 budgets include atlas layouts and tables. Shadow rendering reuses the same
-residency and invalidates its cache when mappings change. The editor still
-assembles bounded preview mips on a background worker and uploads them through
-its existing material texture cache. Full editor viewport streaming remains open.
+residency and invalidates its cache when mappings change. The editor uses the
+same streamer for visible material bindings and invalidates shadow caches when
+residency changes. Its compatibility shaders share the virtual sampling code
+with the runtime. The bounded preview path remains available if streaming cannot
+initialize. Manifest and root-page initialization currently run on the render
+thread. Production GPU qualification remains open.
 
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 

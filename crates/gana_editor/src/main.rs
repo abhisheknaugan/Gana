@@ -98,6 +98,8 @@ mod viewport_stats;
 mod virtual_texture_job;
 #[cfg(any(windows, test))]
 mod virtual_texture_preview;
+#[cfg(windows)]
+mod virtual_texture_viewport;
 #[cfg(any(windows, test))]
 mod visibility;
 #[cfg(windows)]
