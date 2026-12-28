@@ -136,6 +136,7 @@ mod windows {
         fn glClearColor(r: f32, g: f32, b: f32, a: f32);
         fn glClear(mask: u32);
         fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, data: *mut c_void);
+        fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
         fn glFrontFace(mode: u32);
     }
     struct Context {
@@ -1137,6 +1138,26 @@ mod windows {
                     return Err("Virtual fine pages did not stream".into());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            // Compare the actual incrementally updated GPU tables with the
+            // reference full-table builder for both material channels.
+            for (id, channel) in [
+                (1, gana_runtime::VirtualMaterialMap::BaseColor),
+                (2, gana_runtime::VirtualMaterialMap::Emissive),
+            ] {
+                let reference = streaming.registry().page_table(id, 1024)?;
+                streaming.bind(id, channel)?;
+                let mut actual = vec![0u8; reference.pixels.len()];
+                unsafe {
+                    (texture_api.active_texture)(0x84c0 + 10 + channel.index() as u32);
+                    glGetTexImage(0x0de1, 0, 0x1908, 0x1401, actual.as_mut_ptr().cast());
+                    (texture_api.active_texture)(0x84c0);
+                }
+                if actual != reference.pixels {
+                    return Err(format!(
+                        "Incremental GPU page table mismatch for texture {id}"
+                    ));
+                }
             }
             material_program.bind_frame(&MaterialFrame {
                 light_color: [0.; 3],

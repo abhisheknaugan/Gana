@@ -234,6 +234,67 @@ impl GlVirtualAtlas {
         self.upload_table(table)
     }
 
+    /// Update a rectangle generated from the matching scene registry. The
+    /// table remains unavailable for binding until all rectangles succeed.
+    pub(crate) fn upload_table_region(
+        &mut self,
+        region: &crate::virtual_texture::VirtualPageTableRegion,
+        info: crate::VirtualTextureInfo,
+    ) -> Result<(), String> {
+        let width = info.width.div_ceil(info.tile);
+        let height: u32 = (0..=info.root())
+            .map(|m| info.height.div_ceil(info.tile << m))
+            .sum();
+        if info.tile != self.tile
+            || region.width == 0
+            || region.height == 0
+            || region.x.checked_add(region.width).is_none_or(|n| n > width)
+            || region
+                .y
+                .checked_add(region.height)
+                .is_none_or(|n| n > height)
+            || (region.width as usize)
+                .checked_mul(region.height as usize)
+                .and_then(|n| n.checked_mul(4))
+                != Some(region.pixels.len())
+        {
+            return Err("Invalid virtual page table region".into());
+        }
+        let name = *self
+            .tables
+            .get(&region.texture)
+            .ok_or("Missing virtual page table")?;
+        self.valid_tables.remove(&region.texture);
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("Pending OpenGL error 0x{error:04x}"));
+        }
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, name);
+            (self.sub_image)(
+                TEXTURE_2D,
+                0,
+                region.x as i32,
+                region.y as i32,
+                region.width as i32,
+                region.height as i32,
+                RGBA,
+                UNSIGNED_BYTE,
+                region.pixels.as_ptr().cast(),
+            );
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            return Err(format!("OpenGL page table region error 0x{error:04x}"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish_table_regions(&mut self, texture: u64) {
+        self.valid_tables.insert(texture);
+    }
+
     fn upload_table(&mut self, table: &VirtualPageTable) -> Result<(), String> {
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {

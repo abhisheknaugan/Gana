@@ -62,6 +62,73 @@ pub struct VirtualPageTable {
     pub pixels: Vec<u8>,
 }
 
+/// A tightly packed rectangle in a virtual page table.
+pub(crate) struct VirtualPageTableRegion {
+    pub texture: u64,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Recompute the entries whose nearest resident ancestor can change when a
+/// page is installed or evicted. Other entries remain valid on the GPU.
+pub(crate) fn page_table_regions(
+    info: VirtualTextureInfo,
+    page: TexturePage,
+    mut resolve: impl FnMut(TexturePage) -> Option<(TexturePage, usize)>,
+) -> Result<Vec<VirtualPageTableRegion>, String> {
+    if !info.valid() || !info.contains(page) {
+        return Err("Invalid virtual page table region".into());
+    }
+    let mut regions = Vec::with_capacity(usize::from(page.mip) + 1);
+    let mut row = 0;
+    for mip in 0..=page.mip {
+        let shift = page.mip - mip;
+        let x = page.x << shift;
+        let y = page.y << shift;
+        let width = (1u32 << shift).min(info.width.div_ceil(info.tile << mip) - x);
+        let height = (1u32 << shift).min(info.height.div_ceil(info.tile << mip) - y);
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or("Page table region size overflow")?;
+        let mut pixels = vec![0; len];
+        for dy in 0..height {
+            for dx in 0..width {
+                if let Some((resident, slot)) = resolve(TexturePage {
+                    texture: page.texture,
+                    mip,
+                    x: x + dx,
+                    y: y + dy,
+                }) {
+                    let slot = u16::try_from(slot)
+                        .map_err(|_| "Virtual slot overflow")?
+                        .to_le_bytes();
+                    let index = (dy as usize * width as usize + dx as usize) * 4;
+                    pixels[index..index + 4].copy_from_slice(&[
+                        slot[0],
+                        slot[1],
+                        resident.mip,
+                        255,
+                    ]);
+                }
+            }
+        }
+        regions.push(VirtualPageTableRegion {
+            texture: page.texture,
+            x,
+            y: row + y,
+            width,
+            height,
+            pixels,
+        });
+        row += info.height.div_ceil(info.tile << mip);
+    }
+    Ok(regions)
+}
+
 impl VirtualPageTable {
     /// Resolve a virtual texel to a physical slot and its local texel coordinates.
     /// Coordinates are wrapped at the requested mip, matching the material shader.
@@ -524,6 +591,143 @@ impl VirtualTextureStreamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn apply_regions(cache: &VirtualTextureCache, table: &mut VirtualPageTable, page: TexturePage) {
+        for region in page_table_regions(table.info, page, |p| cache.resolve(p)).unwrap() {
+            assert_eq!(region.texture, table.texture);
+            for row in 0..region.height as usize {
+                let dst =
+                    ((region.y as usize + row) * table.width as usize + region.x as usize) * 4;
+                let src = row * region.width as usize * 4;
+                let len = region.width as usize * 4;
+                table.pixels[dst..dst + len].copy_from_slice(&region.pixels[src..src + len]);
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_regions_match_full_tables_through_evictions_and_failures() {
+        let mut cache = VirtualTextureCache::new(6).unwrap();
+        let info = VirtualTextureInfo {
+            width: 129,
+            height: 83,
+            tile: 16,
+        };
+        assert!(cache.register(1, info));
+        assert!(cache.register(2, info));
+        for texture in 1..=2 {
+            cache
+                .install(TexturePage {
+                    texture,
+                    mip: info.root(),
+                    x: 0,
+                    y: 0,
+                })
+                .unwrap();
+        }
+        let mut tables = [
+            cache.page_table(1, 1024).unwrap(),
+            cache.page_table(2, 1024).unwrap(),
+        ];
+        for step in 0..120u32 {
+            cache.begin_frame();
+            let page = TexturePage {
+                texture: u64::from(step % 2 + 1),
+                mip: (step % 3) as u8,
+                x: (step * 7) % info.width.div_ceil(info.tile << (step % 3)),
+                y: (step * 11) % info.height.div_ceil(info.tile << (step % 3)),
+            };
+            cache.request(page);
+            if let Some(install) = cache.install(page) {
+                if let Some(old) = install.evicted {
+                    apply_regions(&cache, &mut tables[(old.texture - 1) as usize], old);
+                }
+                apply_regions(&cache, &mut tables[(page.texture - 1) as usize], page);
+                if step % 7 == 0 {
+                    cache.invalidate(page).unwrap();
+                    apply_regions(&cache, &mut tables[(page.texture - 1) as usize], page);
+                }
+            }
+            for table in &tables {
+                assert_eq!(
+                    table.pixels,
+                    cache.page_table(table.texture, 1024).unwrap().pixels,
+                    "step {step}"
+                );
+            }
+        }
+        assert!(page_table_regions(
+            info,
+            TexturePage {
+                texture: 1,
+                mip: 0,
+                x: 99,
+                y: 0
+            },
+            |_| None
+        )
+        .is_err());
+    }
+
+    #[test]
+    #[ignore = "release benchmark for virtual page table updates"]
+    fn virtual_page_table_region_benchmark() {
+        let info = VirtualTextureInfo {
+            width: 4096,
+            height: 4096,
+            tile: 32,
+        };
+        let mut cache = VirtualTextureCache::new(1024).unwrap();
+        assert!(cache.register(1, info));
+        cache
+            .install(TexturePage {
+                texture: 1,
+                mip: info.root(),
+                x: 0,
+                y: 0,
+            })
+            .unwrap();
+        for i in 0..512 {
+            let page = TexturePage {
+                texture: 1,
+                mip: 0,
+                x: i % 128,
+                y: i / 128,
+            };
+            cache.request(page);
+            cache.install(page).unwrap();
+        }
+        let page = TexturePage {
+            texture: 1,
+            mip: 0,
+            x: 12,
+            y: 20,
+        };
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(cache.page_table(1, 65536).unwrap());
+        }
+        let full = start.elapsed() / 20;
+        let start = std::time::Instant::now();
+        for _ in 0..2000 {
+            std::hint::black_box(page_table_regions(info, page, |p| cache.resolve(p)).unwrap());
+        }
+        let region = start.elapsed() / 2000;
+        let coarse = TexturePage {
+            mip: 6,
+            x: 0,
+            y: 0,
+            ..page
+        };
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(page_table_regions(info, coarse, |p| cache.resolve(p)).unwrap());
+        }
+        let coarse_time = start.elapsed() / 20;
+        eprintln!(
+            "4096 square, 512 resident fine pages, CPU only: full {full:?}, fine region {region:?}, mip 6 regions {coarse_time:?}"
+        );
+    }
 
     #[test]
     fn page_table_generation_can_cancel_between_rows() {

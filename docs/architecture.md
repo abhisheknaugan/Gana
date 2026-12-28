@@ -48,8 +48,14 @@ registered channels per material range, including base color in depth passes.
 The standalone player loads packaged manifests and uses `GlSceneVirtualTextures`
 to prime roots, schedule projected requests and upload pages and tables. Atlas
 groups share physical slots by tile size and usage. Each texture retains its own
-table, allowing multiple channels in one atlas to be sampled together. GPU
-budgets include atlas layouts and tables. Shadow rendering reuses the same
+table, allowing multiple channels in one atlas to be sampled together.
+After initialization, installs and evictions recompute only the affected page
+and its descendants at finer mips. The renderer uploads those table rectangles
+with subimage operations. A table is unavailable for binding until every dirty
+region succeeds, and failed updates retain their dirty pages for retry. Coarse
+pages can still affect large regions. Full table generation remains the reference
+path for initialization and validation.
+GPU budgets include atlas layouts and tables. Shadow rendering reuses the same
 residency and invalidates its cache when mappings change. The editor uses the
 same streamer for visible material bindings and invalidates shadow caches when
 residency changes. Its compatibility shaders share the virtual sampling code

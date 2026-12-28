@@ -185,6 +185,14 @@ impl SceneVirtualTextures {
         self.stream.page_table(texture, max_texels)
     }
 
+    pub(crate) fn page_table_regions(
+        &self,
+        page: TexturePage,
+    ) -> Result<Vec<super::VirtualPageTableRegion>, String> {
+        let info = self.info(page.texture).ok_or("Unknown virtual texture")?;
+        super::page_table_regions(info, page, |entry| self.stream.resolve(entry))
+    }
+
     pub(crate) fn page_table_until(
         &self,
         texture: u64,

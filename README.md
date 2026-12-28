@@ -20,7 +20,7 @@ current limits are documented in the [architecture](docs/architecture.md).
 For game export, streamed-world gameplay, GPU payload diagnostics and frame profiling, see the [player guide](docs/standalone-player.md).
 The player guide also covers loading world layers, preserving them in quick saves and testing them with headless scripts.
 For the reproducible 10 km streaming fixture and shared mesh pages, see the [reference world guide](docs/reference-world.md).
-For virtual texture compilation and asynchronous page reads, see the [asset import guide](docs/asset-import.md).
+The editor and player stream virtual textures and update affected page-table regions. For compilation and usage, see the [asset import guide](docs/asset-import.md).
 
 ## Why Gana?
 

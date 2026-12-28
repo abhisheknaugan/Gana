@@ -41,6 +41,9 @@ standalone player streams projected pages with shared atlases and separate table
 Windows editor shader readback verifies streaming and depth binding. Manifest
 resolution, root reads and initial table generation run on a cancellable worker.
 GPU installation is spread across frames. Production GPU qualification remains open.
+Page changes now update affected table regions, with full-table comparison tests
+and Windows GPU readback coverage. Coarse updates and sustained GPU workloads
+still require qualification.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

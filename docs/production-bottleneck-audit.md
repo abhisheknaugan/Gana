@@ -102,7 +102,17 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   shader pixel readback and depth binding passed. Manifest resolution, root reads
   and initial table generation run on a cancellable worker. GPU installation
   advances in bounded operations and bytes across frames, allowing a single
-  oversized operation to progress. Production GPU qualification remains open.
+  oversized operation to progress. Page changes now upload affected table regions
+  instead of rebuilding and uploading the entire table. Installs and evictions
+  update descendants at each finer mip. A regression compares incremental
+  results with full rebuilds, including non-power-of-two dimensions and failed
+  page invalidation. A Windows GPU smoke reads back the updated tables.
+  A Windows release CPU fixture with a 4096x4096 source and 512 resident fine
+  pages measured 3.37 ms per full table, 237 ns per single fine region and
+  884 µs for the regions of one mip 6 page. This excludes GPU transfers, IO
+  and drawing. Coarse updates may cover large regions. Run
+  `cargo test --release -p gana_runtime --lib virtual_page_table_region_benchmark -- --ignored --nocapture`.
+  Production GPU qualification remains open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

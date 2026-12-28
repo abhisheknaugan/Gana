@@ -131,6 +131,18 @@ impl GlVirtualTextureMemory {
 
 type AtlasKey = (u32, TextureUsage);
 
+fn covered_by_dirty_ancestor(page: TexturePage, root: u8, dirty: &BTreeSet<TexturePage>) -> bool {
+    (page.mip + 1..=root).any(|mip| {
+        let shift = mip - page.mip;
+        dirty.contains(&TexturePage {
+            mip,
+            x: page.x >> shift,
+            y: page.y >> shift,
+            ..page
+        })
+    })
+}
+
 /// CPU-side preparation that can run on an IO worker. No OpenGL context is used.
 pub struct PreparedGlVirtualTextures {
     registry: SceneVirtualTextures,
@@ -148,7 +160,7 @@ pub struct GlSceneVirtualTextures {
     registry: SceneVirtualTextures,
     atlases: BTreeMap<AtlasKey, GlVirtualAtlas>,
     groups: BTreeMap<u64, AtlasKey>,
-    dirty: BTreeSet<u64>,
+    dirty: BTreeSet<TexturePage>,
     planner: RequestPlanner,
     config: GlVirtualTextureConfig,
     memory: GlVirtualTextureMemory,
@@ -286,9 +298,10 @@ impl GlSceneVirtualTextures {
         for mut upload in uploads {
             let key = self.groups[&upload.page.texture];
             let slot = upload.install.slot;
+            self.dirty.insert(upload.page);
             if let Some(old) = upload.install.evicted {
                 let old_key = self.groups[&old.texture];
-                self.dirty.insert(old.texture);
+                self.dirty.insert(old);
                 if old_key != key {
                     self.atlases
                         .get_mut(&old_key)
@@ -302,8 +315,6 @@ impl GlSceneVirtualTextures {
                 atlas.remove(slot);
                 self.registry.invalidate(upload.page);
                 failure.get_or_insert(error);
-            } else {
-                self.dirty.insert(upload.page.texture);
             }
         }
         if let Some(error) = failure {
@@ -313,19 +324,36 @@ impl GlSceneVirtualTextures {
     }
 
     fn refresh_tables(&mut self) -> Result<usize, String> {
-        let mut count = 0;
-        for id in self.dirty.clone() {
-            let table = self.registry.page_table(id, self.config.table_bytes / 4)?;
+        let mut textures = BTreeSet::new();
+        for &page in &self.dirty {
+            let info = self
+                .registry
+                .info(page.texture)
+                .ok_or("Unknown virtual texture")?;
+            // The ancestor's regions already include this page. All entries
+            // are resolved against the final registry state for this frame.
+            if covered_by_dirty_ancestor(page, info.root(), &self.dirty) {
+                continue;
+            }
+            let atlas = self
+                .atlases
+                .get_mut(&self.groups[&page.texture])
+                .expect("registered atlas");
+            for region in self.registry.page_table_regions(page)? {
+                atlas.upload_table_region(&region, info)?;
+            }
+            textures.insert(page.texture);
+        }
+        // Do not publish any partially updated table. On failure all dirty
+        // regions are retained and recomputed from the current registry.
+        for &id in &textures {
             self.atlases
                 .get_mut(&self.groups[&id])
                 .expect("registered atlas")
-                // The registry generated this table after the matching uploads
-                // succeeded. External tables still use the checked public API.
-                .upload_prepared_table(&table)?;
-            self.dirty.remove(&id);
-            count += 1;
+                .finish_table_regions(id);
         }
-        Ok(count)
+        self.dirty.clear();
+        Ok(textures.len())
     }
 
     /// Request visible pages, poll background reads and upload within frame budgets.
@@ -536,6 +564,38 @@ impl GlVirtualTextureInstall {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn dirty_ancestor_covers_only_its_own_subtree() {
+        let parent = TexturePage {
+            texture: 1,
+            mip: 2,
+            x: 1,
+            y: 0,
+        };
+        let dirty = BTreeSet::from([parent]);
+        let child = TexturePage {
+            texture: 1,
+            mip: 0,
+            x: 5,
+            y: 2,
+        };
+        assert!(covered_by_dirty_ancestor(child, 3, &dirty));
+        assert!(!covered_by_dirty_ancestor(
+            TexturePage { x: 3, ..child },
+            3,
+            &dirty
+        ));
+        assert!(!covered_by_dirty_ancestor(
+            TexturePage {
+                texture: 2,
+                ..child
+            },
+            3,
+            &dirty
+        ));
+        assert!(!covered_by_dirty_ancestor(parent, 3, &dirty));
+    }
 
     struct RootSource {
         reads: Arc<AtomicUsize>,
