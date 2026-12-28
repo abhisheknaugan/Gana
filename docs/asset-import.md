@@ -1,5 +1,12 @@
 # Asset import
 
+The sample dependency workflow test copies the checked-in OBJ, MTL and texture
+files to a temporary project. It verifies material change detection, transitive
+impact, reimport fingerprints and isolated dependency relinking. The optional
+release scale benchmark replicates the courtyard model with shared dependencies.
+It measures indexing, decoding and filesystem watching. See the
+[bottleneck audit](production-bottleneck-audit.md) for results and limitations.
+
 ## Dependency snapshots
 
 Export dependency snapshot in the editor's Tools menu to save the current

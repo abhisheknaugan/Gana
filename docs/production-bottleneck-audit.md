@@ -25,6 +25,16 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   full benchmark. This synthetic fixture excludes real source decoding and
   filesystem watching. Run `cargo test --release -p gana_assets --lib large_dependency_graph_scale_benchmark -- --ignored --nocapture`.
 
+  A separate filesystem fixture indexes and decodes 1,000 copies of the checked-in
+  courtyard OBJ with a shared material and texture. A Windows release run took
+  524 ms to index, 343 ms to decode, 60 ms to initialize the watcher and 122 ms
+  to detect a material edit and report all 1,000 dependent models. File creation
+  is excluded. The copies share small source content, so these results do not
+  qualify a heterogeneous production project. Run
+  `cargo test --release -p gana_assets --test sample_dependency_workflow sample_project_scale_benchmark -- --ignored --nocapture`.
+  The regular sample workflow test also checks reimport fingerprints and staged
+  dependency relinking against the checked-in OBJ and MTL files.
+
 - **B04 · High · Per asset mesh and texture limits.** [Meshes](../crates/gana_core/src/mesh.rs) allow 200,000 vertices and 300,000 triangles. [Textures](../crates/gana_core/src/texture.rs) limit the side to 1024 and payload to 8 MiB. Evaluate tiled textures, mip streaming and mesh sections with stable asset identity. Measure peak decode memory and visible quality on large valid assets.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 

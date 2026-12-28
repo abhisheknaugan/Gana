@@ -20,6 +20,8 @@ support disk-backed impact queries. Registry snapshots share unchanged shards.
 Snapshot operations run in the background. Editable registry residency and
 representative project validation remain open under B03. A synthetic
 250,000-asset layered graph now exercises snapshot edits and disk queries.
+The checked-in sample workflow covers source decoding, watching and relinking.
+A filesystem benchmark covers 1,000 replicated models with shared dependencies.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

@@ -1,5 +1,11 @@
 # Gana architecture
 
+The asset workflow regression uses checked-in OBJ, MTL and texture sources in a
+temporary project. It verifies watcher impact, changed import fingerprints and
+dependency relinking across independent registry snapshots. A separate release
+benchmark exercises real filesystem operations on 1,000 replicated models.
+Shared small dependencies limit its usefulness for production memory estimates.
+
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
 Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.

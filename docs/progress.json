@@ -876,6 +876,11 @@
             "evidence": "crates/gana_assets/src/asset_watch.rs#shared_watch_keeps_its_original_registry_snapshot"
           },
           {
+            "name": "Validate sample source edits and dependency relinking",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/sample_dependency_workflow.rs#sample_models_reimport_after_material_edits"
+          },
+          {
             "name": "Isolate registry edits with shared shards",
             "status": "done",
             "evidence": "crates/gana_assets/src/registry.rs#registry_snapshots_isolate_paths_edges_and_serialization"
