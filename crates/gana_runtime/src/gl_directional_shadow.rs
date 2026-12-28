@@ -29,6 +29,14 @@ pub struct GlShadowApi {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DirectionalShadow {
     pub clip: [f32; 16],
+    pub cascades: Option<DirectionalShadowCascades>,
+}
+
+/// Three orthographic projections stored in horizontal atlas tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DirectionalShadowCascades {
+    pub clips: [[f32; 16]; 3],
+    pub splits: [f32; 3],
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -100,7 +108,34 @@ impl DirectionalShadow {
         if !clip.iter().all(|v| v.is_finite()) {
             return Err("Shadow projection overflow".into());
         }
-        Ok(Self { clip })
+        Ok(Self {
+            clip,
+            cascades: None,
+        })
+    }
+
+    /// Stable, camera-centered cascades with increasing world-space coverage.
+    pub fn camera_cascaded(
+        center: [f32; 3],
+        direction: [f32; 3],
+        resolution: u32,
+    ) -> Result<Self, String> {
+        let splits = [12., 45., 180.];
+        let mut clips = [[0.; 16]; 3];
+        for (i, split) in splits.into_iter().enumerate() {
+            clips[i] = Self::camera_local(
+                center,
+                direction,
+                split * 1.2,
+                (split * 2.).max(200.),
+                resolution,
+            )?
+            .clip;
+        }
+        Ok(Self {
+            clip: clips[0],
+            cascades: Some(DirectionalShadowCascades { clips, splits }),
+        })
     }
 }
 
@@ -110,6 +145,7 @@ pub struct GlDirectionalShadow {
     framebuffer: u32,
     texture: u32,
     resolution: u32,
+    tiles: u32,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -120,6 +156,27 @@ impl GlDirectionalShadow {
         api: GlShadowApi,
         textures: GlTextureApi,
         resolution: u32,
+    ) -> Result<Self, String> {
+        unsafe { Self::with_tiles(api, textures, resolution, 1) }
+    }
+
+    /// Allocate a horizontal atlas for the three camera cascades.
+    ///
+    /// # Safety
+    /// The APIs must belong to the context current through destruction.
+    pub unsafe fn new_cascaded(
+        api: GlShadowApi,
+        textures: GlTextureApi,
+        resolution: u32,
+    ) -> Result<Self, String> {
+        unsafe { Self::with_tiles(api, textures, resolution, 3) }
+    }
+
+    unsafe fn with_tiles(
+        api: GlShadowApi,
+        textures: GlTextureApi,
+        resolution: u32,
+        tiles: u32,
     ) -> Result<Self, String> {
         if !matches!(resolution, 512 | 1024 | 2048) {
             return Err("Unsupported shadow resolution".into());
@@ -146,7 +203,7 @@ impl GlDirectionalShadow {
                 TEXTURE_2D,
                 0,
                 0x81a6,
-                resolution as i32,
+                (resolution * tiles) as i32,
                 resolution as i32,
                 0,
                 0x1902,
@@ -185,6 +242,7 @@ impl GlDirectionalShadow {
             framebuffer,
             texture,
             resolution,
+            tiles,
             _thread: PhantomData,
         })
     }
@@ -193,17 +251,50 @@ impl GlDirectionalShadow {
         self.resolution
     }
 
+    pub fn payload_bytes(&self) -> usize {
+        self.resolution as usize * self.resolution as usize * self.tiles as usize * 4
+    }
+
+    pub fn is_cascaded(&self) -> bool {
+        self.tiles == 3
+    }
+
     /// Restore framebuffer and viewport even when the depth submission fails.
     pub fn render<T>(&self, draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        if self.tiles != 1 {
+            return Err("Use render_tiles for a shadow atlas".into());
+        }
+        let mut draw = Some(draw);
+        let mut result = None;
+        self.render_tiles(|_| {
+            result = Some(draw
+                .take()
+                .ok_or("Single shadow draw used with an atlas")?(
+            )?);
+            Ok(())
+        })?;
+        result.ok_or_else(|| "Missing shadow draw".into())
+    }
+
+    /// Clear the atlas once, then draw each tile with its own viewport.
+    pub fn render_tiles(
+        &self,
+        mut draw: impl FnMut(usize) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut framebuffer = 0;
         let mut viewport = [0; 4];
         let mut depth_mask = 0;
         let depth_enabled;
+        let scissor_enabled;
         unsafe {
             (self.api.get_integer)(0x8ca6, &mut framebuffer);
             (self.api.get_integer)(0x0ba2, viewport.as_mut_ptr());
             (self.api.get_boolean)(0x0b72, &mut depth_mask);
             depth_enabled = (self.api.is_enabled)(0x0b71) != 0;
+            scissor_enabled = (self.api.is_enabled)(0x0c11) != 0;
+            if scissor_enabled {
+                (self.api.disable)(0x0c11);
+            }
             (self.api.enable)(0x0b71);
             (self.api.depth_mask)(1);
             (self.textures.active_texture)(0x84c0 + SHADOW_TEXTURE_UNIT);
@@ -213,13 +304,29 @@ impl GlDirectionalShadow {
             (self.api.viewport)(0, 0, self.resolution as i32, self.resolution as i32);
             (self.api.clear)(0x0100);
         }
-        let result = draw();
+        let result = (|| {
+            for tile in 0..self.tiles {
+                unsafe {
+                    (self.api.viewport)(
+                        (tile * self.resolution) as i32,
+                        0,
+                        self.resolution as i32,
+                        self.resolution as i32,
+                    )
+                };
+                draw(tile as usize)?;
+            }
+            Ok(())
+        })();
         unsafe {
             (self.api.bind_framebuffer)(FRAMEBUFFER, framebuffer as u32);
             (self.api.viewport)(viewport[0], viewport[1], viewport[2], viewport[3]);
             (self.api.depth_mask)(depth_mask);
             if !depth_enabled {
                 (self.api.disable)(0x0b71);
+            }
+            if scissor_enabled {
+                (self.api.enable)(0x0c11);
             }
         }
         result
@@ -256,5 +363,32 @@ mod tests {
         assert!(a.clip[6] < 0.); // light-facing points have smaller clip depth
         assert!(DirectionalShadow::camera_local([0.; 3], [0.; 3], 1., 1., 1).is_err());
         assert!(DirectionalShadow::camera_local([f32::NAN; 3], [0., 1., 0.], 1., 1., 1).is_err());
+    }
+
+    #[test]
+    fn cascades_cover_their_distance_and_keep_distinct_texel_scales() {
+        let center = [2., 3., 4.];
+        let shadow = DirectionalShadow::camera_cascaded(center, [0.2, 1., 0.3], 1024).unwrap();
+        let cascades = shadow.cascades.unwrap();
+        assert_eq!(shadow.clip, cascades.clips[0]);
+        for (clip, split) in cascades.clips.into_iter().zip(cascades.splits) {
+            for axis in 0..3 {
+                for sign in [-1., 1.] {
+                    let mut point = center;
+                    point[axis] += split * sign;
+                    for row in 0..3 {
+                        let p = clip[12 + row]
+                            + (0..3)
+                                .map(|col| clip[col * 4 + row] * point[col])
+                                .sum::<f32>();
+                        assert!(p.abs() < 1.0, "split {split}, row {row}, coordinate {p}");
+                    }
+                }
+            }
+        }
+        let x_scale =
+            |clip: [f32; 16]| (clip[0].powi(2) + clip[4].powi(2) + clip[8].powi(2)).sqrt();
+        assert!(x_scale(cascades.clips[0]) > x_scale(cascades.clips[2]));
+        assert!(DirectionalShadow::camera_cascaded(center, [0.; 3], 1024).is_err());
     }
 }

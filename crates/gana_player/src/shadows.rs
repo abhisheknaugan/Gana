@@ -136,7 +136,7 @@ struct ShadowViewKey {
 /// sampling, so cached depth always matches its transform.
 fn stable_shadow_eye(eye: [f32; 3], resolution: u32) -> [f32; 3] {
     let texels_per_step = 32.;
-    let step = 160. * texels_per_step / f64::from(resolution);
+    let step = 28.8 * texels_per_step / f64::from(resolution);
     eye.map(|v| ((f64::from(v) / step).round() * step) as f32)
 }
 
@@ -153,7 +153,7 @@ pub struct PlayerShadows {
     target: Option<GlDirectionalShadow>,
     depth: GlMaterialProgram,
     scene: GlSceneRenderer,
-    terrain: SceneTerrain,
+    terrain: [SceneTerrain; 3],
     vegetation: Option<GlVegetationRenderer>,
     cached: Option<CachedShadow>,
     reuse_count: u64,
@@ -191,10 +191,10 @@ impl PlayerShadows {
     ) -> PlayerGpuMemory {
         let main = scene.memory();
         let shadow = self.scene.memory();
-        let depth = self.target.as_ref().map_or(0, |target| {
-            let size = target.resolution() as usize;
-            size.saturating_mul(size).saturating_mul(4)
-        });
+        let depth = self
+            .target
+            .as_ref()
+            .map_or(0, GlDirectionalShadow::payload_bytes);
         let shadow_vegetation = self.vegetation.as_ref().map(|v| v.memory());
         let vegetation = vegetation.map(|v| v.memory());
         let vegetation_bytes =
@@ -237,7 +237,11 @@ impl PlayerShadows {
             target: None,
             depth: unsafe { GlMaterialProgram::new_depth(material)? },
             scene,
-            terrain: SceneTerrain::with_frame_budgets(32, 16, 64)?,
+            terrain: [
+                SceneTerrain::with_frame_budgets(32, 16, 64)?,
+                SceneTerrain::with_frame_budgets(32, 16, 64)?,
+                SceneTerrain::with_frame_budgets(32, 16, 64)?,
+            ],
             vegetation: None,
             cached: None,
             reuse_count: 0,
@@ -276,18 +280,25 @@ impl PlayerShadows {
         {
             // Release the old map only after the replacement is complete.
             self.cached = None;
-            self.target =
-                Some(unsafe { GlDirectionalShadow::new(self.api, self.textures, resolution)? });
+            self.target = Some(
+                match unsafe {
+                    GlDirectionalShadow::new_cascaded(self.api, self.textures, resolution)
+                } {
+                    Ok(target) => target,
+                    Err(error) => {
+                        eprintln!("Cascaded shadow allocation failed, using one map: {error}");
+                        unsafe { GlDirectionalShadow::new(self.api, self.textures, resolution)? }
+                    }
+                },
+            );
         }
-        let forward = camera.forward();
         let shadow_eye = stable_shadow_eye(frame.eye, resolution);
-        let center = std::array::from_fn(|i| shadow_eye[i] + forward[i] * 20.);
-        let shadow =
-            DirectionalShadow::camera_local(center, lighting.direction, 80., 200., resolution)?;
-        let depth_frame = MaterialFrame {
-            eye: shadow_eye,
-            view_projection: shadow.clip,
-            ..*frame
+        let target = self.target.as_ref().unwrap();
+        let shadow = if target.is_cascaded() {
+            DirectionalShadow::camera_cascaded(shadow_eye, lighting.direction, resolution)?
+        } else {
+            let center = std::array::from_fn(|i| shadow_eye[i] + camera.forward()[i] * 20.);
+            DirectionalShadow::camera_local(center, lighting.direction, 80., 200., resolution)?
         };
         let mut view = camera.terrain_view(110., 2., 16, 65536)?;
         view.camera = shadow_eye;
@@ -302,7 +313,6 @@ impl PlayerShadows {
                 .as_ref()
                 .map(|textures| textures.revision()),
         };
-        let target = self.target.as_ref().unwrap();
         if self.cached.as_ref().is_some_and(|cache| {
             cache.view == key
                 && cache
@@ -316,7 +326,19 @@ impl PlayerShadows {
         // A failed or partial submission must never leave an old key attached
         // to the newly cleared texture.
         self.cached = None;
-        let settled = target.render(|| {
+        let mut settled = true;
+        target.render_tiles(|tile| {
+            let clip = shadow.cascades.map_or(shadow.clip, |c| c.clips[tile]);
+            let depth_frame = MaterialFrame {
+                eye: shadow_eye,
+                view_projection: clip,
+                ..*frame
+            };
+            view.view_projection = clip;
+            if let Some(cascades) = shadow.cascades {
+                view.radius = cascades.splits[tile] * 1.2;
+                view.lod.viewport_height = resolution;
+            }
             let terrain;
             let mut vegetation_settled = true;
             match &mut source {
@@ -324,7 +346,7 @@ impl PlayerShadows {
                     if let Some(virtual_textures) = virtual_textures.as_deref_mut() {
                         (_, terrain, _) = self.scene.render_world_virtual(
                             scene,
-                            &mut self.terrain,
+                            &mut self.terrain[tile],
                             gana_runtime::GlVirtualWorldView {
                                 terrain: view,
                                 material: &depth_frame,
@@ -341,7 +363,7 @@ impl PlayerShadows {
                     } else {
                         (_, terrain) = self.scene.render_world(
                             scene,
-                            &mut self.terrain,
+                            &mut self.terrain[tile],
                             view,
                             textures,
                             &self.depth,
@@ -350,10 +372,10 @@ impl PlayerShadows {
                     }
                 }
                 ShadowSource::Session(session) => {
-                    if let Some(virtual_textures) = virtual_textures {
+                    if let Some(virtual_textures) = virtual_textures.as_deref_mut() {
                         (_, terrain, _) = self.scene.render_world_virtual(
                             session.scene(),
-                            &mut self.terrain,
+                            &mut self.terrain[tile],
                             gana_runtime::GlVirtualWorldView {
                                 terrain: view,
                                 material: &depth_frame,
@@ -370,7 +392,7 @@ impl PlayerShadows {
                     } else {
                         (_, terrain) = self.scene.render_world_filtered(
                             session.scene(),
-                            &mut self.terrain,
+                            &mut self.terrain[tile],
                             GlWorldView {
                                 terrain: view,
                                 material: &depth_frame,
@@ -403,10 +425,11 @@ impl PlayerShadows {
                     }
                 }
             }
-            Ok(terrain.loaded_chunks == 0
+            settled &= terrain.loaded_chunks == 0
                 && terrain.rebuilt_chunks == 0
                 && terrain.removed_chunks == 0
-                && vegetation_settled)
+                && vegetation_settled;
+            Ok(())
         })?;
         self.refresh_count = self.refresh_count.saturating_add(1);
         if settled {
@@ -471,7 +494,7 @@ mod tests {
     #[test]
     fn shadow_grid_reuses_nearby_views_and_moves_at_boundaries() {
         let resolution = 1024;
-        let step = 160. * 32. / resolution as f32;
+        let step = 28.8 * 32. / resolution as f32;
         let eye = [1., 2., 3.];
         let stable = stable_shadow_eye(eye, resolution);
         let nearby = stable_shadow_eye([eye[0] + step * 0.01, eye[1], eye[2]], resolution);
@@ -479,8 +502,7 @@ mod tests {
         let moved = stable_shadow_eye([eye[0] + step * 2., eye[1], eye[2]], resolution);
         assert_ne!(stable, moved);
         let project = |eye: [f32; 3]| {
-            let center = [eye[0], eye[1], eye[2] + 20.];
-            DirectionalShadow::camera_local(center, [0.2, -1., 0.3], 80., 200., resolution).unwrap()
+            DirectionalShadow::camera_cascaded(eye, [0.2, -1., 0.3], resolution).unwrap()
         };
         assert_eq!(project(stable), project(nearby));
         assert_ne!(project(stable), project(moved));
@@ -489,11 +511,11 @@ mod tests {
     #[test]
     fn moving_shadow_anchor_stays_near_camera_and_reuses_views() {
         for resolution in [512, 1024, 2048, 4096] {
-            let step = 160. * 32. / resolution as f32;
+            let step = 28.8 * 32. / resolution as f32;
             let mut previous = None;
             let mut reuses = 0;
             for frame in 0..180 {
-                let eye = [frame as f32 * (300. / 179.), 1.3, -2.1];
+                let eye = [frame as f32 * (30. / 179.), 1.3, -2.1];
                 let anchor = stable_shadow_eye(eye, resolution);
                 assert!(eye
                     .iter()
@@ -525,10 +547,8 @@ mod tests {
                 } else {
                     eye
                 };
-                let center = [eye[0], eye[1], eye[2] + 20.];
                 let projection =
-                    DirectionalShadow::camera_local(center, [0.2, -1., 0.3], 80., 200., 1024)
-                        .unwrap();
+                    DirectionalShadow::camera_cascaded(eye, [0.2, -1., 0.3], 1024).unwrap();
                 if previous == Some((eye, projection)) {
                     hits += 1;
                 }

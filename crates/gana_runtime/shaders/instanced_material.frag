@@ -70,6 +70,10 @@ uniform int has_occlusion;
 uniform int shadow_enabled;
 uniform sampler2D shadow_map;
 uniform mat4 shadow_clip;
+uniform mat4 shadow_clip1;
+uniform mat4 shadow_clip2;
+uniform vec3 shadow_splits;
+uniform int shadow_cascade_count;
 const float PI = 3.14159265359;
 // Resolve each bilinear tap independently so filtering crosses page boundaries.
 vec4 virtual_texel(ivec2 p, int mip, sampler2D atlas, sampler2D table, vec3 info, vec3 settings) {
@@ -325,32 +329,60 @@ bool clustered_lights(inout vec3 direct, vec3 n, vec3 v, vec3 base, float r, flo
     }
     return true;
 }
-float directional_visibility(vec3 n, vec3 l) {
-    if (shadow_enabled == 0) return 1.0;
-    vec4 p = shadow_clip * vec4(world_position, 1.0);
+float shadow_visibility(mat4 clip, int tile, vec3 n, vec3 l, vec3 world_dx, vec3 world_dy) {
+    vec4 p = clip * vec4(world_position, 1.0);
     vec3 q = p.xyz / p.w * 0.5 + 0.5;
-    vec3 dx = dFdx(q);
-    vec3 dy = dFdy(q);
+    // The projections are orthographic. Transform world derivatives separately
+    // so neighboring pixels may safely select different cascades.
+    vec3 dx = (clip * vec4(world_dx, 0.0)).xyz * 0.5;
+    vec3 dy = (clip * vec4(world_dy, 0.0)).xyz * 0.5;
     float det = dx.x * dy.y - dx.y * dy.x;
     vec2 slope = abs(det) > 1e-12
         ? vec2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dx.z * dy.x) / det
         : vec2(0.0);
     if (any(lessThan(q, vec3(0))) || any(greaterThan(q, vec3(1)))) return 1.0;
-    float bias = max(0.00035, 0.0015 * (1.0 - max(dot(n, l), 0.0)));
-    vec2 size = vec2(textureSize(shadow_map, 0));
+    vec2 atlas_size = vec2(textureSize(shadow_map, 0));
+    float tiles = float(shadow_cascade_count);
+    vec2 size = vec2(atlas_size.x / tiles, atlas_size.y);
     vec2 texel = 1.0 / size;
+    vec3 xrow = vec3(clip[0][0], clip[1][0], clip[2][0]);
+    vec3 zrow = vec3(clip[0][2], clip[1][2], clip[2][2]);
+    float depth_per_texel = length(zrow) / max(size.x * length(xrow), 0.000001);
+    float bias = max(0.000002, depth_per_texel * (0.5 + 1.5 * (1.0 - clamp(dot(n, l), 0.0, 1.0))));
     float visible = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             vec2 uv = clamp(q.xy + vec2(x, y) * texel, vec2(0.0), vec2(1.0) - texel * 0.5);
             vec2 center = (floor(uv * size) + 0.5) * texel;
-            float depth = texture(shadow_map, center).r;
+            vec2 atlas_uv = (center + vec2(float(tile), 0.0)) / vec2(tiles, 1.0);
+            float depth = texture(shadow_map, atlas_uv).r;
             float receiver = q.z + dot(slope, center - q.xy);
             visible += receiver - bias <= depth ? 1.0 : 0.0;
         }
     }
     float edge = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
     return mix(1.0, visible / 9.0, smoothstep(0.0, 0.06, edge));
+}
+float directional_visibility(vec3 n, vec3 l) {
+    if (shadow_enabled == 0) return 1.0;
+    vec3 dx = dFdx(world_position), dy = dFdy(world_position);
+    if (shadow_cascade_count < 2) return shadow_visibility(shadow_clip, 0, n, l, dx, dy);
+    float distance_to_eye = length(world_position - eye_position);
+    if (distance_to_eye >= shadow_splits.z) return 1.0;
+    if (distance_to_eye < shadow_splits.x) {
+        float a = shadow_visibility(shadow_clip, 0, n, l, dx, dy);
+        float blend = smoothstep(shadow_splits.x * 0.9, shadow_splits.x, distance_to_eye);
+        if (blend <= 0.0) return a;
+        return mix(a, shadow_visibility(shadow_clip1, 1, n, l, dx, dy), blend);
+    }
+    if (distance_to_eye < shadow_splits.y) {
+        float a = shadow_visibility(shadow_clip1, 1, n, l, dx, dy);
+        float blend = smoothstep(shadow_splits.y * 0.9, shadow_splits.y, distance_to_eye);
+        if (blend <= 0.0) return a;
+        return mix(a, shadow_visibility(shadow_clip2, 2, n, l, dx, dy), blend);
+    }
+    float a = shadow_visibility(shadow_clip2, 2, n, l, dx, dy);
+    return mix(a, 1.0, smoothstep(shadow_splits.z * 0.9, shadow_splits.z, distance_to_eye));
 }
 void main() {
     vec4 base = base_color * ((virtual_mask & 1) != 0 ? virtual_sample(uv, base_map, virtual_table, virtual_sizes[0], virtual_settings[0]) : (has_base != 0 ? texture(base_map, uv) : vec4(1)));

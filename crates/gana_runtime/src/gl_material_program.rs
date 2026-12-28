@@ -163,7 +163,7 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 74] = [
+const UNIFORMS: [&str; 78] = [
     "reflection_probe_atlas",
     "reflection_probe_enabled",
     "reflection_probe_center",
@@ -179,6 +179,10 @@ const UNIFORMS: [&str; 74] = [
     "shadow_enabled",
     "shadow_map",
     "shadow_clip",
+    "shadow_clip1",
+    "shadow_clip2",
+    "shadow_splits",
+    "shadow_cascade_count",
     "cluster_enabled",
     "cluster_origin",
     "cluster_cell_size",
@@ -477,6 +481,14 @@ impl GlMaterialProgram {
             }
             let shadow = self.shadow.get();
             (self.api.uniform_1i)(self.location("shadow_enabled"), i32::from(shadow.is_some()));
+            (self.api.uniform_1i)(
+                self.location("shadow_cascade_count"),
+                if shadow.and_then(|s| s.cascades).is_some() {
+                    3
+                } else {
+                    1
+                },
+            );
             if let Some(shadow) = shadow {
                 (self.api.uniform_matrix_4fv)(
                     self.location("shadow_clip"),
@@ -484,6 +496,19 @@ impl GlMaterialProgram {
                     0,
                     shadow.clip.as_ptr(),
                 );
+                if let Some(cascades) = shadow.cascades {
+                    for (name, clip) in [
+                        ("shadow_clip1", &cascades.clips[1]),
+                        ("shadow_clip2", &cascades.clips[2]),
+                    ] {
+                        (self.api.uniform_matrix_4fv)(self.location(name), 1, 0, clip.as_ptr());
+                    }
+                    (self.api.uniform_3fv)(
+                        self.location("shadow_splits"),
+                        1,
+                        cascades.splits.as_ptr(),
+                    );
+                }
             }
             (self.api.uniform_matrix_4fv)(
                 self.location("view_projection"),

@@ -1,5 +1,7 @@
 # Development roadmap
 
+Runtime directional shadows now use three distance cascades. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) tracks GPU cost and visual qualification still required.
+
 The active direction is the [engineering reform](engineering-reform.md). Its [goal register](engineering-goals.tsv) tracks construction, integration and qualification. The V1 material below is retained for historical reference.
 
 Direct material lighting now uses height-correlated Smith GGX and filtered

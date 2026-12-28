@@ -216,7 +216,8 @@ pub use fragments::{FragmentAssembler, Fragmenter};
 pub use gl_camera_clusters::{GlCameraClusterAction, GlCameraClusterConfig, GlCameraClusterStats};
 pub use gl_clustered_lights::{GlClusterApi, GlClusteredLights};
 pub use gl_directional_shadow::{
-    DirectionalShadow, GlDirectionalShadow, GlShadowApi, SHADOW_TEXTURE_UNIT,
+    DirectionalShadow, DirectionalShadowCascades, GlDirectionalShadow, GlShadowApi,
+    SHADOW_TEXTURE_UNIT,
 };
 pub use gl_frame_timer::{GlFrameTimer, GlFrameTimerApi};
 pub use gl_hdr_target::{GlHdrTarget, GlHdrTargetApi};

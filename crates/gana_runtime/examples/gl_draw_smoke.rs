@@ -108,6 +108,7 @@ mod windows {
         fn wglDeleteContext(context: Handle) -> i32;
         fn wglGetProcAddress(name: *const u8) -> *const c_void;
         fn glGetError() -> u32;
+        fn glFinish();
         fn glEnable(cap: u32);
         fn glDisable(cap: u32);
         fn glDrawArrays(mode: u32, first: i32, count: i32);
@@ -336,7 +337,7 @@ mod windows {
         let data = MeshDrawData::from_mesh(&mesh)?;
         let mut meshes = unsafe { GlMeshDevice::new(api, 4096) };
         meshes.upload(1, &data)?;
-        let mut instances = unsafe { GlInstanceDevice::new(api, 4096) };
+        let mut instances = unsafe { GlInstanceDevice::new(api, 1 << 20) };
         let key = InstanceBufferKey {
             mesh: 1,
             material: None,
@@ -1780,6 +1781,7 @@ mod windows {
             clip: [
                 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.,
             ],
+            cascades: None,
         };
         let caster = [RenderBatch {
             instances: vec![RenderInstance {
@@ -1854,6 +1856,165 @@ mod windows {
         if samples[0][1] < samples[1][1].saturating_add(30) {
             return Err(format!("Directional shadow readback failed: {samples:?}"));
         }
+        // Distinct atlas tiles must be selected by distance without sampling
+        // their neighbors. Leave the middle tile clear.
+        let updates = tracker.update(&caster);
+        submit_instance_updates(&mut instances, &pack_instance_updates(&caster, &updates)?)?;
+        let atlas = unsafe {
+            gana_runtime::GlDirectionalShadow::new_cascaded(shadow_api, texture_api, 512)?
+        };
+        atlas.render_tiles(|tile| {
+            if tile == 1 {
+                return Ok(());
+            }
+            depth.bind_frame(&MaterialFrame {
+                view_projection: shadow.clip,
+                ..frame
+            })?;
+            draw.draw_batches(&meshes, &instances, &caster, |_, range, material| {
+                let surface =
+                    gana_runtime::resolve_render_surface(&textured, range.material, material);
+                depth.bind_surface(surface, textures.bind_surface(&textured, surface)?)
+            })?;
+            depth.unbind();
+            textures.unbind_surface()
+        })?;
+        atlas.bind_sampling();
+        let updates = tracker.update(&textured_batches);
+        submit_instance_updates(
+            &mut instances,
+            &pack_instance_updates(&textured_batches, &updates)?,
+        )?;
+        let cascades = gana_runtime::DirectionalShadow {
+            cascades: Some(gana_runtime::DirectionalShadowCascades {
+                clips: [shadow.clip; 3],
+                splits: [4., 8., 12.],
+            }),
+            ..shadow
+        };
+        let mut cascade_samples = [[[0u8; 4]; 2]; 5];
+        for (i, distance) in [3., 3.8, 6., 10., 13.].into_iter().enumerate() {
+            let view = MaterialFrame {
+                eye: [0., 0., distance],
+                ..frame
+            };
+            for (j, binding) in [None, Some(cascades)].into_iter().enumerate() {
+                material_program.set_directional_shadow(binding);
+                material_program.bind_frame(&view)?;
+                unsafe {
+                    glClear(0x4000);
+                }
+                draw.draw_batches(
+                    &meshes,
+                    &instances,
+                    &textured_batches,
+                    |_, range, material| {
+                        let surface = gana_runtime::resolve_render_surface(
+                            &textured,
+                            range.material,
+                            material,
+                        );
+                        material_program
+                            .bind_surface(surface, textures.bind_surface(&textured, surface)?)
+                    },
+                )?;
+                unsafe {
+                    glReadPixels(
+                        64,
+                        64,
+                        1,
+                        1,
+                        0x1908,
+                        0x1401,
+                        cascade_samples[i][j].as_mut_ptr().cast(),
+                    );
+                }
+            }
+        }
+        if [0, 3]
+            .into_iter()
+            .any(|i| cascade_samples[i][0][1] < cascade_samples[i][1][1].saturating_add(30))
+            || [2, 4]
+                .into_iter()
+                .any(|i| cascade_samples[i][0][1].abs_diff(cascade_samples[i][1][1]) > 2)
+        {
+            return Err(format!(
+                "Shadow cascade atlas selection failed: {cascade_samples:?}"
+            ));
+        }
+        let blended = cascade_samples[1][1][1];
+        let shadowed = cascade_samples[0][1][1];
+        if blended <= shadowed + 3 || blended >= cascade_samples[0][0][1].saturating_sub(3) {
+            return Err(format!("Shadow cascade blend failed: {cascade_samples:?}"));
+        }
+        if std::env::args().any(|arg| arg == "--shadow-benchmark") {
+            // Fixed synthetic geometry and identical projections isolate submission
+            // and depth rendering costs. glFinish includes CPU and GPU time.
+            let mut batch = caster[0].clone();
+            batch.instances = (0..1024)
+                .map(|i| RenderInstance {
+                    object: i + 1,
+                    world: Affine::from_transform(&Transform {
+                        position: [
+                            (i % 32) as f32 / 16. - 0.96875,
+                            (i / 32) as f32 / 16. - 0.96875,
+                            0.5,
+                        ],
+                        scale: [0.025, 0.025, 1.],
+                        ..Default::default()
+                    }),
+                })
+                .collect();
+            let batches = [batch];
+            let updates = tracker.update(&batches);
+            submit_instance_updates(&mut instances, &pack_instance_updates(&batches, &updates)?)?;
+            let mut times = [Vec::new(), Vec::new()];
+            for iteration in 0..12 {
+                for mode in if iteration % 2 == 0 { [0, 1] } else { [1, 0] } {
+                    let mut render = || {
+                        depth.bind_frame(&MaterialFrame {
+                            view_projection: shadow.clip,
+                            ..frame
+                        })?;
+                        draw.draw_batches(&meshes, &instances, &batches, |_, range, material| {
+                            let surface = gana_runtime::resolve_render_surface(
+                                &textured,
+                                range.material,
+                                material,
+                            );
+                            depth.bind_surface(surface, textures.bind_surface(&textured, surface)?)
+                        })?;
+                        depth.unbind();
+                        textures.unbind_surface()
+                    };
+                    unsafe {
+                        glFinish();
+                    }
+                    let start = std::time::Instant::now();
+                    if mode == 0 {
+                        shadow_target.render(render)?;
+                    } else {
+                        atlas.render_tiles(|_| render())?;
+                    }
+                    unsafe {
+                        glFinish();
+                    }
+                    if iteration >= 2 {
+                        times[mode].push(start.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+            }
+            for (mode, samples) in times.iter_mut().enumerate() {
+                samples.sort_by(f64::total_cmp);
+                println!("Synthetic shadow {} tile(s), 1024 instances, synchronized CPU and GPU median {:.3} ms, max {:.3} ms", if mode == 0 { 1 } else { 3 }, samples[5], samples[9]);
+            }
+            let updates = tracker.update(&textured_batches);
+            submit_instance_updates(
+                &mut instances,
+                &pack_instance_updates(&textured_batches, &updates)?,
+            )?;
+        }
+        material_program.set_directional_shadow(None);
         let cutout = Mesh::new(
             vec![[-0.6, -0.6, 0.], [0.6, -0.6, 0.], [0., 0.6, 0.]],
             vec![[0, 1, 2]],
