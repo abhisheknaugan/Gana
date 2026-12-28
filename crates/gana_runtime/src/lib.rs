@@ -36,6 +36,7 @@ mod gl_instance_device;
 mod gl_instanced_draw;
 mod gl_material_program;
 mod gl_mesh_device;
+mod gl_reflection_probe;
 mod gl_scene_renderer;
 mod gl_scene_state;
 mod gl_scene_virtual_textures;
@@ -223,6 +224,7 @@ pub use gl_instance_device::{GlInstanceApi, GlInstanceDevice};
 pub use gl_instanced_draw::{GlDrawApi, GlDrawStats, GlInstancedDraw};
 pub use gl_material_program::{GlMaterialApi, GlMaterialProgram, MaterialFrame};
 pub use gl_mesh_device::GlMeshDevice;
+pub use gl_reflection_probe::{GlReflectionProbe, GlReflectionScene, ReflectionProbeSettings};
 pub use gl_scene_renderer::{
     GlCulledSceneFrame, GlHlodWorldView, GlOrderedWorldView, GlProjectedSurfaceBindings,
     GlSceneFrame, GlSceneMemory, GlSceneMeshRetention, GlScenePass, GlSceneRenderer, GlSceneView,

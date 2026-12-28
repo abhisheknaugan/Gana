@@ -301,6 +301,7 @@ crates/gana_runtime/src/gl_instanced_draw.rs	render
 crates/gana_runtime/src/gl_material_program.rs	render
 crates/gana_runtime/src/gl_mesh_device.rs	render
 crates/gana_runtime/src/gl_mip_texture_device.rs	render
+crates/gana_runtime/src/gl_reflection_probe.rs	render
 crates/gana_runtime/src/gl_scene_renderer.rs	render
 crates/gana_runtime/src/gl_scene_state.rs	render
 crates/gana_runtime/src/gl_scene_virtual_textures.rs	render

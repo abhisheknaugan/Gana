@@ -129,6 +129,7 @@ pub struct GlMaterialProgram {
     program: u32,
     depth: bool,
     reflection_clouds: Option<crate::reflection_clouds::GlReflectionClouds>,
+    reflection_probe: std::cell::RefCell<Option<Rc<crate::GlReflectionProbe>>>,
     water_started: std::time::Instant,
     water_waves: std::cell::RefCell<Option<gana_core::WaterWaves>>,
     virtual_mask: std::cell::Cell<i32>,
@@ -162,7 +163,12 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 69] = [
+const UNIFORMS: [&str; 74] = [
+    "reflection_probe_atlas",
+    "reflection_probe_enabled",
+    "reflection_probe_center",
+    "reflection_probe_extents",
+    "reflection_probe_size",
     "reflection_clouds",
     "cloud_coverage",
     "water_surface",
@@ -235,6 +241,18 @@ const UNIFORMS: [&str; 69] = [
 ];
 
 impl GlMaterialProgram {
+    /// Install a captured probe for subsequent frames. An uncaptured probe
+    /// falls back to the procedural environment. Use the same GL context.
+    pub fn set_reflection_probe(
+        &self,
+        probe: Option<Rc<crate::GlReflectionProbe>>,
+    ) -> Result<Option<Rc<crate::GlReflectionProbe>>, String> {
+        if self.depth {
+            return Err("Depth programs cannot use reflection probes".into());
+        }
+        Ok(self.reflection_probe.replace(probe))
+    }
+
     pub(crate) fn is_depth(&self) -> bool {
         self.depth
     }
@@ -282,6 +300,7 @@ impl GlMaterialProgram {
             program,
             depth,
             reflection_clouds: None,
+            reflection_probe: std::cell::RefCell::new(None),
             water_started: std::time::Instant::now(),
             water_waves: std::cell::RefCell::new(None),
             virtual_mask: std::cell::Cell::new(0),
@@ -301,6 +320,10 @@ impl GlMaterialProgram {
             (api.use_program)(program);
             (api.uniform_1i)(
                 result.location("reflection_clouds"),
+                crate::reflection_clouds::REFLECTION_CLOUD_UNIT as i32,
+            );
+            (api.uniform_1i)(
+                result.location("reflection_probe_atlas"),
                 crate::reflection_clouds::REFLECTION_CLOUD_UNIT as i32,
             );
             (api.uniform_1i)(
@@ -419,10 +442,39 @@ impl GlMaterialProgram {
         frame.validate()?;
         self.check()?;
         unsafe {
-            if let Some(clouds) = &self.reflection_clouds {
+            let probe = self.reflection_probe.borrow();
+            let active_probe = probe.as_ref().and_then(|p| p.texture().map(|t| (p, t)));
+            if let Some((_, texture)) = active_probe {
+                (self.api.textures.active_texture)(
+                    0x84c0 + crate::reflection_clouds::REFLECTION_CLOUD_UNIT,
+                );
+                (self.api.textures.bind_texture)(0x0de1, texture);
+                (self.api.textures.active_texture)(0x84c0);
+            } else if let Some(clouds) = &self.reflection_clouds {
                 clouds.bind();
             }
             (self.api.use_program)(self.program);
+            (self.api.uniform_1i)(
+                self.location("reflection_probe_enabled"),
+                i32::from(active_probe.is_some()),
+            );
+            if let Some((probe, _)) = active_probe {
+                let settings = probe.settings();
+                (self.api.uniform_3fv)(
+                    self.location("reflection_probe_center"),
+                    1,
+                    settings.center.as_ptr(),
+                );
+                (self.api.uniform_3fv)(
+                    self.location("reflection_probe_extents"),
+                    1,
+                    settings.half_extents.as_ptr(),
+                );
+                (self.api.uniform_1f)(
+                    self.location("reflection_probe_size"),
+                    settings.face_size as f32,
+                );
+            }
             let shadow = self.shadow.get();
             (self.api.uniform_1i)(self.location("shadow_enabled"), i32::from(shadow.is_some()));
             if let Some(shadow) = shadow {

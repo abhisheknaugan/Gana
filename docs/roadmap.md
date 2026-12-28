@@ -2,6 +2,11 @@
 
 The active direction is the [engineering reform](engineering-reform.md). Its [goal register](engineering-goals.tsv) tracks construction, integration and qualification. The V1 material below is retained for historical reference.
 
+The OpenGL runtime now supports explicit HDR scene-probe capture and
+box-projected material reflections. Editor authoring, automatic scheduling,
+multiple probes and representative GPU qualification remain open under R03.
+See the [probe evidence](engineering-evidence/local-reflection-probes.md).
+
 Scene scale work has removed the historical aggregate byte and object ceilings.
 The [scene scale evidence](engineering-evidence/scene-scale.md) records the
 functional tests and remaining streaming work under W01.

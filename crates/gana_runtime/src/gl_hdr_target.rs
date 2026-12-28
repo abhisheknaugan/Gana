@@ -177,6 +177,35 @@ impl GlHdrTarget {
         }
     }
 
+    /// Bind a bounded viewport within this target. Clearing still affects the
+    /// entire attachment unless the caller also enables scissoring.
+    pub(crate) fn begin_region(&self, origin: [u32; 2], size: [u32; 2]) -> Result<(), String> {
+        if size.contains(&0)
+            || (0..2).any(|i| {
+                origin[i]
+                    .checked_add(size[i])
+                    .is_none_or(|n| n > self.size[i])
+            })
+        {
+            return Err("Invalid HDR target region".into());
+        }
+        self.begin()?;
+        unsafe {
+            (self.api.viewport)(
+                origin[0] as i32,
+                origin[1] as i32,
+                size[0] as i32,
+                size[1] as i32,
+            );
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(format!("HDR viewport error 0x{error:04x}"))
+        }
+    }
+
     /// Bind the default framebuffer and restore the output viewport.
     pub fn end(&self, output: [u32; 2]) -> Result<(), String> {
         if output.contains(&0) || output.iter().any(|v| *v > i32::MAX as u32) {

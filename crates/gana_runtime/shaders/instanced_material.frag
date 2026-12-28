@@ -30,6 +30,11 @@ uniform vec3 ground_color;
 uniform float environment_reflection;
 uniform float cloud_coverage;
 uniform sampler2D reflection_clouds;
+uniform sampler2D reflection_probe_atlas;
+uniform int reflection_probe_enabled;
+uniform vec3 reflection_probe_center;
+uniform vec3 reflection_probe_extents;
+uniform float reflection_probe_size;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
 uniform float surface_wetness;
@@ -182,7 +187,7 @@ vec3 water_environment(vec3 d) {
 vec3 specular_environment(vec3 d, float roughness, float metallic) {
     vec3 environment = mix(ground_color, sky_color, clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
     float detail = (1.0 - smoothstep(0.15, 0.7, roughness)) * mix(0.15, 1.0, metallic);
-    if (environment_reflection > 0.0 && cloud_coverage > 0.0 && detail > 0.001 && d.y > 0.015) {
+    if (reflection_probe_enabled == 0 && environment_reflection > 0.0 && cloud_coverage > 0.0 && detail > 0.001 && d.y > 0.015) {
         float longitude = abs(d.x) + abs(d.z) > 0.00001 ? atan(d.z, d.x) : 0.0;
         vec2 coord = vec2(longitude / 6.28318530718 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
         coord.y = clamp(coord.y, 0.5 / 128.0, 1.0 - 0.5 / 128.0);
@@ -198,6 +203,58 @@ vec3 specular_environment(vec3 d, float roughness, float metallic) {
         environment = mix(environment, cloud, density * detail * 0.94);
     }
     return environment;
+}
+// Match the six capture cameras in ReflectionProbeSettings. The atlas uses
+// bottom-left GL coordinates and clamps each tap to its own face.
+vec3 probe_sample(vec3 direction, float roughness) {
+    vec3 a = abs(direction);
+    vec2 p;
+    int face;
+    if (a.x >= a.y && a.x >= a.z) {
+        face = direction.x >= 0.0 ? 0 : 1;
+        p = vec2(direction.x >= 0.0 ? direction.z : -direction.z, direction.y) / max(a.x, 0.00001);
+    } else if (a.y >= a.z) {
+        face = direction.y >= 0.0 ? 2 : 3;
+        p = vec2(direction.x, direction.y >= 0.0 ? direction.z : -direction.z) / max(a.y, 0.00001);
+    } else {
+        face = direction.z >= 0.0 ? 4 : 5;
+        p = vec2(direction.z >= 0.0 ? -direction.x : direction.x, direction.y) / max(a.z, 0.00001);
+    }
+    vec2 uv = p * 0.5 + 0.5;
+    vec2 tile = vec2(float(face % 3), float(face / 3));
+    float inset = 0.5 / reflection_probe_size;
+    float radius = roughness * roughness * 0.08;
+    if (radius < inset) {
+        vec2 local = clamp(uv, vec2(inset), vec2(1.0 - inset));
+        return textureLod(reflection_probe_atlas, (tile + local) / vec2(3.0, 2.0), 0.0).rgb;
+    }
+    vec3 result = vec3(0.0);
+    for (int i = 0; i < 5; ++i) {
+        vec2 offset = i == 0 ? vec2(0.0) : i == 1 ? vec2(radius, 0.0)
+            : i == 2 ? vec2(-radius, 0.0) : i == 3 ? vec2(0.0, radius) : vec2(0.0, -radius);
+        vec2 local = clamp(uv + offset, vec2(inset), vec2(1.0 - inset));
+        result += textureLod(reflection_probe_atlas, (tile + local) / vec2(3.0, 2.0), 0.0).rgb
+            * (i == 0 ? 0.4 : 0.15);
+    }
+    return result;
+}
+vec3 local_reflection(vec3 fallback, vec3 direction, float roughness) {
+    if (reflection_probe_enabled == 0 || environment_reflection <= 0.0) return fallback;
+    vec3 relative = world_position - reflection_probe_center;
+    vec3 margin = reflection_probe_extents - abs(relative);
+    float edge = min(margin.x, min(margin.y, margin.z));
+    if (edge <= 0.0) return fallback;
+    vec3 distance_to_exit = vec3(1e8);
+    for (int i = 0; i < 3; ++i) {
+        if (abs(direction[i]) > 0.00001) {
+            float boundary = direction[i] > 0.0 ? reflection_probe_extents[i] : -reflection_probe_extents[i];
+            distance_to_exit[i] = (boundary - relative[i]) / direction[i];
+        }
+    }
+    float distance = min(distance_to_exit.x, min(distance_to_exit.y, distance_to_exit.z));
+    vec3 corrected = relative + direction * distance;
+    float blend_width = max(min(reflection_probe_extents.x, min(reflection_probe_extents.y, reflection_probe_extents.z)) * 0.1, 0.0001);
+    return mix(fallback, probe_sample(corrected, roughness), smoothstep(0.0, blend_width, edge));
 }
 vec3 direct_light(vec3 n, vec3 v, vec3 l, vec3 base, float r, float m, vec3 radiance) {
     float nl = max(dot(n, l), 0.0);
@@ -309,6 +366,7 @@ void main() {
     vec3 environment = water_surface != 0 && environment_reflection > 0.0
         ? water_environment(reflected) : specular_environment(reflected, r, m);
     environment = mix(environment, (sky_color + ground_color) * 0.5, r * r);
+    environment = local_reflection(environment, reflected, r);
     vec3 indirect = (ambient_color * hemisphere * base.rgb * (1.0 - m)
         + environment * fresnel * environment_reflection) * ao;
     vec3 lit = direct + indirect + emission;

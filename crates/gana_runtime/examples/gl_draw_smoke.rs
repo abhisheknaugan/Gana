@@ -1296,6 +1296,187 @@ mod windows {
         if reflection_pixels[1] <= reflection_pixels[0] + 20 {
             return Err("Environment reflection did not affect metal".into());
         }
+        let hdr_api = gana_runtime::GlHdrTargetApi {
+            gen_framebuffers: proc!(
+                "glGenFramebuffers",
+                unsafe extern "system" fn(i32, *mut u32)
+            ),
+            delete_framebuffers: proc!(
+                "glDeleteFramebuffers",
+                unsafe extern "system" fn(i32, *const u32)
+            ),
+            bind_framebuffer: proc!("glBindFramebuffer", unsafe extern "system" fn(u32, u32)),
+            framebuffer_texture_2d: proc!(
+                "glFramebufferTexture2D",
+                unsafe extern "system" fn(u32, u32, u32, u32, i32)
+            ),
+            check_framebuffer_status: proc!(
+                "glCheckFramebufferStatus",
+                unsafe extern "system" fn(u32) -> u32
+            ),
+            gen_renderbuffers: proc!(
+                "glGenRenderbuffers",
+                unsafe extern "system" fn(i32, *mut u32)
+            ),
+            delete_renderbuffers: proc!(
+                "glDeleteRenderbuffers",
+                unsafe extern "system" fn(i32, *const u32)
+            ),
+            bind_renderbuffer: proc!("glBindRenderbuffer", unsafe extern "system" fn(u32, u32)),
+            renderbuffer_storage: proc!(
+                "glRenderbufferStorage",
+                unsafe extern "system" fn(u32, u32, i32, i32)
+            ),
+            framebuffer_renderbuffer: proc!(
+                "glFramebufferRenderbuffer",
+                unsafe extern "system" fn(u32, u32, u32, u32)
+            ),
+            gen_textures: glGenTextures,
+            delete_textures: glDeleteTextures,
+            bind_texture: glBindTexture,
+            tex_image_2d: glTexImage2D,
+            tex_parameter_i: glTexParameteri,
+            viewport: glViewport,
+            get_error: glGetError,
+        };
+        let probe = std::rc::Rc::new(unsafe {
+            gana_runtime::GlReflectionProbe::new(
+                hdr_api,
+                gana_runtime::ReflectionProbeSettings {
+                    center: [0.; 3],
+                    half_extents: [10.; 3],
+                    face_size: 64,
+                    clip: [0.1, 100.],
+                },
+                64 * 64 * 6 * 12,
+            )?
+        });
+        probe.capture(
+            [128; 2],
+            || {
+                unsafe {
+                    glClearColor(0., 0., 0., 1.);
+                    glClear(0x4100);
+                }
+                Ok(())
+            },
+            |face, _| {
+                let emission = if face == 4 {
+                    [1., 0., 0.]
+                } else {
+                    [0., 0., 1.]
+                };
+                let source = gana_runtime::RenderSurface {
+                    material: Material {
+                        emissive: emission,
+                        ..plain.material
+                    },
+                    ..plain
+                };
+                material_program.bind_frame(&MaterialFrame {
+                    light_color: [0.; 3],
+                    ambient_color: [0.; 3],
+                    environment_reflection: 0.,
+                    ..frame
+                })?;
+                draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+                    let keys = textures.bind_surface(&textured, source)?;
+                    material_program.bind_surface(source, keys)
+                })?;
+                Ok(())
+            },
+        )?;
+        material_program.set_reflection_probe(Some(probe.clone()))?;
+        material_program.bind_frame(&MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [0.; 3],
+            environment_reflection: 1.,
+            ..frame
+        })?;
+        unsafe {
+            glClear(0x4100);
+        }
+        draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+            let keys = textures.bind_surface(&textured, metal)?;
+            material_program.bind_surface(metal, keys)
+        })?;
+        let mut reflected = [0u8; 4];
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, reflected.as_mut_ptr().cast());
+        }
+        if reflected[0] < 100 || reflected[2] > 30 {
+            return Err(format!(
+                "Scene reflection probe readback failed: {reflected:?}"
+            ));
+        }
+        // Capture a real scene through the same renderer used by the player.
+        let mut probe_scene = Scene::default();
+        let mesh_id =
+            probe_scene.add_asset(MeshAsset::new("reflector".into(), textured.clone())?)?;
+        probe_scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh_id),
+            name: "reflector".into(),
+            material: Some(Material {
+                base_color: [0., 0., 0., 1.],
+                emissive: [0., 0., 1.],
+                ..Default::default()
+            }),
+            transform: Transform {
+                position: [0., 0., 1.],
+                rotation: [0., 180., 0.],
+                ..Default::default()
+            },
+        });
+        let mut probe_renderer =
+            unsafe { gana_runtime::GlSceneRenderer::new(api, draw_api, 1_000_000, 1_000_000)? };
+        probe.capture_scene(
+            [128; 2],
+            || {
+                unsafe {
+                    glClearColor(0., 0., 0., 1.);
+                    glClear(0x4100);
+                }
+                Ok(())
+            },
+            |_| Ok(()),
+            gana_runtime::GlReflectionScene {
+                scene: &probe_scene,
+                renderer: &mut probe_renderer,
+                textures: &mut textures,
+                program: &material_program,
+                max_instances: 100,
+            },
+        )?;
+        material_program.bind_frame(&MaterialFrame {
+            light_color: [0.; 3],
+            ambient_color: [0.; 3],
+            environment_reflection: 1.,
+            ..frame
+        })?;
+        unsafe {
+            glClear(0x4100);
+        }
+        draw.draw_batches(&meshes, &instances, &textured_batches, |_, _, _| {
+            let keys = textures.bind_surface(&textured, metal)?;
+            material_program.bind_surface(metal, keys)
+        })?;
+        unsafe {
+            glReadPixels(64, 64, 1, 1, 0x1908, 0x1401, reflected.as_mut_ptr().cast());
+        }
+        if reflected[2] < 100 || reflected[0] > 30 {
+            return Err(format!("Rendered scene reflection failed: {reflected:?}"));
+        }
+        if probe
+            .capture([128; 2], || Ok(()), |_, _| Err("capture failed".into()))
+            .is_ok()
+            || probe.texture().is_some()
+        {
+            return Err("Failed reflection capture remained available".into());
+        }
+        material_program.set_reflection_probe(None)?;
+        drop(probe);
         let point = gana_core::PointLight {
             position: [0., 0., 2.],
             radius: 5.,

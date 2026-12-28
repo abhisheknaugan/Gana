@@ -27,6 +27,8 @@ Generate the optional alpine landscape showcase using the [reference world guide
 
 Scene environment lighting includes editable height fog. See [editor design](docs/editor-design.md) for its controls and current runtime coverage.
 
+The OpenGL runtime also provides [explicit scene reflection probes](docs/engineering-evidence/local-reflection-probes.md). Editor authoring remains in development.
+
 Weather timelines drive cloud cover, visibility and surface wetness in the Windows player. See the [editor design guide](docs/editor-design.md) for authoring controls.
 For runtime persistence, see [local save games](docs/save-games.md).
 Authored box collision filters work in rigid previews, play sessions and prefabs. Their
