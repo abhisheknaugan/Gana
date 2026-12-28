@@ -20,6 +20,17 @@ pub fn import_png_texture(path: &Path) -> Result<Texture, String> {
     png::decode(&bytes)
 }
 
+/// Decode a PNG up to 4096 pixels per side as independently usable tiles.
+/// The source is limited to 64 MiB. Tile offsets are in source pixels. The
+/// callback may persist each tile and release it before the next is decoded.
+pub fn visit_png_texture_tiles(
+    path: &Path,
+    tile_side: u32,
+    visit: impl FnMut(u32, u32, Texture) -> Result<(), String>,
+) -> Result<(u32, u32), String> {
+    png::visit_tiles(&read_file(path, 64 * 1024 * 1024)?, tile_side, visit)
+}
+
 fn texture_format(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("png"),

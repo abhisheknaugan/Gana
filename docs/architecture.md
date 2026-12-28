@@ -12,6 +12,11 @@ the baseline. Diagnostics and changes are published after a full scan. A cancell
 scan exits without publishing partial results. Filesystem access still occurs for
 every registered source on each poll.
 
+Large PNG conversion can emit independently usable RGBA8 tiles and a coordinate
+manifest. The offline decoder retains the validated source scan and allocates
+RGBA storage one tile at a time. Scene materials still bind individual textures.
+Automatic virtual texture sampling remains open.
+
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
 Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.

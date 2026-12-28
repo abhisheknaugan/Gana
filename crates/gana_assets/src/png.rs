@@ -103,8 +103,16 @@ struct PngScan {
 }
 
 fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("PNG file exceeds the 8 MB limit".into());
+    decode_scan_with_limits(bytes, MAX_TEXTURE_SIDE, 8 * 1024 * 1024)
+}
+
+fn decode_scan_with_limits(
+    bytes: &[u8],
+    max_side: u32,
+    max_bytes: usize,
+) -> Result<PngScan, String> {
+    if bytes.len() > max_bytes {
+        return Err(format!("PNG file exceeds the {max_bytes} byte limit"));
     }
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Expected a PNG image".into());
@@ -147,8 +155,8 @@ fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
                 }
                 let w = be32(&data[..4])?;
                 let h = be32(&data[4..8])?;
-                if w == 0 || h == 0 || w > MAX_TEXTURE_SIDE || h > MAX_TEXTURE_SIDE {
-                    return Err("PNG dimensions exceed the 1024 pixel limit".into());
+                if w == 0 || h == 0 || w > max_side || h > max_side {
+                    return Err(format!("PNG dimensions exceed the {max_side} pixel limit"));
                 }
                 let channels = match data[9] {
                     0 | 3 => 1,
@@ -211,7 +219,7 @@ fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
                     .len()
                     .checked_add(data.len())
                     .ok_or("PNG size overflow")?
-                    > 8 * 1024 * 1024
+                    > max_bytes
                 {
                     return Err("PNG compressed data exceeds the limit".into());
                 }
@@ -363,6 +371,10 @@ pub fn heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Decode PNG images into bounded RGBA8 storage.
 pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
+    scan_texture(decode_scan(bytes)?)
+}
+
+fn scan_texture(png: PngScan) -> Result<Texture, String> {
     let PngScan {
         w,
         h,
@@ -372,7 +384,7 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
         scan,
         palette,
         transparency,
-    } = decode_scan(bytes)?;
+    } = png;
     let row = scan.len() / h as usize;
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
     if depth < 8 {
@@ -456,6 +468,52 @@ pub fn decode(bytes: &[u8]) -> Result<Texture, String> {
     Texture::new(w, h, pixels)
 }
 
+/// Decode a larger PNG into independently usable texture tiles. The PNG scan
+/// remains resident during this offline operation, and RGBA storage is allocated
+/// one tile at a time. Tile coordinates are pixel offsets in the source image.
+pub(super) fn visit_tiles(
+    bytes: &[u8],
+    tile_side: u32,
+    mut visit: impl FnMut(u32, u32, Texture) -> Result<(), String>,
+) -> Result<(u32, u32), String> {
+    if tile_side == 0 || tile_side > MAX_TEXTURE_SIDE || !tile_side.is_multiple_of(8) {
+        return Err("Tile side must be a multiple of 8 between 8 and 1024".into());
+    }
+    let png = decode_scan_with_limits(bytes, 4096, 64 * 1024 * 1024)?;
+    let row = png.scan.len() / png.h as usize;
+    for y in (0..png.h).step_by(tile_side as usize) {
+        for x in (0..png.w).step_by(tile_side as usize) {
+            let w = tile_side.min(png.w - x);
+            let h = tile_side.min(png.h - y);
+            let (offset, tile_row) = if png.depth < 8 {
+                (
+                    x as usize * usize::from(png.depth) / 8,
+                    (w as usize * usize::from(png.depth)).div_ceil(8),
+                )
+            } else {
+                (x as usize * png.channels, w as usize * png.channels)
+            };
+            let mut scan = Vec::with_capacity(tile_row * h as usize);
+            for sy in y..y + h {
+                let start = sy as usize * row + offset;
+                scan.extend_from_slice(&png.scan[start..start + tile_row]);
+            }
+            let tile = scan_texture(PngScan {
+                w,
+                h,
+                color: png.color,
+                channels: png.channels,
+                depth: png.depth,
+                scan,
+                palette: png.palette.clone(),
+                transparency: png.transparency.clone(),
+            })?;
+            visit(x, y, tile)?;
+        }
+    }
+    Ok((png.w, png.h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +536,111 @@ mod tests {
         out.extend(kind);
         out.extend(data);
         out.extend(crc32(&out[start..]).to_be_bytes());
+    }
+
+    #[test]
+    fn tiles_preserve_edges_and_packed_samples() {
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        chunk(
+            &mut image,
+            b"IHDR",
+            &[0, 0, 0, 19, 0, 0, 0, 3, 2, 0, 0, 0, 0],
+        );
+        let scan = [0, 0x1b, 0x1b, 0x1b, 0x1b, 0x00].repeat(3);
+        chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&scan, 6));
+        chunk(&mut image, b"IEND", &[]);
+        let full = decode(&image).unwrap();
+        let mut positions = Vec::new();
+        let dimensions = visit_tiles(&image, 8, |x, y, tile| {
+            positions.push((x, y, tile.width(), tile.height()));
+            for ty in 0..tile.height() {
+                for tx in 0..tile.width() {
+                    let a = ((ty * tile.width() + tx) * 4) as usize;
+                    let b = (((y + ty) * full.width() + x + tx) * 4) as usize;
+                    assert_eq!(&tile.pixels()[a..a + 4], &full.pixels()[b..b + 4]);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(dimensions, (19, 3));
+        assert_eq!(positions, [(0, 0, 8, 3), (8, 0, 8, 3), (16, 0, 3, 3)]);
+        assert!(visit_tiles(&image, 7, |_, _, _| Ok(())).is_err());
+        assert!(visit_tiles(&image, 8, |_, _, _| Err("stop".into())).is_err());
+    }
+
+    #[test]
+    fn tiled_import_accepts_images_wider_than_single_texture_limit() {
+        let width = 1031u32;
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend(width.to_be_bytes());
+        header.extend(2u32.to_be_bytes());
+        header.extend([8, 6, 0, 0, 0]);
+        chunk(&mut image, b"IHDR", &header);
+        let mut scan = Vec::new();
+        for y in 0..2u8 {
+            scan.push(0);
+            for x in 0..width {
+                scan.extend([x as u8, y, 42, 255]);
+            }
+        }
+        chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&scan, 6));
+        chunk(&mut image, b"IEND", &[]);
+        assert!(decode(&image).is_err());
+        let mut tiles = Vec::new();
+        assert_eq!(
+            visit_tiles(&image, 1024, |x, y, tile| {
+                tiles.push((x, y, tile.width(), tile.height(), tile.pixels()[0]));
+                Ok(())
+            })
+            .unwrap(),
+            (1031, 2)
+        );
+        assert_eq!(tiles, [(0, 0, 1024, 2, 0), (1024, 0, 7, 2, 0)]);
+    }
+
+    #[test]
+    #[ignore = "large generated PNG decode benchmark"]
+    fn tiled_png_scale_benchmark() {
+        let (width, height) = (4096u32, 4096u32);
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend(width.to_be_bytes());
+        header.extend(height.to_be_bytes());
+        header.extend([8, 6, 0, 0, 0]);
+        chunk(&mut image, b"IHDR", &header);
+        let mut scan = Vec::with_capacity((width as usize * 4 + 1) * height as usize);
+        for y in 0..height {
+            scan.push(0);
+            for x in 0..width {
+                scan.extend([(x / 16) as u8, (y / 16) as u8, 64, 255]);
+            }
+        }
+        chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&scan, 1));
+        chunk(&mut image, b"IEND", &[]);
+        drop(scan);
+        let start = std::time::Instant::now();
+        let mut count = 0;
+        assert_eq!(
+            visit_tiles(&image, 1024, |x, y, tile| {
+                assert_eq!((tile.width(), tile.height()), (1024, 1024));
+                assert_eq!(
+                    &tile.pixels()[..4],
+                    &[(x / 16) as u8, (y / 16) as u8, 64, 255]
+                );
+                count += 1;
+                Ok(())
+            })
+            .unwrap(),
+            (width, height)
+        );
+        assert_eq!(count, 16);
+        eprintln!(
+            "4096x4096 PNG, {} compressed bytes, 16 tiles in {:?} (generation excluded)",
+            image.len(),
+            start.elapsed()
+        );
     }
 
     #[test]

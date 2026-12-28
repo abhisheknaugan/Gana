@@ -1,5 +1,21 @@
 # Asset import
 
+## Tiled PNG conversion
+
+Convert a PNG up to 4096 pixels per side and 64 MiB on disk into separate
+RGBA8 PNG textures with a `tiles.json` coordinate manifest.
+
+```powershell
+cargo run --release -p gana_assets --bin gana_texture_tiles -- SOURCE.png NEW_DIRECTORY 1024
+```
+
+The output directory must not exist. Tile sides must be multiples of eight
+between 8 and 1024. Edge tiles retain their actual dimensions. The manifest uses
+top-left pixel offsets. Sixteen-bit input is converted to RGBA8, as in normal
+texture import. The decoder retains the source scan while emitting one tile at a
+time. The output tiles can be imported individually. Automatic virtual texture
+sampling and scene assignment of the manifest remain open.
+
 The sample dependency workflow test copies the checked-in OBJ, MTL and texture
 files to a temporary project. It verifies material change detection, transitive
 impact, reimport fingerprints and isolated dependency relinking. The optional

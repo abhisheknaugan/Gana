@@ -1173,6 +1173,11 @@
             "evidence": "crates/gana_assets/src/png.rs#rejects_invalid_png_chunk_order_and_accepts_split_image_data"
           },
           {
+            "name": "Convert large PNG sources into individual texture tiles",
+            "status": "done",
+            "evidence": "crates/gana_assets/tests/texture_tiles_cli.rs#cli_writes_tiles_and_refuses_existing_output"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"
