@@ -1417,3 +1417,7 @@ Streamed gameplay now refreshes local reflection captures after relevant cells
 settle, including after an origin shift. Reflection captures include
 frustum-culled vegetation after incremental preparation. Dynamic refresh
 and representative GPU timing remain open.
+
+The Windows editor now previews authored reflection probes in the viewport.
+Scene edits invalidate the atlas, and capture waits for edits to settle.
+Camera movement reuses the capture.

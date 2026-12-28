@@ -5563,6 +5563,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some(error);
                         }
                     }
+                    if !win.painted && std::env::args().any(|a| a == "--reflection-probe-smoke-test") {
+                        if let Err(error) = unsafe { crate::reflection_preview::smoke_test(w, h) } {
+                            win.smoke_error = Some(error);
+                        }
+                    }
                     if !win.painted && std::env::args().any(|arg| arg == "--adaptive-resolution-smoke-test") {
                         let enabled = win.editor.adaptive_resolution;
                         let post = win.editor.scene.post_processing;
@@ -6746,7 +6751,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                         }
                     }
                     SwapBuffers(win.dc);
-                    if render::pending_texture_uploads() {
+                    if render::pending_texture_uploads() || crate::reflection_preview::pending() {
                         SetTimer(hwnd, 5, 16, 0);
                     } else {
                         KillTimer(hwnd, 5);

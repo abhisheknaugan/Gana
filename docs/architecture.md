@@ -3756,3 +3756,9 @@ using world-coordinate cell residency. Origin shifts also shift probe centers.
 Captures refresh after relevant cells settle. An independent, world-anchored
 vegetation controller prepares foliage incrementally before the six faces
 are rendered. Moving objects do not trigger a capture when their poses change.
+
+The editor viewport captures the same box-projected atlas with the runtime
+world renderer and samples it in its compatibility material shader. Capture
+waits for scene edits to settle and uses separate vegetation residency.
+Viewport camera movement reuses the atlas. Built-in editor cubes are resolved
+to their shared mesh for capture.

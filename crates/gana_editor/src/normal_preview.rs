@@ -110,7 +110,23 @@ fn with_virtual_sampling(fragment: &str, depth: bool) -> String {
         "color *= srgb_to_linear(sample_color.rgb);",
         "color *= (virtual_mask & 1) != 0 ? sample_color.rgb : srgb_to_linear(sample_color.rgb);",
     );
-    source.replace("srgb_to_linear(((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]) : texture2D(emissive_map, uv)).rgb)", "((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear(texture2D(emissive_map, uv).rgb))")
+    source = source.replace("srgb_to_linear(((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]) : texture2D(emissive_map, uv)).rgb)", "((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear(texture2D(emissive_map, uv).rgb))");
+    if !depth {
+        // Keep the atlas projection and filtering identical to the runtime.
+        let runtime = include_str!("../../gana_runtime/shaders/instanced_material.frag");
+        let start = runtime
+            .find("// Match the six capture cameras")
+            .expect("probe shader start");
+        let end = runtime[start..]
+            .find("vec3 direct_light(")
+            .expect("probe shader end")
+            + start;
+        source = source.replace(
+            "void main() {",
+            &format!("{}\nvoid main() {{", &runtime[start..end]),
+        );
+    }
+    source
 }
 const FRAGMENT: &str = r#"
 #version 330 compatibility
@@ -149,6 +165,16 @@ uniform vec3 view_up;
 uniform vec3 environment_sky;
 uniform vec3 environment_ground;
 uniform float environment_reflection;
+uniform sampler2D reflection_probe_atlas;
+uniform int reflection_probe_enabled;
+uniform vec3 reflection_probe_center;
+uniform vec3 reflection_probe_extents;
+uniform float reflection_probe_size;
+uniform vec3 probe_camera;
+uniform vec3 probe_right;
+uniform vec3 probe_up;
+uniform vec3 probe_back;
+vec3 world_position;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
 uniform float surface_wetness;
@@ -392,6 +418,9 @@ void main() {
     vec3 reflection = reflect(-view, n);
     vec3 reflected = mix(ground, sky, clamp(dot(reflection, up) * 0.5 + 0.5, 0.0, 1.0));
     reflected = mix(reflected, (ground + sky) * 0.5, r * r);
+    world_position = probe_camera + probe_right * eye_pos.x + probe_up * eye_pos.y + probe_back * eye_pos.z;
+    vec3 world_reflection = probe_right * reflection.x + probe_up * reflection.y + probe_back * reflection.z;
+    reflected = local_reflection(reflected, world_reflection, r);
     vec3 indirect = ambient * (color * (1.0 - m) * irradiance
         + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m) * environment_reflection);
     float occlusion = 1.0;
@@ -492,6 +521,16 @@ struct Api {
     environment_sky: i32,
     environment_ground: i32,
     environment_reflection: i32,
+    probe_atlas: i32,
+    probe_enabled: i32,
+    probe_center: i32,
+    probe_extents: i32,
+    probe_size: i32,
+    probe_camera: i32,
+    probe_right: i32,
+    probe_up: i32,
+    probe_back: i32,
+    last_probe: Option<ProbeView>,
     fog_color: i32,
     fog_params: i32,
     surface_wetness: i32,
@@ -699,6 +738,16 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         environment_sky: loc("environment_sky"),
         environment_ground: loc("environment_ground"),
         environment_reflection: loc("environment_reflection"),
+        probe_atlas: loc("reflection_probe_atlas"),
+        probe_enabled: loc("reflection_probe_enabled"),
+        probe_center: loc("reflection_probe_center"),
+        probe_extents: loc("reflection_probe_extents"),
+        probe_size: loc("reflection_probe_size"),
+        probe_camera: loc("probe_camera"),
+        probe_right: loc("probe_right"),
+        probe_up: loc("probe_up"),
+        probe_back: loc("probe_back"),
+        last_probe: None,
         fog_color: loc("fog_color"),
         fog_params: loc("fog_params"),
         surface_wetness: loc("surface_wetness"),
@@ -744,6 +793,8 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 }
 
 thread_local! {
+    static PROBE_VIEW: Cell<Option<ProbeView>> = const { Cell::new(None) };
+    static BOUND_PROBE: Cell<Option<u32>> = const { Cell::new(None) };
     static SPOTS: Cell<SpotBindings> = const { Cell::new(SpotBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4], directions: [[0.; 4]; 4], inner: [0.; 4] }) };
     static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
     static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
@@ -755,6 +806,28 @@ thread_local! {
     static INSTANCE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
     static DEPTH_SINGLE_API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct ProbeView {
+    texture: u32,
+    settings: gana_core::SceneReflectionProbe,
+    camera: [f32; 3],
+    basis: [[f32; 3]; 3],
+}
+
+pub fn set_reflection_probe(
+    probe: Option<(u32, gana_core::SceneReflectionProbe)>,
+    camera: crate::math::Camera,
+) {
+    let (right, up, forward) = camera.basis();
+    PROBE_VIEW.set(probe.map(|(texture, settings)| ProbeView {
+        texture,
+        settings,
+        camera: camera.position.array(),
+        basis: [right.array(), up.array(), (forward * -1.).array()],
+    }));
+    BOUND_PROBE.set(None);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -948,6 +1021,31 @@ pub fn enable_mode(
         let Some(api) = api else { return false };
         unsafe {
             (api.use_program)(api.program);
+            let probe = PROBE_VIEW.get();
+            (api.uniform1i)(api.probe_atlas, 15);
+            (api.uniform1i)(api.probe_enabled, i32::from(probe.is_some()));
+            if let Some(probe) = probe {
+                if BOUND_PROBE.get() != Some(probe.texture) {
+                    (api.active_texture)(0x84cf);
+                    glBindTexture(0x0de1, probe.texture);
+                    (api.active_texture)(0x84c0);
+                    BOUND_PROBE.set(Some(probe.texture));
+                }
+                if FORCE_UPLOAD.get() || api.last_probe != Some(probe) {
+                    for (location, value) in [
+                        (api.probe_center, probe.settings.center),
+                        (api.probe_extents, probe.settings.half_extents),
+                        (api.probe_camera, probe.camera),
+                        (api.probe_right, probe.basis[0]),
+                        (api.probe_up, probe.basis[1]),
+                        (api.probe_back, probe.basis[2]),
+                    ] {
+                        (api.uniform3f)(location, value[0], value[1], value[2]);
+                    }
+                    (api.uniform1f)(api.probe_size, probe.settings.face_size as f32);
+                    api.last_probe = Some(probe);
+                }
+            }
             (api.uniform1i)(api.virtual_mask, 0);
             (api.uniform1i)(api.linear_output, i32::from(crate::bloom::linear_output()));
             (api.uniform1i)(api.water_surface, 0);

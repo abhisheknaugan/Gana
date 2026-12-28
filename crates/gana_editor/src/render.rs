@@ -581,6 +581,7 @@ pub fn shutdown() {
     drop(MIPS.with(|worker| worker.borrow_mut().take()));
     instancing::shutdown();
     mesh_buffer::shutdown();
+    crate::reflection_preview::shutdown();
     normal_preview::shutdown();
     crate::sky::shutdown();
     shadows::shutdown();
@@ -1194,7 +1195,7 @@ const EDGES: [[usize; 2]; 12] = [
 ];
 
 // The same face normals as the individual built-in cube path.
-fn cube_asset() -> &'static gana_core::MeshAsset {
+pub(crate) fn cube_asset() -> &'static gana_core::MeshAsset {
     static CUBE: std::sync::OnceLock<gana_core::MeshAsset> = std::sync::OnceLock::new();
     CUBE.get_or_init(|| {
         let mut vertices = Vec::new();
@@ -3124,6 +3125,12 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
     } else {
         e.dock.viewport_height(h)
     };
+    let probe = crate::reflection_preview::update(
+        e.render_scene(),
+        &e.hidden_objects,
+        [w as u32, h as u32],
+    );
+    normal_preview::set_reflection_probe(probe, e.camera);
     let mut post = e.render_scene().post_processing;
     if adaptive {
         let sample = crate::gpu_timing::sample().map(|(seq, s)| (seq, s.world_ms + s.post_ms));

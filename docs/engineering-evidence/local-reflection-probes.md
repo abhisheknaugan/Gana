@@ -55,8 +55,12 @@ capture renders remain synchronous.
 In the editor, select Environment in the scene outline and choose Add
 reflection probe in Details. Edit the position, half extents, clip distances
 and face resolution there. Remove and edit operations support undo. Save the
-scene and run it in the Windows player to see the reflection. The editor
-viewport does not yet display the probe.
+scene to see the reflection in the editor viewport and Windows player.
+The editor waits 250 ms after relevant scene edits settle, prepares foliage
+incrementally and captures the atlas on the current GL context. Moving the
+viewport camera reuses the atlas. Hidden objects are excluded from capture.
+The previous atlas is cleared while edits settle. Capture failure is logged
+and the viewport uses its analytic environment until the next relevant edit.
 
 ## Verification
 
@@ -74,10 +78,12 @@ The streamed capture lifecycle can be checked with
 `cargo test -p gana_player streamed_probe_captures_after_cell_load --offline -- --ignored --nocapture`.
 The vegetation atlas comparison can be checked with
 `cargo test -p gana_player vegetation_changes_reflection_atlas --offline -- --ignored --nocapture`.
+The editor shader and capture path can be checked with
+`cargo run -p gana_editor --offline -- --smoke-test --reflection-probe-smoke-test`.
 
 ## Remaining work
 
-Editor viewport preview, dynamic refresh, multiple
+Runtime dynamic refresh, multiple
 overlapping probes, authored HDR environments,
 prefiltered roughness levels, cross-backend parity and representative GPU
 timing remain open.

@@ -22,6 +22,8 @@ mod dock;
 mod editor;
 #[cfg(any(windows, test))]
 mod editor_chrome;
+#[cfg(windows)]
+mod gl_api;
 #[cfg(any(windows, test))]
 mod gpu_timing;
 #[cfg(any(windows, test))]
@@ -56,6 +58,8 @@ mod particle_view;
 mod player_export;
 #[cfg(any(windows, test))]
 mod project_registry;
+#[cfg(windows)]
+mod reflection_preview;
 #[cfg(windows)]
 mod render;
 #[cfg(any(windows, test))]

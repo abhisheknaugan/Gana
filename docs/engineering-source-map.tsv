@@ -133,6 +133,7 @@ crates/gana_editor/src/details.rs	editor
 crates/gana_editor/src/dock.rs	editor
 crates/gana_editor/src/editor.rs	editor
 crates/gana_editor/src/editor_chrome.rs	editor
+crates/gana_editor/src/gl_api.rs	render
 crates/gana_editor/src/gpu_timing.rs	editor
 crates/gana_editor/src/graph_editor.rs	behavior
 crates/gana_editor/src/heightmap_import.rs	terrain
@@ -151,6 +152,7 @@ crates/gana_editor/src/particle_fields.rs	effects
 crates/gana_editor/src/particle_view.rs	effects
 crates/gana_editor/src/player_export.rs	editor
 crates/gana_editor/src/project_registry.rs	assets
+crates/gana_editor/src/reflection_preview.rs	editor
 crates/gana_editor/src/render.rs	render
 crates/gana_editor/src/scene_outline.rs	editor
 crates/gana_editor/src/scene_reimport.rs	assets
