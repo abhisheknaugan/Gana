@@ -1,7 +1,10 @@
 //! Synthetic CPU benchmark for runtime static-mesh frustum batching.
 use gana_core::{Mesh, MeshAsset, Scene, SceneObject, Transform};
 use gana_runtime::{RenderBatcher, ViewFrustum};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 fn percentile(samples: &mut [Duration], percent: usize) -> Duration {
     samples.sort_unstable();
@@ -56,6 +59,22 @@ fn view_at(x: f32) -> Result<ViewFrustum, String> {
     ])
 }
 
+fn linear_visible(scene: &Scene, view: &ViewFrustum) -> Result<HashSet<u64>, String> {
+    let transforms = scene.world_transforms()?;
+    let bounds = scene
+        .assets
+        .first()
+        .ok_or("Missing benchmark mesh")?
+        .mesh
+        .bounds();
+    Ok(scene
+        .objects
+        .iter()
+        .zip(transforms)
+        .filter_map(|(object, world)| view.intersects_bounds(bounds, world).then_some(object.id))
+        .collect())
+}
+
 fn run() -> Result<(), String> {
     let mut side = 100_u32;
     let mut samples = 31_usize;
@@ -93,6 +112,7 @@ fn run() -> Result<(), String> {
         .collect::<Result<_, String>>()?;
     let mut plain_batcher = RenderBatcher::default();
     let mut culled_batcher = RenderBatcher::default();
+    let mut linear_batcher = RenderBatcher::default();
     let mut expected = Vec::with_capacity(views.len());
     let mut cold_indexed = Duration::ZERO;
     for &(x, frustum) in &views {
@@ -130,11 +150,23 @@ fn run() -> Result<(), String> {
     }
     let mut plain_samples = Vec::with_capacity(samples);
     let mut culled_samples = Vec::with_capacity(samples);
+    let mut linear_samples = Vec::with_capacity(samples);
     for index in 0..samples {
         let view_index = index % views.len();
         let (x, frustum) = views[view_index];
         let camera = [x, 0., 0.];
         let stats = expected[view_index];
+        let start = Instant::now();
+        let ids = linear_visible(&scene, &frustum)?;
+        let linear = linear_batcher.build(&scene, camera, |id| ids.contains(&id), 1024)?;
+        linear_samples.push(start.elapsed());
+        let linear_ids: HashSet<_> = linear
+            .iter()
+            .flat_map(|b| b.instances.iter().map(|i| i.object))
+            .collect();
+        if linear_ids != ids || ids.len() != stats.visible_instances {
+            return Err("Linear visibility disagrees with indexed output".into());
+        }
         let start = Instant::now();
         let batches = plain_batcher.build(&scene, camera, |_| true, 1024)?;
         plain_samples.push(start.elapsed());
@@ -151,6 +183,13 @@ fn run() -> Result<(), String> {
         let (batches, measured) =
             culled_batcher.build_in_frustum_with_stats(&scene, camera, &frustum, 1024)?;
         culled_samples.push(start.elapsed());
+        let indexed_ids: HashSet<_> = batches
+            .iter()
+            .flat_map(|b| b.instances.iter().map(|i| i.object))
+            .collect();
+        if indexed_ids != linear_ids {
+            return Err("Indexed and linear visible object IDs disagree".into());
+        }
         if measured != stats
             || batches
                 .iter()
@@ -165,6 +204,13 @@ fn run() -> Result<(), String> {
     let plain_p95 = percentile(&mut plain_samples, 95);
     let culled_p50 = median(&mut culled_samples);
     let culled_p95 = percentile(&mut culled_samples, 95);
+    let linear_p50 = median(&mut linear_samples);
+    let linear_p95 = percentile(&mut linear_samples, 95);
+    println!(
+        "Linear bounds and matching batch CPU p50 {:.3} ms p95 {:.3} ms",
+        linear_p50.as_secs_f64() * 1000.,
+        linear_p95.as_secs_f64() * 1000.
+    );
     let stats = expected[0];
     let rejected_objects = stats.broadphase_rejected + stats.culled_objects;
     let culled_ratio = rejected_objects as f64 / object_count as f64;
