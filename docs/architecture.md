@@ -3665,3 +3665,5 @@ Player frame profiling uses separate nonblocking timestamp rings around the shad
 Culled vegetation batches can be reused when stream revision, observers, origin, frustum, instance limit and mesh bindings match. The cache activates after a repeated view and retains at most 64 MiB of instance payload. Larger views still render normally. Stream changes replace the revision identity.
 
 Scene profiling can translate the render camera over a deterministic XZ segment without rebasing the scene or moving the character. The profile uses fixed simulation steps and ignores interactive movement and pointer input. Streamed world gameplay does not use this camera-only route.
+
+The default editor dock stacks Scene above Details in the right sidebar. Local light selection uses contextual property rows. Content is an independent bottom drawer opened on request. Layout version 8 migrates older layouts to the shared right sidebar with Content closed.

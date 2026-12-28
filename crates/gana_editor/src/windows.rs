@@ -1439,7 +1439,7 @@ fn poll_project_scan(hwnd: Option<Handle>, e: &mut Editor) -> bool {
             }
             e.browser.invalidate_catalog_search();
             e.content_focus = None;
-            show_project_assets(e);
+            // Scanning updates the catalog. Opening Content remains an explicit action.
             e.status = format!("Project assets -- {count} models");
         }
         Some(Err(error)) => {
@@ -2607,11 +2607,9 @@ fn workspace_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32)
     if chrome::workspace_empty(e).is_some() {
         if (panel.y + 42..panel.y + 76).contains(&y) {
             if e.workspace == Workspace::Lighting && e.workspace_section == 2 {
-                e.add_point_light();
-                open_workspace(e, Workspace::Lighting, 2);
+                execute(hwnd, e, Command::AddPointLight);
             } else if e.workspace == Workspace::Lighting && e.workspace_section == 3 {
-                e.add_spot_light();
-                open_workspace(e, Workspace::Lighting, 3);
+                execute(hwnd, e, Command::AddSpotLight);
             }
         }
         invalidate(hwnd);
@@ -2660,16 +2658,14 @@ fn workspace_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32)
         && e.scene.point_lights.is_empty()
     {
         if y < panel.y + 80 {
-            e.add_point_light();
-            open_workspace(e, Workspace::Lighting, 2);
+            execute(hwnd, e, Command::AddPointLight);
         }
     } else if e.workspace == Workspace::Lighting
         && e.workspace_section == 3
         && e.scene.spot_lights.is_empty()
     {
         if y < panel.y + 80 {
-            e.add_spot_light();
-            open_workspace(e, Workspace::Lighting, 3);
+            execute(hwnd, e, Command::AddSpotLight);
         }
     } else {
         let saved = e.dock;
@@ -4054,7 +4050,6 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.paged_catalog = Some(paged);
             e.content_focus = None;
             e.browser.invalidate_catalog_search();
-            show_project_assets(e);
             e.status = "Disk-backed asset catalog opened".into();
         }
         Command::ShowProjectAssets => show_project_assets(e),
@@ -4156,15 +4151,23 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::PostProcessing => open_workspace(e, crate::editor_chrome::Workspace::Effects, 0),
         Command::AddPointLight => {
+            let count = e.scene.point_lights.len();
             e.add_point_light();
-            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2);
+            if e.scene.point_lights.len() > count {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                e.select_outline_light(crate::scene_outline::Item::Point(count));
+            }
         }
         Command::EditPointLights => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2),
         Command::NextPointLight => e.next_point_light(),
         Command::DeletePointLight => e.delete_point_light(),
         Command::AddSpotLight => {
+            let count = e.scene.spot_lights.len();
             e.add_spot_light();
-            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3);
+            if e.scene.spot_lights.len() > count {
+                open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                e.select_outline_light(crate::scene_outline::Item::Spot(count));
+            }
         }
         Command::EditSpotLights => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3),
         Command::NextSpotLight => e.next_spot_light(),
@@ -4368,6 +4371,23 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                 open_workspace(e, crate::editor_chrome::Workspace::Materials, 0)
             }
             Action::OpenTerrain => open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0),
+            Action::OpenLighting => open_workspace(e, crate::editor_chrome::Workspace::Lighting, 0),
+            Action::OpenEnvironment => {
+                open_workspace(e, crate::editor_chrome::Workspace::Lighting, 1)
+            }
+            Action::AddPointLight => execute(hwnd, e, Command::AddPointLight),
+            Action::AddSpotLight => execute(hwnd, e, Command::AddSpotLight),
+            Action::DeleteSceneLight => match e.outline_selected {
+                Some(crate::scene_outline::Item::Point(i)) => {
+                    e.point_light_index = Some(i);
+                    e.delete_point_light();
+                }
+                Some(crate::scene_outline::Item::Spot(i)) => {
+                    e.spot_light_index = Some(i);
+                    e.delete_spot_light();
+                }
+                _ => {}
+            },
             Action::OpenAudio => open_workspace(e, crate::editor_chrome::Workspace::Audio, 0),
             Action::AudioZone => e.edit_audio_zone(None),
         },
@@ -4601,12 +4621,9 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         } else {
             y
         };
-        if e.dock.scene_visible && (56..86).contains(&y) && x - vw >= geometry.panel_width - 20 {
-            e.dock.toggle_scene();
-            return;
-        }
         if geometry.inspector_x.is_some()
             && (!split || on_inspector)
+            && !crate::details::active(e)
             && (266..300).contains(&y)
             && x - vw >= geometry.panel_width - 20
         {
@@ -4615,7 +4632,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
         }
         if e.dock.scene_visible && (56..86).contains(&y) {
             if !e.asset_view
-                && (geometry.panel_width - 48..geometry.panel_width - 22).contains(&(x - vw))
+                && (geometry.panel_width - 32..geometry.panel_width - 4).contains(&(x - vw))
             {
                 e.new_scene_folder(false);
                 return;
@@ -4687,31 +4704,33 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     }
                     return;
                 }
+                if matches!(item, Item::Point(_) | Item::Spot(_)) {
+                    open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                    e.select_outline_light(item);
+                    e.status = "Light selected".into();
+                    return;
+                }
                 let Item::Object(index) = item else {
+                    open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
                     e.selected = None;
                     e.outline_selected = Some(item);
-                    match item {
-                        Item::Terrain => {
-                            open_workspace(e, crate::editor_chrome::Workspace::Terrain, 0)
-                        }
-                        Item::Lighting => {
-                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 0)
-                        }
-                        Item::Environment => {
-                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 1)
-                        }
-                        Item::Point(i) => {
-                            e.point_light_index = Some(i);
-                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 2);
-                        }
-                        Item::Spot(i) => {
-                            e.spot_light_index = Some(i);
-                            open_workspace(e, crate::editor_chrome::Workspace::Lighting, 3);
-                        }
-                        _ => {}
-                    }
+                    e.content_focus = None;
+                    e.details.asset_mode = false;
+                    e.details.project_mode = false;
+                    e.details.query.clear();
+                    e.details.scroll = 0;
+                    e.lighting_view = false;
+                    e.material_view = false;
+                    e.audio_view = false;
+                    e.water_view = false;
+                    e.particle_page = None;
+                    e.dock.visible = true;
+                    e.dock.inspector_visible = true;
                     return;
                 };
+                if e.workspace != crate::editor_chrome::Workspace::Scene {
+                    open_workspace(e, crate::editor_chrome::Workspace::Scene, 0);
+                }
                 e.selected = Some(index);
                 e.reveal_selection();
                 e.details.scroll = 0;
@@ -4725,9 +4744,6 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                 e.terrain_paint = None;
                 e.terrain_hover = None;
                 e.status = "Object selected".into();
-                if e.workspace != crate::editor_chrome::Workspace::Scene {
-                    open_workspace(e, e.workspace, e.workspace_section);
-                }
             }
         } else if geometry.inspector_x.is_some() && (!split || on_inspector) && y >= 266 {
             if (266..300).contains(&y) {
@@ -4986,7 +5002,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     if (609..635).contains(&y) {
                         match x - vw {
                             12..=83 => e.next_spot_light(),
-                            90..=161 => e.add_spot_light(),
+                            90..=161 => execute(hwnd, e, Command::AddSpotLight),
                             168..=239 => e.delete_spot_light(),
                             _ => {}
                         }
@@ -5006,7 +5022,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     if (609..635).contains(&y) {
                         match x - vw {
                             12..=83 => e.next_point_light(),
-                            90..=161 => e.add_point_light(),
+                            90..=161 => execute(hwnd, e, Command::AddPointLight),
                             168..=239 => e.delete_point_light(),
                             _ => {}
                         }

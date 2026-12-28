@@ -171,6 +171,57 @@ pub fn name(scene: &Scene, item: Item) -> String {
 }
 
 impl Editor {
+    pub fn select_outline_light(&mut self, item: Item) {
+        let folder = match item {
+            Item::Point(i) if i < self.scene.point_lights.len() => {
+                self.point_light_index = Some(i);
+                self.spot_light_index = None;
+                self.scene.organization.point_lights.get(&i).copied()
+            }
+            Item::Spot(i) if i < self.scene.spot_lights.len() => {
+                self.spot_light_index = Some(i);
+                self.point_light_index = None;
+                self.scene.organization.spot_lights.get(&i).copied()
+            }
+            _ => return,
+        };
+        self.selected = None;
+        self.outline_selected = Some(item);
+        self.outline_collapsed.remove(&Item::Lighting);
+        let mut cursor = folder;
+        let mut visited = HashSet::new();
+        while let Some(id) = cursor {
+            if !visited.insert(id) {
+                break;
+            }
+            self.outline_collapsed.remove(&Item::Folder(id));
+            cursor = self
+                .scene
+                .organization
+                .folders
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| f.parent);
+        }
+        self.asset_view = false;
+        self.project_view = false;
+        self.content_focus = None;
+        self.details.asset_mode = false;
+        self.details.project_mode = false;
+        self.details.material_slot = None;
+        self.details.query.clear();
+        self.details.scroll = 0;
+        self.lighting_view = false;
+        self.environment_view = false;
+        self.material_view = false;
+        self.audio_view = false;
+        self.water_view = false;
+        self.particle_page = None;
+        self.dock.visible = true;
+        self.dock.scene_visible = true;
+        self.dock.inspector_visible = true;
+        self.scroll_to_outline(item);
+    }
     fn selected_folder_member(&self) -> Option<Member> {
         match self.outline_selected {
             Some(Item::Point(i)) => return Some(Member::Point(i)),
@@ -234,7 +285,8 @@ impl Editor {
             .iter()
             .position(|r| r.0 == item)
         {
-            self.list_scroll = index.saturating_sub(6);
+            let visible = ((self.dock.scene_height.clamp(120, 500) - 34) / 24).max(1) as usize;
+            self.list_scroll = (index + 1).saturating_sub(visible);
         }
     }
 
@@ -347,6 +399,27 @@ mod tests {
         assert!(all.contains(&(Item::Object(2), 0, false)));
         let collapsed = rows(&scene, &HashSet::from([Item::Folder(house)]));
         assert!(!collapsed.iter().any(|r| r.0 == Item::Object(1)));
+    }
+
+    #[test]
+    fn selecting_spotlight_reveals_it_and_edits_its_details() {
+        let mut editor = Editor::default();
+        editor.add_spot_light();
+        editor.outline_collapsed.insert(Item::Lighting);
+        editor.select_outline_light(Item::Spot(0));
+        assert!(!editor.outline_collapsed.contains(&Item::Lighting));
+        assert!(rows(&editor.scene, &editor.outline_collapsed)
+            .iter()
+            .any(|r| r.0 == Item::Spot(0)));
+        assert!(crate::details::active(&editor));
+        assert!(crate::details::rows(&editor).iter().any(|r| matches!(
+            r,
+            crate::details::Row::Property("Outer angle", _, Field::SpotLight(12))
+        )));
+        editor.begin_edit(Field::SpotLight(6));
+        editor.edit.as_mut().unwrap().text = "4.5".into();
+        editor.commit_edit();
+        assert_eq!(editor.scene.spot_lights[0].point.intensity, 4.5);
     }
 
     #[test]

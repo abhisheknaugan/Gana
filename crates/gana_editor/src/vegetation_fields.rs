@@ -129,7 +129,7 @@ pub fn clear(e: &mut Editor) {
 
 pub fn terrain_rows(scene: &Scene) -> Vec<Row> {
     let Some(profile) = &scene.vegetation_profile else {
-        return vec![Row::Info("Select a mesh to add a vegetation species")];
+        return vec![Row::Info("Select a mesh to add species")];
     };
     let labels = [
         "Site spacing",

@@ -77,7 +77,7 @@ The editor should be easy to understand and leave most of the screen for the vie
 
 ## Current layout
 
-Open asset folder scans a folder and switches the Scene panel to Project. Scroll through model paths and select one to inspect it. Use Details to import or place it. Show project assets returns to the folder list, and Refresh project assets rescans it. Click Assets to return to embedded scene assets.
+Open asset folder scans a folder into the catalog. Open Content from the toolbar or View menu to browse it. The Scene outline stays in the sidebar.
 
 Folder discovery runs on a cancellable worker. The status shows entries scanned
 while the editor remains responsive. A completed scan replaces the catalog in
@@ -113,7 +113,7 @@ Details displays searchable, collapsible and scrollable properties for the selec
 
 The text renderer uses bundled Inter regular and medium through Windows text rasterization. The [Inter project](https://github.com/rsms/inter) distributes the font under the SIL Open Font License in `crates/gana_win32/assets/fonts/LICENSE.txt`. Regular has SHA256 `40D692FCE188E4471E2B3CBA937BE967878F631AD3EBBBDCD587687C7EBE0C82` and Medium has SHA256 `97AD806F526E41546D46365BB3A393145F75B7B1568913DB74549AD8B8DBA872`.
 
-The Content drawer lists reusable project models and embedded mesh assets. Open it from the toolbar, Scene panel or View menu. Import and search are in the drawer. Select an asset to inspect its metadata and place or import it explicitly. Double-click an asset to float Details. Scene instances remain in the hierarchy. Ctrl+P opens the full command search. A single terrain is selected automatically when opening Terrain tools.
+The Content drawer lists reusable project models and embedded mesh assets. It opens on request from the toolbar or View menu. Select an asset to inspect it in Details. Scene instances stay in the hierarchy. Ctrl+P opens command search.
 
 See the [editor UX architecture](editor-ux-architecture.md) for research, ownership, interaction rules and the remaining delivery sequence. The [command inventory](editor-command-inventory.md) records proposed homes for the full search catalog.
 
@@ -124,7 +124,7 @@ Command search opens a compact panel over the viewport. Results match command na
 The Scene list indents children. Select a child and press P, then click its new parent in the list. Escape cancels the operation. Clear parent is available in command search. The inspector labels child transforms as local. Set parent and Clear parent preserve the world pose. Search Set parent keep local or Clear parent keep local to preserve the local transform instead. If the world pose would require shear or a singular parent, the operation reports an error and leaves the scene unchanged.
 
 The Scene outline includes Terrain, Lighting and Environment sections. Lighting
-lists point and spot lights. Use the plus beside Scene to create a named folder.
+lists point and spot lights. Adding a light reveals it in the outline and selects its editable Details. Use the plus beside Scene to create a named folder.
 Drag a root object or local light onto a folder to move its outline entry.
 Double-click a folder to rename it. Select a folder and use plus to create a
 nested folder. Command search also offers folder creation, moving, removal and
@@ -137,7 +137,7 @@ Directional preview shadows update automatically as objects or the light move. T
 
 Toolbar buttons show a short hint and shortcut after a 650 ms hover. Moving to another button, leaving the window, clicking or using the keyboard dismisses the hint. Scene, asset, inspector, material and lighting controls also show contextual hints. Hints follow the active panel and disappear over empty space.
 
-The Scene and Inspector share a dock. Drag the :: grip beside Assets to the left or right edge. A border previews the destination. Escape cancels the move. Ctrl+Shift+D hides or shows the dock. Command search offers Dock panels left, Dock panels right and Reset panel layout. Drag the divider to resize the dock. Escape cancels a resize. Position, width and visibility are saved on exit in the local application data folder. Reset panel layout restores the defaults. Click x in either panel header to hide that panel. Use Toggle scene panel or Toggle inspector panel in command search to restore it. When Scene is hidden, Inspector moves to the top. Use Dock inspector left or Dock inspector right in command search to place Inspector separately. Join inspector to scene restores the shared dock. Drag either viewport divider to change the shared width. Narrow windows temporarily use the shared layout. Search for Float inspector to overlay Inspector inside the editor. Drag its title to move it. Escape cancels the move. Use Join inspector to scene or a Dock inspector command to return it to a dock. Its position is saved on exit. Search for Detach inspector window to open Inspector in a separate Windows window. Move or resize it using the window frame. Close it to return to the shared dock. The editor remembers its bounds and detached state.
+The default right sidebar stacks Scene above Details. Select an object or local light to edit its properties below the outline. Drag the divider to resize the sections. Content is a separate bottom drawer. Dock commands and saved layouts remain available for customization. Reset panel layout restores the default.
 
 Select an imported mesh and search Generate mesh LOD to create a reduced mesh and a 20-unit switch distance. Increase LOD distance and Decrease LOD distance multiply the thresholds by 1.5 or its inverse. Remove LOD chain removes the switch and leaves the generated asset in the browser. All three actions support undo. The preview uses a 10% distance band to reduce repeated switching. Transitions have no fade. Shadow maps and picking use the original mesh.
 

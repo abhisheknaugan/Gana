@@ -1365,3 +1365,5 @@ Player profiling now exposes vegetation CPU and GPU intervals. Dense-world and h
 Dense stationary vegetation now reuses unchanged culled batches within a CPU cache budget. Moving-view and larger-world qualification remain open.
 
 Scene profiling now supports repeatable moving-camera captures. The dense moving reference test passes on RTX 4070. Streamed-world and larger-scene qualification remain open under B11.
+
+The default Scene sidebar places Details below the outline. Local lights are selectable and editable there. Content opens on request.

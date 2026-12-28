@@ -91,12 +91,7 @@ impl Dock {
     }
 
     pub fn standard() -> Self {
-        Self {
-            side: Side::Left,
-            inspector_side: Some(Side::Right),
-            bottom_height: 0,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     pub fn scene_rows(self, geometry: Geometry, height: i32) -> usize {
@@ -379,7 +374,7 @@ impl Dock {
             Side::Right => "right",
         };
         format!(
-            "version=7\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\ndetached={}\nbounds={}\nbottom_height={}\nscene_height={}\ninspector_bottom={}\n",
+            "version=8\nside={side}\nvisible={}\nwidth={}\nscene={}\ninspector={}\ninspector_side={}\nfloat={}\ndetached={}\nbounds={}\nbottom_height={}\nscene_height={}\ninspector_bottom={}\n",
             self.visible, self.width, self.scene_visible, self.inspector_visible,
             match self.inspector_side { None => "shared", Some(Side::Left) => "left", Some(Side::Right) => "right" },
             self.floating.map_or_else(|| "none".to_string(), |(x,y)| format!("{x},{y}")), self.detached,
@@ -482,11 +477,11 @@ impl Dock {
             "2" if inspector_side.is_none() && floating.is_none() => (scene?, inspector?),
             "3" if floating.is_none() => (scene?, inspector?),
             "4" if detached.is_none() => (scene?, inspector?),
-            "5" | "6" | "7" => (scene?, inspector?),
+            "5" | "6" | "7" | "8" => (scene?, inspector?),
             _ => return None,
         };
         let width = width?;
-        let (bottom_height, scene_height) = if matches!(version?, "6" | "7") {
+        let (bottom_height, scene_height) = if matches!(version?, "6" | "7" | "8") {
             let (b, s) = (bottom_height?, scene_height?);
             if !(0..=500).contains(&b) || !(120..=500).contains(&s) {
                 return None;
@@ -500,7 +495,7 @@ impl Dock {
         }
         Some(Self {
             bottom_height,
-            inspector_bottom: if version? == "7" {
+            inspector_bottom: if matches!(version?, "7" | "8") {
                 inspector_bottom?
             } else {
                 false
@@ -511,22 +506,22 @@ impl Dock {
             width,
             scene_visible,
             inspector_visible,
-            native_bounds: if matches!(version?, "5" | "6" | "7") {
+            native_bounds: if matches!(version?, "5" | "6" | "7" | "8") {
                 bounds?
             } else {
                 None
             },
-            detached: if matches!(version?, "5" | "6" | "7") {
+            detached: if matches!(version?, "5" | "6" | "7" | "8") {
                 detached?
             } else {
                 false
             },
-            floating: if matches!(version?, "4" | "5" | "6" | "7") {
+            floating: if matches!(version?, "4" | "5" | "6" | "7" | "8") {
                 floating?
             } else {
                 None
             },
-            inspector_side: if matches!(version?, "3" | "4" | "5" | "6" | "7") {
+            inspector_side: if matches!(version?, "3" | "4" | "5" | "6" | "7" | "8") {
                 inspector_side?
             } else {
                 None
@@ -558,6 +553,19 @@ pub fn load_layout(path: &Path) -> Dock {
             } else {
                 None
             }
+        })
+        .map(|mut dock| {
+            // Older layouts placed the hierarchy on the left and Details on the
+            // opposite side. Start those layouts in the shared right sidebar.
+            if !std::fs::read_to_string(path).is_ok_and(|s| s.lines().next() == Some("version=8")) {
+                dock.side = Side::Right;
+                dock.visible = true;
+                dock.scene_visible = true;
+                dock.inspector_visible = true;
+                dock.join_inspector();
+                dock.bottom_height = 0;
+            }
+            dock
         })
         .unwrap_or_else(Dock::standard)
 }
@@ -611,6 +619,18 @@ pub fn divider_at(x: i32, y: i32, geometry: Geometry, height: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_layout_keeps_scene_and_details_together_on_right() {
+        let dock = Dock::standard();
+        let geometry = dock.geometry_in(1200, 800);
+        assert_eq!(dock.side, Side::Right);
+        assert_eq!(geometry.panel_x, Some(1200 - geometry.panel_width));
+        assert_eq!(geometry.inspector_x, geometry.panel_x);
+        assert_eq!(geometry.bottom_height, 0);
+        assert!(dock.scene_rows(geometry, 800) >= 7);
+        assert_eq!(Dock::decode(&dock.encode()), Some(dock));
+    }
 
     #[test]
     fn bottom_inspector_reserves_space_and_round_trips() {

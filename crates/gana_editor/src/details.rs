@@ -36,6 +36,8 @@ pub enum Section {
     Emission,
     ColorChannels,
     Vegetation,
+    Light,
+    Cone,
 }
 
 impl Section {
@@ -123,6 +125,11 @@ pub enum Action {
     Particles,
     OpenParticles,
     OpenTerrain,
+    DeleteSceneLight,
+    OpenLighting,
+    OpenEnvironment,
+    AddPointLight,
+    AddSpotLight,
 }
 
 #[derive(Clone, Debug)]
@@ -414,6 +421,114 @@ pub fn rows(e: &Editor) -> Vec<Row> {
             return rows;
         }
         return vec![Row::Info("Select a mesh asset to inspect")];
+    }
+    if let Some(item) = e.outline_selected {
+        use crate::scene_outline::Item;
+        let section_rows = match item {
+            Item::Terrain => Some(vec![
+                Row::Info("Terrain objects"),
+                Row::Action("Open terrain tools", Action::OpenTerrain),
+            ]),
+            Item::Lighting => Some(vec![
+                Row::Info("Scene lighting"),
+                Row::Action("Lighting settings", Action::OpenLighting),
+                Row::Action("Add point light", Action::AddPointLight),
+                Row::Action("Add spot light", Action::AddSpotLight),
+            ]),
+            Item::Environment => Some(vec![
+                Row::Info("Scene environment"),
+                Row::Action("Environment settings", Action::OpenEnvironment),
+            ]),
+            Item::Folder(id) => Some(vec![Row::ReadOnly(
+                "Folder",
+                e.scene
+                    .organization
+                    .folders
+                    .iter()
+                    .find(|f| f.id == id)
+                    .map_or_else(String::new, |f| f.name.clone()),
+            )]),
+            _ => None,
+        };
+        if let Some(mut rows) = section_rows {
+            if !query.is_empty() {
+                rows.retain(|r| match r {
+                    Row::Info(name) | Row::Action(name, _) | Row::ReadOnly(name, _) => {
+                        name.to_lowercase().contains(&query)
+                    }
+                    _ => false,
+                });
+            }
+            return rows;
+        }
+        let light = match item {
+            Item::Point(i) => e
+                .scene
+                .point_lights
+                .get(i)
+                .map(|l| (false, l.values().to_vec())),
+            Item::Spot(i) => e
+                .scene
+                .spot_lights
+                .get(i)
+                .map(|l| (true, l.values().to_vec())),
+            _ => None,
+        };
+        if let Some((spot, values)) = light {
+            let names = [
+                "Position X",
+                "Position Y",
+                "Position Z",
+                "Red",
+                "Green",
+                "Blue",
+                "Intensity",
+                "Radius",
+                "Direction X",
+                "Direction Y",
+                "Direction Z",
+                "Inner angle",
+                "Outer angle",
+            ];
+            let mut rows = Vec::new();
+            for (section, title, range) in [
+                (Section::Light, "Light", 0..8),
+                (Section::Cone, "Cone", 8..values.len()),
+            ] {
+                if range.is_empty() {
+                    continue;
+                }
+                let properties: Vec<_> = range
+                    .filter(|&i| {
+                        query.is_empty()
+                            || title.to_lowercase().contains(&query)
+                            || names[i].to_lowercase().contains(&query)
+                    })
+                    .map(|i| {
+                        Row::Property(
+                            names[i],
+                            format!("{:.3}", values[i]),
+                            if spot {
+                                Field::SpotLight(i)
+                            } else {
+                                Field::PointLight(i)
+                            },
+                        )
+                    })
+                    .collect();
+                if !properties.is_empty() {
+                    let collapsed = query.is_empty() && e.details.collapsed(section);
+                    rows.push(Row::Section(section, title, collapsed));
+                    if !collapsed {
+                        rows.extend(properties);
+                    }
+                }
+            }
+            if query.is_empty() {
+                rows.push(Row::Action("Delete light", Action::DeleteSceneLight));
+            }
+            return rows;
+        }
     }
     let Some(o) = e.selected.and_then(|i| e.scene.objects.get(i)) else {
         return vec![Row::Info("Select an object to inspect")];

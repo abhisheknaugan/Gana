@@ -450,6 +450,16 @@
             "evidence": "crates/gana_editor/src/scene_outline.rs#outline_shows_systems_folders_and_object_children"
           },
           {
+            "name": "Spotlight selection reveals editable properties in the scene sidebar",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/scene_outline.rs#selecting_spotlight_reveals_it_and_edits_its_details"
+          },
+          {
+            "name": "Default scene and details share the right sidebar",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/dock.rs#standard_layout_keeps_scene_and_details_together_on_right"
+          },
+          {
             "name": "Folder edits support undo without reparenting",
             "status": "done",
             "evidence": "crates/gana_editor/src/scene_outline.rs#folder_edits_are_undoable_and_do_not_reparent_objects"

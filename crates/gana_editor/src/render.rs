@@ -645,6 +645,16 @@ fn line(x: f32, y: f32, a: f32, b: f32, c: f32) {
         glEnd();
     }
 }
+
+fn disclosure(x: f32, y: f32, collapsed: bool) {
+    if collapsed {
+        line(x + 1., y + 1., x + 4., y + 4., 0.66);
+        line(x + 4., y + 4., x + 1., y + 7., 0.66);
+    } else {
+        line(x, y + 2., x + 3.5, y + 5., 0.66);
+        line(x + 3.5, y + 5., x + 7., y + 2., 0.66);
+    }
+}
 fn rect(x: f32, y: f32, w: f32, h: f32, c: f32) {
     color(c);
     unsafe {
@@ -832,7 +842,6 @@ fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, bas
     use crate::details::{self, Row};
     let width = geometry.panel_width as f32;
     section_label(x + 12., 272., "Details");
-    label(base, x + width - 18., 272., "x", 0.65);
     let search = e
         .edit
         .as_ref()
@@ -870,6 +879,7 @@ fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, bas
         );
     }
     if e.selected.is_none()
+        && e.outline_selected.is_none()
         && !e.details.asset_mode
         && !e.details.project_mode
         && !e.asset_view
@@ -924,13 +934,7 @@ fn draw_details(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, bas
         match row {
             Row::Section(_, title, collapsed) => {
                 rounded_rect(x + 8., y + 1., width - 16., 24., 4., [0.12, 0.13, 0.14]);
-                label(
-                    base,
-                    x + 14.,
-                    y + 2.,
-                    if *collapsed { ">" } else { "v" },
-                    0.65,
-                );
+                disclosure(x + 15., y + 8., *collapsed);
                 section_label(x + 30., y + 2., title);
             }
             Row::Property(name, value, field) => {
@@ -3874,9 +3878,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 "Scene",
                 if e.asset_view { 0.6 } else { 1. },
             );
-            label(base, x + geometry.panel_width as f32 - 16., 58., "x", 0.65);
             if !e.asset_view {
-                label(base, x + geometry.panel_width as f32 - 39., 58., "+", 0.85);
+                label(base, x + geometry.panel_width as f32 - 20., 58., "+", 0.85);
             }
             if e.parenting.is_some() {
                 label(base, x + 146., 60., "Pick", 0.8);
@@ -3986,16 +3989,10 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                     }
                     let indent = depth.min(6) as f32 * 12.;
                     if expandable {
-                        label(
-                            base,
-                            x + 12. + indent,
-                            y + 3.,
-                            if e.outline_collapsed.contains(&item) {
-                                ">"
-                            } else {
-                                "v"
-                            },
-                            0.65,
+                        disclosure(
+                            x + 13. + indent,
+                            y + 7.,
+                            e.outline_collapsed.contains(&item),
                         );
                     }
                     let icon_x = x + 26. + indent;
