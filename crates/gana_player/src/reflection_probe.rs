@@ -2,7 +2,8 @@
 use gana_core::{Scene, SceneReflectionProbe};
 use gana_runtime::{
     GlHdrTargetApi, GlMaterialApi, GlMaterialProgram, GlReflectionProbe, GlSceneRenderer,
-    GlSkyProgram, GlTextureDevice, MaterialLightSelector, SceneTerrain,
+    GlSkyProgram, GlTextureDevice, GlVegetationRenderer, MaterialLightSelector, SceneTerrain,
+    SceneVegetation, SceneVegetationConfig, TerrainCollision, ViewFrustum,
 };
 use gana_win32 as gl;
 use std::{
@@ -69,6 +70,16 @@ pub struct PlayerReflectionProbe {
     attempted: Option<SceneReflectionProbe>,
     stream_schedule: StreamProbeSchedule,
     stream_residency: Option<(SceneReflectionProbe, u64, usize, Vec<gana_core::CellCoord>)>,
+    vegetation: Option<ProbeVegetation>,
+}
+
+struct ProbeVegetation {
+    settings: SceneReflectionProbe,
+    origin: [f64; 3],
+    cells: Option<Vec<gana_core::CellCoord>>,
+    controller: SceneVegetation,
+    collision: TerrainCollision,
+    observers: [[f64; 2]; 1],
 }
 
 #[derive(Default)]
@@ -108,6 +119,11 @@ impl StreamProbeSchedule {
         self.completed = Some((probe, cells.to_vec()));
         self.candidate = None;
     }
+
+    fn begin_capture(&mut self) {
+        // The old atlas is unbound while a new capture is being prepared.
+        self.completed = None;
+    }
 }
 
 pub struct StreamedProbeView<'a> {
@@ -126,9 +142,61 @@ struct ResidentProbeView<'a> {
     scene: &'a Scene,
     generation: u64,
     output: [u32; 2],
+    origin: [f64; 3],
+}
+
+struct CaptureScene<'a> {
+    scene: &'a Scene,
+    output: [u32; 2],
+    origin: [f64; 3],
+    cells: Option<&'a [gana_core::CellCoord]>,
 }
 
 impl PlayerReflectionProbe {
+    fn prepare_vegetation(
+        &mut self,
+        scene: &Scene,
+        settings: SceneReflectionProbe,
+        origin: [f64; 3],
+        cells: Option<&[gana_core::CellCoord]>,
+    ) -> Result<bool, String> {
+        if scene.vegetation_profile.is_none() || scene.terrains.is_empty() {
+            self.vegetation = None;
+            return Ok(true);
+        }
+        let matches = self.vegetation.as_ref().is_some_and(|v| {
+            v.settings == settings && v.origin == origin && v.cells.as_deref() == cells
+        });
+        if !matches {
+            // Keep capture residency separate from the live session's observer.
+            let controller = SceneVegetation::from_scene_in_frame(
+                scene,
+                SceneVegetationConfig::default(),
+                origin,
+            )?
+            .ok_or("Missing reflection vegetation controller")?;
+            self.vegetation = Some(ProbeVegetation {
+                settings,
+                origin,
+                cells: cells.map(<[_]>::to_vec),
+                controller,
+                collision: TerrainCollision::new(scene)?,
+                observers: [[f64::from(settings.center[0]), f64::from(settings.center[2])]],
+            });
+        }
+        let vegetation = self.vegetation.as_mut().expect("vegetation initialized");
+        let update = vegetation.controller.prepare_residency(
+            scene,
+            &vegetation.collision,
+            &vegetation.observers,
+            |_, _| 1.,
+        )?;
+        if update.pending > 0 && update.loaded.is_empty() {
+            return Err("Reflection vegetation residency made no progress".into());
+        }
+        Ok(update.pending == 0)
+    }
+
     /// Refresh after relevant resident cells settle. The capture may contain
     /// a subset of catalog cells when the streaming budget cannot hold all
     /// of them. Unrelated residency changes do not trigger a capture.
@@ -150,6 +218,7 @@ impl PlayerReflectionProbe {
                     scene: view.world.scene(),
                     generation: view.world.residency_generation(),
                     output: view.output,
+                    origin: [0.; 3],
                 },
                 api,
                 program,
@@ -178,6 +247,7 @@ impl PlayerReflectionProbe {
                     scene: view.scene,
                     generation: view.game.scene_generation(),
                     output: view.output,
+                    origin: view.game.origin().position(),
                 },
                 api,
                 program,
@@ -202,7 +272,18 @@ impl PlayerReflectionProbe {
             self.stream_schedule = StreamProbeSchedule::default();
             self.stream_residency = None;
             return unsafe {
-                self.update(view.scene, view.output, api, program, renderer, textures)
+                self.update_in_frame(
+                    CaptureScene {
+                        scene: view.scene,
+                        output: view.output,
+                        origin: view.origin,
+                        cells: None,
+                    },
+                    api,
+                    program,
+                    renderer,
+                    textures,
+                )
             };
         };
         let generation = view.generation;
@@ -217,6 +298,7 @@ impl PlayerReflectionProbe {
         let (_, _, required, resident) = self.stream_residency.as_ref().expect("residency checked");
         if *required > 0 && resident.is_empty() {
             self.stream_schedule = StreamProbeSchedule::default();
+            self.vegetation = None;
             self.attempted = None;
             program.set_reflection_probe(None)?;
             return Ok(());
@@ -228,9 +310,25 @@ impl PlayerReflectionProbe {
             return Ok(());
         }
         let resident = resident.clone();
+        self.stream_schedule.begin_capture();
         self.attempted = None;
-        unsafe { self.update(view.scene, view.output, api, program, renderer, textures) }?;
-        self.stream_schedule.complete(probe, &resident);
+        unsafe {
+            self.update_in_frame(
+                CaptureScene {
+                    scene: view.scene,
+                    output: view.output,
+                    origin: view.origin,
+                    cells: Some(&resident),
+                },
+                api,
+                program,
+                renderer,
+                textures,
+            )
+        }?;
+        if self.attempted == Some(probe) {
+            self.stream_schedule.complete(probe, &resident);
+        }
         Ok(())
     }
 
@@ -248,14 +346,61 @@ impl PlayerReflectionProbe {
         renderer: &mut GlSceneRenderer,
         textures: &mut GlTextureDevice,
     ) -> Result<(), String> {
+        unsafe {
+            self.update_in_frame(
+                CaptureScene {
+                    scene,
+                    output,
+                    origin: [0.; 3],
+                    cells: None,
+                },
+                api,
+                program,
+                renderer,
+                textures,
+            )
+        }
+    }
+
+    unsafe fn update_in_frame(
+        &mut self,
+        view: CaptureScene<'_>,
+        api: GlMaterialApi,
+        program: &GlMaterialProgram,
+        renderer: &mut GlSceneRenderer,
+        textures: &mut GlTextureDevice,
+    ) -> Result<(), String> {
+        let CaptureScene {
+            scene,
+            output,
+            origin,
+            cells,
+        } = view;
+        let Some(settings) = scene.reflection_probe else {
+            if self.attempted.is_none() && self.vegetation.is_none() {
+                return Ok(());
+            }
+            self.vegetation = None;
+            self.attempted = None;
+            program.set_reflection_probe(None)?;
+            return Ok(());
+        };
         if self.attempted == scene.reflection_probe {
             return Ok(());
         }
-        self.attempted = scene.reflection_probe;
+        self.attempted = None;
         program.set_reflection_probe(None)?;
-        let Some(settings) = scene.reflection_probe else {
-            return Ok(());
+        let use_vegetation = match self.prepare_vegetation(scene, settings, origin, cells) {
+            Ok(false) => return Ok(()),
+            Ok(true) => self.vegetation.is_some(),
+            Err(error) => {
+                eprintln!("Reflection vegetation unavailable: {error}");
+                self.vegetation = None;
+                false
+            }
         };
+        self.attempted = Some(settings);
+        let prepared_vegetation = self.vegetation.take().filter(|_| use_vegetation);
         let result: Result<(), String> = (|| {
             settings.validate()?;
             let mut max_side = 0;
@@ -269,6 +414,15 @@ impl PlayerReflectionProbe {
             let capture_program = unsafe { GlMaterialProgram::new(api)? };
             let mut sky = None;
             let mut terrain = SceneTerrain::with_frame_budgets(64, 256, 1024)?;
+            let mut vegetation = if let Some(prepared) = prepared_vegetation {
+                let (buffers, draws, _) = unsafe { crate::gl::draw_apis()? };
+                let draw = unsafe {
+                    GlVegetationRenderer::new(buffers, draws, 64 * 1024 * 1024, 64 * 1024 * 1024)?
+                };
+                Some((prepared, draw))
+            } else {
+                None
+            };
             let mut lights = MaterialLightSelector::default();
             probe.capture(
                 output,
@@ -313,6 +467,23 @@ impl PlayerReflectionProbe {
                         &capture_program,
                         &frame,
                     )?;
+                    if let Some((prepared, draw)) = &mut vegetation {
+                        let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
+                        let batches = prepared.controller.update_batches_in_frustum(
+                            scene,
+                            &prepared.collision,
+                            &prepared.observers,
+                            |_, _| 1.,
+                            &frustum,
+                        )?;
+                        draw.render_prepared_lit(
+                            scene,
+                            batches,
+                            textures,
+                            &capture_program,
+                            &frame,
+                        )?;
+                    }
                     Ok(())
                 },
             )?;
@@ -331,6 +502,150 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "Requires a Windows OpenGL driver and desktop session"]
+    fn vegetation_changes_reflection_atlas() {
+        use gana_core::{
+            HeightField, Mesh, MeshAsset, SceneObject, TerrainAsset, VegetationLod,
+            VegetationMeshBinding, VegetationProfile, VegetationSettings, VegetationSpecies,
+        };
+        #[link(name = "opengl32")]
+        extern "system" {
+            fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
+        }
+        let _window = crate::window::Window::create(false).unwrap();
+        unsafe {
+            let api = crate::gl::material_api().unwrap();
+            let (buffers, draws, texture_api) = crate::gl::draw_apis().unwrap();
+            let program = GlMaterialProgram::new(api).unwrap();
+            let mut renderer = GlSceneRenderer::new(buffers, draws, 8_000_000, 8_000_000).unwrap();
+            let mut textures = GlTextureDevice::new(texture_api, 8_000_000);
+            let mut scene = Scene {
+                reflection_probe: Some(SceneReflectionProbe {
+                    center: [12., 2., 12.],
+                    face_size: 32,
+                    clip: [0.1, 20.],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let field = HeightField::flat(33, 33, 1., 0.).unwrap();
+            let ground = scene
+                .add_asset(MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap())
+                .unwrap();
+            scene.terrains.push(TerrainAsset {
+                mesh: ground,
+                field,
+            });
+            scene.objects.push(SceneObject {
+                id: 1,
+                parent: None,
+                mesh: Some(ground),
+                material: None,
+                name: "Ground".into(),
+                transform: Default::default(),
+            });
+            let plant = Mesh::new(
+                vec![[-1., 0., 0.], [1., 0., 0.], [0., 4., 0.]],
+                vec![[0, 1, 2], [2, 1, 0]],
+            )
+            .unwrap();
+            let plant = scene
+                .add_asset(MeshAsset::new("Plant".into(), plant).unwrap())
+                .unwrap();
+            scene.vegetation_profile = Some(
+                VegetationProfile::new(
+                    VegetationSettings {
+                        spacing: 2.,
+                        density: 1.,
+                        max_slope_degrees: 45.,
+                        seed: 7,
+                    },
+                    vec![VegetationSpecies {
+                        id: 1,
+                        weight: 1.,
+                        scale: [1., 1.],
+                    }],
+                    VegetationLod::new(5., 10., 20., 0.5, 3).unwrap(),
+                )
+                .unwrap(),
+            );
+            scene.vegetation_mesh_bindings.push(VegetationMeshBinding {
+                species: 1,
+                mesh: plant,
+            });
+            let mut preparation = PlayerReflectionProbe::default();
+            let settings = scene.reflection_probe.unwrap();
+            let cells = [gana_core::CellCoord { x: 0, z: 0 }];
+            assert!(!preparation
+                .prepare_vegetation(&scene, settings, [0.; 3], Some(&cells))
+                .unwrap());
+            let first_count = preparation
+                .vegetation
+                .as_ref()
+                .unwrap()
+                .controller
+                .stream()
+                .metrics()
+                .generated_chunks;
+            assert!(first_count <= 2);
+            while !preparation
+                .prepare_vegetation(&scene, settings, [0.; 3], Some(&cells))
+                .unwrap()
+            {}
+            let changed_cells = [cells[0], gana_core::CellCoord { x: 1, z: 0 }];
+            assert!(!preparation
+                .prepare_vegetation(&scene, settings, [0.; 3], Some(&changed_cells))
+                .unwrap());
+            let read = |player: &mut PlayerReflectionProbe,
+                        scene: &Scene,
+                        renderer: &mut GlSceneRenderer,
+                        textures: &mut GlTextureDevice| {
+                for _ in 0..4096 {
+                    player
+                        .update(scene, [128; 2], api, &program, renderer, textures)
+                        .unwrap();
+                    if player.attempted == scene.reflection_probe {
+                        break;
+                    }
+                    assert!(program.set_reflection_probe(None).unwrap().is_none());
+                }
+                let probe = program
+                    .set_reflection_probe(None)
+                    .unwrap()
+                    .expect("captured probe");
+                let mut pixels = vec![0f32; 32 * 3 * 32 * 2 * 4];
+                gl::glBindTexture(0x0de1, probe.texture().unwrap());
+                glGetTexImage(0x0de1, 0, 0x1908, 0x1406, pixels.as_mut_ptr().cast());
+                gl::glBindTexture(0x0de1, 0);
+                pixels
+            };
+            let plants = read(
+                &mut PlayerReflectionProbe::default(),
+                &scene,
+                &mut renderer,
+                &mut textures,
+            );
+            scene.vegetation_profile = None;
+            scene.vegetation_mesh_bindings.clear();
+            let bare = read(
+                &mut PlayerReflectionProbe::default(),
+                &scene,
+                &mut renderer,
+                &mut textures,
+            );
+            let changed = plants
+                .iter()
+                .zip(bare)
+                .filter(|(a, b)| (**a - *b).abs() > 0.01)
+                .count();
+            assert!(
+                changed > 100,
+                "Vegetation did not affect the reflection atlas: {changed}"
+            );
+        }
+    }
+
+    #[test]
     fn streamed_capture_waits_for_stable_relevant_cells() {
         let mut schedule = StreamProbeSchedule::default();
         let probe = SceneReflectionProbe::default();
@@ -346,6 +661,9 @@ mod tests {
         assert!(!schedule.observe(probe, &b, now + Duration::from_millis(800)));
         assert!(!schedule.observe(probe, &a, now + Duration::from_millis(900)));
         assert!(schedule.observe(probe, &a, now + Duration::from_millis(1150)));
+        schedule.begin_capture();
+        assert!(!schedule.observe(probe, &b, now + Duration::from_millis(1200)));
+        assert!(schedule.observe(probe, &b, now + Duration::from_millis(1450)));
     }
 
     #[test]

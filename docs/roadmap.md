@@ -1414,5 +1414,6 @@ across cell changes. New manifests require a registry rebuild. Sustained
 traversal and GPU qualification remain open under V1-04 and V1-11.
 
 Streamed gameplay now refreshes local reflection captures after relevant cells
-settle, including after an origin shift. Dynamic refresh, vegetation capture
+settle, including after an origin shift. Reflection captures include
+frustum-culled vegetation after incremental preparation. Dynamic refresh
 and representative GPU timing remain open.

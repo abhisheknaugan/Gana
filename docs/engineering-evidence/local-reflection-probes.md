@@ -27,8 +27,9 @@ sky and ground colors.
 The scene stores one optional probe. The Windows player captures it when the
 scene settings change, then reuses the texture. Capture failure is logged and
 the procedural environment remains active. The capture contains static mesh
-assets, terrain prepared within the capture budgets and the procedural sky
-when enabled. Vegetation and dynamic objects are not included. Terrain
+assets, terrain prepared within the capture budgets, scene vegetation and the
+procedural sky when enabled. Objects present in the scene are captured at
+their current pose. Later motion does not refresh the atlas. Terrain
 preparation can defer work when the capture budgets are exhausted.
 
 The streamed-world preview also captures resident cells near the probe.
@@ -37,12 +38,19 @@ It compares their stable cell identities after residency changes and waits
 changes do not trigger a capture. A partial capture is possible when the
 streaming budget cannot hold every cell in range. When no relevant cells are
 resident, the preview uses the procedural fallback. Virtual texture detail
-and vegetation are not captured by this path.
+is not captured by this path.
 
 Streamed gameplay uses the installed local scene for capture and the
 world-coordinate catalog for cell selection. It follows the same settling
 schedule as the preview. Origin shifts move the probe center with scene
 geometry. The installed scene can contain only a subset of the capture range.
+Vegetation uses an independent controller anchored to the world grid. It
+generates up to two chunks per update until the selected residency is ready,
+then culls and draws each face with the normal vegetation material path.
+The previous atlas is unbound during preparation. Generation follows the
+vegetation profile's distance and residency selection, so distant foliage
+outside that selection may be absent. Terrain collision setup and the six
+capture renders remain synchronous.
 
 In the editor, select Environment in the scene outline and choose Add
 reflection probe in Details. Edit the position, half extents, clip distances
@@ -64,10 +72,12 @@ The Windows player capture lifecycle can be checked with
 Scene serialization, world partitioning and inspector undo have focused tests.
 The streamed capture lifecycle can be checked with
 `cargo test -p gana_player streamed_probe_captures_after_cell_load --offline -- --ignored --nocapture`.
+The vegetation atlas comparison can be checked with
+`cargo test -p gana_player vegetation_changes_reflection_atlas --offline -- --ignored --nocapture`.
 
 ## Remaining work
 
 Editor viewport preview, dynamic refresh, multiple
-overlapping probes, authored HDR environments, vegetation capture,
+overlapping probes, authored HDR environments,
 prefiltered roughness levels, cross-backend parity and representative GPU
 timing remain open.

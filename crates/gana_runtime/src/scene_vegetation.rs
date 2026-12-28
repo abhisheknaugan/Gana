@@ -51,6 +51,23 @@ pub struct SceneVegetation {
 }
 
 impl SceneVegetation {
+    /// Construct a controller for a scene expressed in a rebased local frame.
+    /// Placement remains anchored to the original world-space grid.
+    pub fn from_scene_in_frame(
+        scene: &Scene,
+        config: SceneVegetationConfig,
+        origin: [f64; 3],
+    ) -> Result<Option<Self>, String> {
+        if !origin.iter().all(|v| v.is_finite()) {
+            return Err("Invalid vegetation origin".into());
+        }
+        let mut vegetation = Self::from_scene(scene, config)?;
+        if let Some(vegetation) = &mut vegetation {
+            vegetation.set_frame(origin);
+        }
+        Ok(vegetation)
+    }
+
     pub(crate) fn origin(&self) -> [f64; 3] {
         self.origin
     }
@@ -102,6 +119,18 @@ impl SceneVegetation {
 
     pub fn stream(&self) -> &VegetationStream {
         &self.stream
+    }
+
+    /// Advance residency without building render batches. A caller can warm
+    /// a separate capture controller without changing the live session.
+    pub fn prepare_residency(
+        &mut self,
+        scene: &Scene,
+        terrain: &TerrainCollision,
+        observers: &[[f64; 2]],
+        density: impl FnMut(f64, f64) -> f64,
+    ) -> Result<VegetationUpdate, String> {
+        self.update_stream(scene, terrain, observers, density)
     }
 
     /// Sample cached terrain, then prepare visible instances and upload requests.
@@ -492,6 +521,20 @@ mod tests {
             .unwrap();
         assert!(shifted.streaming.loaded.is_empty());
         let after = instances(&shifted.rendering);
+        let local_terrain = TerrainCollision::new(&scene).unwrap();
+        let mut independent =
+            SceneVegetation::from_scene_in_frame(&scene, config, delta.map(f64::from))
+                .unwrap()
+                .unwrap();
+        let residency = independent
+            .prepare_residency(&scene, &local_terrain, &[[-5120., 0.]], |_, _| 1.)
+            .unwrap();
+        assert_eq!(residency.pending, 0);
+        let independent_frame = independent
+            .update(&scene, &local_terrain, &[[-5120., 0.]], |_, _| 1.)
+            .unwrap();
+        assert_eq!(after, instances(&independent_frame.rendering));
+        assert!(SceneVegetation::from_scene_in_frame(&scene, config, [f64::NAN, 0., 0.],).is_err());
         assert_eq!(before.len(), after.len());
         for ((id, a), (other, b)) in before.iter().zip(&after) {
             assert_eq!(id, other);

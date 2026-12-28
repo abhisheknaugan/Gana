@@ -124,34 +124,46 @@ impl GlVegetationRenderer {
         program: &crate::GlMaterialProgram,
         frame: &crate::MaterialFrame,
     ) -> Result<Option<GlVegetationFrame>, String> {
+        let frustum = crate::ViewFrustum::from_view_projection(frame.view_projection)?;
+        let Some(batches) = session.prepare_vegetation_in_frustum(observers, density, &frustum)?
+        else {
+            self.release()?;
+            return Ok(None);
+        };
+        self.render_prepared_lit(session.scene(), batches, textures, program, frame)
+            .map(Some)
+    }
+
+    /// Draw independently prepared vegetation using the same lighting and
+    /// material bindings as the live session. The batches may use a separate
+    /// observer and frustum, such as a reflection capture camera.
+    pub fn render_prepared_lit(
+        &mut self,
+        scene: &Scene,
+        batches: crate::SceneVegetationBatches,
+        textures: &mut crate::GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        frame: &crate::MaterialFrame,
+    ) -> Result<GlVegetationFrame, String> {
         let result = (|| {
-            let frustum = crate::ViewFrustum::from_view_projection(frame.view_projection)?;
             program.bind_frame(frame)?;
-            let Some(batches) =
-                session.prepare_vegetation_in_frustum(observers, density, &frustum)?
-            else {
-                self.release()?;
-                return Ok(None);
-            };
             let pins = crate::gl_scene_renderer::prepare_scene_textures(
-                session.scene(),
+                scene,
                 batches.batches.iter(),
                 textures,
                 program.is_depth(),
             )?;
-            let result = self
-                .draw_frame(session.scene(), batches, |_, mesh, surface| {
-                    let keys = textures.bind_surface(
-                        mesh,
-                        if program.is_depth() {
-                            surface.depth_textures()
-                        } else {
-                            surface
-                        },
-                    )?;
-                    program.bind_surface(surface, keys)
-                })
-                .map(Some);
+            let result = self.draw_frame(scene, batches, |_, mesh, surface| {
+                let keys = textures.bind_surface(
+                    mesh,
+                    if program.is_depth() {
+                        surface.depth_textures()
+                    } else {
+                        surface
+                    },
+                )?;
+                program.bind_surface(surface, keys)
+            });
             textures.release_texture_pins(pins);
             result
         })();

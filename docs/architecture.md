@@ -3753,5 +3753,6 @@ representative streaming qualification remain open under W01. See the
 
 Streamed gameplay captures reflection probes from the installed local scene
 using world-coordinate cell residency. Origin shifts also shift probe centers.
-Captures refresh after relevant cells settle. Dynamic objects and vegetation
-remain outside the capture path.
+Captures refresh after relevant cells settle. An independent, world-anchored
+vegetation controller prepares foliage incrementally before the six faces
+are rendered. Moving objects do not trigger a capture when their poses change.
