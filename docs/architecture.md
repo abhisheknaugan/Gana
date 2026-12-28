@@ -39,7 +39,8 @@ The editor can compile selected PNG content into a virtual texture product on a
 background worker. Scene records can reference project-relative manifests by mesh,
 material slot and channel. The asset resolver validates manifest usage and shares
 sources across bindings. Bundles preserve the references and require the project
-root to resolve them. Product copying and editor assignment remain open.
+root to resolve them. The mesh inspector assigns and removes validated virtual
+material maps with undo. Product copying remains open.
 The runtime scene registry assigns shared IDs to manifests, validates channel
 usage and schedules asynchronous page reads. Opt-in scene rendering binds
 registered channels per material range, including base color in depth passes.

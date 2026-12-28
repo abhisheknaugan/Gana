@@ -79,7 +79,8 @@ impl Scene {
         Ok(())
     }
 
-    fn validate_virtual_texture_binding(
+    /// Validate one proposed binding against the mesh and path rules.
+    pub fn validate_virtual_texture_binding(
         &self,
         binding: &VirtualTextureBinding,
     ) -> Result<(), String> {

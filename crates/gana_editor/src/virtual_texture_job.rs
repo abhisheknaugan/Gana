@@ -1,5 +1,5 @@
 //! Background compilation of a PNG into a new virtual texture product.
-use gana_core::TextureUsage;
+use gana_core::{MaterialTextureChannel, TextureUsage, VirtualTextureSource};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
@@ -15,6 +15,39 @@ pub fn selected_png(root: &Path, relative: &Path) -> Option<PathBuf> {
     let root = root.canonicalize().ok()?;
     let path = root.join(relative).canonicalize().ok()?;
     (path.starts_with(&root) && path.is_file()).then_some(path)
+}
+
+/// Validate a selected product and convert it to a portable project reference.
+pub fn project_manifest(
+    root: &Path,
+    path: &Path,
+    channel: MaterialTextureChannel,
+) -> Result<String, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("Invalid project folder: {e}"))?;
+    let path = path
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve virtual texture: {e}"))?;
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| "Virtual texture must be inside the project folder")?;
+    if !path.is_file()
+        || !path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("gvt"))
+    {
+        return Err("Select a virtual texture manifest".into());
+    }
+    let source = gana_assets::FileVirtualTexture::open(&path)?;
+    if source.usage() != channel.usage() {
+        return Err(format!("Virtual texture usage does not match {channel:?}"));
+    }
+    relative
+        .to_str()
+        .map(|s| s.replace('\\', "/"))
+        .ok_or_else(|| "Project path is not valid UTF-8".into())
 }
 
 impl VirtualTextureJob {
@@ -87,6 +120,23 @@ mod tests {
         )
         .unwrap();
         let original = std::fs::read(&manifest).unwrap();
+        assert_eq!(
+            project_manifest(&root, &manifest, MaterialTextureChannel::Normal).unwrap(),
+            "product/pages.gvt"
+        );
+        assert!(project_manifest(&root, &manifest, MaterialTextureChannel::BaseColor).is_err());
+        assert!(project_manifest(
+            &output,
+            &root.join("source.PNG"),
+            MaterialTextureChannel::Normal
+        )
+        .is_err());
+        assert!(project_manifest(
+            &root,
+            &root.join("source.PNG"),
+            MaterialTextureChannel::Normal
+        )
+        .is_err());
         assert!(
             wait(VirtualTextureJob::start(input, output, TextureUsage::Color).unwrap()).is_err()
         );

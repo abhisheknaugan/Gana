@@ -3,9 +3,11 @@
 Select a PNG in the content browser to build a color, normal or data virtual
 texture from its inspector. Choose a new output folder name. The editor builds
 the page pyramid in the background and reports the manifest path on completion.
-Existing folders are preserved. The product is available for runtime integration.
-Scene documents can store virtual texture bindings. The runtime supports opt-in
-virtual scene drawing. Editor assignment controls and viewport integration remain open.
+Existing folders are preserved. Open the asset folder containing the product,
+inspect a mesh asset and choose Edit material slot. Each channel can assign a
+project-relative manifest or remove its existing virtual texture. Assignments
+validate channel usage and support undo and redo. The runtime supports opt-in
+virtual scene drawing. Viewport integration remains open.
 
 File > Import mesh sections imports large static glTF, GLB and OBJ models as separate scene
 objects in one undoable operation. Select any linked section to reimport or

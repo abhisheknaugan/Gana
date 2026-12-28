@@ -2111,6 +2111,41 @@ fn build_virtual_texture(hwnd: Handle, e: &mut Editor, usage: gana_core::Texture
     }
 }
 
+fn assign_virtual_texture(
+    hwnd: Handle,
+    e: &mut Editor,
+    mesh: u64,
+    slot: u32,
+    channel: gana_core::MaterialTextureChannel,
+) {
+    let Some(root) = e.project_catalog.as_ref().map(|c| c.root.clone()) else {
+        e.status = "Open the project folder before assigning a virtual texture".into();
+        return;
+    };
+    let Some(path) = choose_dialog(
+        hwnd,
+        false,
+        wide("Virtual texture manifest (*.gvt)\0*.gvt\0"),
+        wide("Select virtual texture manifest"),
+        "gvt",
+    ) else {
+        return;
+    };
+    let result =
+        crate::virtual_texture_job::project_manifest(&root, &path, channel).and_then(|manifest| {
+            e.assign_virtual_texture(gana_core::VirtualTextureBinding {
+                mesh,
+                material: slot,
+                channel,
+                manifest,
+            })
+        });
+    if let Err(error) = result {
+        e.status = error.clone();
+        alert(hwnd, &error);
+    }
+}
+
 fn poll_virtual_texture_job(hwnd: Handle, e: &mut Editor) -> bool {
     let Some(result) = e.virtual_texture_job.as_ref().and_then(|job| job.poll()) else {
         return false;
@@ -4194,6 +4229,32 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
             Action::BuildContentVirtualTexture(usage) => {
                 execute(hwnd, e, Command::BuildVirtualTexture(usage))
             }
+            Action::InspectMeshMaterials(mesh) => {
+                e.content_focus = None;
+                e.asset_view = false;
+                e.project_view = false;
+                e.details.asset_mode = true;
+                e.details.project_mode = false;
+                e.details.asset = Some(mesh);
+                e.details.material_slot = None;
+                e.details.query.clear();
+                e.details.scroll = 0;
+            }
+            Action::InspectMaterialSlot(mesh, slot) => {
+                e.details.material_slot = Some((mesh, slot));
+                e.details.query.clear();
+                e.details.scroll = 0;
+            }
+            Action::CloseMaterialSlot => {
+                e.details.material_slot = None;
+                e.details.scroll = 0;
+            }
+            Action::AssignVirtualTexture(mesh, slot, channel) => {
+                assign_virtual_texture(hwnd, e, mesh, slot, channel)
+            }
+            Action::RemoveVirtualTexture(mesh, slot, channel) => {
+                e.remove_virtual_texture(mesh, slot, channel)
+            }
             Action::PreviewContentAudio | Action::AttachContentAudio | Action::UseContentDecal => {
                 let path = e.content_focus.and_then(|i| {
                     let catalog = e.content_catalog.as_ref()?;
@@ -4337,6 +4398,7 @@ fn browser_click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) -
                 e.details.asset_mode = true;
                 e.details.project_mode = false;
                 e.details.asset = Some(id);
+                e.details.material_slot = None;
                 e.details.query.clear();
                 e.details.scroll = 0;
                 e.dock.visible = true;
@@ -4530,6 +4592,7 @@ fn click(hwnd: Handle, e: &mut Editor, x: i32, y: i32, w: i32, h: i32) {
                     .nth(e.asset_scroll + ((y - 112) / 24) as usize);
                 if let Some(id) = index.and_then(|i| e.scene.assets.get(i)).map(|a| a.id) {
                     e.details.asset = Some(id);
+                    e.details.material_slot = None;
                     e.details.scroll = 0;
                     e.details.query.clear();
                     e.dock.inspector_visible = true;

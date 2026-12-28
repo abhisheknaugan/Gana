@@ -3554,6 +3554,36 @@ impl Editor {
         self.redo.clear();
         self.dirty = true;
     }
+
+    pub fn assign_virtual_texture(
+        &mut self,
+        binding: gana_core::VirtualTextureBinding,
+    ) -> Result<(), String> {
+        self.scene.validate_virtual_texture_binding(&binding)?;
+        if self.scene.virtual_texture_bindings.contains(&binding) {
+            return Ok(());
+        }
+        self.checkpoint();
+        self.scene.set_virtual_texture_binding(binding)?;
+        self.status = "Virtual texture assigned to mesh material".into();
+        Ok(())
+    }
+
+    pub fn remove_virtual_texture(
+        &mut self,
+        mesh: u64,
+        slot: u32,
+        channel: gana_core::MaterialTextureChannel,
+    ) {
+        let matches = |b: &gana_core::VirtualTextureBinding| {
+            b.mesh == mesh && b.material == slot && b.channel == channel
+        };
+        if self.scene.virtual_texture_bindings.iter().any(matches) {
+            self.checkpoint();
+            self.scene.virtual_texture_bindings.retain(|b| !matches(b));
+            self.status = "Virtual texture removed".into();
+        }
+    }
     pub fn toggle_snap(&mut self) {
         self.snap = !self.snap;
         self.status = if self.snap {
@@ -5781,6 +5811,7 @@ impl Editor {
     }
     pub fn reveal_selection(&mut self) {
         self.details.asset_mode = false;
+        self.details.material_slot = None;
         self.details.project_mode = false;
         self.content_focus = None;
         self.details.query.clear();
@@ -8127,6 +8158,44 @@ fn snap_value(value: f32, step: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_material_assignment_and_removal_are_undoable() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        let id = editor
+            .scene
+            .add_asset(MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        let binding = gana_core::VirtualTextureBinding {
+            mesh: id,
+            material: 0,
+            channel: gana_core::MaterialTextureChannel::Normal,
+            manifest: "textures/normal/pages.gvt".into(),
+        };
+        let before = editor.scene.clone();
+        assert!(editor
+            .assign_virtual_texture(gana_core::VirtualTextureBinding {
+                material: 99,
+                ..binding.clone()
+            })
+            .is_err());
+        assert_eq!(editor.scene, before);
+        editor.assign_virtual_texture(binding.clone()).unwrap();
+        let assigned = editor.scene.clone();
+        editor.assign_virtual_texture(binding.clone()).unwrap();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, assigned);
+        editor.remove_virtual_texture(id, 0, binding.channel);
+        assert!(editor.scene.virtual_texture_bindings.is_empty());
+        editor.undo();
+        assert_eq!(editor.scene, assigned);
+    }
 
     #[test]
     fn mesh_section_import_is_atomic_and_undoable() {

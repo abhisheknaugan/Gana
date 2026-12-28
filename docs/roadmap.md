@@ -33,7 +33,8 @@ queues checked pages and leaves GPU uploads on the calling thread. The content
 inspector builds color, normal and data products in the background. Scene
 documents preserve validated material references and the asset layer resolves
 their manifests. Opt-in scene rendering binds registered virtual channels.
-Editor assignment, bundle copying and application integration remain open.
+The inspector assigns and removes validated virtual material maps with undo.
+Bundle copying and application integration remain open.
 The editor reuses source search results across browser pages.
 Model and media catalogs now share ownership by moving entries into separate lists.
 Prioritize asset storage, coordinated residency and representative measurements

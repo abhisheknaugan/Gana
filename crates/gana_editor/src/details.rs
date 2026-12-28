@@ -4,6 +4,23 @@ pub const SEARCH_Y: i32 = 298;
 pub const CONTENT_Y: i32 = 332;
 pub const ROW_HEIGHT: i32 = 26;
 
+const VIRTUAL_CHANNELS: [(gana_core::MaterialTextureChannel, &str); 5] = [
+    (
+        gana_core::MaterialTextureChannel::BaseColor,
+        "Base color map",
+    ),
+    (gana_core::MaterialTextureChannel::Normal, "Normal map"),
+    (
+        gana_core::MaterialTextureChannel::MetallicRoughness,
+        "Metallic and roughness map",
+    ),
+    (gana_core::MaterialTextureChannel::Emissive, "Emissive map"),
+    (
+        gana_core::MaterialTextureChannel::Occlusion,
+        "Occlusion map",
+    ),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Asset,
@@ -31,6 +48,7 @@ pub struct Details {
     pub query: String,
     pub scroll: usize,
     pub asset: Option<u64>,
+    pub material_slot: Option<(u64, u32)>,
     pub asset_mode: bool,
     pub project_mode: bool,
     collapsed: u16,
@@ -42,6 +60,7 @@ impl Default for Details {
             query: String::new(),
             scroll: 0,
             asset: None,
+            material_slot: None,
             asset_mode: false,
             project_mode: false,
             collapsed: Section::Particles.bit()
@@ -75,6 +94,11 @@ pub enum Action {
     AttachContentAudio,
     UseContentDecal,
     BuildContentVirtualTexture(gana_core::TextureUsage),
+    InspectMeshMaterials(u64),
+    InspectMaterialSlot(u64, u32),
+    CloseMaterialSlot,
+    AssignVirtualTexture(u64, u32, gana_core::MaterialTextureChannel),
+    RemoveVirtualTexture(u64, u32, gana_core::MaterialTextureChannel),
     AddBox,
     RemoveBox,
     ResetCollisionFilter,
@@ -198,6 +222,52 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         .map_or(e.details.query.as_str(), |v| v.text.as_str())
         .trim()
         .to_lowercase();
+    if e.details.asset_mode {
+        if let Some((mesh, slot)) = e
+            .details
+            .material_slot
+            .filter(|(id, _)| Some(*id) == e.details.asset)
+        {
+            let Some(asset) = e
+                .scene
+                .asset(mesh)
+                .filter(|a| (slot as usize) < a.mesh.materials().len())
+            else {
+                return vec![
+                    Row::Info("Material slot is unavailable"),
+                    Row::Action("Back to mesh", Action::CloseMaterialSlot),
+                ];
+            };
+            let mut rows = vec![
+                Row::Info("Material slot"),
+                Row::ReadOnly("Mesh", asset.name.clone()),
+                Row::ReadOnly("Slot", slot.to_string()),
+                Row::Action("Back to mesh", Action::CloseMaterialSlot),
+            ];
+            for (channel, label) in VIRTUAL_CHANNELS {
+                let binding = e
+                    .scene
+                    .virtual_texture_bindings
+                    .iter()
+                    .find(|b| b.mesh == mesh && b.material == slot && b.channel == channel);
+                rows.push(Row::ReadOnly(
+                    label,
+                    binding.map_or_else(|| "No virtual texture".into(), |b| b.manifest.clone()),
+                ));
+                rows.push(Row::Action(
+                    "Assign virtual texture",
+                    Action::AssignVirtualTexture(mesh, slot, channel),
+                ));
+                if binding.is_some() {
+                    rows.push(Row::Action(
+                        "Remove virtual texture",
+                        Action::RemoveVirtualTexture(mesh, slot, channel),
+                    ));
+                }
+            }
+            return rows;
+        }
+    }
     if let Some(index) = e.content_focus {
         if let Some(asset) = e.content_catalog.as_ref().and_then(|c| c.assets.get(index)) {
             let collapsed = query.is_empty() && e.details.collapsed(Section::Asset);
@@ -318,6 +388,13 @@ pub fn rows(e: &Editor) -> Vec<Row> {
                 ),
                 Row::Action("Place in scene", Action::PlaceAsset),
             ];
+            for slot in 0..asset.mesh.materials().len() {
+                content.push(Row::ReadOnly("Material slot", slot.to_string()));
+                content.push(Row::Action(
+                    "Edit material slot",
+                    Action::InspectMaterialSlot(asset.id, slot as u32),
+                ));
+            }
             if !query.is_empty() && !"mesh asset".contains(&query) {
                 content.retain(|r| match r {
                     Row::ReadOnly(name, _) | Row::Action(name, _) => {
@@ -591,6 +668,16 @@ pub fn rows(e: &Editor) -> Vec<Row> {
         let mut material = vec![Row::Action("Base color", Action::ChooseColor)];
         material.extend(properties(&["Opacity", "Roughness", "Metallic"], 3));
         material.push(Row::Action("Open material editor", Action::OpenMaterial));
+        if let Some(mesh) = o.mesh.filter(|id| {
+            e.scene
+                .asset(*id)
+                .is_some_and(|a| !a.mesh.materials().is_empty())
+        }) {
+            material.push(Row::Action(
+                "Inspect mesh material slots",
+                Action::InspectMeshMaterials(mesh),
+            ));
+        }
         section(Section::Material, "Material", material);
         section(
             Section::ColorChannels,
@@ -872,6 +959,41 @@ pub fn drag_value(start: f32, pixels: i32, field: Field, fine: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_material_controls_follow_the_selected_slot() {
+        let mut editor = Editor::default();
+        let mesh = gana_core::Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![gana_core::Material::default()], vec![0])
+            .unwrap();
+        let id = editor
+            .scene
+            .add_asset(gana_core::MeshAsset::new("Triangle".into(), mesh).unwrap())
+            .unwrap();
+        editor.details.asset_mode = true;
+        editor.details.asset = Some(id);
+        assert!(rows(&editor).iter().any(
+            |r| matches!(r, Row::Action(_, Action::InspectMaterialSlot(mesh, 0)) if *mesh == id)
+        ));
+        editor.details.material_slot = Some((id, 0));
+        let channel = gana_core::MaterialTextureChannel::Normal;
+        editor
+            .assign_virtual_texture(gana_core::VirtualTextureBinding {
+                mesh: id,
+                material: 0,
+                channel,
+                manifest: "normal/pages.gvt".into(),
+            })
+            .unwrap();
+        let controls = rows(&editor);
+        assert!(controls.iter().any(|r| matches!(r, Row::Action(_, Action::AssignVirtualTexture(mesh, 0, c)) if *mesh == id && *c == channel)));
+        assert!(controls.iter().any(|r| matches!(r, Row::Action(_, Action::RemoveVirtualTexture(mesh, 0, c)) if *mesh == id && *c == channel)));
+        editor.details.material_slot = Some((id, 99));
+        assert!(rows(&editor)
+            .iter()
+            .any(|r| matches!(r, Row::Info("Material slot is unavailable"))));
+    }
     #[test]
     fn numeric_drag_respects_precision_and_material_bounds() {
         assert!((drag_value(1., 10, Field::Value(0, 0), false) - 1.5).abs() < 0.001);

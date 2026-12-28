@@ -1228,6 +1228,16 @@
             "evidence": "crates/gana_assets/src/virtual_texture.rs#scene_bindings_share_checked_products_and_reject_wrong_usage"
           },
           {
+            "name": "Expose virtual material slot assignment in the inspector",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/details.rs#virtual_material_controls_follow_the_selected_slot"
+          },
+          {
+            "name": "Undo and redo virtual material assignments",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#virtual_material_assignment_and_removal_are_undoable"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"
