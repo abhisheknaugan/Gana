@@ -10,6 +10,15 @@ struct Frame {
     settings: vec4<f32>,
     shadow_clip: mat4x4<f32>,
     emission_occlusion: vec4<f32>,
+    fog_color: vec4<f32>,
+    fog_params: vec4<f32>,
+    light_counts: vec4<f32>,
+    point_position: array<vec4<f32>, 4>,
+    point_color: array<vec4<f32>, 4>,
+    spot_position: array<vec4<f32>, 4>,
+    spot_color: array<vec4<f32>, 4>,
+    spot_direction: array<vec4<f32>, 4>,
+    spot_cone: array<vec4<f32>, 4>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var base_map: texture_2d<f32>;
@@ -33,6 +42,47 @@ fn mapped_normal(n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tx: vec2<f32>, ty: 
     let result = tangent * s.x * frame.settings.w + bitangent * s.y * frame.settings.w + n * s.z;
     if (length(result) < 0.00001) { return n; }
     return normalize(result);
+}
+
+fn safe_normal(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let len = length(v);
+    if (len > 0.00001) { return v / len; }
+    return fallback;
+}
+
+fn direct_light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, r: f32, m: f32, radiance: vec3<f32>) -> vec3<f32> {
+    let nl = max(dot(n, l), 0.0);
+    if (nl <= 0.0) { return vec3<f32>(0.0); }
+    let h = safe_normal(v + l, n);
+    let nv = max(dot(n, v), 0.0001);
+    let nh = max(dot(n, h), 0.0);
+    let vh = max(dot(v, h), 0.0);
+    let a2 = r * r * r * r;
+    let d = nh * nh * (a2 - 1.0) + 1.0;
+    let distribution = a2 / max(3.14159265359 * d * d, 0.000001);
+    let k = (r + 1.0) * (r + 1.0) / 8.0;
+    let geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    let f0 = mix(vec3<f32>(0.04), base, m);
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vh, 5.0);
+    let specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
+    let diffuse = (vec3<f32>(1.0) - fresnel) * (1.0 - m) * base / 3.14159265359;
+    return (diffuse + specular) * radiance * nl;
+}
+
+fn local_light(world: vec3<f32>, position: vec4<f32>, color: vec4<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, r: f32, m: f32, direction: vec4<f32>, cone: vec4<f32>, spot: bool) -> vec3<f32> {
+    let delta = position.xyz - world;
+    let distance_squared = dot(delta, delta);
+    let distance = sqrt(distance_squared);
+    if (distance >= position.w) { return vec3<f32>(0.0); }
+    let l = safe_normal(delta, n);
+    let ratio = distance / position.w;
+    let window = max(1.0 - pow(ratio, 4.0), 0.0);
+    var attenuation = window * window / max(distance_squared, 0.01);
+    if (spot) {
+        let cosine = dot(safe_normal(direction.xyz, -n), -l);
+        attenuation *= smoothstep(cone.y, cone.x, cosine);
+    }
+    return direct_light(n, v, l, base, r, m, color.rgb * color.w * attenuation);
 }
 
 @vertex fn vs_shadow(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
@@ -111,24 +161,19 @@ struct VertexOutput {
     }
     let v = normalize(frame.eye.xyz - in.world);
     let l = normalize(frame.light_direction.xyz);
-    let h = normalize(v + l);
-    let nl = max(dot(n, l), 0.0);
     let nv = max(dot(n, v), 0.0001);
-    let nh = max(dot(n, h), 0.0);
-    let vh = max(dot(v, h), 0.0);
     let mr = select(vec2<f32>(1.0), mr_sample, (maps & 2u) != 0u);
     let r = clamp(in.factors.x * mr.x, 0.045, 1.0);
     let m = clamp(in.factors.y * mr.y, 0.0, 1.0);
-    let a2 = r * r * r * r;
-    let d = nh * nh * (a2 - 1.0) + 1.0;
-    let distribution = a2 / max(3.14159265359 * d * d, 0.000001);
-    let k = (r + 1.0) * (r + 1.0) / 8.0;
-    let geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
     let f0 = mix(vec3<f32>(0.04), base.rgb, m);
-    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vh, 5.0);
-    let specular = distribution * geometry * fresnel / max(4.0 * nv * nl, 0.0001);
-    let diffuse = (vec3<f32>(1.0) - fresnel) * (1.0 - m) * base.rgb / 3.14159265359;
-    let direct = (diffuse + specular) * frame.light_color.rgb * nl * shadow_visibility(shadow_q, shadow_dx, shadow_dy, n, l);
+    var direct = direct_light(n, v, l, base.rgb, r, m, frame.light_color.rgb)
+        * shadow_visibility(shadow_q, shadow_dx, shadow_dy, n, l);
+    for (var i = 0u; i < u32(frame.light_counts.x); i++) {
+        direct += local_light(in.world, frame.point_position[i], frame.point_color[i], n, v, base.rgb, r, m, vec4<f32>(0.0), vec4<f32>(0.0), false);
+    }
+    for (var i = 0u; i < u32(frame.light_counts.y); i++) {
+        direct += local_light(in.world, frame.spot_position[i], frame.spot_color[i], n, v, base.rgb, r, m, frame.spot_direction[i], frame.spot_cone[i], true);
+    }
     let view_fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - nv, 5.0);
     let hemisphere = mix(frame.ground.rgb, frame.sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     let reflected = reflect(-v, n);
@@ -138,5 +183,17 @@ struct VertexOutput {
     let emission = select(vec3<f32>(0.0), frame.emission_occlusion.rgb * emission_sample, (maps & 4u) != 0u);
     let indirect = frame.ambient.rgb * (hemisphere * base.rgb * (1.0 - m)
         + environment * view_fresnel * frame.settings.x) * ao;
-    return vec4<f32>(direct + indirect + emission, base.a);
+    var lit = direct + indirect + emission;
+    if (frame.fog_params.x > 0.0) {
+        let start_height = frame.eye.y - frame.fog_params.y;
+        let end_height = in.world.y - frame.fog_params.y;
+        let low_height = min(start_height, end_height);
+        let dh = abs(end_height - start_height) * frame.fog_params.z;
+        var average = 1.0 - dh * 0.5;
+        if (dh >= 0.001) { average = (1.0 - exp(-min(dh, 80.0))) / dh; }
+        let optical = frame.fog_params.x * length(in.world - frame.eye.xyz)
+            * exp(clamp(-frame.fog_params.z * low_height, -50.0, 50.0)) * average;
+        lit = mix(frame.fog_color.rgb, lit, exp(-min(optical, 80.0)));
+    }
+    return vec4<f32>(lit, base.a);
 }

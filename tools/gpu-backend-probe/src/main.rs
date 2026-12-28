@@ -1,6 +1,7 @@
 //! Offscreen backend qualification using Gana mesh data.
 use gana_core::{
-    Material, Mesh, NormalTexture, OcclusionTexture, SceneLighting, SurfaceTextures, Texture,
+    FogSettings, Material, Mesh, NormalTexture, OcclusionTexture, PointLight, SceneLighting,
+    SpotLight, SurfaceTextures, Texture,
 };
 use gana_runtime::{CameraPose, DirectionalShadow, MaterialFrame, RenderCamera};
 use std::{error::Error, sync::mpsc, time::Instant};
@@ -20,6 +21,87 @@ const ALL_MAPS: u32 = NORMAL | METALLIC_ROUGHNESS | EMISSIVE | OCCLUSION;
 const EMISSION: [f32; 3] = [0.16, 0.08, 0.03];
 const NORMAL_SCALE: f32 = 0.8;
 const OCCLUSION_STRENGTH: f32 = 0.65;
+const _: () = assert!(gana_runtime::MAX_SELECTED_LIGHTS == 4);
+
+#[derive(Default)]
+struct ProbeLights {
+    points: Vec<PointLight>,
+    spots: Vec<SpotLight>,
+}
+
+fn lighting_case(name: &str) -> (ProbeLights, FogSettings) {
+    let point = PointLight {
+        position: [-0.5, 0.4, 1.2],
+        color: [1., 0.3, 0.1],
+        intensity: 3.,
+        radius: 3.,
+    };
+    let second = PointLight {
+        position: [0.7, -0.3, 1.5],
+        color: [0.1, 0.4, 1.],
+        intensity: 2.,
+        radius: 3.,
+    };
+    let spot = SpotLight {
+        point: PointLight {
+            position: [0., 0.3, 1.5],
+            color: [0.3, 1., 0.5],
+            intensity: 5.,
+            radius: 3.,
+        },
+        direction: [0., 0., -1.],
+        inner_angle: 12.,
+        outer_angle: 35.,
+    };
+    let away = SpotLight {
+        direction: [0., 0., 1.],
+        ..spot
+    };
+    let uniform = FogSettings {
+        color: [0.55, 0.7, 0.85],
+        density: 0.45,
+        falloff: 0.,
+        ..Default::default()
+    };
+    let height = FogSettings {
+        density: 0.45,
+        base_height: 0.2,
+        falloff: 0.8,
+        ..uniform
+    };
+    let lights = match name {
+        "point lights" => ProbeLights {
+            points: vec![point, second],
+            ..Default::default()
+        },
+        "spot lights" => ProbeLights {
+            spots: vec![spot, away],
+            ..Default::default()
+        },
+        "away spot" => ProbeLights {
+            spots: vec![away],
+            ..Default::default()
+        },
+        "outside light radius" => ProbeLights {
+            points: vec![PointLight {
+                position: [50., 0., 0.],
+                ..point
+            }],
+            ..Default::default()
+        },
+        "mixed lights" | "mixed lights and fog" => ProbeLights {
+            points: vec![point, second],
+            spots: vec![spot, away],
+        },
+        _ => ProbeLights::default(),
+    };
+    let fog = match name {
+        "uniform fog" => uniform,
+        "height fog" | "mixed lights and fog" => height,
+        _ => FogSettings::default(),
+    };
+    (lights, fog)
+}
 
 #[derive(Clone, Copy)]
 enum UvMode {
@@ -257,7 +339,13 @@ fn sample_color(texture: &Texture, uv: [f32; 2]) -> [f32; 3] {
     })
 }
 
-fn frame_bytes(frame: &MaterialFrame, shadow: Option<DirectionalShadow>, maps: u32) -> Vec<u8> {
+fn frame_bytes(
+    frame: &MaterialFrame,
+    shadow: Option<DirectionalShadow>,
+    maps: u32,
+    lights: &ProbeLights,
+) -> Vec<u8> {
+    assert!(lights.points.len() <= 4 && lights.spots.len() <= 4);
     let mut values = frame.view_projection.to_vec();
     for vector in [
         frame.eye,
@@ -278,6 +366,56 @@ fn frame_bytes(frame: &MaterialFrame, shadow: Option<DirectionalShadow>, maps: u
     *values.last_mut().unwrap() = NORMAL_SCALE;
     values.extend_from_slice(&shadow.map_or([0.; 16], |s| s.clip));
     values.extend_from_slice(&[EMISSION[0], EMISSION[1], EMISSION[2], OCCLUSION_STRENGTH]);
+    values.extend_from_slice(&[
+        frame.fog.color[0],
+        frame.fog.color[1],
+        frame.fog.color[2],
+        0.,
+    ]);
+    values.extend_from_slice(&[
+        frame.fog.density,
+        frame.fog.base_height,
+        frame.fog.falloff,
+        0.,
+    ]);
+    values.extend_from_slice(&[
+        lights.points.len() as f32,
+        lights.spots.len() as f32,
+        0.,
+        0.,
+    ]);
+    let mut points_pos = [[0.; 4]; 4];
+    let mut points_color = [[0.; 4]; 4];
+    let mut spots_pos = [[0.; 4]; 4];
+    let mut spots_color = [[0.; 4]; 4];
+    let mut spots_dir = [[0.; 4]; 4];
+    let mut spots_cone = [[0.; 4]; 4];
+    for (i, p) in lights.points.iter().enumerate() {
+        points_pos[i] = [p.position[0], p.position[1], p.position[2], p.radius];
+        points_color[i] = [p.color[0], p.color[1], p.color[2], p.intensity];
+    }
+    for (i, s) in lights.spots.iter().enumerate() {
+        let p = s.point;
+        spots_pos[i] = [p.position[0], p.position[1], p.position[2], p.radius];
+        spots_color[i] = [p.color[0], p.color[1], p.color[2], p.intensity];
+        spots_dir[i] = [s.direction[0], s.direction[1], s.direction[2], 0.];
+        spots_cone[i] = [
+            s.inner_angle.to_radians().cos(),
+            s.outer_angle.to_radians().cos(),
+            0.,
+            0.,
+        ];
+    }
+    for array in [
+        points_pos,
+        points_color,
+        spots_pos,
+        spots_color,
+        spots_dir,
+        spots_cone,
+    ] {
+        values.extend(array.into_iter().flatten());
+    }
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
 
@@ -303,6 +441,17 @@ fn compare_images(actual: &[u8], expected: &[u8]) -> (usize, f64, u8) {
         different += usize::from(pixel_diff > 3);
     }
     (different, total as f64 / actual.len() as f64, maximum)
+}
+
+fn changed_pixels(actual: &[u8], control: &[u8]) -> usize {
+    assert_eq!(actual.len(), control.len());
+    actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(control.as_chunks::<4>().0)
+        .filter(|(a, b)| a.iter().zip(b.iter()).any(|(&x, &y)| x.abs_diff(y) > 3))
+        .count()
 }
 
 // CPU reference for the directional and environment terms in
@@ -396,7 +545,7 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     let initial_frame = camera.material_frame(daylight)?;
     let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Gana camera and lighting"),
-        contents: &frame_bytes(&initial_frame, None, 0),
+        contents: &frame_bytes(&initial_frame, None, 0, &ProbeLights::default()),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
     let mesh = scene_mesh()?;
@@ -618,6 +767,8 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
     )?;
     let mut shadow_control = None;
     let mut material_control: Option<Vec<u8>> = None;
+    let mut uniform_fog_control: Option<Vec<u8>> = None;
+    let mut height_fog_control: Option<Vec<u8>> = None;
     for (name, camera, lighting, scene, vertices, scene_buffer, shadows, maps) in [
         (
             "daylight",
@@ -729,8 +880,91 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
             false,
             NORMAL,
         ),
+        (
+            "point lights",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "spot lights",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "away spot",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "outside light radius",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "mixed lights",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "uniform fog",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "height fog",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
+        (
+            "mixed lights and fog",
+            camera,
+            daylight,
+            &mesh,
+            &vertex_bytes,
+            &buffer,
+            false,
+            0,
+        ),
     ] {
-        let frame = camera.material_frame(lighting)?;
+        let (lights, fog) = lighting_case(name);
+        let mut frame = camera.material_frame(lighting)?;
+        frame.fog = fog;
+        frame.local_lights = gana_runtime::MaterialLocalLights::new(&lights.points, &lights.spots)?;
         let shadow = if shadows {
             Some(DirectionalShadow::camera_local(
                 [0.; 3],
@@ -742,7 +976,11 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         } else {
             None
         };
-        queue.write_buffer(&frame_buffer, 0, &frame_bytes(&frame, shadow, maps));
+        queue.write_buffer(
+            &frame_buffer,
+            0,
+            &frame_bytes(&frame, shadow, maps, &lights),
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         if shadows {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -838,6 +1076,49 @@ async fn probe(backend: wgpu::Backends) -> Result<(), Box<dyn Error>> {
         }
         if name == "daylight" {
             material_control = Some(data.to_vec());
+        }
+        if name == "away spot" || name == "outside light radius" {
+            let control = material_control
+                .as_ref()
+                .ok_or("Missing lighting control")?;
+            if changed_pixels(&data, control) > 3 {
+                return Err(format!("{name} unexpectedly affected the image").into());
+            }
+        } else if !lights.points.is_empty() || !lights.spots.is_empty() || fog.density > 0. {
+            let control = material_control
+                .as_ref()
+                .ok_or("Missing lighting control")?;
+            let changed = data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(control.as_chunks::<4>().0)
+                .filter(|(a, b)| a.iter().zip(b.iter()).any(|(&x, &y)| x.abs_diff(y) > 3))
+                .count();
+            println!("{name} changed {changed} pixels from the lighting control");
+            if changed < 20 {
+                return Err(format!("{name} did not affect the image").into());
+            }
+        }
+        if name == "uniform fog" {
+            uniform_fog_control = Some(data.to_vec());
+        }
+        if name == "height fog" {
+            let control = uniform_fog_control
+                .as_ref()
+                .ok_or("Missing uniform fog control")?;
+            if changed_pixels(&data, control) < 20 {
+                return Err("Height falloff did not affect fog".into());
+            }
+            height_fog_control = Some(data.to_vec());
+        }
+        if name == "mixed lights and fog" {
+            let control = height_fog_control
+                .as_ref()
+                .ok_or("Missing height fog control")?;
+            if changed_pixels(&data, control) < 20 {
+                return Err("Local lights did not affect the fogged scene".into());
+            }
         }
         if maps != 0 && name != "mirrored UVs" && name != "collapsed UVs" {
             let control = material_control
@@ -1023,12 +1304,45 @@ mod tests {
         )
         .unwrap();
         let frame = camera.material_frame(SceneLighting::default()).unwrap();
-        let bytes = frame_bytes(&frame, None, ALL_MAPS);
-        // Two matrices and eight vec4 values.
-        assert_eq!(bytes.len(), (16 + 7 * 4 + 16 + 4) * 4);
+        let bytes = frame_bytes(&frame, None, ALL_MAPS, &ProbeLights::default());
+        // Two matrices, eleven vec4 values and six arrays of four vec4 values.
+        assert_eq!(bytes.len(), (16 + 7 * 4 + 16 + 4 + 3 * 4 + 6 * 4 * 4) * 4);
         let setting =
             |index: usize| f32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap());
         assert_eq!(setting(16 + 6 * 4 + 2), ALL_MAPS as f32);
         assert_eq!(setting(16 + 6 * 4 + 3), NORMAL_SCALE);
+    }
+
+    #[test]
+    fn lighting_cases_validate_and_pack_distinct_inputs() {
+        for name in [
+            "point lights",
+            "spot lights",
+            "mixed lights",
+            "away spot",
+            "outside light radius",
+            "uniform fog",
+            "height fog",
+            "mixed lights and fog",
+        ] {
+            let (lights, fog) = lighting_case(name);
+            fog.validate().unwrap();
+            let packed =
+                gana_runtime::MaterialLocalLights::new(&lights.points, &lights.spots).unwrap();
+            assert_eq!(packed.counts(), (lights.points.len(), lights.spots.len()));
+        }
+        let (_, uniform) = lighting_case("uniform fog");
+        let (_, height) = lighting_case("height fog");
+        assert_eq!(uniform.density, height.density);
+        assert_eq!(uniform.falloff, 0.);
+        assert!(height.falloff > 0.);
+    }
+
+    #[test]
+    fn pixel_changes_use_channel_tolerance() {
+        assert_eq!(
+            changed_pixels(&[0, 3, 0, 255, 0, 0, 4, 255], &[0, 0, 0, 255, 0, 0, 0, 255]),
+            1
+        );
     }
 }
