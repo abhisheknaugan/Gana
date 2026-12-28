@@ -7,7 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const CACHE_VERSION: &[u8] = b"gana-texture-mips-1";
+const CACHE_VERSION: &[u8] = b"gana-texture-mips-2";
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn cache_key(texture: &Texture, usage: TextureUsage) -> String {

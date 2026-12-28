@@ -110,7 +110,8 @@ vec3 safe_normal(vec3 v, vec3 fallback) {
     float len = length(v);
     return len > 0.00001 ? v / len : fallback;
 }
-vec3 surface_normal() {
+vec3 surface_normal(out float normal_variance) {
+    normal_variance = 0.0;
     vec3 n = safe_normal(world_normal, vec3(0, 1, 0));
     if (has_normal == 0) return n;
     vec3 dx = dFdx(world_position), dy = dFdy(world_position);
@@ -122,6 +123,13 @@ vec3 surface_normal() {
     if (dot(tangent, tangent) < 0.5) return n;
     vec3 bitangent = safe_normal(cross(n, tangent), vec3(0)) * sign(det);
     vec3 sample_normal = ((virtual_mask & 2) != 0 ? virtual_sample(uv, normal_map, virtual_normal_table, virtual_sizes[1], virtual_settings[1]) : texture(normal_map, uv)).xyz * 2.0 - 1.0;
+    // Mip levels retain the length of the averaged normal. Short vectors
+    // represent unresolved variation and should broaden the specular lobe.
+    float normal_length = length(sample_normal);
+    normal_variance = max(1.0 - normal_length, 0.0) / max(normal_length, 0.05)
+        * normal_scale * normal_scale;
+    if (normal_length < 0.01) return n;
+    sample_normal /= normal_length;
     sample_normal.xy *= normal_scale;
     return safe_normal(mat3(tangent, bitangent, n) * sample_normal, n);
 }
@@ -255,9 +263,9 @@ vec3 local_reflection(vec3 fallback, vec3 direction, float roughness) {
 }
 // Filter unresolved normal variation into the microfacet distribution. The
 // fourth power is GGX alpha squared, rather than perceptual roughness.
-float filtered_roughness(vec3 n, float r) {
+float filtered_roughness(vec3 n, float r, float normal_variance) {
     vec3 dx = dFdx(n), dy = dFdy(n);
-    float variance = 0.5 * (dot(dx, dx) + dot(dy, dy));
+    float variance = 0.5 * (dot(dx, dx) + dot(dy, dy)) + normal_variance;
     float alpha = r * r;
     return pow(clamp(alpha * alpha + min(2.0 * variance, 0.25), 0.000004100625, 1.0), 0.25);
 }
@@ -351,8 +359,11 @@ void main() {
     vec2 mr = has_metallic_roughness != 0 ? ((virtual_mask & 4) != 0 ? virtual_sample(uv, metallic_roughness_map, virtual_mr_table, virtual_sizes[2], virtual_settings[2]) : texture(metallic_roughness_map, uv)).gb : vec2(1);
     float r = clamp(roughness * mr.x * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
-    vec3 n = water_surface != 0 ? water_normal() : surface_normal();
-    r = filtered_roughness(n, r);
+    float normal_variance = 0.0;
+    vec3 n;
+    if (water_surface != 0) n = water_normal();
+    else n = surface_normal(normal_variance);
+    r = filtered_roughness(n, r, normal_variance);
     vec3 v = safe_normal(eye_position - world_position, n);
     vec3 l = safe_normal(light_direction, n);
     vec3 direct = direct_light(n, v, l, base.rgb, r, m, light_color) * directional_visibility(n, l);

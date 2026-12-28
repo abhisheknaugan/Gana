@@ -14,6 +14,18 @@ storage and shader precision.
 An additional pixel comparison checks that varying vertex normals broaden a
 highlight relative to a constant normal at the same sampled orientation.
 The red-channel HDR samples were 635.0 and 3.1836 respectively on the local GPU.
+Normal mip generation now preserves the length of averaged vectors. The shader
+uses that length to broaden highlights lost through minification. The same
+filter is used for virtual texture pages. The GPU check measured 371.5 for a
+constant normal map and 0.2544 for an alternating normal map after minification.
+The mip cache version was advanced. Existing manually generated mip archives
+and virtual page products need rebuilding to retain normal variance.
+
+The release synthetic benchmark `cargo test --release -p gana_core
+benchmark_normal_mip_variance -- --ignored --nocapture` generated five 1024 by
+1024 chains in 51.5 ms with variance preservation and 58.9 ms with per-level
+normalization on this machine. This is a single run with alternating normal
+texels and fixed execution order. It does not measure GPU frame cost.
 
 ## Verification
 

@@ -155,7 +155,7 @@ pub fn build_virtual_texture(
                                 sx,
                                 sy,
                             )))?;
-                            let small = child.fit_within(half, usage)?;
+                            let small = child.next_mip(usage);
                             children.push((
                                 small,
                                 x * 2 + cx >= child_cols,
@@ -560,6 +560,34 @@ mod tests {
         Material, MaterialTextureChannel, Mesh, MeshAsset, Scene, VirtualTextureBinding,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn virtual_normal_pages_preserve_unresolved_variance() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-normal-pages-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let pixels: Vec<_> = (0..64 * 64)
+            .flat_map(|i| {
+                if i % 2 == 0 {
+                    [191, 128, 238, 255]
+                } else {
+                    [64, 127, 238, 255]
+                }
+            })
+            .collect();
+        let image = Texture::new(64, 64, pixels).unwrap();
+        let input = root.join("normal.png");
+        std::fs::write(&input, super::super::encode_png_texture(&image)).unwrap();
+        build_virtual_texture(&input, &root.join("pages"), 32, TextureUsage::Normal).unwrap();
+        let source = FileVirtualTexture::open(&root.join("pages/pages.gvt")).unwrap();
+        let page = source.read_page(1, 0, 0).unwrap();
+        assert_eq!(&page.pixels()[..4], &[128, 128, 238, 255]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn portable_bundle_preserves_products_and_rejects_conflicts() {

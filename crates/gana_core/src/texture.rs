@@ -179,18 +179,26 @@ impl Texture {
         if (width, height) == (self.width, self.height) {
             return Ok(self.clone());
         }
-        Ok(self.resample(width as usize, height as usize, usage))
+        Ok(self.resample(width as usize, height as usize, usage, false))
     }
 
-    fn next_mip(&self, usage: TextureUsage) -> Self {
+    /// Downsample one level, retaining average normal length for variance.
+    pub fn next_mip(&self, usage: TextureUsage) -> Self {
         self.resample(
             (self.width as usize / 2).max(1),
             (self.height as usize / 2).max(1),
             usage,
+            true,
         )
     }
 
-    fn resample(&self, w: usize, h: usize, usage: TextureUsage) -> Self {
+    fn resample(
+        &self,
+        w: usize,
+        h: usize,
+        usage: TextureUsage,
+        preserve_normal_length: bool,
+    ) -> Self {
         fn linear(v: f32) -> f32 {
             if v <= 0.04045 {
                 v / 12.92
@@ -240,12 +248,20 @@ impl Texture {
                     }
                 }
                 let mut value = sum.map(|v| v / weight);
+                // Mip levels retain the length of the average normal. The
+                // renderer uses it to estimate unresolved normal variance.
+                // Standalone resized images remain conventional unit normals.
                 if usage == TextureUsage::Normal {
-                    let length = (value[0].powi(2) + value[1].powi(2) + value[2].powi(2)).sqrt();
-                    let normal = if length > 1e-6 {
-                        [value[0] / length, value[1] / length, value[2] / length]
+                    let normal = if preserve_normal_length {
+                        [value[0], value[1], value[2]]
                     } else {
-                        [0., 0., 1.]
+                        let length =
+                            (value[0].powi(2) + value[1].powi(2) + value[2].powi(2)).sqrt();
+                        if length > 1e-6 {
+                            [value[0] / length, value[1] / length, value[2] / length]
+                        } else {
+                            [0., 0., 1.]
+                        }
                     };
                     for i in 0..3 {
                         value[i] = normal[i] * 0.5 + 0.5;
@@ -378,7 +394,14 @@ mod tests {
         ] {
             let fitted = image.fit_within(2, usage).unwrap();
             assert_eq!((fitted.width(), fitted.height()), (2, 1));
-            assert_eq!(fitted, image.mip_level(usage, 1).unwrap());
+            let mip = image.mip_level(usage, 1).unwrap();
+            if usage == TextureUsage::Normal {
+                assert_ne!(fitted, mip);
+                assert_eq!(fitted.pixels()[2], 255);
+                assert_eq!(mip.pixels()[2], 128);
+            } else {
+                assert_eq!(fitted, mip);
+            }
             assert_eq!(image.fit_within(8, usage).unwrap(), image);
         }
         let color = image.fit_within(2, TextureUsage::Color).unwrap();
@@ -428,9 +451,71 @@ mod tests {
     }
 
     #[test]
-    fn normal_mips_renormalize_and_handle_opposing_vectors() {
+    fn normal_mips_preserve_variance_for_opposing_vectors() {
         let texture = Texture::new(2, 1, vec![255, 128, 128, 255, 0, 127, 127, 255]).unwrap();
         let levels = texture.mipmaps(TextureUsage::Normal);
-        assert_eq!(levels[1].pixels(), &[128, 128, 255, 255]);
+        assert_eq!(levels[1].pixels(), &[128, 128, 128, 255]);
+        assert_eq!(
+            texture
+                .fit_within(1, TextureUsage::Normal)
+                .unwrap()
+                .pixels(),
+            &[128, 128, 255, 255]
+        );
+    }
+
+    #[test]
+    fn normal_variance_survives_multiple_mips() {
+        let texture = Texture::new(
+            4,
+            1,
+            vec![
+                255, 128, 128, 255, 0, 127, 127, 255, 128, 128, 255, 255, 128, 128, 255, 255,
+            ],
+        )
+        .unwrap();
+        let levels = texture.mipmaps(TextureUsage::Normal);
+        assert_eq!(levels[1].pixels()[..3], [128, 128, 128]);
+        assert!(levels[2].pixels()[2] < 200);
+        assert!(levels[2].pixels()[2] > 180);
+    }
+
+    #[test]
+    #[ignore = "synthetic normal mip generation benchmark"]
+    fn benchmark_normal_mip_variance() {
+        use std::{hint::black_box, time::Instant};
+        let pixels = (0..1024 * 1024)
+            .flat_map(|i| {
+                if i % 2 == 0 {
+                    [191, 128, 238, 255]
+                } else {
+                    [64, 127, 238, 255]
+                }
+            })
+            .collect();
+        let image = Texture::new(1024, 1024, pixels).unwrap();
+        for preserve in [false, true] {
+            let start = Instant::now();
+            for _ in 0..5 {
+                if preserve {
+                    black_box(image.mipmaps(TextureUsage::Normal));
+                } else {
+                    let mut levels = vec![image.clone()];
+                    while levels.last().unwrap().width() > 1 {
+                        let level = levels.last().unwrap();
+                        levels.push(
+                            level
+                                .fit_within(level.width() / 2, TextureUsage::Normal)
+                                .unwrap(),
+                        );
+                    }
+                    black_box(levels);
+                }
+            }
+            eprintln!(
+                "preserve variance {preserve}, five 1024-square chains: {:?}",
+                start.elapsed()
+            );
+        }
     }
 }

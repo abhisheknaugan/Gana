@@ -172,6 +172,75 @@ unsafe fn material_response_smoke(
         ));
     }
     println!("Runtime normal-filter highlight samples {highlights:?}");
+    // Minified normal maps must retain variation through the mip chain.
+    let frame = MaterialFrame {
+        eye: [0.125, 0.125, 2.],
+        light_direction: [0., 0., 1.],
+        ..frame
+    };
+    let mut mip_highlights = [0.0_f32; 2];
+    for (index, varied) in [false, true].into_iter().enumerate() {
+        let pixels: Vec<u8> = (0..64 * 64)
+            .flat_map(|i| {
+                if !varied {
+                    [128, 128, 255, 255]
+                } else if i % 2 == 0 {
+                    [191, 128, 238, 255]
+                } else {
+                    [64, 127, 238, 255]
+                }
+            })
+            .collect();
+        let mesh = Mesh::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        )?
+        .with_materials(
+            vec![Material {
+                base_color: [0.8, 0.4, 0.2, 1.],
+                roughness: 0.1,
+                metallic: 1.,
+                ..Default::default()
+            }],
+            vec![0, 0],
+        )?
+        .with_textures(
+            vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+            vec![Texture::new(64, 64, pixels)?],
+            vec![None],
+        )?
+        .with_normal_textures(vec![Some(gana_core::NormalTexture {
+            texture: 0,
+            scale: 1.,
+        })])?;
+        let id = scene.add_asset(MeshAsset::new(format!("normal mip {index}"), mesh)?)?;
+        scene.objects[0].mesh = Some(id);
+        scene.objects[0].material = None;
+        target.begin()?;
+        unsafe { clear(0x1800, 0, [0.0_f32; 4].as_ptr()) };
+        renderer.render_culled(
+            &scene,
+            &mut textures,
+            &program,
+            GlSceneView {
+                max_instances: 16,
+                material_frame: frame,
+            },
+        )?;
+        let mut pixel = [0.0_f32; 4];
+        unsafe { glReadPixels(4, 4, 1, 1, 0x1908, 0x1406, pixel.as_mut_ptr().cast()) };
+        mip_highlights[index] = pixel[0];
+    }
+    if !mip_highlights.iter().all(|x| x.is_finite())
+        || mip_highlights[0] < 1.
+        || mip_highlights[1] <= 0.
+        || mip_highlights[1] >= mip_highlights[0] * 0.25
+    {
+        return Err(format!(
+            "Normal mip variance did not broaden the highlight: {mip_highlights:?}"
+        ));
+    }
+    println!("Runtime normal mip highlight samples {mip_highlights:?}");
     target.end([8, 8])?;
     println!("Runtime GGX HDR calibration passed for 32 material and light settings");
     Ok(())
