@@ -247,6 +247,26 @@ pub fn inspect_model_compatibility(path: &Path) -> Result<Vec<ImportNotice>, Str
     }
 }
 
+fn read_large_file(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Asset buffer is not a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        bytes
+            .try_reserve(count)
+            .map_err(|_| "Insufficient memory for asset buffer")?;
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    Ok(bytes)
+}
+
 fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut bytes = Vec::new();
@@ -340,12 +360,17 @@ fn read_glb_document(
                 document = Some(parse_json(&bytes)?);
             }
             0x004e4942 => {
-                if saw_bin || size > MAX_TOTAL_BUFFERS as u64 {
-                    return Err("Duplicate or oversized GLB binary chunk".into());
+                if saw_bin {
+                    return Err("Duplicate GLB binary chunk".into());
                 }
                 saw_bin = true;
                 if include_bin {
-                    let mut bytes = vec![0; size as usize];
+                    let size = usize::try_from(size).map_err(|_| "GLB buffer size overflow")?;
+                    let mut bytes = Vec::new();
+                    bytes
+                        .try_reserve_exact(size)
+                        .map_err(|_| "Insufficient memory for GLB buffer")?;
+                    bytes.resize(size, 0);
                     file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
                     bin = Some(bytes);
                 } else {
@@ -502,7 +527,11 @@ fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u
     if !path.starts_with(&root) {
         return Err("Buffer URI leaves the model folder".into());
     }
-    read_file(&path, limit)
+    if limit == usize::MAX {
+        read_large_file(&path)
+    } else {
+        read_file(&path, limit)
+    }
 }
 #[derive(Clone, Copy)]
 enum SourceFiles<'a> {
@@ -521,7 +550,7 @@ impl SourceFiles<'_> {
     }
     fn read_buffer(self, uri: &str) -> Result<Vec<u8>, String> {
         match self {
-            Self::Live(base) => external_buffer_limited(base, uri, MAX_TOTAL_BUFFERS),
+            Self::Live(base) => external_buffer_limited(base, uri, usize::MAX),
             Self::Snapshot(files) => files
                 .get(uri)
                 .cloned()
@@ -593,16 +622,11 @@ fn load_buffers_owned(
     base: SourceFiles<'_>,
 ) -> Result<Vec<Vec<u8>>, String> {
     let mut result = Vec::new();
-    let mut total = 0usize;
     for (i, buf) in optional_array(&doc["buffers"], "buffers")?
         .into_iter()
         .enumerate()
     {
         let len = number(&buf["byteLength"], "buffer byteLength")?;
-        total = total.checked_add(len).ok_or("Buffer size overflow")?;
-        if len > MAX_TOTAL_BUFFERS || total > MAX_TOTAL_BUFFERS {
-            return Err("Buffers exceed the import limit".into());
-        }
         let mut data = if let Some(uri) = buf["uri"].as_str() {
             if let Some((header, encoded)) =
                 uri.split_once(',').filter(|(h, _)| h.starts_with("data:"))

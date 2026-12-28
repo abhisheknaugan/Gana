@@ -1039,9 +1039,6 @@ fn parse_obj_lines<'a>(
             section_vertices,
             section_triangles,
             |section| {
-                if sections.len() >= 100_000 {
-                    return Err("Mesh sections exceed the scene object limit".into());
-                }
                 sections.push(finish_geometry(
                     section,
                     format!("{} section {}", source_name(path), sections.len() + 1),

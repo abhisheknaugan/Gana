@@ -132,9 +132,6 @@ pub fn import_gltf_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
                 true,
             )?;
             partition_geometry(&geometry, MAX_VERTICES, MAX_TRIANGLES, |section| {
-                if assets.len() >= 100_000 {
-                    return Err("Mesh sections exceed the scene object limit".into());
-                }
                 let section_name = format!("{} section {}", name, assets.len() + 1);
                 assets.push(finish_geometry(section, section_name)?);
                 Ok(())

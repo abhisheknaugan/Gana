@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+#[ignore = "large external glTF buffer stress test"]
+fn external_gltf_buffer_exceeds_legacy_aggregate_limit() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = std::env::temp_dir().join(format!("gana-large-buffer-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let offset = MAX_TOTAL_BUFFERS + 4;
+    let mut buffer = std::fs::File::create(dir.join("mesh.bin")).unwrap();
+    buffer.seek(SeekFrom::Start(offset as u64)).unwrap();
+    for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        buffer.write_all(&value.to_le_bytes()).unwrap();
+    }
+    drop(buffer);
+    let document = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"buffers":[{{"uri":"mesh.bin","byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":{offset},"byteLength":36}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}}]}}"#,
+        offset + 36
+    );
+    let path = dir.join("mesh.gltf");
+    std::fs::write(&path, document).unwrap();
+    let mesh = import_gltf(&path).unwrap();
+    assert_eq!(mesh.mesh.triangles().len(), 1);
+    let built = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    let hit = import_gltf_cached(&path, &dir.join("cache")).unwrap();
+    assert_eq!(built.state, CacheState::Built);
+    assert_eq!(hit.state, CacheState::Hit);
+    assert_eq!(mesh, hit.asset);
+    let (snapshot, fingerprint) = import_model_snapshot(&path).unwrap();
+    assert_eq!(snapshot, mesh);
+    assert_eq!(model_fingerprint(&path).unwrap(), fingerprint);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn write_test_glb(path: &Path, offset: u32) {
     use std::io::{Seek, SeekFrom, Write};
     let size = offset + 36;

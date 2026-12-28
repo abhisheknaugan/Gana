@@ -33,6 +33,8 @@ The [scene scale evidence](engineering-evidence/scene-scale.md) records removal
 of the old aggregate scene limit and the remaining memory and streaming work.
 The [registry fanout evidence](engineering-evidence/registry-fanout.md) covers
 large dependency sets in the editable registry and disk index.
+The [glTF buffer evidence](engineering-evidence/gltf-buffer-scale.md) records
+the expanded buffer path and remaining residency and format constraints.
 
 ## Integration starts during construction
 

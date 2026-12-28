@@ -1,6 +1,6 @@
 use super::{
     digest, load_buffers, load_buffers_owned, optional_array, read_file, read_model_document,
-    source_document, source_name, SourceFiles, MAX_FILE, MAX_TOTAL_BUFFERS,
+    source_document, source_name, SourceFiles, MAX_FILE,
 };
 use gana_core::MeshAsset;
 use std::{
@@ -13,7 +13,6 @@ use std::{
 
 // Change this whenever conversion semantics or the cache envelope changes.
 const VERSION: &str = "gana-gltf-conversion-11";
-const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +38,7 @@ pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection
             if let Some(uri) = entry["uri"].as_str() {
                 if !uri.starts_with("data:") {
                     let limit = if collection == "buffers" {
-                        MAX_TOTAL_BUFFERS
+                        usize::MAX
                     } else {
                         MAX_FILE
                     };
@@ -47,29 +46,14 @@ pub fn inspect_gltf_dependencies(path: &Path) -> Result<Vec<DependencyInspection
                         .and_modify(|n: &mut usize| *n = (*n).max(limit))
                         .or_insert(limit);
                 }
-                if uris.len() > 4096 {
-                    return Err("Too many external dependencies".into());
-                }
             }
         }
     }
-    let mut total = 0usize;
     Ok(uris
         .into_iter()
         .map(|(uri, limit)| {
-            let fingerprint = if total >= MAX_SNAPSHOT_BYTES {
-                Err("Dependency inspection exceeds 256 MB".into())
-            } else {
-                super::external_buffer_limited(base, &uri, limit).and_then(|bytes| {
-                    total = total
-                        .checked_add(bytes.len())
-                        .ok_or("Dependency size overflow")?;
-                    if total > MAX_SNAPSHOT_BYTES {
-                        return Err("Dependency inspection exceeds 256 MB".into());
-                    }
-                    Ok(digest::hex(&digest::fingerprint(&bytes)))
-                })
-            };
+            let fingerprint = super::external_buffer_limited(base, &uri, limit)
+                .map(|bytes| digest::hex(&digest::fingerprint(&bytes)));
             DependencyInspection { uri, fingerprint }
         })
         .collect())
@@ -90,28 +74,18 @@ pub struct CachedImport {
 
 fn snapshot(doc: &json::JsonValue, base: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
-    let mut total = 0usize;
     for collection in ["buffers", "images"] {
         for entry in optional_array(&doc[collection], collection)? {
             if let Some(uri) = entry["uri"].as_str() {
                 if uri.starts_with("data:") || files.contains_key(uri) {
                     continue;
                 }
-                if files.len() >= 4096 {
-                    return Err("Too many external dependencies".into());
-                }
                 let limit = if collection == "buffers" {
-                    MAX_TOTAL_BUFFERS
+                    usize::MAX
                 } else {
                     MAX_FILE
                 };
                 let bytes = super::external_buffer_limited(base, uri, limit)?;
-                total = total
-                    .checked_add(bytes.len())
-                    .ok_or("Dependency size overflow")?;
-                if total > MAX_SNAPSHOT_BYTES {
-                    return Err("Dependency snapshot exceeds 256 MB".into());
-                }
                 files.insert(uri.to_string(), bytes);
             }
         }
