@@ -2,7 +2,7 @@
 use gana_core::{ParticleSprite, Scene, Texture, TextureUsage};
 use gana_runtime::{GlTextureDevice, ParticleInstance, RenderCamera, SurfaceTextureKey};
 use gana_win32::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct ParticleSprites {
     soft: Texture,
@@ -37,34 +37,55 @@ impl ParticleSprites {
         if self.instances.is_empty() {
             return Ok(());
         }
-        let mut images = HashMap::new();
-        for instance in &self.instances {
-            let image = if let Some(id) = instance.sprite_texture_id {
-                Some(
-                    scene
-                        .particle_emitters
-                        .iter()
-                        .filter_map(|e| e.settings.sprite_texture.as_ref())
-                        .find(|t| t.content_id() == id)
-                        .ok_or("Missing particle sprite")?,
-                )
-            } else if instance.sprite == ParticleSprite::Soft {
-                Some(&self.soft)
-            } else {
-                None
-            };
-            if let Some(image) = image {
-                let key = SurfaceTextureKey {
-                    content: image.content_id(),
-                    usage: TextureUsage::Color,
-                };
-                if let std::collections::hash_map::Entry::Vacant(entry) = images.entry(key.content)
+        let needed: HashSet<_> = self
+            .instances
+            .iter()
+            .filter_map(|p| p.sprite_texture_id)
+            .collect();
+        let mut sources = HashMap::new();
+        if !needed.is_empty() {
+            for image in scene
+                .particle_emitters
+                .iter()
+                .filter_map(|e| e.settings.sprite_texture.as_ref())
+            {
+                let id = image.content_id();
+                if needed.contains(&id) && sources.insert(id, image).is_some_and(|old| old != image)
                 {
-                    textures.ensure(key, image)?;
-                    entry.insert(textures.name(key).ok_or("Missing particle texture")?);
+                    return Err("Particle sprite content ID collision".into());
                 }
             }
         }
+        if needed.iter().any(|id| !sources.contains_key(id)) {
+            return Err("Missing particle sprite".into());
+        }
+        if self
+            .instances
+            .iter()
+            .any(|p| p.sprite_texture_id.is_none() && p.sprite == ParticleSprite::Soft)
+            && sources
+                .insert(self.soft.content_id(), &self.soft)
+                .is_some_and(|old| old != &self.soft)
+        {
+            return Err("Particle sprite content ID collision".into());
+        }
+        let key = |content| SurfaceTextureKey {
+            content,
+            usage: TextureUsage::Color,
+        };
+        if !sources.is_empty() {
+            textures
+                .prepare_frame_textures(sources.iter().map(|(&id, &image)| (key(id), image)))?;
+        }
+        let images: HashMap<_, _> = sources
+            .keys()
+            .map(|&id| {
+                Ok((
+                    id,
+                    textures.name(key(id)).ok_or("Missing particle texture")?,
+                ))
+            })
+            .collect::<Result<_, String>>()?;
         unsafe {
             crate::gl::use_fixed_pipeline()?;
         }

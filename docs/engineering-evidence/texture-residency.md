@@ -34,6 +34,11 @@ Virtual-texture rendering plans only nonvirtual fallback channels, using the
 same channel filtering for preparation and binding. Virtual atlas residency
 is managed separately.
 
+The player also prepares the unique visible particle sprites and UI images
+before their draw loops. Sprite sources are resolved once per emitter list.
+Clipped UI draws do not request images. Both consumers use the remaining frame
+budget and preserve textures already pinned by earlier passes.
+
 Eviction is planned before upload and committed after a successful upload.
 Allocation or upload failure leaves previously cached textures usable. The
 driver may temporarily hold the new chain alongside the old entries.

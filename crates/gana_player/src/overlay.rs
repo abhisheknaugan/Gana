@@ -2,6 +2,19 @@
 use gana_core::{Scene, TextureUsage};
 use gana_runtime::{GlTextureDevice, SurfaceTextureKey, UiContent, UiDraw};
 use gana_win32::*;
+use std::collections::{HashMap, HashSet};
+
+fn visible_clip(
+    clip: gana_runtime::UiRect,
+    width: i32,
+    height: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    let left = clip.x.floor().clamp(0., width as f32) as i32;
+    let top = clip.y.floor().clamp(0., height as f32) as i32;
+    let right = (clip.x + clip.width).ceil().clamp(0., width as f32) as i32;
+    let bottom = (clip.y + clip.height).ceil().clamp(0., height as f32) as i32;
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
 
 fn focus_border(rect: gana_runtime::UiRect) {
     let t = 1f32.min(rect.width * 0.5).min(rect.height * 0.5);
@@ -32,6 +45,45 @@ pub unsafe fn draw(
     if draws.is_empty() {
         return Ok(());
     }
+    if width <= 0 || height <= 0 {
+        return Err("Invalid player UI viewport".into());
+    }
+    let needed: HashSet<_> = draws
+        .iter()
+        .filter(|item| visible_clip(item.clip, width, height).is_some())
+        .filter_map(|item| match item.content {
+            UiContent::Image(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let mut sources = HashMap::new();
+    if !needed.is_empty() {
+        for image in scene.assets.iter().flat_map(|asset| asset.mesh.textures()) {
+            let id = image.content_id();
+            if needed.contains(&id) && sources.insert(id, image).is_some_and(|old| old != image) {
+                return Err("Player UI image content ID collision".into());
+            }
+        }
+    }
+    if needed.iter().any(|id| !sources.contains_key(id)) {
+        return Err("Missing player UI image".into());
+    }
+    let key = |content| SurfaceTextureKey {
+        content,
+        usage: TextureUsage::Color,
+    };
+    if !sources.is_empty() {
+        textures.prepare_frame_textures(sources.iter().map(|(&id, &image)| (key(id), image)))?;
+    }
+    let names: HashMap<_, _> = needed
+        .iter()
+        .map(|&id| {
+            Ok((
+                id,
+                textures.name(key(id)).ok_or("Missing uploaded UI image")?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
     unsafe {
         crate::gl::use_fixed_pipeline()?;
     }
@@ -52,14 +104,9 @@ pub unsafe fn draw(
     }
     let result = (|| {
         for item in draws {
-            let clip = item.clip;
-            let left = clip.x.floor().clamp(0., width as f32) as i32;
-            let top = clip.y.floor().clamp(0., height as f32) as i32;
-            let right = (clip.x + clip.width).ceil().clamp(0., width as f32) as i32;
-            let bottom = (clip.y + clip.height).ceil().clamp(0., height as f32) as i32;
-            if right <= left || bottom <= top {
+            let Some((left, top, right, bottom)) = visible_clip(item.clip, width, height) else {
                 continue;
-            }
+            };
             let rect = item.rect;
             unsafe {
                 glScissor(left, height - bottom, right - left, bottom - top);
@@ -94,18 +141,7 @@ pub unsafe fn draw(
                     }
                 }
                 UiContent::Image(id) => {
-                    let image = scene
-                        .assets
-                        .iter()
-                        .flat_map(|a| a.mesh.textures())
-                        .find(|t| t.content_id() == *id)
-                        .ok_or("Missing player UI image")?;
-                    let key = SurfaceTextureKey {
-                        content: *id,
-                        usage: TextureUsage::Color,
-                    };
-                    textures.ensure(key, image)?;
-                    let name = textures.name(key).ok_or("Missing uploaded UI image")?;
+                    let name = names[id];
                     unsafe {
                         glEnable(0x0de1);
                         glBindTexture(0x0de1, name);
@@ -135,5 +171,25 @@ pub struct TextResources;
 impl Drop for TextResources {
     fn drop(&mut self) {
         ui_text::clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipped_images_do_not_request_offscreen_resources() {
+        let clip = gana_runtime::UiRect {
+            x: -4.,
+            y: 8.,
+            width: 10.,
+            height: 8.,
+        };
+        assert_eq!(visible_clip(clip, 10, 12), Some((0, 8, 6, 12)));
+        assert_eq!(
+            visible_clip(gana_runtime::UiRect { x: 12., ..clip }, 10, 12),
+            None
+        );
     }
 }
