@@ -64,8 +64,11 @@ pub fn encode_png_texture(texture: &Texture) -> Vec<u8> {
     png::encode(texture)
 }
 
-/// Convert a grayscale PNG to a binary PGM heightmap. The PNG decoder's
-/// 1024-pixel and 8 MiB limits apply. Sixteen-bit samples are preserved.
+/// Maximum encoded grayscale PNG heightmap size, including container overhead.
+pub const MAX_HEIGHTMAP_PNG_BYTES: usize = gana_core::TiledHeightmap::MAX_BYTES + 1024 * 1024;
+
+/// Convert a grayscale PNG to a binary PGM heightmap. Sixteen-bit samples are preserved.
+/// Dimensions follow the tiled heightmap limit, independently of texture limits.
 pub fn png_heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
     png::heightmap_pgm(bytes)
 }

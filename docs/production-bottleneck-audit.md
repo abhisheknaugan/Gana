@@ -373,3 +373,14 @@ B11 full-scene profiling now records vegetation CPU time and GPU timestamp inter
 B11 dense reference qualification uses a 2-unit spacing and full density. On RTX 4070, 180 frames reached 9,840 tested and 2,432 visible instances, 243,200 instance bytes and 128 loaded chunks. The first settled frame was 63. After reuse of unchanged culled batches, settled CPU p95 fell from 1.593 ms to 0.074 ms across 117 frames. GPU interval p95 was 0.161 ms before and 0.160 ms after. This is a stationary camera on one device. Moving-view and larger-world qualification remain open. Run "cargo test --release -p gana_player --test world dense_vegetation_frame_profile_gpu -- --ignored --nocapture".
 
 B11 moving qualification captures a 300-unit XZ camera traverse over 180 frames. The initial RTX 4070 dense reference capture tested up to 9,866 instances and displayed 2,423. It loaded 138 chunks and returned 180 GPU samples. In the final 60 frames vegetation CPU p95 was 2.063 ms and GPU interval p95 was 0.653 ms. Before the shadow grid change, shadows refreshed every frame and contributed 2.777 ms CPU p95. The later capture reused 61 maps. This is a camera-only scene traversal on one device. Streamed-world routes and larger scenes remain open. Run "cargo test --release -p gana_player --test world moving_vegetation_frame_profile_gpu -- --ignored --nocapture".
+
+## Source marker baseline refresh
+
+The previous baseline predated the terrain, vegetation, virtual texture and
+scene outline work. The refreshed counts include explicitly ignored stress
+tests and benchmarks, platform gates, importer rejection messages and OpenGL
+and Win32 interop. The graphics modules contain unsafe API calls and remain
+subject to platform and device validation. Marker counts cannot establish
+memory safety or production readiness. Future increases still require review.
+The baseline generator now emits guarded categories only, matching the
+categories checked by CI.

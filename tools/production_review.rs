@@ -144,6 +144,9 @@ fn guarded(category: &str) -> bool {
 fn baseline_text(counts: &Counts) -> String {
     let mut text = String::from("source\tcategory\tcount\n");
     for ((path, category), count) in counts {
+        if !guarded(category) {
+            continue;
+        }
         if guarded(category) {
             text.push_str(&format!("{path}\t{category}\t{count}\n"));
         }
@@ -273,6 +276,14 @@ mod tests {
         assert_eq!(check_counts(&current, &baseline).len(), 1);
         current.insert(("a.rs".into(), "unsafe".into()), 1);
         assert!(check_counts(&current, &baseline).is_empty());
+    }
+
+    #[test]
+    fn baseline_contains_only_guarded_markers() {
+        let mut counts = Counts::new();
+        counts.insert(("a.rs".into(), "unsafe".into()), 2);
+        counts.insert(("a.rs".into(), "copy".into()), 7);
+        assert_eq!(baseline_text(&counts), "source\tcategory\tcount\na.rs\tunsafe\t2\n");
     }
 
     #[test]

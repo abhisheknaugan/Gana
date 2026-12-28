@@ -43,7 +43,7 @@ impl Import {
             return Err("Choose a binary PGM or grayscale PNG heightmap".into());
         }
         let limit = if png {
-            gana_core::MAX_TEXTURE_BYTES
+            gana_assets::MAX_HEIGHTMAP_PNG_BYTES
         } else {
             TiledHeightmap::MAX_BYTES
         };

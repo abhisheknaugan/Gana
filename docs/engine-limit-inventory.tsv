@@ -3,6 +3,7 @@ crates/gana_assets/src/bmp.rs	MAX_FILE	8 * 1024 * 1024
 crates/gana_assets/src/cache.rs	MAX_SNAPSHOT_BYTES	256 * 1024 * 1024
 crates/gana_assets/src/cache_product.rs	MAX_PRODUCT	64 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_FILE	64 * 1024 * 1024
+crates/gana_assets/src/lib.rs	MAX_HEIGHTMAP_PNG_BYTES	gana_core::TiledHeightmap::MAX_BYTES + 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_JSON	16 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_TOTAL_BUFFERS	128 * 1024 * 1024
 crates/gana_assets/src/lib.rs	MAX_TRIANGLES	300_000
@@ -52,6 +53,7 @@ crates/gana_core/src/terrain.rs	MAX_TERRAIN_SIDE	257
 crates/gana_core/src/terrain_layers.rs	MAX_SIDE	super::MAX_TERRAIN_LAYER_SIDE
 crates/gana_core/src/terrain_pgm.rs	MAX_BYTES	MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097
 crates/gana_core/src/terrain_pgm.rs	MAX_MAP_SIDE	(MAX_TERRAIN_SIDE - 1) * 16 + 1
+crates/gana_core/src/terrain_pgm.rs	MAX_SIDE	MAX_MAP_SIDE
 crates/gana_core/src/texture.rs	MAX_TEXTURE_BYTES	8 * 1024 * 1024
 crates/gana_core/src/texture.rs	MAX_TEXTURE_SIDE	1024
 crates/gana_core/src/vegetation.rs	MAX_CANDIDATES	1_000_000

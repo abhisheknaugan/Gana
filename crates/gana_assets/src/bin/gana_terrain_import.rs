@@ -59,7 +59,7 @@ fn run() -> Result<(), String> {
         return Err(USAGE.into());
     }
     let limit = if png {
-        gana_core::MAX_TEXTURE_BYTES
+        gana_assets::MAX_HEIGHTMAP_PNG_BYTES
     } else {
         TiledHeightmap::MAX_BYTES
     };

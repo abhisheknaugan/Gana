@@ -23,6 +23,9 @@ pub struct TerrainHeightTile {
 }
 
 impl<'a> TiledHeightmap<'a> {
+    /// Maximum source dimension supported by tiled terrain import.
+    pub const MAX_SIDE: usize = MAX_MAP_SIDE;
+
     /// Maximum accepted source size, including the bounded PGM header.
     pub const MAX_BYTES: usize = MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097;
 

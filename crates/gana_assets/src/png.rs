@@ -7,13 +7,27 @@ fn be32(b: &[u8]) -> Result<u32, String> {
     ))
 }
 
+const fn crc_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = crc_table();
     let mut crc = !0u32;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
-        }
+        crc = (crc >> 8) ^ TABLE[((crc ^ u32::from(b)) & 255) as usize];
     }
     !crc
 }
@@ -69,6 +83,11 @@ fn unfilter(raw: &[u8], row: usize, height: usize, stride: usize) -> Result<Vec<
         if filter > 4 {
             return Err("Invalid PNG filter".into());
         }
+        if filter == 0 {
+            scan[y * row..(y + 1) * row]
+                .copy_from_slice(&raw[y * (row + 1) + 1..(y + 1) * (row + 1)]);
+            continue;
+        }
         for x in 0..row {
             let i = y * row + x;
             let a = if x >= stride { scan[i - stride] } else { 0 };
@@ -103,13 +122,14 @@ struct PngScan {
 }
 
 fn decode_scan(bytes: &[u8]) -> Result<PngScan, String> {
-    decode_scan_with_limits(bytes, MAX_TEXTURE_SIDE, 8 * 1024 * 1024)
+    decode_scan_with_limits(bytes, MAX_TEXTURE_SIDE, 8 * 1024 * 1024, false)
 }
 
 fn decode_scan_with_limits(
     bytes: &[u8],
     max_side: u32,
     max_bytes: usize,
+    grayscale_only: bool,
 ) -> Result<PngScan, String> {
     if bytes.len() > max_bytes {
         return Err(format!("PNG file exceeds the {max_bytes} byte limit"));
@@ -158,6 +178,9 @@ fn decode_scan_with_limits(
                 if w == 0 || h == 0 || w > max_side || h > max_side {
                     return Err(format!("PNG dimensions exceed the {max_side} pixel limit"));
                 }
+                if grayscale_only && data[9] != 0 {
+                    return Err("Heightmap PNG must be grayscale without transparency".into());
+                }
                 let channels = match data[9] {
                     0 | 3 => 1,
                     2 => 3,
@@ -198,6 +221,9 @@ fn decode_scan_with_limits(
                 palette.extend_from_slice(data);
             }
             b"tRNS" => {
+                if grayscale_only {
+                    return Err("Heightmap PNG must be grayscale without transparency".into());
+                }
                 if saw_transparency
                     || saw_data
                     || data.is_empty()
@@ -345,7 +371,12 @@ fn decode_scan_with_limits(
 
 /// Convert grayscale PNG samples to binary PGM without reducing 16-bit precision.
 pub fn heightmap_pgm(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let png = decode_scan(bytes)?;
+    let png = decode_scan_with_limits(
+        bytes,
+        gana_core::TiledHeightmap::MAX_SIDE as u32,
+        crate::MAX_HEIGHTMAP_PNG_BYTES,
+        true,
+    )?;
     if png.color != 0 || !png.transparency.is_empty() {
         return Err("Heightmap PNG must be grayscale without transparency".into());
     }
@@ -479,7 +510,7 @@ pub(super) fn visit_tiles(
     if tile_side == 0 || tile_side > MAX_TEXTURE_SIDE || !tile_side.is_multiple_of(8) {
         return Err("Tile side must be a multiple of 8 between 8 and 1024".into());
     }
-    let png = decode_scan_with_limits(bytes, 4096, 64 * 1024 * 1024)?;
+    let png = decode_scan_with_limits(bytes, 4096, 64 * 1024 * 1024, false)?;
     let row = png.scan.len() / png.h as usize;
     for y in (0..png.h).step_by(tile_side as usize) {
         for x in (0..png.w).step_by(tile_side as usize) {
@@ -669,6 +700,37 @@ mod tests {
         assert_eq!(&packed, b"P5\n2 2\n3\n\x00\x01\x03\x02");
         assert!(heightmap_pgm(&make(8, &[0, 1, 2, 0, 3, 4], true)).is_err());
         assert!(heightmap_pgm(&encode(&Texture::new(2, 2, vec![0; 16]).unwrap())).is_err());
+    }
+
+    #[test]
+    fn large_heightmaps_use_terrain_limits_without_expanding_texture_limits() {
+        let side = 2049u32;
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend_from_slice(&side.to_be_bytes());
+        header.extend_from_slice(&side.to_be_bytes());
+        header.extend_from_slice(&[16, 0, 0, 0, 0]);
+        chunk(&mut image, b"IHDR", &header);
+        let mut raw = vec![0; (side as usize * 2 + 1) * side as usize];
+        let end = raw.len();
+        raw[end - 2..].copy_from_slice(&[0xab, 0xcd]);
+        chunk(&mut image, b"IDAT", &compress_to_vec_zlib(&raw, 0));
+        chunk(&mut image, b"IEND", &[]);
+        assert!(image.len() > 8 * 1024 * 1024);
+        assert!(decode(&image).is_err());
+        let pgm = heightmap_pgm(&image).unwrap();
+        assert_eq!(&pgm[pgm.len() - 2..], &[0xab, 0xcd]);
+        let map = gana_core::TiledHeightmap::decode(&pgm).unwrap();
+        assert_eq!((map.dimensions().0, map.dimensions().1), (2049, 2049));
+
+        let mut oversized = b"\x89PNG\r\n\x1a\n".to_vec();
+        header[..4]
+            .copy_from_slice(&((gana_core::TiledHeightmap::MAX_SIDE + 1) as u32).to_be_bytes());
+        chunk(&mut oversized, b"IHDR", &header);
+        chunk(&mut oversized, b"IEND", &[]);
+        assert!(heightmap_pgm(&oversized)
+            .unwrap_err()
+            .contains("dimensions"));
     }
     #[test]
     fn rejects_invalid_png_chunk_order_and_accepts_split_image_data() {

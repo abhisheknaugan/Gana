@@ -3004,6 +3004,11 @@
               "evidence": "crates/gana_editor/src/heightmap_import.rs#preview_and_background_import_agree"
             },
             {
+              "name": "Decode large grayscale PNG heightmaps independently of texture limits",
+              "status": "done",
+              "evidence": "crates/gana_assets/src/png.rs#large_heightmaps_use_terrain_limits_without_expanding_texture_limits"
+            },
+            {
               "name": "Imported tiles retain collision after seam sculpt and reload",
               "status": "done",
               "evidence": "crates/gana_editor/src/heightmap_import.rs#imported_tiles_keep_collision_after_seam_sculpt_and_reload"
