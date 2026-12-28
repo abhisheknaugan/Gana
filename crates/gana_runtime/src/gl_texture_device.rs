@@ -72,6 +72,7 @@ struct Entry {
     name: u32,
     bytes: usize,
     base_mip: u8,
+    selected_budget: usize,
     source: Texture,
     frame: Option<u64>,
     last_use: u64,
@@ -87,6 +88,7 @@ pub struct GlTextureMemory {
     pub evictions: u64,
     pub pressure_failures: u64,
     pub reduced_textures: usize,
+    pub promotions: u64,
 }
 
 /// Owns mip chains. Oversized chains start at the finest mip that fits the
@@ -107,6 +109,7 @@ pub struct GlTextureDevice {
     evictions: u64,
     pressure_failures: u64,
     reduced_textures: usize,
+    promotions: u64,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -129,6 +132,7 @@ impl GlTextureDevice {
             evictions: 0,
             pressure_failures: 0,
             reduced_textures: 0,
+            promotions: 0,
             _thread: PhantomData,
         }
     }
@@ -158,7 +162,19 @@ impl GlTextureDevice {
             evictions: self.evictions,
             pressure_failures: self.pressure_failures,
             reduced_textures: self.reduced_textures,
+            promotions: self.promotions,
         }
+    }
+
+    /// Change the payload budget without invalidating resident texture names.
+    /// Release excess entries before reducing it below current residency.
+    /// Larger budgets allow reduced entries to promote on their next safe use.
+    pub fn set_budget(&mut self, budget: usize) -> Result<(), String> {
+        if budget < self.bytes {
+            return Err("Resident texture payload exceeds the new budget".into());
+        }
+        self.budget = budget;
+        Ok(())
     }
 
     /// The authored mip currently uploaded as GL level zero, if resident.
@@ -264,12 +280,23 @@ impl GlTextureDevice {
         if source.content_id() != key.content {
             return Err("Texture content key mismatch".into());
         }
+        let mut replaced_bytes = 0;
         if let Some(entry) = self.entries.get(&key) {
             if entry.source != *source {
                 return Err("Texture content ID collision".into());
             }
-            self.touch(key);
-            return Ok(false);
+            let better = entry.base_mip > 0
+                && self.budget > entry.selected_budget
+                && resident_chain(source.width(), source.height(), self.budget)
+                    .is_some_and(|(level, _)| level < entry.base_mip);
+            if !better && self.budget > entry.selected_budget {
+                self.entries.get_mut(&key).unwrap().selected_budget = self.budget;
+            }
+            if !better || (self.frame.is_some() && self.entries[&key].frame == self.frame) {
+                self.touch(key);
+                return Ok(false);
+            }
+            replaced_bytes = self.entries[&key].bytes;
         }
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
@@ -280,9 +307,18 @@ impl GlTextureDevice {
             self.pressure_failures = self.pressure_failures.saturating_add(1);
             return Err("Texture exceeds device budget".into());
         };
-        let remove = if self.bytes > self.budget - bytes {
-            let needed = self.bytes - (self.budget - bytes);
-            let Some(remove) = self.eviction_plan(needed, protected) else {
+        let occupied = self.bytes - replaced_bytes;
+        let remove = if occupied > self.budget - bytes {
+            let needed = occupied - (self.budget - bytes);
+            let mut protected = protected.clone();
+            protected.insert(key);
+            let Some(remove) = self.eviction_plan(needed, &protected) else {
+                if replaced_bytes > 0 {
+                    // Keep the usable lower-resolution entry when promotion
+                    // would displace textures protected by this frame.
+                    self.touch(key);
+                    return Ok(false);
+                }
                 self.pressure_failures = self.pressure_failures.saturating_add(1);
                 return Err("Texture device budget exceeded by current frame".into());
             };
@@ -340,6 +376,10 @@ impl GlTextureDevice {
             self.remove(key);
             self.evictions = self.evictions.saturating_add(1);
         }
+        if replaced_bytes > 0 {
+            self.remove(key);
+            self.promotions = self.promotions.saturating_add(1);
+        }
         let total = self.bytes + bytes;
         let last_use = self.next_use();
         let usage_slot = match self.free_usage_slots.pop() {
@@ -358,6 +398,7 @@ impl GlTextureDevice {
                 name,
                 bytes,
                 base_mip,
+                selected_budget: self.budget,
                 source: source.clone(),
                 frame: self.frame,
                 last_use,
@@ -549,6 +590,85 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn budget_growth_promotes_only_after_the_current_frame() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 20) };
+        let source = Texture::new(4, 4, vec![128; 64]).unwrap();
+        let key = SurfaceTextureKey {
+            content: source.content_id(),
+            usage: TextureUsage::Color,
+        };
+        device.begin_frame();
+        device.ensure(key, &source).unwrap();
+        let old_name = device.name(key).unwrap();
+        assert!(device.set_budget(19).is_err());
+        device.set_budget(84).unwrap();
+        assert!(!device.ensure(key, &source).unwrap());
+        assert_eq!(device.name(key), Some(old_name));
+        device.begin_frame();
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(device.ensure(key, &source).is_err());
+        assert_eq!(device.name(key), Some(old_name));
+        assert_eq!(device.resident_base_mip(key), Some(1));
+        GL.with(|s| s.borrow_mut().fail = false);
+        assert!(device.ensure(key, &source).unwrap());
+        assert_ne!(device.name(key), Some(old_name));
+        assert_eq!(device.resident_base_mip(key), Some(0));
+        assert_eq!(device.memory().promotions, 1);
+        assert_eq!(device.memory().reduced_textures, 0);
+        assert_eq!(device.bytes(), 84);
+    }
+
+    #[test]
+    fn promotion_preserves_current_frame_working_set() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 20) };
+        let large = Texture::new(4, 4, vec![1; 64]).unwrap();
+        let small = Texture::new(2, 2, vec![2; 16]).unwrap();
+        let a = SurfaceTextureKey {
+            content: large.content_id(),
+            usage: TextureUsage::Data,
+        };
+        let b = SurfaceTextureKey {
+            content: small.content_id(),
+            ..a
+        };
+        device.begin_frame();
+        device.ensure(a, &large).unwrap();
+        device.set_budget(40).unwrap();
+        device.ensure(b, &small).unwrap();
+        device.set_budget(84).unwrap();
+        device.begin_frame();
+        device.ensure(b, &small).unwrap();
+        assert!(!device.ensure(a, &large).unwrap());
+        assert_eq!(device.resident_base_mip(a), Some(1));
+        assert!(device.name(b).is_some());
+        device.begin_frame();
+        assert!(device.ensure(a, &large).unwrap());
+        assert_eq!(device.resident_base_mip(a), Some(0));
+        assert!(device.name(b).is_none());
+        assert_eq!(device.memory().evictions, 1);
     }
 
     #[test]
@@ -1014,6 +1134,7 @@ mod tests {
                     name: 0,
                     bytes: 4,
                     base_mip: 0,
+                    selected_budget: 0,
                     source: source.clone(),
                     frame: if i % 7 == 0 { Some(1) } else { None },
                     last_use: i + 1,
