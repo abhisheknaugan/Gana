@@ -16,6 +16,27 @@ texture import. The decoder retains the source scan while emitting one tile at a
 time. The output tiles can be imported individually. Automatic virtual texture
 sampling and scene assignment of the manifest remain open.
 
+## Virtual texture pages
+
+Compile a PNG into a checked page pyramid in a new directory.
+
+```powershell
+cargo run --release -p gana_assets --bin gana_virtual_texture -- SOURCE.png NEW_DIRECTORY color 256
+```
+
+Choose `color`, `data` or `normal` for usage-aware mip filtering. Page sides
+must be powers of two from 32 to 1024. Source limits match tiled PNG conversion.
+`FileVirtualTexture::open` reads `pages.gvt` and validates the page table.
+Individual pages are decoded and checked on demand. Edge pages are padded.
+
+The runtime `VirtualTextureStreamer` accepts this source and returns page
+uploads for `GlVirtualPageDevice`. Request pages using `TexturePage` coordinates.
+Upload returned pages in order before drawing. If an upload fails, remove its
+device slot and invalidate the page in the streamer before retrying. Release
+device slots returned by unregister or invalidate. Reads currently run on the
+calling thread. Automatic material binding, shader page selection and filtering
+across page boundaries remain open.
+
 The sample dependency workflow test copies the checked-in OBJ, MTL and texture
 files to a temporary project. It verifies material change detection, transitive
 impact, reimport fingerprints and isolated dependency relinking. The optional

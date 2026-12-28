@@ -51,6 +51,12 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   tiled material sampling, mesh partitioning qualification and peak memory
   measurement remain open. Run
   `cargo test --release -p gana_assets --lib tiled_png_scale_benchmark -- --ignored --nocapture`.
+
+  The virtual texture compiler now builds usage-aware page pyramids. The runtime
+  reads checked pages through the existing residency cache and can upload them
+  to individual OpenGL textures. Tests cover corrupt pages, fallback, retry and
+  failed GPU uploads using a mock API. Shader selection, cross-page filtering,
+  asynchronous reads and production GPU qualification remain open.
 - **B05 · High · Cache products.** [Asset cache](../crates/gana_assets/src/cache.rs) and [cache products](../crates/gana_assets/src/cache_product.rs) have separate snapshot and product bounds. Establish how large imports split into independently invalidated products. Verify interrupted writes, cache eviction and deterministic recooking.
 
 ## 2. World and terrain

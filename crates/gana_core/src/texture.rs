@@ -7,6 +7,14 @@ pub enum TextureUsage {
     Normal,
 }
 
+/// A page source for a virtual texture. Pages are square and edge texels are
+/// padded to the page size. Coordinates are page indices at the requested mip.
+pub trait VirtualTextureSource: Send + Sync {
+    fn dimensions(&self) -> (u32, u32, u32);
+    fn usage(&self) -> TextureUsage;
+    fn read_page(&self, mip: u8, x: u32, y: u32) -> Result<Texture, String>;
+}
+
 /// A decoded, tightly packed RGBA8 image. Rows start at the top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Texture {

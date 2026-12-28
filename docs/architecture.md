@@ -17,6 +17,14 @@ manifest. The offline decoder retains the validated source scan and allocates
 RGBA storage one tile at a time. Scene materials still bind individual textures.
 Automatic virtual texture sampling remains open.
 
+The virtual texture compiler produces usage-aware, padded page pyramids and a
+checked page table. File-backed sources read individual pages on demand.
+The runtime streamer connects these sources to the existing residency cache.
+The OpenGL page device owns one texture per physical slot and preserves the
+previous GPU allocation on upload failure. Callers must reconcile failed uploads
+with the streamer. Page selection in material shaders, cross-page filtering and
+asynchronous reads remain open.
+
 The [version-one scope](v1-scope.md) defines the release contract and acceptance gates. Architectural decisions below should be evaluated against that contract. The roadmap and progress catalog track implementation evidence.
 
 Gana is a Rust-first, open-source game engine for realistic open worlds. The editor should be usable by beginners and support complete game creation through visual tools. The runtime must also run independently as a packaged game or dedicated server.

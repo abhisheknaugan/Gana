@@ -1178,6 +1178,11 @@
             "evidence": "crates/gana_assets/tests/texture_tiles_cli.rs#cli_writes_tiles_and_refuses_existing_output"
           },
           {
+            "name": "Stream checked virtual texture pages with fallback and retry",
+            "status": "done",
+            "evidence": "crates/gana_runtime/tests/virtual_texture_workflow.rs#compiled_pages_stream_with_fallback_and_recover_from_corruption"
+          },
+          {
             "name": "Broader texture format support",
             "status": "done",
             "evidence": "crates/gana_assets/src/jpeg.rs#decodes_rgb_and_rejects_invalid_or_oversized_images"

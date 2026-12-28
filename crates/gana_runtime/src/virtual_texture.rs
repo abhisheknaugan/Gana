@@ -1,5 +1,7 @@
 //! CPU residency management for tiled textures. GPU page uploads are caller owned.
+use gana_core::{Texture, TextureUsage, VirtualTextureSource};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TexturePage {
@@ -233,6 +235,136 @@ impl VirtualTextureCache {
             },
         );
         Some(PageInstall { slot, evicted })
+    }
+
+    fn can_install(&self) -> bool {
+        !self.free.is_empty()
+            || self.resident.iter().any(|(page, resident)| {
+                page.mip != self.textures[&page.texture].root() && resident.used < self.frame
+            })
+    }
+
+    /// Remove a failed GPU upload and request the page again.
+    pub fn invalidate(&mut self, page: TexturePage) -> Option<usize> {
+        let resident = self.resident.remove(&page)?;
+        self.free.insert(resident.slot);
+        self.requested.insert(page);
+        Some(resident.slot)
+    }
+}
+
+/// A checked page ready for the caller's physical page upload. The caller must
+/// upload it before drawing, or invalidate it if the GPU operation fails.
+pub struct VirtualPageUpload {
+    pub page: TexturePage,
+    pub install: PageInstall,
+    pub usage: TextureUsage,
+    pub image: Texture,
+}
+
+/// Connect file-backed page sources to the existing virtual residency cache.
+pub struct VirtualTextureStreamer {
+    cache: VirtualTextureCache,
+    sources: BTreeMap<u64, Arc<dyn VirtualTextureSource>>,
+    errors: BTreeMap<TexturePage, String>,
+}
+
+impl VirtualTextureStreamer {
+    pub fn new(slots: usize) -> Option<Self> {
+        Some(Self {
+            cache: VirtualTextureCache::new(slots)?,
+            sources: BTreeMap::new(),
+            errors: BTreeMap::new(),
+        })
+    }
+
+    pub fn register(&mut self, id: u64, source: Arc<dyn VirtualTextureSource>) -> bool {
+        let (width, height, tile) = source.dimensions();
+        if tile > gana_core::MAX_TEXTURE_SIDE
+            || !self.cache.register(
+                id,
+                VirtualTextureInfo {
+                    width,
+                    height,
+                    tile,
+                },
+            )
+        {
+            return false;
+        }
+        self.sources.insert(id, source);
+        true
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.cache.begin_frame();
+    }
+
+    pub fn request(&mut self, page: TexturePage, priority: f32) -> bool {
+        self.cache.request_with_priority(page, priority)
+    }
+
+    pub fn resolve(&self, page: TexturePage) -> Option<(TexturePage, usize)> {
+        self.cache.resolve(page)
+    }
+
+    /// Read at most `limit` pages. Failed reads do not evict resident pages.
+    pub fn update(&mut self, limit: usize) -> Vec<VirtualPageUpload> {
+        let mut uploads = Vec::new();
+        let mut attempts = 0;
+        for page in self.cache.pending_prioritized(usize::MAX) {
+            if attempts == limit || !self.cache.can_install() {
+                break;
+            }
+            if self.errors.contains_key(&page) {
+                continue;
+            }
+            attempts += 1;
+            let source = &self.sources[&page.texture];
+            let tile = source.dimensions().2;
+            let image = source
+                .read_page(page.mip, page.x, page.y)
+                .and_then(|image| {
+                    if image.width() != tile || image.height() != tile {
+                        return Err("Invalid virtual texture page dimensions".into());
+                    }
+                    Ok(image)
+                });
+            match image {
+                Ok(image) => {
+                    if let Some(install) = self.cache.install(page) {
+                        uploads.push(VirtualPageUpload {
+                            page,
+                            install,
+                            usage: source.usage(),
+                            image,
+                        });
+                    }
+                }
+                Err(error) => {
+                    self.errors.insert(page, error);
+                }
+            }
+        }
+        uploads
+    }
+
+    pub fn errors(&self) -> &BTreeMap<TexturePage, String> {
+        &self.errors
+    }
+
+    pub fn retry(&mut self, page: TexturePage) -> bool {
+        self.errors.remove(&page).is_some()
+    }
+
+    pub fn invalidate(&mut self, page: TexturePage) -> Option<usize> {
+        self.cache.invalidate(page)
+    }
+
+    pub fn unregister(&mut self, id: u64) -> Vec<usize> {
+        self.sources.remove(&id);
+        self.errors.retain(|page, _| page.texture != id);
+        self.cache.unregister(id)
     }
 }
 

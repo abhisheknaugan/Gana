@@ -113,6 +113,7 @@ mod rig;
 mod sections;
 mod tga;
 mod validation;
+mod virtual_texture;
 mod wav;
 pub use asset_watch::{AssetWatch, AssetWatchMode, WatchChanges, WatchIssue};
 pub use cache::{
@@ -153,6 +154,7 @@ pub use sections::{
 pub use validation::{
     validate_content, ContentAudit, ContentAuditEntry, ContentDetails, ContentValidation,
 };
+pub use virtual_texture::{build_virtual_texture, FileVirtualTexture};
 pub use wav::{decode_wav, import_wav};
 #[cfg(test)]
 mod tests;

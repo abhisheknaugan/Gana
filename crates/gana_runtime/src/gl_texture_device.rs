@@ -20,6 +20,9 @@ const SRGB8_ALPHA8: i32 = 0x8c43;
 #[path = "gl_mip_texture_device.rs"]
 mod mip;
 pub use mip::GlMipTextureDevice;
+#[path = "gl_virtual_page_device.rs"]
+mod virtual_pages;
+pub use virtual_pages::GlVirtualPageDevice;
 
 #[derive(Clone, Copy)]
 pub struct GlTextureApi {
@@ -413,6 +416,59 @@ mod tests {
     }
     unsafe extern "system" fn error() -> u32 {
         GL.with(|s| std::mem::take(&mut s.borrow_mut().error))
+    }
+
+    #[test]
+    fn virtual_pages_preserve_gpu_slots_on_failed_upload() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let old = crate::TexturePage {
+            texture: 1,
+            mip: 1,
+            x: 0,
+            y: 0,
+        };
+        let fine = crate::TexturePage { mip: 0, ..old };
+        let texture = Texture::new(32, 32, [128, 128, 255, 255].repeat(32 * 32)).unwrap();
+        let root = crate::VirtualPageUpload {
+            page: old,
+            install: crate::PageInstall {
+                slot: 0,
+                evicted: None,
+            },
+            usage: TextureUsage::Normal,
+            image: texture.clone(),
+        };
+        let replacement = crate::VirtualPageUpload {
+            page: fine,
+            install: crate::PageInstall {
+                slot: 0,
+                evicted: Some(old),
+            },
+            usage: TextureUsage::Normal,
+            image: texture,
+        };
+        let mut device = unsafe { GlVirtualPageDevice::new(api) };
+        device.install(&root).unwrap();
+        let name = device.name(0, old).unwrap();
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(device.install(&replacement).is_err());
+        assert_eq!(device.name(0, old), Some(name));
+        assert_eq!(device.name(0, fine), None);
+        GL.with(|s| s.borrow_mut().fail = false);
+        device.install(&replacement).unwrap();
+        assert_eq!(device.name(0, old), None);
+        assert!(device.name(0, fine).is_some());
+        drop(device);
+        GL.with(|s| assert!(s.borrow().live.is_empty()));
     }
 
     #[test]
