@@ -114,6 +114,7 @@ pub struct GlTextureMemory {
     pub pressure_failures: u64,
     pub reduced_textures: usize,
     pub promotions: u64,
+    pub demotions: u64,
 }
 
 /// Owns mip chains. Oversized chains start at the finest mip that fits the
@@ -136,6 +137,7 @@ pub struct GlTextureDevice {
     pressure_failures: u64,
     reduced_textures: usize,
     promotions: u64,
+    demotions: u64,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -160,6 +162,7 @@ impl GlTextureDevice {
             pressure_failures: 0,
             reduced_textures: 0,
             promotions: 0,
+            demotions: 0,
             _thread: PhantomData,
         }
     }
@@ -191,6 +194,7 @@ impl GlTextureDevice {
             pressure_failures: self.pressure_failures,
             reduced_textures: self.reduced_textures,
             promotions: self.promotions,
+            demotions: self.demotions,
         }
     }
 
@@ -308,7 +312,7 @@ impl GlTextureDevice {
         source: &Texture,
         protected: &BTreeSet<SurfaceTextureKey>,
     ) -> Result<bool, String> {
-        self.ensure_at_budget(key, source, protected, self.budget)
+        self.ensure_at_budget(key, source, protected, self.budget, false)
     }
 
     fn ensure_at_budget(
@@ -317,27 +321,36 @@ impl GlTextureDevice {
         source: &Texture,
         protected: &BTreeSet<SurfaceTextureKey>,
         chain_budget: usize,
+        allow_demotion: bool,
     ) -> Result<bool, String> {
         if source.content_id() != key.content {
             return Err("Texture content key mismatch".into());
         }
         let mut replaced_bytes = 0;
+        let mut replaced_mip = None;
         if let Some(entry) = self.entries.get(&key) {
             if entry.source != *source {
                 return Err("Texture content ID collision".into());
             }
-            let better = entry.base_mip > 0
-                && chain_budget > entry.selected_budget
-                && resident_chain(source.width(), source.height(), chain_budget)
-                    .is_some_and(|(level, _)| level < entry.base_mip);
-            if !better && chain_budget > entry.selected_budget {
+            let target =
+                if allow_demotion || (entry.base_mip > 0 && chain_budget > entry.selected_budget) {
+                    resident_chain(source.width(), source.height(), chain_budget)
+                        .map(|(level, _)| level)
+                } else {
+                    None
+                };
+            let change = target.is_some_and(|level| {
+                level < entry.base_mip || (allow_demotion && level > entry.base_mip)
+            });
+            if !change && chain_budget > entry.selected_budget {
                 self.entries.get_mut(&key).unwrap().selected_budget = chain_budget;
             }
-            if !better || (self.frame.is_some() && self.entries[&key].frame == self.frame) {
+            if !change || (self.frame.is_some() && self.entries[&key].frame == self.frame) {
                 self.touch(key);
                 return Ok(false);
             }
             replaced_bytes = self.entries[&key].bytes;
+            replaced_mip = Some(self.entries[&key].base_mip);
         }
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
@@ -419,7 +432,11 @@ impl GlTextureDevice {
         }
         if replaced_bytes > 0 {
             self.remove(key);
-            self.promotions = self.promotions.saturating_add(1);
+            if replaced_mip.is_some_and(|level| base_mip > level) {
+                self.demotions = self.demotions.saturating_add(1);
+            } else {
+                self.promotions = self.promotions.saturating_add(1);
+            }
         }
         let total = self.bytes + bytes;
         let last_use = self.next_use();
@@ -483,36 +500,53 @@ impl GlTextureDevice {
                     return Err("Texture content ID collision".into());
                 }
             }
-            let missing: Vec<_> = images
-                .iter()
-                .filter(|(key, _)| !self.entries.contains_key(key))
-                .map(|(&key, &image)| (key, image))
-                .collect();
-            if !missing.is_empty() {
+            if images.keys().any(|key| !self.entries.contains_key(key)) {
                 // Reserve all current-frame and surface entries before choosing
                 // mips for new maps. Unused cache entries can be evicted by ensure.
                 let locked = if self.frame.is_none() {
                     self.bytes
                 } else {
-                    protected
-                        .iter()
-                        .filter_map(|key| self.entries.get(key))
-                        .filter(|entry| entry.frame != self.frame)
-                        .fold(self.frame_bytes, |sum, entry| {
-                            sum.saturating_add(entry.bytes)
-                        })
+                    self.frame_bytes
                 };
                 let available = self.budget.saturating_sub(locked);
-                let budgets = surface_chain_budgets(&missing, available).ok_or_else(|| {
+                let adjustable: Vec<_> = images
+                    .iter()
+                    .filter(|(key, _)| {
+                        self.entries
+                            .get(key)
+                            .is_none_or(|entry| self.frame.is_some() && entry.frame != self.frame)
+                    })
+                    .map(|(&key, &image)| (key, image))
+                    .collect();
+                let budgets = surface_chain_budgets(&adjustable, available).ok_or_else(|| {
                     self.pressure_failures = self.pressure_failures.saturating_add(1);
                     "Texture device budget exceeded by current frame".to_owned()
                 })?;
-                for ((key, image), budget) in missing.into_iter().zip(budgets) {
-                    self.ensure_at_budget(key, image, &protected, budget)?;
+                let mut plan: Vec<_> = adjustable
+                    .into_iter()
+                    .zip(budgets)
+                    .map(|((key, image), budget)| {
+                        let level = resident_chain(image.width(), image.height(), budget)
+                            .unwrap()
+                            .0;
+                        let demoting = self
+                            .entries
+                            .get(&key)
+                            .is_some_and(|entry| level > entry.base_mip);
+                        (demoting, key, image, budget)
+                    })
+                    .collect();
+                // Release payload through safe demotions before installing or
+                // promoting other maps. Current-frame entries remain pinned.
+                plan.sort_by_key(|(demoting, _, _, _)| !demoting);
+                for (_, key, image, budget) in plan {
+                    self.ensure_at_budget(key, image, &protected, budget, true)?;
                 }
             }
-            for (key, image) in images {
-                self.ensure_protected(key, image, &protected)?;
+            for key in images.keys().copied() {
+                // The plan already selected the quality of adjustable maps.
+                // Pin remaining entries without promoting them again.
+                self.touch(key);
             }
         }
         let mut names = [0; 5];
@@ -730,6 +764,54 @@ mod tests {
         too_small.begin_frame();
         assert!(too_small.bind_surface(&mesh, surface).is_err());
         assert!(too_small.is_empty());
+    }
+
+    #[test]
+    fn previous_frame_maps_can_demote_to_fit_a_surface() {
+        GL.with(|s| *s.borrow_mut() = Mock::default());
+        let api = GlTextureApi {
+            gen_textures: gen,
+            delete_textures: delete,
+            bind_texture: bind,
+            tex_image_2d: image,
+            tex_parameter_i: param,
+            active_texture: active,
+            get_error: error,
+        };
+        let image = Texture::new(4, 4, vec![128; 64]).unwrap();
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])
+            .unwrap()
+            .with_materials(vec![Default::default()], vec![0])
+            .unwrap()
+            .with_textures(vec![[0.; 2]; 3], vec![image.clone()], vec![Some(0)])
+            .unwrap()
+            .with_normal_textures(vec![Some(gana_core::NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        let surface = crate::resolve_render_surface(&mesh, Some(0), None);
+        let key = SurfaceTextureKey {
+            content: image.content_id(),
+            usage: TextureUsage::Color,
+        };
+        let mut device = unsafe { GlTextureDevice::new(api, 84) };
+        device.begin_frame();
+        device.ensure(key, &image).unwrap();
+        let original = device.name(key);
+        assert!(device.bind_surface(&mesh, surface).is_err());
+        assert_eq!(device.name(key), original);
+        device.begin_frame();
+        GL.with(|s| s.borrow_mut().fail = true);
+        assert!(device.bind_surface(&mesh, surface).is_err());
+        assert_eq!(device.name(key), original);
+        assert_eq!(device.resident_base_mip(key), Some(0));
+        GL.with(|s| s.borrow_mut().fail = false);
+        let keys = device.bind_surface(&mesh, surface).unwrap();
+        assert_eq!(device.resident_base_mip(key), Some(1));
+        assert_eq!(device.resident_base_mip(keys.normal.unwrap()), Some(1));
+        assert_eq!(device.memory().demotions, 1);
+        assert_eq!(device.bytes(), 40);
     }
 
     #[test]
