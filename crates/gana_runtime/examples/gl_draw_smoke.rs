@@ -668,6 +668,7 @@ mod windows {
             ground_color: [1.; 3],
             environment_reflection: 0.,
             fog: Default::default(),
+            surface_wetness: 0.,
             local_lights: Default::default(),
         };
         let surface = gana_runtime::resolve_render_surface(&textured, Some(0), None);
@@ -1362,6 +1363,7 @@ mod windows {
             ground_color: [1.; 3],
             environment_reflection: 0.,
             fog: Default::default(),
+            surface_wetness: 0.,
             local_lights: Default::default(),
         };
         unsafe {

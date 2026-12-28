@@ -28,6 +28,7 @@ uniform vec3 ground_color;
 uniform float environment_reflection;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
+uniform float surface_wetness;
 uniform vec4 base_color;
 uniform vec3 emissive;
 uniform float roughness;
@@ -184,8 +185,9 @@ float directional_visibility(vec3 n, vec3 l) {
 void main() {
     vec4 base = base_color * ((virtual_mask & 1) != 0 ? virtual_sample(uv, base_map, virtual_table, virtual_sizes[0], virtual_settings[0]) : (has_base != 0 ? texture(base_map, uv) : vec4(1)));
     if (base_color.a >= 1.0 && has_base != 0 && base.a < 0.5) discard;
+    base.rgb *= mix(1.0, 0.62, surface_wetness);
     vec2 mr = has_metallic_roughness != 0 ? ((virtual_mask & 4) != 0 ? virtual_sample(uv, metallic_roughness_map, virtual_mr_table, virtual_sizes[2], virtual_settings[2]) : texture(metallic_roughness_map, uv)).gb : vec2(1);
-    float r = clamp(roughness * mr.x, 0.045, 1.0);
+    float r = clamp(roughness * mr.x * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
     float m = clamp(metallic * mr.y, 0.0, 1.0);
     vec3 n = surface_normal();
     vec3 v = safe_normal(eye_position - world_position, n);

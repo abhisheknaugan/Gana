@@ -1,5 +1,9 @@
 # Development roadmap
 
+Weather keys now persist with scenes and can be edited and previewed in the
+Windows editor. The player samples the schedule for sky, fog and surface wetness.
+Precipitation, wind response and full weather acceptance remain open under V1-08.
+
 An opt-in alpine showcase generates a continuous mountain basin and lake with
 denser terrain sampling, atmospheric fog and configurable clouds. It provides
 a visual development target for V1-08 and V1-09. Cinematic asset quality and

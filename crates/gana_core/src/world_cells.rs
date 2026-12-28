@@ -436,6 +436,7 @@ impl WorldSceneCells {
             vegetation_profile: scene.vegetation_profile.clone(),
             vegetation_mesh_bindings: scene.vegetation_mesh_bindings.clone(),
             lighting: scene.lighting,
+            weather: scene.weather.clone(),
             continuous_box_collisions: scene.continuous_box_collisions,
             post_processing: scene.post_processing,
             water_waves: scene.water_waves.clone(),

@@ -99,6 +99,7 @@ unsafe fn clustered_light_smoke(
         ground_color: [0.; 3],
         environment_reflection: 0.,
         fog: Default::default(),
+        surface_wetness: 0.,
         local_lights: MaterialLocalLights::new(&[point], &[])?,
     };
     let mut pixels = [[0u8; 4]; 13];
@@ -724,6 +725,7 @@ unsafe fn mesh_to_hdr_smoke(
         ground_color: [0.0; 3],
         environment_reflection: 0.0,
         fog: Default::default(),
+        surface_wetness: 0.,
         local_lights: Default::default(),
     };
     target.begin()?;

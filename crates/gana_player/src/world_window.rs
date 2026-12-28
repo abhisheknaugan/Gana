@@ -145,7 +145,8 @@ pub fn run(
                     profile.begin()?;
                 }
             }
-            let frame = lights.frame(camera, world.scene(), &mut program)?;
+            let hour = 12. + start.elapsed().as_secs_f64() / 60.;
+            let frame = lights.frame(camera, world.scene(), &mut program, hour)?;
             streamed_virtual.update(world.scene(), &mut virtual_textures, profile.is_some())?;
             textures.begin_frame();
             let shadow = match &mut profile {
@@ -181,7 +182,7 @@ pub fn run(
                 &mut sky_program,
                 material_api,
                 camera,
-                world.scene().lighting,
+                world.scene().lighting_at_hour(hour)?,
             )?;
             let view = camera.terrain_view(500., 2., 16, 65536)?;
             if let Some(virtual_textures) = &mut virtual_textures {

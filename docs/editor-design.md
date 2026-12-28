@@ -1,5 +1,10 @@
 # Editor design
 
+Environment lighting opens Weather timeline for editing cyclic weather keys.
+Select a key to preview its cloud cover, visibility and surface wetness.
+Previous, Next, Add, Remove and Off manage keys with undo. Hour values range
+from 0 to below 24. Rain and snow intensities must sum to at most one.
+
 Environment lighting includes Cloud coverage from 0 to 1. Changes support undo
 and are saved with the scene. Zero clears the procedural cloud layer.
 

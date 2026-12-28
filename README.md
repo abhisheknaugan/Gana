@@ -18,6 +18,8 @@ For the Windows editor workspaces and controls, see the [editor guide](docs/guid
 Generate the optional alpine landscape showcase using the [reference world guide](docs/reference-world.md#alpine-showcase).
 
 Scene environment lighting includes editable height fog. See [editor design](docs/editor-design.md) for its controls and current runtime coverage.
+
+Weather timelines drive cloud cover, visibility and surface wetness in the Windows player. See the [editor design guide](docs/editor-design.md) for authoring controls.
 For runtime persistence, see [local save games](docs/save-games.md).
 Authored box collision filters work in rigid previews, play sessions and prefabs. Their
 current limits are documented in the [architecture](docs/architecture.md).

@@ -92,6 +92,7 @@ crates/gana_core/src/vegetation_density.rs	World / Vegetation
 crates/gana_core/src/vegetation_profile.rs	World / Vegetation
 crates/gana_core/src/virtual_texture_binding.rs	Rendering / Materials
 crates/gana_core/src/water.rs	World / Water
+crates/gana_core/src/weather.rs	World / Environment
 crates/gana_core/src/world_catalog.rs	World / Streaming
 crates/gana_core/src/world_cells.rs	World / Streaming
 crates/gana_core/src/world_origin.rs	World / Streaming

@@ -8122,6 +8122,16 @@
             "evidence": "crates/gana_runtime/src/environment.rs#fog_is_symmetric_and_sun_is_above_at_noon"
           },
           {
+            "name": "Persist and stream cyclic weather keys",
+            "status": "done",
+            "evidence": "crates/gana_core/src/weather.rs#weather_round_trip_and_streaming_preserve_transitions"
+          },
+          {
+            "name": "Edit and preview weather keys with undo",
+            "status": "done",
+            "evidence": "crates/gana_editor/src/editor.rs#weather_keys_edit_preview_and_undo"
+          },
+          {
             "name": "Implement, test and document Sky and atmosphere",
             "status": "todo"
           }

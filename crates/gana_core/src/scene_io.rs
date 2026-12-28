@@ -1398,6 +1398,27 @@ fn encode_with_terrain_refs(
         writeln!(&mut out, "scene-clouds {}", scene.lighting.cloud_coverage)
             .map_err(|e| e.to_string())?;
     }
+    if let Some(weather) = &scene.weather {
+        let end = out.find('\n').ok_or("Invalid scene header")?;
+        out.replace_range(..end, "gana-scene 67");
+        for key in weather.keys() {
+            let w = key.weather;
+            writeln!(
+                &mut out,
+                "weather-key {} {} {} {} {} {} {} {} {}",
+                key.hour,
+                w.wind[0],
+                w.wind[1],
+                w.wind[2],
+                w.cloud,
+                w.rain,
+                w.snow,
+                w.wetness,
+                w.visibility
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     crate::scene_organization::encode(&scene.organization, &mut out);
     if scene.continuous_box_collisions {
         out.push_str("scene-continuous-boxes 1\n");
@@ -1748,6 +1769,7 @@ fn decode_with_terrains(
     }
     let mut lines = text.lines();
     let version = match lines.next() {
+        Some("gana-scene 67") => 67,
         Some("gana-scene 66") => 66,
         Some("gana-scene 65") => 65,
         Some("gana-scene 64") => 64,
@@ -1825,6 +1847,7 @@ fn decode_with_terrains(
     let mut has_environment = false;
     let mut has_fog = false;
     let mut has_clouds = false;
+    let mut weather_keys = Vec::new();
     let mut has_post_processing = false;
     let mut has_hud = false;
     let mut particle_textures = std::collections::HashMap::new();
@@ -2200,6 +2223,31 @@ fn decode_with_terrains(
             }
             scene.post_processing.validate()?;
             has_post_processing = true;
+            continue;
+        }
+        if version >= 67 && line.starts_with("weather-key ") {
+            if weather_keys.len() >= 1024 {
+                return Err("Too many weather keys".into());
+            }
+            let mut values = [0f32; 9];
+            let parts: Vec<_> = line.split_whitespace().skip(1).collect();
+            if parts.len() != values.len() {
+                return Err("Invalid weather key".into());
+            }
+            for (value, part) in values.iter_mut().zip(parts) {
+                *value = part.parse().map_err(|_| "Invalid weather key")?;
+            }
+            weather_keys.push(crate::WeatherKey {
+                hour: values[0],
+                weather: crate::Weather {
+                    wind: [values[1], values[2], values[3]],
+                    cloud: values[4],
+                    rain: values[5],
+                    snow: values[6],
+                    wetness: values[7],
+                    visibility: values[8],
+                },
+            });
             continue;
         }
         if version >= 66 && line.starts_with("scene-clouds ") {
@@ -2752,6 +2800,9 @@ fn decode_with_terrains(
         if scene.objects.len() > MAX_OBJECTS {
             return Err("Scene has too many objects".into());
         }
+    }
+    if version >= 67 {
+        scene.weather = Some(crate::WeatherTimeline::new(weather_keys)?);
     }
     if version >= 32 && !has_post_processing {
         return Err("Missing post-processing".into());

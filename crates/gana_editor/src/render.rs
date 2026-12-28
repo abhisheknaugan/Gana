@@ -2050,6 +2050,7 @@ fn world(
     TERRAIN_DRAWS.with(|count| count.set(0));
     let (right, up, forward) = e.camera.basis();
     normal_preview::set_view_up([right.1, up.1, -forward.1], e.camera.position.1);
+    normal_preview::set_surface_wetness(e.preview_weather().map_or(0., |weather| weather.wetness));
     LIGHT_HISTORY.with(|history| {
         let mut history = history.borrow_mut();
         history.0 = light_selection::select(
@@ -2090,7 +2091,7 @@ fn world(
             up.dot(direction),
             -forward.dot(direction),
         ],
-        ..e.render_scene().lighting
+        ..e.preview_lighting()
     };
     let shadow = if e.render_scene().lighting.shadows {
         shadows::binding(e.camera)
@@ -3360,7 +3361,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             }
         }
         if e.render_scene().lighting.environment.background {
-            sky_background(e.camera, vw, vh, e.render_scene().lighting);
+            sky_background(e.camera, vw, vh, e.preview_lighting());
         }
         world(
             e,
@@ -4917,6 +4918,45 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             );
         }
         label(base, x + 12., 724., "Scene light settings", 0.75);
+    } else if e.lighting_view && e.environment_view && e.weather_view {
+        label(base, x + 12., 300., "Weather key", 0.9);
+        for (index, (name, value)) in [
+            "Hour",
+            "Wind X",
+            "Wind Y",
+            "Wind Z",
+            "Cloud",
+            "Rain",
+            "Snow",
+            "Wetness",
+            "Visibility",
+        ]
+        .into_iter()
+        .zip(e.weather_values())
+        .enumerate()
+        {
+            let y = 326. + index as f32 * 34.;
+            label(base, x + 12., y + 5., name, 0.75);
+            field(
+                x + 136.,
+                y,
+                (geometry.panel_width - 148) as f32,
+                format!("{value:.3}"),
+                Field::Weather(index),
+            );
+        }
+        for (i, name) in ["Previous", "Next", "Add", "Remove", "Off", "Back"]
+            .into_iter()
+            .enumerate()
+        {
+            label(
+                base,
+                x + 12. + (i % 3) as f32 * 74.,
+                636. + (i / 3) as f32 * 28.,
+                name,
+                0.75,
+            );
+        }
     } else if e.lighting_view && e.environment_view && e.fog_view {
         label(base, x + 12., 300., "Height fog", 0.9);
         for (index, (name, value)) in [
@@ -5001,6 +5041,7 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
         }
         label(base, x + 12., 623., "Height fog", 0.9);
         label(base, x + 12., 657., "Cloud coverage", 0.75);
+        label(base, x + 12., 690., "Weather timeline", 0.9);
         field(
             x + 136.,
             652.,

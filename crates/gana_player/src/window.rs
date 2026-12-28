@@ -356,6 +356,7 @@ fn run_inner(
         let mut presentation_generation = game.as_ref().map(|g| g.scene_generation());
         let mut listener_motion = ListenerMotion::default();
         let mut last = Instant::now();
+        let weather_start = last;
         let mut mouse = gana_win32::mouse_look::MouseLook::new(window.hwnd);
         let mut escape = EscapeLatch::default();
         let mut save_key = EscapeLatch::default();
@@ -716,7 +717,8 @@ fn run_inner(
             if let Some(streamed) = &mut streamed_virtual {
                 streamed.update(session.scene(), &mut virtual_textures, profile.is_some())?;
             }
-            let frame = lights.frame(camera, session.scene(), &mut program)?;
+            let hour = 12. + weather_start.elapsed().as_secs_f64() / 60.;
+            let frame = lights.frame(camera, session.scene(), &mut program, hour)?;
             if smoke && frames == 0 {
                 println!("Player lighting: {}", lights.description());
             }
@@ -770,7 +772,7 @@ fn run_inner(
                 &mut sky_program,
                 material_api,
                 camera,
-                session.scene().lighting,
+                session.scene().lighting_at_hour(hour)?,
             )?;
             // Terrain and meshes share the same runtime renderer and camera.
             let view = camera.terrain_view(500., 2., 16, 65536)?;

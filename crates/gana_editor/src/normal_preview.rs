@@ -151,6 +151,7 @@ uniform vec3 environment_ground;
 uniform float environment_reflection;
 uniform vec3 fog_color;
 uniform vec3 fog_params;
+uniform float surface_wetness;
 uniform int point_count;
 uniform vec4 point_position[4];
 uniform vec4 point_color[4];
@@ -335,6 +336,7 @@ void main() {
         alpha *= sample_color.a;
     }
     if (alpha_cutoff > 0.0 && alpha < alpha_cutoff) discard;
+    color *= mix(1.0, 0.62, surface_wetness);
     float r = roughness;
     float m = metallic;
     if (has_metallic_roughness != 0) {
@@ -343,6 +345,7 @@ void main() {
         m *= mr_sample.y;
     }
     r = clamp(r, 0.045, 1.0);
+    r = clamp(r * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
     m = clamp(m, 0.0, 1.0);
     vec3 f0 = water_surface != 0 ? vec3(0.02) : mix(vec3(0.04), color, m);
     float nv = max(dot(n, view), 0.0);
@@ -491,6 +494,8 @@ struct Api {
     environment_reflection: i32,
     fog_color: i32,
     fog_params: i32,
+    surface_wetness: i32,
+    last_wetness: Option<f32>,
     point_count: i32,
     point_position: [i32; 4],
     point_color: [i32; 4],
@@ -696,6 +701,8 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         environment_reflection: loc("environment_reflection"),
         fog_color: loc("fog_color"),
         fog_params: loc("fog_params"),
+        surface_wetness: loc("surface_wetness"),
+        last_wetness: None,
         point_count: loc("point_count"),
         point_position: std::array::from_fn(|i| loc(&format!("point_position[{i}]"))),
         point_color: std::array::from_fn(|i| loc(&format!("point_color[{i}]"))),
@@ -741,6 +748,7 @@ thread_local! {
     static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
     static VIEW_UP: Cell<[f32; 3]> = const { Cell::new([0., 1., 0.]) };
     static CAMERA_HEIGHT: Cell<f32> = const { Cell::new(0.) };
+    static SURFACE_WETNESS: Cell<f32> = const { Cell::new(0.) };
     static BOUND_SHADOWS: Cell<Option<[u32; 3]>> = const { Cell::new(None) };
     static FORCE_UPLOAD: Cell<bool> = const { Cell::new(false) };
     static API: RefCell<Option<Option<Api>>> = const { RefCell::new(None) };
@@ -826,6 +834,10 @@ pub fn set_point_lights(lights: &[gana_core::PointLight], view: [f32; 16]) {
 pub fn set_view_up(up: [f32; 3], camera_height: f32) {
     VIEW_UP.set(up);
     CAMERA_HEIGHT.set(camera_height);
+}
+
+pub fn set_surface_wetness(wetness: f32) {
+    SURFACE_WETNESS.set(wetness);
 }
 
 pub fn force_uniform_upload(force: bool) {
@@ -1013,6 +1025,11 @@ pub fn enable_mode(
                 api.last_spots = Some(spots);
             }
             let up = VIEW_UP.get();
+            let wetness = SURFACE_WETNESS.get();
+            if FORCE_UPLOAD.get() || api.last_wetness != Some(wetness) {
+                (api.uniform1f)(api.surface_wetness, wetness);
+                api.last_wetness = Some(wetness);
+            }
             let fog = light.fog;
             let fog_params = [
                 fog.density,

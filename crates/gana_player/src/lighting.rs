@@ -46,8 +46,13 @@ impl PlayerLighting {
         camera: RenderCamera,
         scene: &Scene,
         program: &mut GlMaterialProgram,
+        hour: f64,
     ) -> Result<MaterialFrame, String> {
-        let frame = camera.scene_material_frame(scene, &mut self.selector)?;
+        let mut frame = camera.scene_material_frame(scene, &mut self.selector)?;
+        frame.fog = scene.lighting_at_hour(hour)?.fog;
+        frame.surface_wetness = scene
+            .weather_at_hour(hour)?
+            .map_or(0., |weather| weather.wetness);
         if self.clustered {
             match program.prepare_camera_clusters(
                 frame.eye,

@@ -40,6 +40,7 @@ mod vegetation_density;
 mod vegetation_profile;
 mod virtual_texture_binding;
 mod water;
+mod weather;
 mod world_catalog;
 mod world_cells;
 mod world_origin;
@@ -106,6 +107,7 @@ pub use vegetation_density::{
 pub use vegetation_profile::{VegetationMeshBinding, VegetationProfile};
 pub use virtual_texture_binding::{MaterialTextureChannel, VirtualTextureBinding};
 pub use water::{water_mesh, water_mesh_id, water_wave_mesh, WaterHit, WaterSurfaceIndex};
+pub use weather::{Weather, WeatherKey, WeatherTimeline};
 pub use world_catalog::WorldCellCatalog;
 pub use world_cells::WorldSceneCells;
 pub use world_origin::WorldOrigin;
@@ -216,6 +218,7 @@ pub struct Scene {
     pub prefab_links: Vec<prefab::PrefabLink>,
     pub lod_chains: Vec<LodChain>,
     pub lighting: SceneLighting,
+    pub weather: Option<WeatherTimeline>,
     pub post_processing: PostProcessing,
     pub water_waves: WaterWaves,
     pub point_lights: Vec<PointLight>,
@@ -251,6 +254,21 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Resolve the optional cyclic weather schedule without mutating authored data.
+    pub fn weather_at_hour(&self, hour: f64) -> Result<Option<Weather>, String> {
+        self.weather
+            .as_ref()
+            .map(|timeline| timeline.sample(hour))
+            .transpose()
+    }
+
+    pub fn lighting_at_hour(&self, hour: f64) -> Result<SceneLighting, String> {
+        Ok(self
+            .weather_at_hour(hour)?
+            .map_or(self.lighting, |weather| {
+                weather.apply_lighting(self.lighting)
+            }))
+    }
     /// Check that configured species map to existing scene meshes.
     pub fn validate_vegetation_bindings(&self) -> Result<(), String> {
         use std::collections::BTreeSet;

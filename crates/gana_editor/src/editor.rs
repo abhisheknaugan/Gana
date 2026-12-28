@@ -1538,6 +1538,7 @@ pub enum Field {
     Lighting(usize),
     Environment(usize),
     Fog(usize),
+    Weather(usize),
     PostProcessing(usize),
     Contact(usize),
     PointLight(usize),
@@ -1715,6 +1716,8 @@ pub struct Editor {
     pub lighting_view: bool,
     pub environment_view: bool,
     pub fog_view: bool,
+    pub weather_view: bool,
+    pub weather_key: usize,
     pub post_view: bool,
     pub point_light_index: Option<usize>,
     pub spot_light_index: Option<usize>,
@@ -1874,6 +1877,8 @@ impl Default for Editor {
             lighting_view: false,
             environment_view: false,
             fog_view: false,
+            weather_view: false,
+            weather_key: 0,
             post_view: false,
             point_light_index: None,
             spot_light_index: None,
@@ -1934,6 +1939,24 @@ impl Editor {
     /// Scene used for world rendering. Play owns its mutable simulation snapshot.
     pub fn render_scene(&self) -> &gana_core::Scene {
         self.play.as_ref().map_or(&self.scene, |play| play.scene())
+    }
+
+    pub fn preview_weather(&self) -> Option<gana_core::Weather> {
+        if self.weather_view
+            && self.environment_view
+            && self.play.is_none()
+            && self.scene.weather.is_some()
+        {
+            Some(self.current_weather_key().weather)
+        } else {
+            None
+        }
+    }
+
+    pub fn preview_lighting(&self) -> gana_core::SceneLighting {
+        let light = self.render_scene().lighting;
+        self.preview_weather()
+            .map_or(light, |weather| weather.apply_lighting(light))
     }
 
     pub fn attach_navigation(&mut self, navigation: gana_runtime::NavMesh) -> Result<(), String> {
@@ -6636,6 +6659,16 @@ impl Editor {
             }
             return;
         }
+        if let Field::Weather(index) = field {
+            if let Some(value) = self.weather_values().get(index) {
+                self.edit = Some(Edit {
+                    field,
+                    text: format!("{value:.3}"),
+                    replace: true,
+                });
+            }
+            return;
+        }
         if let Field::Fog(index) = field {
             if let Some(value) = self.scene.lighting.fog.values().get(index) {
                 self.edit = Some(Edit {
@@ -6701,6 +6734,7 @@ impl Editor {
                 | Field::Lighting(_)
                 | Field::Environment(_)
                 | Field::Fog(_)
+                | Field::Weather(_)
                 | Field::PostProcessing(_)
                 | Field::Contact(_)
                 | Field::PointLight(_)
@@ -6804,7 +6838,99 @@ impl Editor {
         self.show_lighting();
         self.environment_view = true;
         self.fog_view = false;
+        self.weather_view = false;
         self.status = "Environment lighting".into();
+    }
+
+    pub fn show_weather(&mut self) {
+        self.show_environment();
+        self.weather_view = true;
+        self.weather_key = 0;
+        self.status = "Weather timeline".into();
+    }
+
+    fn current_weather_key(&self) -> gana_core::WeatherKey {
+        self.scene
+            .weather
+            .as_ref()
+            .and_then(|t| t.keys().get(self.weather_key.min(t.keys().len() - 1)))
+            .copied()
+            .unwrap_or(gana_core::WeatherKey {
+                hour: 12.,
+                weather: Default::default(),
+            })
+    }
+
+    pub fn weather_values(&self) -> [f32; 9] {
+        let k = self.current_weather_key();
+        [
+            k.hour,
+            k.weather.wind[0],
+            k.weather.wind[1],
+            k.weather.wind[2],
+            k.weather.cloud,
+            k.weather.rain,
+            k.weather.snow,
+            k.weather.wetness,
+            k.weather.visibility,
+        ]
+    }
+
+    fn set_weather_keys(&mut self, keys: Vec<gana_core::WeatherKey>) {
+        match gana_core::WeatherTimeline::new(keys) {
+            Ok(timeline) => {
+                if self.scene.weather.as_ref() != Some(&timeline) {
+                    self.checkpoint();
+                    self.scene.weather = Some(timeline);
+                    self.status = "Weather timeline updated".into();
+                }
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn weather_action(&mut self, action: usize) {
+        let mut keys = self
+            .scene
+            .weather
+            .as_ref()
+            .map_or_else(Vec::new, |t| t.keys().to_vec());
+        match action {
+            0 if !keys.is_empty() => {
+                self.weather_key = (self.weather_key + keys.len() - 1) % keys.len()
+            }
+            1 if !keys.is_empty() => self.weather_key = (self.weather_key + 1) % keys.len(),
+            2 => {
+                if keys.len() >= 1024 {
+                    self.status = "Weather key limit reached".into();
+                    return;
+                }
+                let hour = (0..1440)
+                    .map(|m| m as f32 / 60.)
+                    .find(|h| keys.iter().all(|k| k.hour != *h));
+                if let Some(hour) = hour {
+                    let mut key = self.current_weather_key();
+                    key.hour = hour;
+                    keys.push(key);
+                    keys.sort_by(|a, b| a.hour.total_cmp(&b.hour));
+                    self.weather_key = keys.iter().position(|k| k.hour == hour).unwrap_or(0);
+                    self.set_weather_keys(keys);
+                }
+            }
+            3 if keys.len() > 1 => {
+                self.weather_key = self.weather_key.min(keys.len() - 1);
+                keys.remove(self.weather_key);
+                self.weather_key = self.weather_key.min(keys.len() - 1);
+                self.set_weather_keys(keys);
+            }
+            4 if self.scene.weather.is_some() => {
+                self.checkpoint();
+                self.scene.weather = None;
+                self.weather_key = 0;
+                self.status = "Weather timeline disabled".into();
+            }
+            _ => {}
+        }
     }
 
     pub fn show_fog(&mut self) {
@@ -7724,6 +7850,53 @@ impl Editor {
                 });
             match result {
                 Ok(()) => self.set_post_processing(post),
+                Err(error) => self.status = error,
+            }
+            return;
+        }
+        if let Field::Weather(index) = edit.field {
+            let mut values = self.weather_values();
+            let result = edit
+                .text
+                .parse::<f32>()
+                .map_err(|_| "Invalid weather value".to_string())
+                .and_then(|value| {
+                    *values.get_mut(index).ok_or("Invalid weather field")? = value;
+                    let key = gana_core::WeatherKey {
+                        hour: values[0],
+                        weather: gana_core::Weather {
+                            wind: [values[1], values[2], values[3]],
+                            cloud: values[4],
+                            rain: values[5],
+                            snow: values[6],
+                            wetness: values[7],
+                            visibility: values[8],
+                        },
+                    };
+                    let mut keys = self
+                        .scene
+                        .weather
+                        .as_ref()
+                        .map_or_else(Vec::new, |t| t.keys().to_vec());
+                    if keys.is_empty() {
+                        keys.push(key);
+                    } else {
+                        let index = self.weather_key.min(keys.len() - 1);
+                        keys[index] = key;
+                    }
+                    let timeline = gana_core::WeatherTimeline::new(keys)?;
+                    let selected = timeline
+                        .keys()
+                        .iter()
+                        .position(|k| k.hour == key.hour)
+                        .unwrap_or(0);
+                    Ok((timeline, selected))
+                });
+            match result {
+                Ok((timeline, selected)) => {
+                    self.weather_key = selected;
+                    self.set_weather_keys(timeline.keys().to_vec());
+                }
                 Err(error) => self.status = error,
             }
             return;
@@ -11101,6 +11274,23 @@ mod tests {
         assert_eq!(e.scene.lighting.fog.density, 0.02);
         e.undo();
         assert_eq!(e.scene.lighting.fog.density, 0.);
+    }
+
+    #[test]
+    fn weather_keys_edit_preview_and_undo() {
+        let mut e = Editor::default();
+        e.show_weather();
+        e.begin_edit(Field::Weather(4));
+        e.edit.as_mut().unwrap().text = "0.8".into();
+        e.commit_edit();
+        assert_eq!(e.preview_weather().unwrap().cloud, 0.8);
+        assert_eq!(e.preview_lighting().cloud_coverage, 0.8);
+        e.weather_action(2);
+        assert_eq!(e.scene.weather.as_ref().unwrap().keys().len(), 2);
+        e.weather_action(3);
+        assert_eq!(e.scene.weather.as_ref().unwrap().keys().len(), 1);
+        e.undo();
+        assert_eq!(e.scene.weather.as_ref().unwrap().keys().len(), 2);
     }
 
     #[test]

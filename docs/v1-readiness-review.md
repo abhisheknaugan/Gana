@@ -58,7 +58,7 @@ Compare editor and player captures on each target and measure the named hardware
 
 ## V1-08
 
-**Open G01.** Weather sampling exists in the runtime. The editor exposes procedural environment settings, but the inspected editor paths have no weather timeline authoring binding. See [weather timeline](../crates/gana_runtime/src/environment.rs) and [editor settings](../crates/gana_editor/src/editor_chrome.rs).
+**Open G01.** Weather keys now persist, stream and drive cloud coverage, fog and surface wetness in the Windows player. The editor supports key editing and preview. Rain and snow rendering, vegetation wind response and full exported transition qualification remain open. See [weather timeline](../crates/gana_core/src/weather.rs) and [editor controls](../crates/gana_editor/src/editor.rs).
 
 Author and replay a day/night weather transition with matching water, fog and vegetation in the player.
 

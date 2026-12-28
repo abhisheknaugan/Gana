@@ -1,5 +1,11 @@
 # Gana architecture
 
+Weather schedules belong to core scene data and use validated cyclic keys.
+The Windows player samples them at noon plus one game hour per real minute.
+Cloud coverage, visibility extinction and material wetness use the same sample.
+World partitioning retains the schedule in the global scene. Rain, snow and wind
+are authored values awaiting precipitation and vegetation simulation bindings.
+
 The optional alpine showcase samples a deterministic world-space ridge field
 and basin profile into aligned terrain tiles. Shared coordinates preserve tile
 edges. The standard reference fixture remains stable for streaming comparisons.
