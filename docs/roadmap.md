@@ -1437,3 +1437,5 @@ GGX filtering now advances one mip level per editor or player update. The shared
 The Windows player alternates published and retired reflection targets. When no other owner retains the retired target, the next refresh reuses its atlas, material program, sky program and terrain preparation cache. The editor retains its terrain preparation cache across capture steps. Changing settings or retaining an old target causes a fresh allocation.
 
 The Windows player refreshes local reflections when scene lighting changes, at most once every two seconds after a completed capture. Each capture freezes its directional and environment lighting across faces. The previous atlas remains available until filtering completes. Local lights and moving geometry can still vary between faces.
+
+Windows reflection captures also snapshot point and spot lights. Changes trigger the same two-second refresh cooldown as global lighting. Each face selects visible lights from the snapshot, while the published atlas stays available. Moving geometry may still differ between faces.

@@ -109,47 +109,51 @@ impl MaterialLightSelector {
         &mut self,
         scene: &gana_core::Scene,
         camera: [f32; 3],
+        intersects: impl FnMut([f32; 3], f32) -> bool,
+    ) -> Result<MaterialLocalLights, String> {
+        self.select_lights(&scene.point_lights, &scene.spot_lights, camera, intersects)
+    }
+
+    /// Select from an explicit snapshot, allowing multi-frame captures to
+    /// retain the same light inputs while the live scene changes.
+    pub fn select_lights(
+        &mut self,
+        point_lights: &[PointLight],
+        spot_lights: &[SpotLight],
+        camera: [f32; 3],
         mut intersects: impl FnMut([f32; 3], f32) -> bool,
     ) -> Result<MaterialLocalLights, String> {
         if !camera.iter().all(|v| v.is_finite())
-            || scene.point_lights.len() > gana_core::MAX_POINT_LIGHTS
-            || scene.spot_lights.len() > gana_core::MAX_SPOT_LIGHTS
+            || point_lights.len() > gana_core::MAX_POINT_LIGHTS
+            || spot_lights.len() > gana_core::MAX_SPOT_LIGHTS
         {
             return Err("Invalid local light selection input".into());
         }
         let points = crate::select_local_lights(
-            scene.point_lights.iter().copied(),
+            point_lights.iter().copied(),
             camera,
             &mut intersects,
             self.points,
             None,
         );
         let spots = crate::select_local_lights(
-            scene.spot_lights.iter().map(|s| s.point),
+            spot_lights.iter().map(|s| s.point),
             camera,
             &mut intersects,
             self.spots,
             None,
         );
-        let selected_points: Vec<_> = points
-            .indices()
-            .iter()
-            .map(|&i| scene.point_lights[i])
-            .collect();
-        let selected_spots: Vec<_> = spots
-            .indices()
-            .iter()
-            .map(|&i| scene.spot_lights[i])
-            .collect();
+        let selected_points: Vec<_> = points.indices().iter().map(|&i| point_lights[i]).collect();
+        let selected_spots: Vec<_> = spots.indices().iter().map(|&i| spot_lights[i]).collect();
         let packed = MaterialLocalLights::new(&selected_points, &selected_spots)?;
         self.diagnostics = MaterialLightDiagnostics {
             points: LightSelectionStats {
-                total: scene.point_lights.len(),
+                total: point_lights.len(),
                 eligible: points.eligible(),
                 selected: selected_points.len(),
             },
             spots: LightSelectionStats {
-                total: scene.spot_lights.len(),
+                total: spot_lights.len(),
                 eligible: spots.eligible(),
                 selected: selected_spots.len(),
             },

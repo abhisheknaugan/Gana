@@ -2,13 +2,14 @@
 use gana_core::{Scene, SceneLighting, SceneReflectionProbe};
 use gana_runtime::{
     GlHdrTargetApi, GlMaterialApi, GlMaterialProgram, GlReflectionProbe, GlSceneRenderer,
-    GlSkyProgram, GlTextureDevice, GlVegetationRenderer, MaterialFrame, MaterialLightSelector,
-    SceneTerrain, SceneVegetation, SceneVegetationConfig, TerrainCollision, ViewFrustum,
+    GlSkyProgram, GlTextureDevice, GlVegetationRenderer, MaterialLightSelector, SceneTerrain,
+    SceneVegetation, SceneVegetationConfig, TerrainCollision, ViewFrustum,
 };
 use gana_win32 as gl;
 use std::{
     ffi::c_void,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -81,6 +82,27 @@ pub struct PlayerReflectionProbe {
     pending: Option<PendingProbe>,
     spare: Option<PendingProbe>,
     captured_lighting: Option<(SceneLighting, Instant)>,
+    captured_local_lights: Option<LocalLightSnapshot>,
+}
+
+#[derive(Clone)]
+struct LocalLightSnapshot {
+    points: Arc<[gana_core::PointLight]>,
+    spots: Arc<[gana_core::SpotLight]>,
+}
+
+impl LocalLightSnapshot {
+    fn from_scene(scene: &Scene) -> Self {
+        Self {
+            points: scene.point_lights.clone().into(),
+            spots: scene.spot_lights.clone().into(),
+        }
+    }
+
+    fn matches(&self, scene: &Scene) -> bool {
+        self.points.as_ref() == scene.point_lights.as_slice()
+            && self.spots.as_ref() == scene.spot_lights.as_slice()
+    }
 }
 
 struct PendingProbe {
@@ -93,6 +115,7 @@ struct PendingProbe {
     terrain: SceneTerrain,
     lights: MaterialLightSelector,
     lighting: SceneLighting,
+    local_lights: LocalLightSnapshot,
 }
 
 struct ProbeVegetation {
@@ -308,8 +331,12 @@ impl PlayerReflectionProbe {
             && self.attempted == scene.reflection_probe
             && self.installed == scene.reflection_probe
             && self.captured_lighting.is_some_and(|(lighting, time)| {
-                lighting != scene.lighting
-                    && now.saturating_duration_since(time) >= Duration::from_secs(2)
+                now.saturating_duration_since(time) >= Duration::from_secs(2)
+                    && (lighting != scene.lighting
+                        || self
+                            .captured_local_lights
+                            .as_ref()
+                            .is_some_and(|s| !s.matches(scene)))
             })
         {
             self.attempted = None;
@@ -629,6 +656,7 @@ impl PlayerReflectionProbe {
             self.pending = None;
             self.spare = None;
             self.captured_lighting = None;
+            self.captured_local_lights = None;
             if self.attempted.is_none() && self.vegetation.is_none() && self.installed.is_none() {
                 return Ok(());
             }
@@ -681,6 +709,7 @@ impl PlayerReflectionProbe {
                     spare.origin = origin;
                     spare.cells = cells.map(<[_]>::to_vec);
                     spare.lighting = scene.lighting;
+                    spare.local_lights = LocalLightSnapshot::from_scene(scene);
                     spare
                 } else {
                     let probe = Rc::new(unsafe {
@@ -701,6 +730,7 @@ impl PlayerReflectionProbe {
                         terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
                         lights: MaterialLightSelector::default(),
                         lighting: scene.lighting,
+                        local_lights: LocalLightSnapshot::from_scene(scene),
                     }
                 });
             }
@@ -711,6 +741,7 @@ impl PlayerReflectionProbe {
             let terrain = &mut pending.terrain;
             let lights = &mut pending.lights;
             let lighting = pending.lighting;
+            let local_lights = pending.local_lights.clone();
             let mut vegetation = self.vegetation.as_mut().filter(|_| use_vegetation);
             if let Some(prepared) = vegetation.as_mut() {
                 if prepared.draw.is_none() {
@@ -759,13 +790,14 @@ impl PlayerReflectionProbe {
                             gl::glEnable(0x0b71);
                         }
                     }
-                    let local = camera.scene_material_frame(scene, lights)?;
-                    let mut frame = MaterialFrame::from_scene_lighting(
-                        local.view_projection,
-                        local.eye,
-                        lighting,
+                    let mut frame = camera.material_frame(lighting)?;
+                    let frustum = ViewFrustum::from_view_projection(frame.view_projection)?;
+                    frame.local_lights = lights.select_lights(
+                        &local_lights.points,
+                        &local_lights.spots,
+                        frame.eye,
+                        |center, radius| frustum.intersects_sphere(center, radius),
                     )?;
-                    frame.local_lights = local.local_lights;
                     let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
                     if let Some(session) = session {
                         renderer.render_world_filtered(
@@ -824,6 +856,7 @@ impl PlayerReflectionProbe {
                     });
                 self.installed = Some(settings);
                 self.captured_lighting = Some((lighting, Instant::now()));
+                self.captured_local_lights = Some(local_lights);
                 self.attempted = Some(settings);
                 self.capture_serial = self.capture_serial.wrapping_add(1);
             }
@@ -867,6 +900,43 @@ mod tests {
         player.invalidate_lighting(&scene, now + Duration::from_secs(2));
         assert_eq!(player.attempted, None);
         assert_eq!(player.installed, Some(settings));
+    }
+
+    #[test]
+    fn local_light_changes_refresh_after_cooldown_and_preserve_snapshot() {
+        let now = Instant::now();
+        let settings = SceneReflectionProbe::default();
+        let mut scene = Scene {
+            reflection_probe: Some(settings),
+            point_lights: vec![gana_core::PointLight::default()],
+            spot_lights: vec![gana_core::SpotLight::default()],
+            ..Default::default()
+        };
+        let snapshot = LocalLightSnapshot::from_scene(&scene);
+        let mut player = PlayerReflectionProbe {
+            installed: Some(settings),
+            attempted: Some(settings),
+            captured_lighting: Some((scene.lighting, now)),
+            captured_local_lights: Some(snapshot.clone()),
+            ..Default::default()
+        };
+        scene.point_lights[0].intensity = 2.;
+        assert!(!snapshot.matches(&scene));
+        assert_ne!(
+            snapshot.points[0].intensity,
+            scene.point_lights[0].intensity
+        );
+        player.invalidate_lighting(&scene, now + Duration::from_secs(1));
+        assert_eq!(player.attempted, Some(settings));
+        player.invalidate_lighting(&scene, now + Duration::from_secs(2));
+        assert_eq!(player.attempted, None);
+        scene.point_lights[0] = snapshot.points[0];
+        scene.spot_lights[0].outer_angle = 45.;
+        assert!(!snapshot.matches(&scene));
+        assert_ne!(
+            snapshot.spots[0].outer_angle,
+            scene.spot_lights[0].outer_angle
+        );
     }
 
     #[test]
