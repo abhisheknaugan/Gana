@@ -97,7 +97,14 @@ fn budgeted_axes(
 ) -> (u8, Vec<u32>, Vec<u32>) {
     loop {
         let scale = 1u32 << mip;
-        let axis_limit = (slots / 2).max(1);
+        // The root is pinned separately, so its immediate children need no
+        // additional ancestor slots.
+        let root_children = mip.saturating_add(1) == info.root();
+        let axis_limit = if root_children {
+            slots.max(1)
+        } else {
+            (slots / 2).max(1)
+        };
         let xs = axis_pages(
             bounds[0][0],
             bounds[1][0],
@@ -114,7 +121,10 @@ fn budgeted_axes(
         );
         if let (Some(xs), Some(ys)) = (xs, ys) {
             let pages = xs.len().saturating_mul(ys.len());
-            if mip == info.root() || pages.saturating_mul(2) <= slots {
+            if mip == info.root()
+                || (root_children && pages <= slots)
+                || pages.saturating_mul(2) <= slots
+            {
                 return (mip, xs, ys);
             }
         }
@@ -129,6 +139,52 @@ struct TextureDemand {
     pixels: f32,
 }
 
+// Reused UV layouts often occur on many meshes. Page priority uses the
+// maximum projected coverage, so identical demands can be merged exactly.
+fn merge_demands(demands: &[TextureDemand]) -> Vec<TextureDemand> {
+    let mut indices: BTreeMap<_, usize> = BTreeMap::new();
+    let mut merged: Vec<TextureDemand> = Vec::new();
+    for &demand in demands {
+        let key = (demand.mip, demand.bounds.map(|axis| axis.map(f32::to_bits)));
+        if let Some(&index) = indices.get(&key) {
+            merged[index].pixels = merged[index].pixels.max(demand.pixels);
+        } else {
+            indices.insert(key, merged.len());
+            merged.push(demand);
+        }
+    }
+    merged
+}
+
+// Give each active texture enough room for a useful coarse page before
+// distributing the remainder. Roots are reserved separately by the caller.
+fn texture_shares(
+    demands: &BTreeMap<u64, Vec<TextureDemand>>,
+    available: usize,
+) -> BTreeMap<u64, usize> {
+    if demands.is_empty() || available == 0 {
+        return BTreeMap::new();
+    }
+    let mut ranked: Vec<_> = demands
+        .iter()
+        .map(|(&id, patches)| {
+            let coverage = patches.iter().map(|p| p.pixels).fold(0., f32::max);
+            // Bucket coverage by powers of two to avoid reallocating for tiny moves.
+            (coverage.to_bits() >> 23, std::cmp::Reverse(id))
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.cmp(a));
+    let active = demands.len().min((available / 4).max(1));
+    let base = available / active;
+    let remainder = available % active;
+    ranked
+        .into_iter()
+        .take(active)
+        .enumerate()
+        .map(|(index, (_, id))| (id.0, base + usize::from(index < remainder)))
+        .collect()
+}
+
 // Budget the union of all visible UV patches for a texture, including the
 // ancestors needed for fallback. Per-mesh budgets can oversubscribe the atlas.
 fn texture_working_set(
@@ -138,15 +194,32 @@ fn texture_working_set(
     slots: usize,
 ) -> (BTreeMap<TexturePage, f32>, u8) {
     if slots == 0 {
-        return (BTreeMap::new(), info.root());
+        let bias = demands
+            .iter()
+            .map(|demand| info.root().saturating_sub(demand.mip))
+            .max()
+            .unwrap_or(0);
+        return (BTreeMap::new(), bias);
     }
+    let merged = merge_demands(demands);
+    budget_texture_demands(texture, info, &merged, slots)
+}
+
+fn budget_texture_demands(
+    texture: u64,
+    info: VirtualTextureInfo,
+    demands: &[TextureDemand],
+    slots: usize,
+) -> (BTreeMap<TexturePage, f32>, u8) {
     for bias in 0..=info.root() {
         let mut occupied = BTreeSet::new();
         let mut leaves = BTreeMap::<TexturePage, f32>::new();
         let mut overflow = false;
+        let mut effective_bias = 0;
         'demands: for demand in demands {
-            let mip = demand.mip.saturating_add(bias).min(info.root());
-            let (mip, xs, ys) = budgeted_axes(info, demand.bounds, mip, slots);
+            let requested = demand.mip.saturating_add(bias).min(info.root());
+            let (mip, xs, ys) = budgeted_axes(info, demand.bounds, requested, slots);
+            effective_bias = effective_bias.max(mip.saturating_sub(demand.mip));
             if mip == info.root() {
                 continue;
             }
@@ -177,7 +250,7 @@ fn texture_working_set(
             }
         }
         if !overflow {
-            return (leaves, bias);
+            return (leaves, effective_bias);
         }
     }
     (BTreeMap::new(), info.root())
@@ -235,13 +308,7 @@ impl RequestPlanner {
         self.projection
             .update(geometry, &relevant, matrix, viewport)?;
         let meshes: BTreeSet<_> = relevant.iter().map(|batch| batch.mesh).collect();
-        let visible_textures: BTreeSet<_> = meshes
-            .iter()
-            .filter_map(|mesh| by_mesh.get(mesh))
-            .flat_map(|ids| ids.iter().copied())
-            .collect();
         let available = slots.saturating_sub(registry.textures().count());
-        let share = available / visible_textures.len().max(1);
         let mut demands = BTreeMap::<u64, Vec<TextureDemand>>::new();
         for &mesh in &meshes {
             let Some(textures) = by_mesh.get(&mesh) else {
@@ -276,11 +343,13 @@ impl RequestPlanner {
                 });
             }
         }
+        let shares = texture_shares(&demands, available);
         let mut candidates = TopRequests::new(limit);
         for (texture, demands) in demands {
             let info = registry
                 .info(texture)
                 .ok_or("Missing virtual texture metadata")?;
+            let share = shares.get(&texture).copied().unwrap_or(0);
             let (pages, bias) = texture_working_set(texture, info, &demands, share);
             self.coarsened_textures += usize::from(bias > 0);
             self.max_mip_bias = self.max_mip_bias.max(bias);
@@ -387,6 +456,140 @@ mod tests {
         let (single, bias) = texture_working_set(7, info, &demands[..1], 64);
         assert_eq!(bias, 0);
         assert!(single.keys().all(|p| p.mip == 0));
+    }
+
+    #[test]
+    fn pinned_root_children_use_their_exact_slot_cost() {
+        let info = VirtualTextureInfo {
+            width: 1024,
+            height: 1024,
+            tile: 64,
+        };
+        let bounds = [[0.; 2], [1.; 2]];
+        let (mip, xs, ys) = budgeted_axes(info, bounds, 0, 4);
+        assert_eq!(mip + 1, info.root());
+        assert_eq!(xs.len() * ys.len(), 4);
+        let (pages, bias) = texture_working_set(
+            1,
+            info,
+            &[TextureDemand {
+                bounds,
+                mip: 0,
+                pixels: 100.,
+            }],
+            4,
+        );
+        assert_eq!(pages.len(), 4);
+        assert_eq!(bias, mip);
+        assert!(pages.keys().all(|page| page.mip == mip));
+    }
+
+    #[test]
+    fn root_only_fallback_reports_actual_bias() {
+        let info = VirtualTextureInfo {
+            width: 256,
+            height: 256,
+            tile: 32,
+        };
+        let demand = TextureDemand {
+            bounds: [[0.; 2], [1.; 2]],
+            mip: info.root(),
+            pixels: 1.,
+        };
+        assert_eq!(texture_working_set(1, info, &[demand], 0).1, 0);
+        assert_eq!(
+            texture_working_set(1, info, &[TextureDemand { mip: 0, ..demand }], 0).1,
+            info.root()
+        );
+    }
+
+    #[test]
+    fn texture_shares_use_remainder_and_prioritize_visible_coverage() {
+        let demand = |pixels| TextureDemand {
+            bounds: [[0.; 2], [1.; 2]],
+            mip: 0,
+            pixels,
+        };
+        let demands = BTreeMap::from([
+            (1, vec![demand(8.)]),
+            (2, vec![demand(32.)]),
+            (3, vec![demand(16.)]),
+        ]);
+        assert!(texture_shares(&demands, 0).is_empty());
+        assert_eq!(texture_shares(&demands, 3), BTreeMap::from([(2, 3)]));
+        assert_eq!(
+            texture_shares(&demands, 8),
+            BTreeMap::from([(2, 4), (3, 4)])
+        );
+        assert_eq!(
+            texture_shares(&demands, 14),
+            BTreeMap::from([(1, 4), (2, 5), (3, 5)])
+        );
+        let tied = BTreeMap::from([(1, vec![demand(17.)]), (2, vec![demand(31.)])]);
+        assert_eq!(texture_shares(&tied, 4), BTreeMap::from([(1, 4)]));
+    }
+
+    #[test]
+    fn repeated_uv_demands_keep_the_highest_priority() {
+        let demand = TextureDemand {
+            bounds: [[0.1, 0.2], [0.2, 0.3]],
+            mip: 1,
+            pixels: 5.,
+        };
+        let demands = [
+            demand,
+            TextureDemand {
+                pixels: 20.,
+                ..demand
+            },
+            TextureDemand { mip: 2, ..demand },
+        ];
+        let merged = merge_demands(&demands);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].pixels, 20.);
+        assert_eq!(merged[1].mip, 2);
+        let info = VirtualTextureInfo {
+            width: 256,
+            height: 256,
+            tile: 32,
+        };
+        let original = budget_texture_demands(1, info, &demands, 16);
+        let deduplicated = texture_working_set(1, info, &merged, 16);
+        assert_eq!(original, deduplicated);
+    }
+
+    #[test]
+    #[ignore = "release benchmark for repeated UV layouts"]
+    fn repeated_virtual_demands_benchmark() {
+        use std::time::Instant;
+        let info = VirtualTextureInfo {
+            width: 4096,
+            height: 4096,
+            tile: 64,
+        };
+        let demands: Vec<_> = (0..8192)
+            .map(|i| {
+                let u = (i % 8) as f32 / 8.;
+                TextureDemand {
+                    bounds: [[u, 0.], [u + 0.125, 0.125]],
+                    mip: 0,
+                    pixels: (i + 1) as f32,
+                }
+            })
+            .collect();
+        let start = Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(budget_texture_demands(1, info, &demands, 64));
+        }
+        let baseline = start.elapsed() / 20;
+        let start = Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(texture_working_set(1, info, &demands, 64));
+        }
+        eprintln!(
+            "8192 repeated UV demands, 64 slots: raw {baseline:?}, merged {:?} per plan",
+            start.elapsed() / 20
+        );
     }
 
     #[test]

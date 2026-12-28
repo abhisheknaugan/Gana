@@ -59,9 +59,15 @@ The player can enable render-thread preparation timing for frame captures.
 Per-frame counters distinguish physical page payload, table region payload,
 evictions and allocated atlas and table storage. They exclude driver overhead.
 The request planner budgets the union of visible UV patches per texture,
-including fallback ancestors. It increases the global mip bias when that union
-exceeds its share of the atlas. This can reduce detail on nearby patches, so
-profiling reports the number of coarsened textures and maximum global bias.
+including fallback ancestors. It increases the mip bias when that union
+exceeds its share of the atlas. Individual patches can require additional
+coarsening. Profiling reports the number of coarsened textures and the maximum
+effective mip bias across patches.
+Identical UV demands at the same mip are merged using their maximum projected
+coverage. When slots are scarce, the planner assigns useful coarse-page shares
+to textures in descending coverage bands and uses stable texture IDs to break
+ties. Textures without a share retain their pinned root. Shares use the full
+available slot budget, including division remainders.
 GPU budgets include atlas layouts and tables. Shadow rendering reuses the same
 residency and invalidates its cache when mappings change. The editor uses the
 same streamer for visible material bindings and invalidates shadow caches when

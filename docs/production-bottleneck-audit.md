@@ -99,6 +99,16 @@ The [named limit inventory](engine-limit-inventory.tsv) lists syntactically name
   share of available slots. The test excludes page reads, GPU uploads and drawing.
   Oversized UV ranges stop enumerating pages once the slot budget is exceeded.
   Run `cargo test --release -p gana_runtime --lib projected_virtual_requests_scale_benchmark -- --ignored --nocapture`.
+  Repeated UV demands now merge before budgeting. Under scarce residency, the
+  planner assigns shares to the highest-coverage texture bands and preserves
+  root fallback for the rest. Regression tests cover equal bands, remainders and
+  budgets smaller than the texture count. Run
+  `cargo test --release -p gana_runtime --lib repeated_virtual_demands_benchmark -- --ignored --nocapture`
+  to compare repeated-layout planning with the unmerged path. A Windows release
+  CPU fixture with 8,192 repeated demands and 64 slots measured 3.65 ms per plan
+  before merging and 61 µs after merging. This synthetic measurement excludes IO
+  and GPU work. Visual quality under sustained multi-texture pressure still
+  requires qualification.
   The editor now streams visible pages through the same GPU controller. Windows
   shader pixel readback and depth binding passed. Manifest resolution, root reads
   and initial table generation run on a cancellable worker. GPU installation
