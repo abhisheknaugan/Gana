@@ -15,4 +15,10 @@ The native APIs expose different capabilities. Record adapter features, limits a
 3. Exercise resizing, device loss, shader validation, texture streaming and shutdown.
 4. Integrate the editor viewport and player after the offscreen path passes. Keep backend selection and capability reporting explicit.
 
-No modern backend has been implemented or qualified by this evaluation note. The existing OpenGL renderer contains GL-specific shaders and resource management that still need migration.
+## Local probe
+
+The standalone [GPU backend probe](../../tools/gpu-backend-probe/README.md) rendered Gana mesh data with color and depth through wgpu on Vulkan and Direct3D 12. Both passed pixel readback on an NVIDIA GeForce RTX 4070. The reported maximum 2D texture dimensions were 32768 for Vulkan and 16384 for Direct3D 12 on that adapter. These are adapter limits, and the device uses wgpu's requested default limits.
+
+The probe uses a small WGSL shader and offscreen targets. It does not exercise the production material shader, shadows, texture streaming, presentation or editor integration. Its cold elapsed time includes initialization and readback. Performance and other adapters remain unqualified.
+
+The production renderer remains OpenGL. Its GL-specific shaders and resource management still need migration. The next useful comparison is a shared material and camera scene rendered through both paths, with repeated GPU timings and image differences.
