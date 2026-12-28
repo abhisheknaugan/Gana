@@ -4,10 +4,6 @@ use crate::{
 use std::fmt::Write;
 
 const HEADER: &str = "gana-animation 1";
-const MAX_BYTES: usize = 32 * 1024 * 1024;
-const MAX_KEYS: usize = 250_000;
-const MAX_EVENTS: usize = 65_536;
-const MAX_BOUND_BYTES: usize = MAX_BYTES + 4 * 1024 * 1024;
 
 fn skeleton_binding(skeleton: &Skeleton) -> Result<String, String> {
     let mut out = String::from("gana-bound-animation 1\n");
@@ -63,9 +59,6 @@ pub(crate) fn decode_name(value: &str) -> Result<String, String> {
 }
 
 impl AnimationClip {
-    pub const MAX_DOCUMENT_BYTES: usize = MAX_BYTES;
-    pub const MAX_BOUND_DOCUMENT_BYTES: usize = MAX_BOUND_BYTES;
-
     /// Bind the clip to the ordered joint names, hierarchy and local rest transforms.
     pub fn encode_for_skeleton(&self, skeleton: &Skeleton) -> Result<String, String> {
         if skeleton.joints().len() != self.joint_count() {
@@ -73,17 +66,11 @@ impl AnimationClip {
         }
         let mut out = skeleton_binding(skeleton)?;
         out.push_str(&self.encode_document()?);
-        if out.len() > MAX_BOUND_BYTES {
-            return Err("Animation document too large".into());
-        }
         Ok(out)
     }
 
     /// Reject clips authored for a different joint order, hierarchy or rest pose.
     pub fn decode_for_skeleton(text: &str, skeleton: &Skeleton) -> Result<Self, String> {
-        if text.len() > MAX_BOUND_BYTES {
-            return Err("Animation document too large".into());
-        }
         let binding = skeleton_binding(skeleton)?;
         let clip = text
             .strip_prefix(&binding)
@@ -97,10 +84,6 @@ impl AnimationClip {
 
     /// Encode a skeletal clip. Joint indices refer to the source skeleton order.
     pub fn encode_document(&self) -> Result<String, String> {
-        let keys: usize = self.tracks().iter().map(|track| track.keys().len()).sum();
-        if keys > MAX_KEYS {
-            return Err("Too many animation keys".into());
-        }
         let mut out = format!(
             "{HEADER}\nname {}\njoints {}\ntracks {}\n",
             encode_name(&self.name)?,
@@ -131,9 +114,6 @@ impl AnimationClip {
                     write!(&mut out, " {value}").map_err(|e| e.to_string())?;
                 }
                 out.push('\n');
-                if out.len() > MAX_BYTES {
-                    return Err("Animation document too large".into());
-                }
             }
         }
         writeln!(&mut out, "events {}", self.events().len()).map_err(|e| e.to_string())?;
@@ -145,17 +125,11 @@ impl AnimationClip {
                 encode_name(&event.name)?
             )
             .map_err(|e| e.to_string())?;
-            if out.len() > MAX_BYTES {
-                return Err("Animation document too large".into());
-            }
         }
         Ok(out)
     }
 
     pub fn decode_document(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_BYTES {
-            return Err("Animation document too large".into());
-        }
         let mut lines = text.lines();
         if lines.next() != Some(HEADER) {
             return Err("Unsupported animation document".into());
@@ -204,10 +178,12 @@ impl AnimationClip {
             };
             let count = number(p[4])?;
             total = total.checked_add(count).ok_or("Too many animation keys")?;
-            if count == 0 || total > MAX_KEYS {
+            if count == 0 || total > text.len() {
                 return Err("Invalid animation key count".into());
             }
-            let mut keys = Vec::with_capacity(count);
+            let mut keys = Vec::new();
+            keys.try_reserve(count)
+                .map_err(|_| "Insufficient memory for animation keys")?;
             for _ in 0..count {
                 let p = record("key", 13)?;
                 let mut values = [0.; 13];
@@ -224,10 +200,13 @@ impl AnimationClip {
             tracks.push(AnimationTrack::new(joint, property, interpolation, keys)?);
         }
         let count = number(record("events", 1)?[1])?;
-        if count > MAX_EVENTS {
+        if count > text.len() {
             return Err("Too many animation events".into());
         }
-        let mut events = Vec::with_capacity(count);
+        let mut events = Vec::new();
+        events
+            .try_reserve(count)
+            .map_err(|_| "Insufficient memory for animation events")?;
         for _ in 0..count {
             let p = record("event", 2)?;
             events.push(AnimationEvent {
@@ -246,6 +225,41 @@ impl AnimationClip {
 mod tests {
     use super::*;
     use crate::{Joint, JointPose};
+
+    #[test]
+    #[ignore = "large animation document round trip"]
+    fn dense_animation_exceeds_legacy_key_and_event_limits() {
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            rest: JointPose::default(),
+        }])
+        .unwrap();
+        let keys = (0..=250_000)
+            .map(|i| Keyframe::new(i as f32, [0.; 4]))
+            .collect();
+        let track = AnimationTrack::new(0, TrackProperty::Translation, Interpolation::Linear, keys)
+            .unwrap();
+        let events = (0..65_537)
+            .map(|_| AnimationEvent {
+                time: 1.,
+                name: "step".into(),
+            })
+            .collect();
+        let clip = AnimationClip::new("dense".into(), 1, vec![track])
+            .unwrap()
+            .with_events(events)
+            .unwrap();
+        let text = clip.encode_for_skeleton(&skeleton).unwrap();
+        let restored = AnimationClip::decode_for_skeleton(&text, &skeleton).unwrap();
+        assert_eq!(restored.tracks()[0].keys(), clip.tracks()[0].keys());
+        assert_eq!(restored.events(), clip.events());
+        let events = crate::AnimationEventDocument::new(clip.events().to_vec()).unwrap();
+        assert_eq!(
+            crate::AnimationEventDocument::decode(&events.encode().unwrap()).unwrap(),
+            events
+        );
+    }
 
     #[test]
     fn bound_animation_rejects_different_rest_pose_and_joint_names() {

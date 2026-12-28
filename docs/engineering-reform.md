@@ -37,6 +37,8 @@ The [glTF buffer evidence](engineering-evidence/gltf-buffer-scale.md) records
 the expanded buffer path and remaining residency and format constraints.
 The [audio scale evidence](engineering-evidence/audio-scene-scale.md) covers
 authored scene limits and runtime voice pool growth.
+The [animation scale evidence](engineering-evidence/animation-scale.md) covers
+dense skeletal clips and event documents.
 
 ## Integration starts during construction
 

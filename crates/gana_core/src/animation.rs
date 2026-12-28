@@ -51,7 +51,7 @@ impl AnimationTrack {
         interpolation: Interpolation,
         mut keys: Vec<Keyframe>,
     ) -> Result<Self, String> {
-        if keys.is_empty() || keys.len() > 1_000_000 {
+        if keys.is_empty() {
             return Err("Invalid animation key count".into());
         }
         for i in 0..keys.len() {
@@ -184,11 +184,9 @@ impl AnimationClip {
     }
     /// Events at the same time retain their supplied order.
     pub fn with_events(mut self, mut events: Vec<AnimationEvent>) -> Result<Self, String> {
-        if events.len() > 65_536
-            || events.iter().any(|e| {
-                e.name.is_empty() || !e.time.is_finite() || e.time < 0. || e.time > self.duration
-            })
-        {
+        if events.iter().any(|e| {
+            e.name.is_empty() || !e.time.is_finite() || e.time < 0. || e.time > self.duration
+        }) {
             return Err("Invalid animation events".into());
         }
         events.sort_by(|a, b| a.time.total_cmp(&b.time));

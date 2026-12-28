@@ -12,15 +12,6 @@ crates/gana_assets/src/obj.rs	MAX_OBJ_SECTION_VERTICES	4_000_000
 crates/gana_assets/src/paged_catalog.rs	MAX_PAGE_BYTES	4 + PAGE_RECORDS * (13 + MAX_PATH_BYTES)
 crates/gana_assets/src/paged_catalog.rs	MAX_PATH_BYTES	16 * 1024
 crates/gana_assets/src/tga.rs	MAX_FILE	8 * 1024 * 1024
-crates/gana_core/src/animation_document.rs	MAX_BOUND_BYTES	MAX_BYTES + 4 * 1024 * 1024
-crates/gana_core/src/animation_document.rs	MAX_BOUND_DOCUMENT_BYTES	MAX_BOUND_BYTES
-crates/gana_core/src/animation_document.rs	MAX_BYTES	32 * 1024 * 1024
-crates/gana_core/src/animation_document.rs	MAX_DOCUMENT_BYTES	MAX_BYTES
-crates/gana_core/src/animation_document.rs	MAX_EVENTS	65_536
-crates/gana_core/src/animation_document.rs	MAX_KEYS	250_000
-crates/gana_core/src/animation_events.rs	MAX_BYTES	4 * 1024 * 1024
-crates/gana_core/src/animation_events.rs	MAX_BYTES	MAX_BYTES
-crates/gana_core/src/animation_events.rs	MAX_EVENTS	65_536
 crates/gana_core/src/facial_expression.rs	MAX_BYTES	1024 * 1024
 crates/gana_core/src/joint_offsets.rs	MAX_BYTES	2 * 1024 * 1024
 crates/gana_core/src/joint_offsets.rs	MAX_BYTES	MAX_BYTES

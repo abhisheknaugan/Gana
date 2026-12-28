@@ -3,8 +3,6 @@ use crate::{AnimationClip, AnimationEvent};
 use std::fmt::Write;
 
 const HEADER: &str = "gana-animation-events 1";
-const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_EVENTS: usize = 65_536;
 
 /// Editable event list that can be applied to a compatible skeletal clip.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,17 +11,13 @@ pub struct AnimationEventDocument {
 }
 
 impl AnimationEventDocument {
-    pub const MAX_BYTES: usize = MAX_BYTES;
-
     pub fn new(mut events: Vec<AnimationEvent>) -> Result<Self, String> {
-        if events.len() > MAX_EVENTS
-            || events.iter().any(|event| {
-                !event.time.is_finite()
-                    || event.time < 0.
-                    || event.name.is_empty()
-                    || event.name.len() > 1024
-            })
-        {
+        if events.iter().any(|event| {
+            !event.time.is_finite()
+                || event.time < 0.
+                || event.name.is_empty()
+                || event.name.len() > 1024
+        }) {
             return Err("Invalid animation events".into());
         }
         events.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -48,26 +42,17 @@ impl AnimationEventDocument {
                 encode_name(&event.name)?
             )
             .map_err(|e| e.to_string())?;
-            if text.len() > MAX_BYTES {
-                return Err("Animation event document too large".into());
-            }
         }
         Ok(text)
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_BYTES {
-            return Err("Animation event document too large".into());
-        }
         let mut lines = text.lines();
         if lines.next() != Some(HEADER) {
             return Err("Unsupported animation event document".into());
         }
         let mut events = Vec::new();
         for line in lines {
-            if events.len() >= MAX_EVENTS {
-                return Err("Too many animation events".into());
-            }
             let fields: Vec<_> = line.split_whitespace().collect();
             if fields.len() != 3 || fields[0] != "event" {
                 return Err("Invalid animation event record".into());

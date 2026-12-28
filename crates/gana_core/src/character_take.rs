@@ -14,9 +14,6 @@ pub struct CharacterTakePose {
 }
 
 impl CharacterTake {
-    pub const MAX_DOCUMENT_BYTES: usize =
-        AnimationClip::MAX_BOUND_DOCUMENT_BYTES + MorphAnimation::MAX_DOCUMENT_BYTES + 128;
-
     /// The take holds each channel at its last key until the longer track ends.
     pub fn duration(&self) -> f32 {
         self.skeletal
@@ -67,9 +64,6 @@ impl CharacterTake {
             skeletal,
             morph
         );
-        if text.len() > Self::MAX_DOCUMENT_BYTES {
-            return Err("Character take is too large".into());
-        }
         Ok(text)
     }
 
@@ -78,9 +72,6 @@ impl CharacterTake {
         skeleton: &Skeleton,
         targets: &[MorphTarget],
     ) -> Result<Self, String> {
-        if text.len() > Self::MAX_DOCUMENT_BYTES {
-            return Err("Character take is too large".into());
-        }
         let (header, rest) = text.split_once('\n').ok_or("Missing take header")?;
         if header != "gana-character-take 1" {
             return Err("Unsupported character take".into());
