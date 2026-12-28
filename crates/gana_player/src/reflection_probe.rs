@@ -1,9 +1,9 @@
 //! Static, scene-authored reflection capture for the Windows player.
-use gana_core::{Scene, SceneReflectionProbe};
+use gana_core::{Scene, SceneLighting, SceneReflectionProbe};
 use gana_runtime::{
     GlHdrTargetApi, GlMaterialApi, GlMaterialProgram, GlReflectionProbe, GlSceneRenderer,
-    GlSkyProgram, GlTextureDevice, GlVegetationRenderer, MaterialLightSelector, SceneTerrain,
-    SceneVegetation, SceneVegetationConfig, TerrainCollision, ViewFrustum,
+    GlSkyProgram, GlTextureDevice, GlVegetationRenderer, MaterialFrame, MaterialLightSelector,
+    SceneTerrain, SceneVegetation, SceneVegetationConfig, TerrainCollision, ViewFrustum,
 };
 use gana_win32 as gl;
 use std::{
@@ -80,6 +80,7 @@ pub struct PlayerReflectionProbe {
     capture_serial: u64,
     pending: Option<PendingProbe>,
     spare: Option<PendingProbe>,
+    captured_lighting: Option<(SceneLighting, Instant)>,
 }
 
 struct PendingProbe {
@@ -91,6 +92,7 @@ struct PendingProbe {
     sky: Option<GlSkyProgram>,
     terrain: SceneTerrain,
     lights: MaterialLightSelector,
+    lighting: SceneLighting,
 }
 
 struct ProbeVegetation {
@@ -299,6 +301,21 @@ struct CaptureScene<'a> {
 }
 
 impl PlayerReflectionProbe {
+    // Dynamic weather and sun motion may change lighting every frame. Limit
+    // refreshes and finish the current capture before starting another.
+    fn invalidate_lighting(&mut self, scene: &Scene, now: Instant) {
+        if self.pending.is_none()
+            && self.attempted == scene.reflection_probe
+            && self.installed == scene.reflection_probe
+            && self.captured_lighting.is_some_and(|(lighting, time)| {
+                lighting != scene.lighting
+                    && now.saturating_duration_since(time) >= Duration::from_secs(2)
+            })
+        {
+            self.attempted = None;
+            self.stream_schedule = StreamProbeSchedule::default();
+        }
+    }
     fn prepare_vegetation(
         &mut self,
         scene: &Scene,
@@ -505,6 +522,7 @@ impl PlayerReflectionProbe {
             };
         };
         let generation = view.generation;
+        self.invalidate_lighting(view.scene, Instant::now());
         if self.installed.is_some_and(|installed| installed != probe) {
             program.set_reflection_probe(None)?;
             self.installed = None;
@@ -610,6 +628,7 @@ impl PlayerReflectionProbe {
         let Some(settings) = scene.reflection_probe else {
             self.pending = None;
             self.spare = None;
+            self.captured_lighting = None;
             if self.attempted.is_none() && self.vegetation.is_none() && self.installed.is_none() {
                 return Ok(());
             }
@@ -619,6 +638,7 @@ impl PlayerReflectionProbe {
             self.installed = None;
             return Ok(());
         };
+        self.invalidate_lighting(scene, Instant::now());
         if self.attempted == scene.reflection_probe {
             return Ok(());
         }
@@ -660,6 +680,7 @@ impl PlayerReflectionProbe {
                     spare.probe.reset_capture();
                     spare.origin = origin;
                     spare.cells = cells.map(<[_]>::to_vec);
+                    spare.lighting = scene.lighting;
                     spare
                 } else {
                     let probe = Rc::new(unsafe {
@@ -679,6 +700,7 @@ impl PlayerReflectionProbe {
                         sky: None,
                         terrain: SceneTerrain::with_frame_budgets(64, 256, 1024)?,
                         lights: MaterialLightSelector::default(),
+                        lighting: scene.lighting,
                     }
                 });
             }
@@ -688,6 +710,7 @@ impl PlayerReflectionProbe {
             let sky = &mut pending.sky;
             let terrain = &mut pending.terrain;
             let lights = &mut pending.lights;
+            let lighting = pending.lighting;
             let mut vegetation = self.vegetation.as_mut().filter(|_| use_vegetation);
             if let Some(prepared) = vegetation.as_mut() {
                 if prepared.draw.is_none() {
@@ -706,7 +729,7 @@ impl PlayerReflectionProbe {
                 output,
                 1,
                 || {
-                    let color = scene.lighting.environment.ground;
+                    let color = lighting.environment.ground;
                     unsafe {
                         gl::glClearColor(color[0], color[1], color[2], 1.);
                         gl::glEnable(0x0b71);
@@ -723,7 +746,7 @@ impl PlayerReflectionProbe {
                         unsafe {
                             gl::glDisable(0x0b71);
                             gl::glDepthMask(0);
-                            let mut lighting = scene.lighting;
+                            let mut lighting = lighting;
                             lighting.exposure = 0.;
                             sky.bind(camera, lighting, true);
                             gl::glBegin(7);
@@ -736,7 +759,13 @@ impl PlayerReflectionProbe {
                             gl::glEnable(0x0b71);
                         }
                     }
-                    let frame = camera.scene_material_frame(scene, lights)?;
+                    let local = camera.scene_material_frame(scene, lights)?;
+                    let mut frame = MaterialFrame::from_scene_lighting(
+                        local.view_projection,
+                        local.eye,
+                        lighting,
+                    )?;
+                    frame.local_lights = local.local_lights;
                     let view = camera.terrain_view(settings.clip[1], 2., 256, 65536)?;
                     if let Some(session) = session {
                         renderer.render_world_filtered(
@@ -794,6 +823,7 @@ impl PlayerReflectionProbe {
                         completed
                     });
                 self.installed = Some(settings);
+                self.captured_lighting = Some((lighting, Instant::now()));
                 self.attempted = Some(settings);
                 self.capture_serial = self.capture_serial.wrapping_add(1);
             }
@@ -802,6 +832,9 @@ impl PlayerReflectionProbe {
         if let Err(error) = result {
             self.pending = None;
             self.attempted = Some(settings);
+            if let Some((_, time)) = &mut self.captured_lighting {
+                *time = Instant::now();
+            }
             eprintln!("Reflection probe capture unavailable: {error}");
         }
         Ok(())
@@ -811,6 +844,30 @@ impl PlayerReflectionProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lighting_refresh_is_rate_limited_and_does_not_interrupt_capture() {
+        let now = Instant::now();
+        let settings = SceneReflectionProbe::default();
+        let mut scene = Scene {
+            reflection_probe: Some(settings),
+            ..Default::default()
+        };
+        let mut player = PlayerReflectionProbe {
+            installed: Some(settings),
+            attempted: Some(settings),
+            captured_lighting: Some((scene.lighting, now)),
+            ..Default::default()
+        };
+        player.invalidate_lighting(&scene, now + Duration::from_secs(3));
+        assert_eq!(player.attempted, Some(settings));
+        scene.lighting.intensity = 0.25;
+        player.invalidate_lighting(&scene, now + Duration::from_secs(1));
+        assert_eq!(player.attempted, Some(settings));
+        player.invalidate_lighting(&scene, now + Duration::from_secs(2));
+        assert_eq!(player.attempted, None);
+        assert_eq!(player.installed, Some(settings));
+    }
 
     #[test]
     #[ignore = "Synthetic synchronized GPU benchmark requiring Windows OpenGL"]
