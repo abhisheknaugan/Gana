@@ -3919,3 +3919,11 @@ and default editor seam budgets. Three Windows debug runs measured 2.24 to
 2.31 ms for the longest unlimited update and 0.90 to 0.91 ms for the longest
 of three budgeted updates. This includes scene discovery. These timings are
 local CPU measurements and do not establish a frame-time guarantee.
+
+Terrain preview placement changes build a temporary bounds hierarchy per
+sample spacing. Neighbor queries prune disjoint subtrees before checking grid
+alignment and touching edges. The hierarchy is discarded after discovery.
+A synthetic Windows debug test with 4096 vertically arranged tiles measured
+30.6 to 30.9 ms for the previous X sweep and 10.8 to 11.1 ms for indexed
+discovery over three runs. Dense overlapping bounds can still require many
+candidate checks. Placement discovery remains synchronous.

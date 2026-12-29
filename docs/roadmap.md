@@ -1479,3 +1479,6 @@ GPU qualification and moving-camera visual review remain open under R06.
 Editor terrain seam previews now process normal generation in bounded steps.
 The T01 and T03 goals still require representative large-world visual and
 performance qualification.
+
+Editor terrain neighbor discovery now uses a bounds hierarchy for placement
+changes. The T01 large-world qualification remains open.

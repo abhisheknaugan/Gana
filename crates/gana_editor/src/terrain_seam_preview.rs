@@ -12,6 +12,134 @@ struct Placement {
     spacing: u32,
 }
 
+#[derive(Clone, Copy)]
+struct TileBounds {
+    id: u64,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+impl TileBounds {
+    fn from_placement(id: u64, placement: &Placement) -> Self {
+        let spacing = f64::from(f32::from_bits(placement.spacing));
+        let extent = placement.dimensions.map(|n| (n - 1) as f64 * spacing * 0.5);
+        let center = [0, 2].map(|i| f64::from(f32::from_bits(placement.position[i])));
+        Self {
+            id,
+            lo: std::array::from_fn(|i| center[i] - extent[i]),
+            hi: std::array::from_fn(|i| center[i] + extent[i]),
+        }
+    }
+
+    fn overlaps(self, other: Self, epsilon: f64) -> bool {
+        (0..2).all(|i| self.lo[i] <= other.hi[i] + epsilon && other.lo[i] <= self.hi[i] + epsilon)
+    }
+
+    fn touches(self, other: Self, spacing: f64) -> bool {
+        let aligned = |i: usize| {
+            let offset = (self.lo[i] - other.lo[i]) / spacing;
+            (offset.round() - offset).abs() <= 0.001
+        };
+        let overlap: [f64; 2] =
+            std::array::from_fn(|i| self.hi[i].min(other.hi[i]) - self.lo[i].max(other.lo[i]));
+        let epsilon = spacing * 0.001;
+        aligned(0)
+            && aligned(1)
+            && overlap.iter().all(|&v| v >= -epsilon)
+            && !(overlap[0] > epsilon && overlap[1] > epsilon)
+    }
+}
+
+/// A temporary bounds hierarchy used only when terrain placement changes.
+struct TileIndex {
+    lo: [f64; 2],
+    hi: [f64; 2],
+    children: Option<Box<[TileIndex; 2]>>,
+    leaves: Vec<TileBounds>,
+}
+
+impl TileIndex {
+    fn build(tiles: &mut [TileBounds]) -> Self {
+        let lo =
+            std::array::from_fn(|i| tiles.iter().map(|t| t.lo[i]).fold(f64::INFINITY, f64::min));
+        let hi = std::array::from_fn(|i| {
+            tiles
+                .iter()
+                .map(|t| t.hi[i])
+                .fold(f64::NEG_INFINITY, f64::max)
+        });
+        if tiles.len() <= 8 {
+            return Self {
+                lo,
+                hi,
+                children: None,
+                leaves: tiles.to_vec(),
+            };
+        }
+        let axis = usize::from(hi[1] - lo[1] > hi[0] - lo[0]);
+        let mid = tiles.len() / 2;
+        tiles.select_nth_unstable_by(mid, |a, b| {
+            (a.lo[axis] + a.hi[axis])
+                .total_cmp(&(b.lo[axis] + b.hi[axis]))
+                .then(a.id.cmp(&b.id))
+        });
+        let (left, right) = tiles.split_at_mut(mid);
+        Self {
+            lo,
+            hi,
+            children: Some(Box::new([Self::build(left), Self::build(right)])),
+            leaves: Vec::new(),
+        }
+    }
+
+    fn query(&self, tile: TileBounds, spacing: f64, visit: &mut impl FnMut(u64)) {
+        let bounds = TileBounds {
+            id: 0,
+            lo: self.lo,
+            hi: self.hi,
+        };
+        if !bounds.overlaps(tile, spacing * 0.001) {
+            return;
+        }
+        if let Some(children) = &self.children {
+            for child in children.iter() {
+                child.query(tile, spacing, visit);
+            }
+        } else {
+            for &other in &self.leaves {
+                if other.id > tile.id && tile.touches(other, spacing) {
+                    visit(other.id);
+                }
+            }
+        }
+    }
+}
+
+fn discover_neighbors(placements: &BTreeMap<u64, Placement>) -> BTreeMap<u64, Vec<u64>> {
+    let mut groups: BTreeMap<u32, Vec<TileBounds>> = BTreeMap::new();
+    for (&id, placement) in placements {
+        groups
+            .entry(placement.spacing)
+            .or_default()
+            .push(TileBounds::from_placement(id, placement));
+    }
+    let mut neighbors: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for (spacing, mut tiles) in groups {
+        let index = TileIndex::build(&mut tiles);
+        let spacing = f64::from(f32::from_bits(spacing));
+        for tile in tiles {
+            index.query(tile, spacing, &mut |other| {
+                neighbors.entry(tile.id).or_default().push(other);
+                neighbors.entry(other).or_default().push(tile.id);
+            });
+        }
+    }
+    for ids in neighbors.values_mut() {
+        ids.sort_unstable();
+    }
+    neighbors
+}
+
 struct SeamBudget {
     capture: usize,
     alignment: usize,
@@ -171,51 +299,7 @@ impl TerrainSeamPreview {
             self.pending.clear();
             self.jobs.clear();
             self.heights.clear();
-            let mut bounds: Vec<_> = placements
-                .iter()
-                .map(|(&id, p)| {
-                    let s = f64::from(f32::from_bits(p.spacing));
-                    let x = f64::from(f32::from_bits(p.position[0]))
-                        - (p.dimensions[0] - 1) as f64 * s * 0.5;
-                    let z = f64::from(f32::from_bits(p.position[2]))
-                        - (p.dimensions[1] - 1) as f64 * s * 0.5;
-                    (
-                        id,
-                        x,
-                        z,
-                        x + (p.dimensions[0] - 1) as f64 * s,
-                        z + (p.dimensions[1] - 1) as f64 * s,
-                        s,
-                    )
-                })
-                .collect();
-            bounds.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-            for (i, &(id, x, z, right, bottom, s)) in bounds.iter().enumerate() {
-                for &(other, ox, oz, oright, obottom, os) in &bounds[i + 1..] {
-                    let epsilon = s * 0.001;
-                    if ox > right + epsilon {
-                        break;
-                    }
-                    if s != os || oz > bottom + epsilon || obottom < z - epsilon {
-                        continue;
-                    }
-                    let aligned =
-                        |a: f64, b: f64| (((a - b) / s).round() - (a - b) / s).abs() <= 0.001;
-                    if !aligned(x, ox) || !aligned(z, oz) {
-                        continue;
-                    }
-                    let overlap_x = right.min(oright) - x.max(ox);
-                    let overlap_z = bottom.min(obottom) - z.max(oz);
-                    if overlap_x < -epsilon
-                        || overlap_z < -epsilon
-                        || (overlap_x > epsilon && overlap_z > epsilon)
-                    {
-                        continue;
-                    }
-                    self.neighbors.entry(id).or_default().push(other);
-                    self.neighbors.entry(other).or_default().push(id);
-                }
-            }
+            self.neighbors = discover_neighbors(&placements);
             self.pending.extend(self.neighbors.keys().copied());
             self.placements = placements;
         }
@@ -298,6 +382,106 @@ impl TerrainSeamPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn placement(x: f32, z: f32, dimensions: [usize; 2], spacing: f32) -> Placement {
+        Placement {
+            position: [x.to_bits(), 0, z.to_bits()],
+            dimensions,
+            spacing: spacing.to_bits(),
+        }
+    }
+
+    // The previous X-sorted sweep, retained as a correctness and timing baseline.
+    fn sweep_neighbors(placements: &BTreeMap<u64, Placement>) -> BTreeMap<u64, Vec<u64>> {
+        let mut bounds: Vec<_> = placements
+            .iter()
+            .map(|(&id, p)| {
+                let s = f64::from(f32::from_bits(p.spacing));
+                let x = f64::from(f32::from_bits(p.position[0]))
+                    - (p.dimensions[0] - 1) as f64 * s * 0.5;
+                let z = f64::from(f32::from_bits(p.position[2]))
+                    - (p.dimensions[1] - 1) as f64 * s * 0.5;
+                (
+                    id,
+                    x,
+                    z,
+                    x + (p.dimensions[0] - 1) as f64 * s,
+                    z + (p.dimensions[1] - 1) as f64 * s,
+                    s,
+                )
+            })
+            .collect();
+        bounds.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut result: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        for (i, &(id, x, z, right, bottom, s)) in bounds.iter().enumerate() {
+            for &(other, ox, oz, oright, obottom, os) in &bounds[i + 1..] {
+                let epsilon = s * 0.001;
+                if ox > right + epsilon {
+                    break;
+                }
+                if s != os || oz > bottom + epsilon || obottom < z - epsilon {
+                    continue;
+                }
+                let aligned = |a: f64, b: f64| (((a - b) / s).round() - (a - b) / s).abs() <= 0.001;
+                if !aligned(x, ox) || !aligned(z, oz) {
+                    continue;
+                }
+                let overlap_x = right.min(oright) - x.max(ox);
+                let overlap_z = bottom.min(obottom) - z.max(oz);
+                if overlap_x < -epsilon
+                    || overlap_z < -epsilon
+                    || (overlap_x > epsilon && overlap_z > epsilon)
+                {
+                    continue;
+                }
+                result.entry(id).or_default().push(other);
+                result.entry(other).or_default().push(id);
+            }
+        }
+        for ids in result.values_mut() {
+            ids.sort_unstable();
+        }
+        result
+    }
+
+    #[test]
+    fn indexed_discovery_matches_sweep_for_mixed_tiles_and_tolerances() {
+        let mut placements = BTreeMap::new();
+        for z in 0..20 {
+            for x in 0..20 {
+                let id = (z * 20 + x) as u64;
+                let jitter = if id.is_multiple_of(17) { 0.0005 } else { 0. };
+                placements.insert(
+                    id,
+                    placement(x as f32 * 4. + jitter, z as f32 * 4., [5, 5], 1.),
+                );
+            }
+        }
+        placements.insert(500, placement(1., 2., [3, 5], 1.));
+        placements.insert(501, placement(0., 0., [5, 5], 2.));
+        placements.insert(502, placement(4.1, 0., [5, 5], 1.));
+        assert_eq!(
+            discover_neighbors(&placements),
+            sweep_neighbors(&placements)
+        );
+    }
+
+    #[test]
+    #[ignore = "manual terrain placement discovery timing"]
+    fn benchmark_sparse_terrain_discovery() {
+        use std::time::Instant;
+        let placements = (0..4096)
+            .map(|i| (i, placement(0., i as f32 * 16., [17, 17], 1.)))
+            .collect();
+        let start = Instant::now();
+        let baseline = sweep_neighbors(&placements);
+        let sweep = start.elapsed();
+        let start = Instant::now();
+        let indexed = discover_neighbors(&placements);
+        let index = start.elapsed();
+        assert_eq!(indexed, baseline);
+        eprintln!("4096 vertical tiles: sweep {sweep:?}, indexed {index:?}");
+    }
 
     #[test]
     #[ignore = "manual terrain seam preview timing"]
