@@ -1491,3 +1491,6 @@ lookup maps. Large-scene viewport qualification remains open under T01.
 
 Editor sculpt previews reuse terrain neighbor indices when mesh replacements
 preserve the grid. T01 qualification remains open.
+
+Terrain brushes now restrict sample traversal to their intersecting grid
+intervals. T01 and T04 representative editing qualification remains open.

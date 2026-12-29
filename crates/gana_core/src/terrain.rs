@@ -35,6 +35,43 @@ pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
 const MAX_TERRAIN_OPERATION_TILES: usize = 256;
 const DEFAULT_TERRAIN_WEIGHTS: [u8; 4] = [255, 0, 0, 0];
 
+/// Find a conservative interval on a monotonic grid axis. The brush's exact
+/// distance test still decides which samples are edited.
+fn brush_axis_range(
+    count: usize,
+    delta: impl Fn(usize) -> f64,
+    radius: f64,
+) -> std::ops::Range<usize> {
+    let search = |predicate: &dyn Fn(f64) -> bool| {
+        let (mut lo, mut hi) = (0, count);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if predicate(delta(mid)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    // Allow for rounding in the single precision distance calculation.
+    let radius = radius * (1. + 4. * f64::from(f32::EPSILON));
+    search(&|d| d < -radius)..search(&|d| d <= radius)
+}
+
+fn local_brush_axis(
+    count: usize,
+    spacing: f32,
+    center: f32,
+    radius: f32,
+) -> std::ops::Range<usize> {
+    brush_axis_range(
+        count,
+        |i| f64::from((i as f32 - (count - 1) as f32 * 0.5) * spacing - center),
+        f64::from(radius),
+    )
+}
+
 fn terrain_weight(weights: Option<&[[u8; 4]]>, index: usize) -> [u8; 4] {
     weights.map_or(DEFAULT_TERRAIN_WEIGHTS, |weights| weights[index])
 }
@@ -684,13 +721,11 @@ impl HeightField {
         {
             return Err("Invalid terrain paint brush".into());
         }
-        let mut weights = self.paint.as_deref().map_or_else(
-            || vec![[255, 0, 0, 0]; self.width * self.depth],
-            <[_]>::to_vec,
-        );
         let mut bounds: Option<[[usize; 2]; 2]> = None;
-        for z in 0..self.depth {
-            for x in 0..self.width {
+        let xs = local_brush_axis(self.width, self.spacing, center[0], radius);
+        let zs = local_brush_axis(self.depth, self.spacing, center[1], radius);
+        for z in zs {
+            for x in xs.clone() {
                 let p = self.grid_position(x, z);
                 let distance = ((p[0] - center[0]).powi(2) + (p[2] - center[1]).powi(2)).sqrt();
                 if distance >= radius {
@@ -699,21 +734,22 @@ impl HeightField {
                 let t = 1. - distance / radius;
                 let alpha = t * t * (3. - 2. * t) * strength;
                 let index = z * self.width + x;
-                let old = weights[index];
+                let old = terrain_weight(self.paint.as_deref(), index);
                 let next = blend_paint_weights(old, layer, alpha);
                 if next == old {
                     continue;
                 }
-                weights[index] = next;
+                let count = self.width * self.depth;
+                let weights = self
+                    .paint
+                    .get_or_insert_with(|| vec![DEFAULT_TERRAIN_WEIGHTS; count].into());
+                Arc::make_mut(weights)[index] = next;
                 let b = bounds.get_or_insert([[x, z], [x, z]]);
                 b[0][0] = b[0][0].min(x);
                 b[0][1] = b[0][1].min(z);
                 b[1][0] = b[1][0].max(x);
                 b[1][1] = b[1][1].max(z);
             }
-        }
-        if bounds.is_some() {
-            self.paint = Some(weights.into());
         }
         Ok(bounds)
     }
@@ -818,14 +854,15 @@ impl HeightField {
         } else {
             0.
         };
-        let original = Arc::clone(&self.heights);
+        let original = (brush.mode == BrushMode::Smooth).then(|| Arc::clone(&self.heights));
         let mut bounds: Option<[[usize; 2]; 2]> = None;
         let width = self.width;
         let depth = self.depth;
         let spacing = self.spacing;
-        let heights = Arc::make_mut(&mut self.heights);
-        for z in 0..depth {
-            for x in 0..width {
+        let xs = local_brush_axis(width, spacing, center[0], brush.radius);
+        let zs = local_brush_axis(depth, spacing, center[1], brush.radius);
+        for z in zs {
+            for x in xs.clone() {
                 let px = (x as f32 - (width - 1) as f32 * 0.5) * spacing;
                 let pz = (z as f32 - (depth - 1) as f32 * 0.5) * spacing;
                 let distance = ((px - center[0]).powi(2) + (pz - center[1]).powi(2)).sqrt();
@@ -835,7 +872,7 @@ impl HeightField {
                 let t = 1. - distance / brush.radius;
                 let weight = t * t * (3. - 2. * t) * brush.strength;
                 let index = z * width + x;
-                let old = original[index];
+                let old = self.heights[index];
                 let value = match brush.mode {
                     BrushMode::Raise => old + weight,
                     BrushMode::Lower => old - weight,
@@ -845,7 +882,7 @@ impl HeightField {
                         let mut count = 0.;
                         for nz in z.saturating_sub(1)..=(z + 1).min(depth - 1) {
                             for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                                sum += original[nz * width + nx];
+                                sum += original.as_ref().unwrap()[nz * width + nx];
                                 count += 1.;
                             }
                         }
@@ -856,7 +893,7 @@ impl HeightField {
                 if value == old {
                     continue;
                 }
-                heights[index] = value;
+                Arc::make_mut(&mut self.heights)[index] = value;
                 let b = bounds.get_or_insert([[x, z], [x, z]]);
                 b[0][0] = b[0][0].min(x);
                 b[0][1] = b[0][1].min(z);
@@ -1045,6 +1082,145 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual small-brush traversal timing"]
+    fn benchmark_small_brush_traversal() {
+        use std::{hint::black_box, time::Instant};
+        let mut field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let brush = Brush {
+            mode: BrushMode::Raise,
+            radius: 2.5,
+            strength: 0.,
+        };
+        let start = Instant::now();
+        for _ in 0..200 {
+            let mut candidates = 0;
+            for z in 0..field.depth {
+                for x in 0..field.width {
+                    let p = field.grid_position(x, z);
+                    if (p[0].powi(2) + p[2].powi(2)).sqrt() < brush.radius {
+                        candidates += 1;
+                    }
+                }
+            }
+            black_box(candidates);
+        }
+        let full = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..200 {
+            black_box(field.sculpt([0., 0.], brush).unwrap());
+        }
+        eprintln!(
+            "200 small brushes: full distance scan {full:?}, bounded no-op sculpt {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn bounded_brushes_match_full_grid_reference() {
+        let mut source = HeightField::flat(37, 29, 0.13, 0.).unwrap();
+        source.heights = (0..37 * 29)
+            .map(|i| ((i * 31) % 97) as f32 * 0.05)
+            .collect::<Vec<_>>()
+            .into();
+        for center in [[0., 0.], [-2.3, -1.8], [2.2, 1.7], [20., -20.]] {
+            for radius in [0.01, 0.13, 0.7, 10.] {
+                for mode in [
+                    BrushMode::Raise,
+                    BrushMode::Lower,
+                    BrushMode::Smooth,
+                    BrushMode::Flatten,
+                ] {
+                    let mut field = source.clone();
+                    let brush = Brush {
+                        mode,
+                        radius,
+                        strength: 0.7,
+                    };
+                    let target = source.sample(center[0], center[1]);
+                    if mode == BrushMode::Flatten && target.is_none() {
+                        assert!(field.sculpt(center, brush).is_err());
+                        continue;
+                    }
+                    let mut expected = source.heights.to_vec();
+                    for z in 0..source.depth {
+                        for x in 0..source.width {
+                            let p = source.grid_position(x, z);
+                            let distance =
+                                ((p[0] - center[0]).powi(2) + (p[2] - center[1]).powi(2)).sqrt();
+                            if distance >= radius {
+                                continue;
+                            }
+                            let t = 1. - distance / radius;
+                            let weight = t * t * (3. - 2. * t) * brush.strength;
+                            let index = z * source.width + x;
+                            let old = source.heights[index];
+                            expected[index] = match mode {
+                                BrushMode::Raise => old + weight,
+                                BrushMode::Lower => old - weight,
+                                BrushMode::Flatten => old + (target.unwrap() - old) * weight,
+                                BrushMode::Smooth => {
+                                    let mut sum = 0.;
+                                    let mut count = 0.;
+                                    for nz in z.saturating_sub(1)..=(z + 1).min(source.depth - 1) {
+                                        for nx in
+                                            x.saturating_sub(1)..=(x + 1).min(source.width - 1)
+                                        {
+                                            sum += source.heights[nz * source.width + nx];
+                                            count += 1.;
+                                        }
+                                    }
+                                    old + (sum / count - old) * weight
+                                }
+                            }
+                            .clamp(-10000., 10000.);
+                        }
+                    }
+                    field.sculpt(center, brush).unwrap();
+                    assert_eq!(&*field.heights, expected.as_slice());
+                }
+                let mut field = source.clone();
+                field.paint(center, radius, 0.8, 2).unwrap();
+                for z in 0..source.depth {
+                    for x in 0..source.width {
+                        let p = source.grid_position(x, z);
+                        let distance =
+                            ((p[0] - center[0]).powi(2) + (p[2] - center[1]).powi(2)).sqrt();
+                        let expected = if distance < radius {
+                            let t = 1. - distance / radius;
+                            blend_paint_weights(
+                                DEFAULT_TERRAIN_WEIGHTS,
+                                2,
+                                t * t * (3. - 2. * t) * 0.8,
+                            )
+                        } else {
+                            DEFAULT_TERRAIN_WEIGHTS
+                        };
+                        assert_eq!(
+                            terrain_weight(field.paint.as_deref(), z * source.width + x),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_op_brushes_preserve_shared_storage() {
+        let mut field = HeightField::flat(129, 129, 1., 0.).unwrap();
+        let snapshot = field.height_snapshot();
+        let brush = Brush {
+            mode: BrushMode::Raise,
+            radius: 1.,
+            strength: 0.,
+        };
+        assert!(field.sculpt([0., 0.], brush).unwrap().is_none());
+        assert!(snapshot.matches_field(&field));
+        assert!(field.paint([1000., 1000.], 1., 1., 1).unwrap().is_none());
+        assert!(field.paint.is_none());
+    }
 
     #[test]
     fn height_snapshots_ignore_paint_without_retaining_it() {

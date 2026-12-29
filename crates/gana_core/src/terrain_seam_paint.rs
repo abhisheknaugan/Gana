@@ -228,8 +228,17 @@ impl crate::Scene {
         let mut count = 0;
         for (i, tile) in tiles.iter().enumerate() {
             let (width, depth, _) = tile.field.dimensions();
-            for z in 0..depth {
-                for x in 0..width {
+            let axis = |a: usize, count| {
+                super::super::brush_axis_range(
+                    count,
+                    |n| base[a] + (tile.grid[a] + n as i64) as f64 * step - f64::from(center[a]),
+                    f64::from(radius),
+                )
+            };
+            let xs = axis(0, width);
+            let zs = axis(1, depth);
+            for z in zs {
+                for x in xs.clone() {
                     let gx = tile.grid[0] + x as i64;
                     let gz = tile.grid[1] + z as i64;
                     let dx = base[0] + gx as f64 * step - f64::from(center[0]);

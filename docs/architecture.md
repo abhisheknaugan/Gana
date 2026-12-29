@@ -3949,3 +3949,15 @@ index and invalidate only changed height snapshots and their neighbors.
 A synthetic Windows debug test alternating one edited mesh among 4096 terrain
 objects measured 42.0 to 42.9 ms for ten rebinds, compared with 62.2 to 64.4 ms
 for full input refreshes. The measurement excludes sculpt generation and drawing.
+
+Terrain sculpt and paint strokes use binary searches on monotonic grid axes
+to select conservative brush intervals. Exact radial tests still determine
+which samples change. Smooth strokes read an immutable height snapshot.
+Unchanged strokes retain shared height and paint storage. Tiled strokes use
+the same interval selection in world coordinates and preserve shared borders.
+
+A synthetic Windows debug test on a 257 by 257 field compared 200 full-grid
+distance scans with 200 bounded no-op sculpt calls. The scans took 401 to
+406 ms and the bounded calls took 0.25 to 0.27 ms across three runs. This
+isolates traversal and does not measure mesh generation, copying on edits or
+seam validation.
