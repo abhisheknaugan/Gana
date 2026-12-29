@@ -362,6 +362,8 @@ impl SeamFinalizer {
             segments: self.segments,
             segment: 0,
             offset: 0,
+            run_end: 0,
+            run_members: Vec::new(),
             remaining: self.samples,
             normals: TerrainSeamNormals::new(),
         })
@@ -375,6 +377,8 @@ pub struct TerrainSeamBake {
     segments: Vec<Segment>,
     segment: usize,
     offset: usize,
+    run_end: usize,
+    run_members: Vec<usize>,
     remaining: usize,
     normals: TerrainSeamNormals,
 }
@@ -446,27 +450,48 @@ impl TerrainSeamBake {
         self.remaining
     }
 
+    fn update_member_run(&mut self, x: i64, z: i64) {
+        let segment = &self.segments[self.segment];
+        self.run_members.clear();
+        // Membership is constant until a neighboring tile starts or
+        // ends along this row or column of the shared segment.
+        let axis = usize::from(segment.width == 1);
+        let point = [x, z];
+        let fixed = 1 - axis;
+        self.run_end = if axis == 1 {
+            segment.count
+        } else {
+            self.offset + segment.width - self.offset % segment.width
+        };
+        for &i in &self.neighbors[segment.pair[0]] {
+            let tile = &self.tiles[i];
+            let (w, d, _) = tile.field.dimensions();
+            let end = [tile.grid[0] + w as i64, tile.grid[1] + d as i64];
+            if point[fixed] < tile.grid[fixed] || point[fixed] >= end[fixed] {
+                continue;
+            }
+            if point[axis] < tile.grid[axis] {
+                let distance = (tile.grid[axis] - point[axis]) as usize;
+                self.run_end = self.run_end.min(self.offset.saturating_add(distance));
+            } else if point[axis] < end[axis] {
+                self.run_members.push(i);
+                let distance = (end[axis] - point[axis]) as usize;
+                self.run_end = self.run_end.min(self.offset.saturating_add(distance));
+            }
+        }
+    }
+
     pub fn step(&mut self, max_samples: usize) -> Result<bool, String> {
         let mut budget = max_samples;
-        let mut members = Vec::new();
         while budget > 0 && self.segment < self.segments.len() {
             let segment = &self.segments[self.segment];
             let x = segment.start[0] + (self.offset % segment.width) as i64;
             let z = segment.start[1] + (self.offset / segment.width) as i64;
-            members.clear();
-            members.extend(
-                self.neighbors[segment.pair[0]]
-                    .iter()
-                    .copied()
-                    .filter(|&i| {
-                        let tile = &self.tiles[i];
-                        let (w, d, _) = tile.field.dimensions();
-                        x >= tile.grid[0]
-                            && z >= tile.grid[1]
-                            && x < tile.grid[0] + w as i64
-                            && z < tile.grid[1] + d as i64
-                    }),
-            );
+            if self.offset >= self.run_end {
+                self.update_member_run(x, z);
+            }
+            let segment = &self.segments[self.segment];
+            let members = &self.run_members;
             // A corner can belong to several pairs. The first two tiles own it.
             if members.len() >= 2 && members[..2] == segment.pair {
                 let height = |gx: i64, gz: i64| -> Option<f64> {
@@ -507,7 +532,7 @@ impl TerrainSeamBake {
                     (1. / length) as f32,
                     (-dz / length) as f32,
                 ];
-                for &i in &members {
+                for &i in members {
                     let tile = &self.tiles[i];
                     self.normals.entry(tile.id).or_default().insert(
                         [(x - tile.grid[0]) as usize, (z - tile.grid[1]) as usize],
@@ -521,6 +546,7 @@ impl TerrainSeamBake {
             if self.offset == segment.count {
                 self.segment += 1;
                 self.offset = 0;
+                self.run_end = 0;
             }
         }
         Ok(self.remaining == 0)
@@ -642,6 +668,119 @@ mod tests {
         let mut bake = finalizer.finish().unwrap();
         assert!(bake.step(usize::MAX).unwrap());
         assert_eq!(bake.finish().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn cached_membership_matches_each_sample_at_uneven_junctions() {
+        for rotate in [false, true] {
+            let specs = [([0, 0], [3, 9]), ([2, 0], [3, 5]), ([2, 4], [3, 5])];
+            let tiles = specs
+                .into_iter()
+                .enumerate()
+                .map(|(id, (mut grid, mut size))| {
+                    if rotate {
+                        grid.swap(0, 1);
+                        size.swap(0, 1);
+                    }
+                    BakeTile {
+                        id: id as u64,
+                        grid,
+                        field: crate::HeightField::flat(size[0], size[1], 1., 0.)
+                            .unwrap()
+                            .height_snapshot(),
+                    }
+                })
+                .collect();
+            let mut finalizer = SeamFinalizer::new(tiles, vec![[0, 1], [0, 2], [1, 2]]);
+            finalizer.step(usize::MAX);
+            let mut bake = finalizer.finish().unwrap();
+            while bake.remaining_samples() > 0 {
+                let segment = &bake.segments[bake.segment];
+                let x = segment.start[0] + (bake.offset % segment.width) as i64;
+                let z = segment.start[1] + (bake.offset / segment.width) as i64;
+                let expected: Vec<_> = bake.neighbors[segment.pair[0]]
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let tile = &bake.tiles[i];
+                        let (w, d, _) = tile.field.dimensions();
+                        x >= tile.grid[0]
+                            && x < tile.grid[0] + w as i64
+                            && z >= tile.grid[1]
+                            && z < tile.grid[1] + d as i64
+                    })
+                    .collect();
+                bake.step(1).unwrap();
+                assert_eq!(bake.run_members, expected);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic uneven terrain membership benchmark"]
+    fn benchmark_cached_seam_membership_runs() {
+        use std::{hint::black_box, time::Instant};
+        let large = crate::HeightField::flat(3, 257, 1., 0.).unwrap();
+        let small = crate::HeightField::flat(3, 17, 1., 0.).unwrap();
+        let mut tiles = vec![BakeTile {
+            id: 0,
+            grid: [0, 0],
+            field: large.height_snapshot(),
+        }];
+        for i in 0..16 {
+            tiles.push(BakeTile {
+                id: i + 1,
+                grid: [2, i as i64 * 16],
+                field: small.height_snapshot(),
+            });
+        }
+        let mut pairs: Vec<_> = (1..=16).map(|i| [0, i]).collect();
+        pairs.extend((1..16).map(|i| [i, i + 1]));
+        pairs.sort_unstable();
+        let mut finalizer = SeamFinalizer::new(tiles, pairs);
+        finalizer.step(usize::MAX);
+        let mut bake = finalizer.finish().unwrap();
+        let start = Instant::now();
+        let mut baseline = 0usize;
+        for segment in &bake.segments {
+            for offset in 0..segment.count {
+                let x = segment.start[0] + (offset % segment.width) as i64;
+                let z = segment.start[1] + (offset / segment.width) as i64;
+                baseline += bake.neighbors[segment.pair[0]]
+                    .iter()
+                    .filter(|&&i| {
+                        let tile = &bake.tiles[i];
+                        let (w, d, _) = tile.field.dimensions();
+                        x >= tile.grid[0]
+                            && x < tile.grid[0] + w as i64
+                            && z >= tile.grid[1]
+                            && z < tile.grid[1] + d as i64
+                    })
+                    .count();
+            }
+        }
+        let baseline_time = start.elapsed();
+        let start = Instant::now();
+        let mut cached = 0usize;
+        for index in 0..bake.segments.len() {
+            bake.segment = index;
+            bake.run_end = 0;
+            for offset in 0..bake.segments[index].count {
+                bake.offset = offset;
+                let segment = &bake.segments[index];
+                let x = segment.start[0] + (offset % segment.width) as i64;
+                let z = segment.start[1] + (offset / segment.width) as i64;
+                if offset >= bake.run_end {
+                    bake.update_member_run(x, z);
+                }
+                cached += black_box(bake.run_members.len());
+            }
+        }
+        assert_eq!(cached, baseline);
+        eprintln!(
+            "16 strips, membership scan={baseline_time:?}, cached runs={:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

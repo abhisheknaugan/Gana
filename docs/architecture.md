@@ -3912,6 +3912,8 @@ Alignment includes budgeted spatial bounds-tree insertion and touching-pair
 queries. The compressed radix tree uses tile indices to distinguish coincident
 centers. Queries resume between node visits and ordered pair emissions. A shared
 budget unit covers one alignment operation or up to 32 tree operations.
+Normal generation caches sample membership along each shared edge until a
+neighbor boundary changes it. Uneven junctions retain their own membership.
 Height edits cancel affected jobs and retain the last published border normals
 until replacement data is ready. Placement changes clear the preview cache.
 Invalid seams discard the affected published result. The aligned terrain path keeps its existing transform and selection constraints.
