@@ -87,13 +87,14 @@ pub use sources::{AssetSource, MeshDependents, MeshUsage, SourceSection};
 pub use surface_motion::{VegetationWind, WaterWave, WaterWaves};
 pub use terrain::{
     Brush, BrushMode, HeightField, TerrainAsset, TerrainChunk, TerrainChunkCache, TerrainChunkGrid,
-    TerrainChunkUpdate, TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainHeightSnapshot,
-    TerrainHeightTile, TerrainHit, TerrainLodView, TerrainNoise, TerrainPaintResult,
-    TerrainPaintSeamReport, TerrainRenderCache, TerrainSculptResult, TerrainSeamBake,
-    TerrainSeamNormalSets, TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamPublisher,
-    TerrainSeamReport, TerrainSeamSetup, TerrainStitchResult, TerrainStreamView, TerrainSurface,
-    TerrainSurfaceBake, TerrainSurfaceKey, ThermalErosionReport, ThermalErosionSettings,
-    TiledHeightmap, MAX_TERRAIN_LAYER_SIDE, MAX_TERRAIN_SIDE, TERRAIN_LAYER_COLORS,
+    TerrainChunkUpdate, TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainErosionResult,
+    TerrainHeightSnapshot, TerrainHeightTile, TerrainHit, TerrainLodView, TerrainNoise,
+    TerrainPaintResult, TerrainPaintSeamReport, TerrainRenderCache, TerrainSculptResult,
+    TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamNormals, TerrainSeamPolicy,
+    TerrainSeamPublisher, TerrainSeamReport, TerrainSeamSetup, TerrainStitchResult,
+    TerrainStreamView, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey, ThermalErosionReport,
+    ThermalErosionSettings, TiledHeightmap, MAX_TERRAIN_LAYER_SIDE, MAX_TERRAIN_SIDE,
+    TERRAIN_LAYER_COLORS,
 };
 pub use terrain_sampling::TerrainSurfaceIndex;
 pub use texture::{

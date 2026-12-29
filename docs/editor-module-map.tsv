@@ -87,6 +87,7 @@ crates/gana_core/src/terrain_paths.rs	World / Terrain
 crates/gana_core/src/terrain_pgm.rs	World / Terrain
 crates/gana_core/src/terrain_sampling.rs	World / Terrain
 crates/gana_core/src/terrain_seam_alignment.rs	World / Terrain
+crates/gana_core/src/terrain_seam_erosion.rs	World / Terrain
 crates/gana_core/src/terrain_seam_normals.rs	World / Terrain
 crates/gana_core/src/terrain_seam_paint.rs	World / Terrain
 crates/gana_core/src/terrain_seam_sculpt.rs	World / Terrain
@@ -142,6 +143,7 @@ crates/gana_editor/src/shader_cache.rs	Editor / Rendering
 crates/gana_editor/src/shadows.rs	Editor / Rendering
 crates/gana_editor/src/sky.rs	Editor / Rendering
 crates/gana_editor/src/starter_scene.rs	Editor / Scene
+crates/gana_editor/src/terrain_erosion_job.rs	Editor / Terrain
 crates/gana_editor/src/terrain_seam_preview.rs	Editor / Terrain
 crates/gana_editor/src/terrain_toolbar.rs	Editor / Terrain
 crates/gana_editor/src/terrain_viewport.rs	Editor / Terrain

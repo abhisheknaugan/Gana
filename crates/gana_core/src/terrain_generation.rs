@@ -30,6 +30,29 @@ impl Default for ThermalErosionSettings {
     }
 }
 
+impl ThermalErosionSettings {
+    pub(super) fn validate(self) -> Result<(), String> {
+        if self.iterations == 0
+            || !(0. ..=89.).contains(&self.talus_degrees)
+            || !(0. ..=1.).contains(&self.strength)
+        {
+            return Err("Invalid thermal erosion settings".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) const THERMAL_NEIGHBORS: [(i64, i64); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ThermalErosionReport {
     pub iterations: u32,
@@ -80,12 +103,7 @@ impl HeightField {
         &mut self,
         settings: ThermalErosionSettings,
     ) -> Result<ThermalErosionReport, String> {
-        if settings.iterations == 0
-            || !(0. ..=89.).contains(&settings.talus_degrees)
-            || !(0. ..=1.).contains(&settings.strength)
-        {
-            return Err("Invalid thermal erosion settings".into());
-        }
+        settings.validate()?;
         let count = self.heights.len();
         let mut heights = Vec::new();
         heights
@@ -99,17 +117,6 @@ impl HeightField {
         delta.resize(count, 0f64);
         let slope = f64::from(settings.talus_degrees).to_radians().tan();
         let spacing = f64::from(self.spacing);
-        let diagonal = spacing * std::f64::consts::SQRT_2;
-        let neighbors = [
-            (-1isize, -1isize, diagonal),
-            (0, -1, spacing),
-            (1, -1, diagonal),
-            (-1, 0, spacing),
-            (1, 0, spacing),
-            (-1, 1, diagonal),
-            (0, 1, spacing),
-            (1, 1, diagonal),
-        ];
         let mut report = ThermalErosionReport::default();
         for _ in 0..settings.iterations {
             delta.fill(0.);
@@ -120,17 +127,22 @@ impl HeightField {
                     let i = z * self.width + x;
                     let mut best = 0.;
                     let mut destination = i;
-                    for &(dx, dz, distance) in &neighbors {
-                        let nx = x as isize + dx;
-                        let nz = z as isize + dz;
+                    for (dx, dz) in THERMAL_NEIGHBORS {
+                        let nx = x as i64 + dx;
+                        let nz = z as i64 + dz;
                         if nx <= 0
                             || nz <= 0
-                            || nx >= self.width as isize - 1
-                            || nz >= self.depth as isize - 1
+                            || nx >= self.width as i64 - 1
+                            || nz >= self.depth as i64 - 1
                         {
                             continue;
                         }
                         let j = nz as usize * self.width + nx as usize;
+                        let distance = if dx != 0 && dz != 0 {
+                            spacing * std::f64::consts::SQRT_2
+                        } else {
+                            spacing
+                        };
                         let excess = heights[i] - heights[j] - slope * distance;
                         if excess > best {
                             best = excess;

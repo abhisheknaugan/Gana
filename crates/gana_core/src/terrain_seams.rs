@@ -2,12 +2,15 @@
 use super::HeightField;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+#[path = "terrain_seam_erosion.rs"]
+mod erosion;
 #[path = "terrain_seam_normals.rs"]
 mod normals;
 #[path = "terrain_seam_paint.rs"]
 mod paint;
 #[path = "terrain_seam_sculpt.rs"]
 mod sculpt;
+pub use erosion::TerrainErosionResult;
 pub use normals::{
     TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainSeamBake, TerrainSeamNormalSets,
     TerrainSeamNormals, TerrainSeamPublisher, TerrainSeamSetup,
@@ -517,6 +520,71 @@ fn seam_heights_match(tiles: &[Tile<'_>], pairs: &[[usize; 2]]) -> Result<bool, 
 }
 
 impl crate::Scene {
+    /// Find tiles connected to a seed on the same aligned sample grid.
+    /// Overlapping tiles in the connected region are rejected as ambiguous.
+    pub fn connected_terrain_tiles(&self, seed: u64) -> Result<Vec<u64>, String> {
+        let fields: HashMap<_, _> = self.terrains.iter().map(|t| (t.mesh, t)).collect();
+        let object = self
+            .objects
+            .iter()
+            .find(|o| o.id == seed)
+            .ok_or("Unknown terrain object")?;
+        let field = object
+            .mesh
+            .and_then(|m| fields.get(&m).copied())
+            .ok_or("Object is not terrain")?;
+        let step = field.field.dimensions().2;
+        let origin = TilePlacement::new(object, field).origin(field.field.dimensions())?;
+        let mut selected = Vec::new();
+        for object in &self.objects {
+            let Some(field) = object.mesh.and_then(|m| fields.get(&m).copied()) else {
+                continue;
+            };
+            if field.field.dimensions().2 != step {
+                continue;
+            }
+            let Ok(candidate) = TilePlacement::new(object, field).origin(field.field.dimensions())
+            else {
+                continue;
+            };
+            let aligned = (0..2).all(|axis| {
+                let offset = (candidate[axis] - origin[axis]) / f64::from(step);
+                offset.abs() <= 1_000_000_000. && (offset - offset.round()).abs() <= 0.001
+            });
+            if aligned {
+                selected.push((object, field));
+            }
+        }
+        let tiles = aligned_tiles_from_assets(&selected)?;
+        let bounds = tile_bounds(&tiles);
+        let pairs = touching_pairs(&bounds);
+        let mut neighbors = vec![Vec::new(); tiles.len()];
+        for [a, b] in pairs {
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+        }
+        let start = tiles
+            .iter()
+            .position(|t| t.id == seed)
+            .ok_or("Invalid terrain seed")?;
+        let mut visited = vec![false; tiles.len()];
+        visited[start] = true;
+        let mut pending = vec![start];
+        while let Some(a) = pending.pop() {
+            for &b in &neighbors[a] {
+                validate_pair(&bounds, a, b)?;
+                if !visited[b] {
+                    visited[b] = true;
+                    pending.push(b);
+                }
+            }
+        }
+        Ok(tiles
+            .iter()
+            .zip(visited)
+            .filter_map(|(tile, found)| found.then_some(tile.id))
+            .collect())
+    }
     /// Find connected groups of aligned terrain objects sharing an edge or corner.
     /// Isolated objects are omitted. Heights may differ and can be repaired separately.
     pub fn terrain_seam_groups(&self, objects: &[u64]) -> Result<Vec<Vec<u64>>, String> {

@@ -4013,6 +4013,19 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
         }
         Command::GenerateTerrainHills => e.generate_terrain_hills(),
         Command::ErodeTerrain => e.erode_terrain(),
+        Command::ErodeConnectedTerrain => {
+            e.start_connected_erosion();
+            if e.terrain_erosion_job.is_some() && unsafe { SetTimer(hwnd, 20, 100, 0) } == 0 {
+                e.cancel_connected_erosion();
+                e.status = "Could not start terrain erosion polling".into();
+            }
+        }
+        Command::CancelTerrainErosion => {
+            e.cancel_connected_erosion();
+            unsafe {
+                KillTimer(hwnd, 20);
+            }
+        }
         Command::NextTerrainSeed => {
             e.terrain_seed = e.terrain_seed.wrapping_add(1);
             e.status = format!("Terrain noise seed: {}", e.terrain_seed);
@@ -8994,6 +9007,12 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
             }
             TIMER if wp == 19 => {
                 poll_heightmap_import(hwnd, e);
+            }
+            TIMER if wp == 20 => {
+                if !e.poll_connected_erosion() {
+                    KillTimer(hwnd, 20);
+                }
+                invalidate(hwnd);
             }
             TIMER if wp == 15 => {
                 if !poll_project_scan(Some(hwnd), e) {

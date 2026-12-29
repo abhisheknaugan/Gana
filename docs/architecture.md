@@ -4209,3 +4209,9 @@ The mixer virtualizes exactly silent voices. Their playback clocks continue
 while stream workers suspend reads, and audible voices resume at the current
 cursor. See [scene audio scale](engineering-evidence/audio-scene-scale.md) for
 the measured workload and remaining voice scheduling work.
+
+Connected terrain erosion builds a sparse world-sample index for the selected aligned
+region. Shared samples are solved once and copied back to each tile. The editor
+stages the operation on a worker and accepts its result only if the scene is
+unchanged. See [terrain erosion](engineering-evidence/terrain-erosion.md) for
+measurement conditions and remaining hydraulic and landscape qualification work.

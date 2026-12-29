@@ -79,6 +79,11 @@ fn actions(editing: bool, painting: bool) -> Vec<(Command, &'static str, &'stati
                 "Erode slopes",
                 "Relax steep slopes with thermal erosion",
             ),
+            (
+                ErodeConnectedTerrain,
+                "Erode tiles",
+                "Erode the connected terrain region across tile borders",
+            ),
         ]
     };
     if painting {
@@ -197,7 +202,7 @@ mod tests {
                 item.command
             );
         }
-        assert_eq!(layout(0, 800, false, false).len(), 3);
+        assert_eq!(layout(0, 800, false, false).len(), 4);
         assert!(hit(&items, 480, 1000).is_none());
         let height = panel_height(230, true, true);
         assert!(items

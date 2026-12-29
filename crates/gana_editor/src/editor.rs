@@ -312,6 +312,8 @@ pub enum Command {
     ScatterNextSeed,
     GenerateTerrainHills,
     ErodeTerrain,
+    ErodeConnectedTerrain,
+    CancelTerrainErosion,
     NextTerrainSeed,
     TerrainAmplitudeUp,
     TerrainAmplitudeDown,
@@ -402,7 +404,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 435] = [
+pub static COMMANDS: [(Command, &str, &str); 437] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1238,6 +1240,16 @@ pub static COMMANDS: [(Command, &str, &str); 435] = [
         "Erode terrain slopes",
         "Relax steep slopes with thermal erosion",
     ),
+    (
+        Command::ErodeConnectedTerrain,
+        "Erode connected terrain",
+        "Erode the connected tile region in the background",
+    ),
+    (
+        Command::CancelTerrainErosion,
+        "Cancel terrain erosion",
+        "Discard the running erosion job",
+    ),
     (Command::NextTerrainSeed, "Change terrain noise seed", ""),
     (
         Command::TerrainAmplitudeUp,
@@ -1611,6 +1623,7 @@ pub struct CameraPlayback {
 }
 
 pub struct Editor {
+    pub terrain_erosion_job: Option<crate::terrain_erosion_job::ErosionJob>,
     pub heightmap_import: Option<crate::heightmap_import::Import>,
     pub outline_selected: Option<crate::scene_outline::Item>,
     pub outline_collapsed: HashSet<crate::scene_outline::Item>,
@@ -1764,6 +1777,7 @@ pub struct TerrainPath {
 impl Default for Editor {
     fn default() -> Self {
         let mut e = Self {
+            terrain_erosion_job: None,
             heightmap_import: None,
             outline_selected: None,
             outline_collapsed: HashSet::new(),
@@ -4554,6 +4568,66 @@ impl Editor {
         }
     }
 
+    pub fn start_connected_erosion(&mut self) {
+        if self.terrain_erosion_job.is_some() || self.play.is_some() {
+            self.status = "Stop play or cancel the current erosion job first".into();
+            return;
+        }
+        let Some(seed) = self
+            .selected
+            .and_then(|i| self.scene.objects.get(i))
+            .filter(|o| o.mesh.is_some_and(|m| self.scene.terrain(m).is_some()))
+            .map(|o| o.id)
+        else {
+            self.status = "Select terrain first".into();
+            return;
+        };
+        match crate::terrain_erosion_job::ErosionJob::start(&self.scene, seed) {
+            Ok(job) => {
+                self.terrain_erosion_job = Some(job);
+                self.status = "Eroding connected terrain in background".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn cancel_connected_erosion(&mut self) {
+        self.status = if self.terrain_erosion_job.take().is_some() {
+            "Terrain erosion cancelled".into()
+        } else {
+            "No terrain erosion is running".into()
+        };
+    }
+
+    pub fn poll_connected_erosion(&mut self) -> bool {
+        let Some(job) = self.terrain_erosion_job.as_ref() else {
+            return false;
+        };
+        if self.play.is_some() {
+            return true;
+        }
+        let result = match job.poll() {
+            Ok(None) => return true,
+            Ok(Some(result)) if job.matches(&self.scene) => Ok(result),
+            Ok(Some(_)) => Err("Scene changed during erosion. Run it again".into()),
+            Err(error) => Err(error),
+        };
+        self.terrain_erosion_job = None;
+        match result {
+            Ok(result) if result.samples > 0 => {
+                self.checkpoint();
+                self.scene = result.scene;
+                self.status = format!(
+                    "Eroded {} samples across {} tiles",
+                    result.samples, result.tiles
+                );
+            }
+            Ok(_) => self.status = "Terrain has no slopes above the erosion threshold".into(),
+            Err(error) => self.status = error,
+        }
+        false
+    }
+
     pub fn erode_terrain(&mut self) {
         let result = (|| -> Result<Option<(Scene, usize)>, String> {
             let index = self.selected.ok_or("Select terrain first")?;
@@ -6143,6 +6217,7 @@ impl Editor {
         }
     }
     pub fn replace_scene(&mut self, scene: Scene, path: Option<PathBuf>) {
+        self.terrain_erosion_job = None;
         self.hlod_bake_job = None;
         self.scene_reimport = None;
         self.scene_reimport_automatic = false;
@@ -10637,6 +10712,54 @@ mod tests {
         assert_eq!(editor.terrain_path.as_ref().unwrap().object, object);
         editor.cancel_terrain_path();
         assert_eq!(editor.scene, after);
+    }
+
+    #[test]
+    fn connected_erosion_is_undoable_and_rejects_stale_results() {
+        fn fixture() -> Editor {
+            let mut bytes = b"P5\n#gana-height-range 0 25\n5 5\n25\n".to_vec();
+            bytes.extend(0..25);
+            let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+            let mut editor = Editor {
+                scene: Scene::default(),
+                ..Editor::default()
+            };
+            let ids = editor
+                .scene
+                .append_tiled_heightmap("Ground", &map, 3)
+                .unwrap();
+            editor.selected = editor.scene.objects.iter().position(|o| o.id == ids[0]);
+            editor
+        }
+        fn finish(editor: &mut Editor) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while editor.poll_connected_erosion() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+        let mut editor = fixture();
+        let before = editor.scene.clone();
+        editor.start_connected_erosion();
+        finish(&mut editor);
+        assert_ne!(editor.scene, before);
+        let after = editor.scene.clone();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
+        assert_eq!(editor.scene, after);
+
+        let mut editor = fixture();
+        editor.start_connected_erosion();
+        editor.scene.objects[0].name.push_str(" changed");
+        let changed = editor.scene.clone();
+        finish(&mut editor);
+        assert_eq!(editor.scene, changed);
+        assert!(editor.status.contains("Scene changed"));
+        editor.start_connected_erosion();
+        editor.cancel_connected_erosion();
+        assert!(!editor.poll_connected_erosion());
+        assert_eq!(editor.scene, changed);
     }
 
     #[test]

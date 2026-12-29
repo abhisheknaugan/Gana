@@ -23,10 +23,10 @@ pub use chunks::{
 pub use generation::{TerrainNoise, ThermalErosionReport, ThermalErosionSettings};
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
 pub use seams::{
-    TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainPaintResult, TerrainPaintSeamReport,
-    TerrainSculptResult, TerrainSeamBake, TerrainSeamNormalSets, TerrainSeamNormals,
-    TerrainSeamPolicy, TerrainSeamPublisher, TerrainSeamReport, TerrainSeamSetup,
-    TerrainStitchResult,
+    TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainErosionResult, TerrainPaintResult,
+    TerrainPaintSeamReport, TerrainSculptResult, TerrainSeamBake, TerrainSeamNormalSets,
+    TerrainSeamNormals, TerrainSeamPolicy, TerrainSeamPublisher, TerrainSeamReport,
+    TerrainSeamSetup, TerrainStitchResult,
 };
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
