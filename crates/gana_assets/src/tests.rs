@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn gltf_texture_transform_bakes_selected_uv_set() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/textured-quad.gltf");
+    let original = import_gltf(&path).unwrap();
+    let source = std::fs::read_to_string(path).unwrap()
+        .replace("TEXCOORD_0", "TEXCOORD_1")
+        .replace("\"asset\":", "\"extensionsRequired\":[\"KHR_texture_transform\"],\"asset\":")
+        .replace("\"baseColorTexture\": {", r#""baseColorTexture": {"texCoord":0,"extensions":{"KHR_texture_transform":{"texCoord":1,"offset":[0.25,0.5],"scale":[2,3],"rotation":1.5707963267948966}},"#);
+    let doc = parse_json(source.as_bytes()).unwrap();
+    let files = SourceFiles::Live(Path::new("."));
+    let buffers = load_buffers(&doc, None, files).unwrap();
+    let transformed = convert(&doc, &buffers, "Transformed".into(), files).unwrap();
+    for (source, actual) in original
+        .mesh
+        .texcoords()
+        .iter()
+        .zip(transformed.mesh.texcoords())
+    {
+        let expected = [0.25 - 3. * source[1], 0.5 + 2. * source[0]];
+        assert!((actual[0] - expected[0]).abs() < 1e-5);
+        assert!((actual[1] - expected[1]).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn gltf_texture_transform_rejects_conflicting_or_invalid_mappings() {
+    let material = json::parse(r#"{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"normalTexture":{"index":1,"extensions":{"KHR_texture_transform":{"scale":[2,2]}}}}"#).unwrap();
+    assert!(material_texture_coordinates(&material).is_err());
+    let info =
+        json::parse(r#"{"extensions":{"KHR_texture_transform":{"rotation":"bad"}}}"#).unwrap();
+    assert!(texture_coordinates(&info).is_err());
+    let info = json::parse(r#"{"extensions":{"UNKNOWN":{}}}"#).unwrap();
+    assert!(texture_coordinates(&info).is_err());
+}
+
+#[test]
 #[ignore = "large external glTF buffer stress test"]
 fn external_gltf_buffer_exceeds_legacy_aggregate_limit() {
     use std::io::{Seek, SeekFrom, Write};

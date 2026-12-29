@@ -316,15 +316,16 @@ The following details apply to glTF and GLB.
 - Interleaved position buffers and accessor offsets
 - Node matrices and translation, rotation and scale
 - Per-primitive base color, roughness and metallic factors
-- PNG base-color, normal and packed metallic-roughness textures with TEXCOORD_0, including normalized 8/16-bit or float UVs
-- PNG images from a local relative path, base64 data URI or GLB buffer view
+- Base-color, normal, metallic-roughness, emissive and occlusion textures with a shared UV mapping
+- Normalized 8/16-bit or float UVs, including `KHR_texture_transform` offsets, scales, rotations and UV set overrides
+- PNG and JPEG images from a local relative path, base64 data URI or GLB buffer view
 - External buffer files inside the model folder and base64 buffer data URIs
 
 The default glTF scene is flattened into one mesh. Node transforms are baked into its vertices. When no scene is declared, root nodes are used. Meshes without nodes are imported at the origin.
 
 ## Current limits
 
-PNG textures support 1, 2, 4 and 8-bit grayscale or indexed samples, and 8 or 16-bit color samples. Adam7 interlacing is supported. 16-bit channels are reduced to their high 8 bits for RGBA8 storage. Normal scale is limited to -16 through 16. Each image is limited to 1024 by 1024 pixels and 8 MB of compressed input. Decoded textures are limited to 8 MB per mesh. Texture wrapping must use repeat. The preview uses linear filtering without mipmaps. JPEG, other texture maps, tangents, additional UV sets, cameras and animation are not imported. Normal transforms require a nonsingular node transform. Material alpha is stored but transparency is not rendered. Skinned meshes, morph targets, sparse accessors, compressed geometry and required extensions are rejected. Only triangle mode is supported.
+PNG supports grayscale, indexed and color samples, including Adam7 interlacing. Sixteen-bit channels are reduced to 8 bits for RGBA8 storage. Normal scale is limited to -16 through 16. Texture wrapping must use repeat. All texture roles on a primitive must share one UV set and transform. Independent mappings are rejected with a diagnostic. Normal transforms require a nonsingular node transform. Alpha masking and texture blending have rendering limitations. Static import omits animation and requires character import for skinning and morph targets. Sparse accessors are supported. Compressed geometry and required extensions other than `KHR_texture_transform` are rejected. Triangles, strips and fans are supported.
 
 The packed metallic-roughness map uses green for roughness and blue for metallic. Both channels are linear and multiply the material factors. Import `examples/assets/metallic-roughness-quad.gltf` to preview the map. On Windows, `cargo run -p gana_editor -- --metallic-roughness-smoke-test` compares rendered pixels with and without the map.
 

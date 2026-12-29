@@ -19,7 +19,7 @@ V03	vegetation	Vegetation authoring and ecological placement	Edit species densit
 A01	assets	Mesh and scene interchange	Import representative glTF FBX USD OBJ and extensible CAD conversions with hierarchy reports	planned	-	-	-
 A02	assets	Partitioned large asset cooking	Import a source exceeding current aggregate bounds with measured peak memory and cancellation	planned	-	-	-
 A03	assets	Incremental dependency rebuild	Change one source and verify only dependent products recook and survive interruption	planned	-	-	-
-A04	assets	Production material and scene interchange	Validate units transforms materials metadata and remapping on round trips	planned	-	-	-
+A04	assets	Production material and scene interchange	Validate units transforms materials metadata and remapping on round trips	building	docs/engineering-evidence/gltf-texture-transform.md	-	-
 A05	assets	Format extension and diagnostics	Register a custom importer and surface actionable errors for malformed inputs	planned	-	-	-
 X01	textures	High resolution texture products	Stream tiled color normal data and HDR inputs under measured residency budgets	planned	-	-	-
 X02	textures	Consistent texture sampling	Compare mip filtering anisotropy and seam quality in motion	planned	-	-	-

@@ -28,6 +28,9 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
     let required = optional_array(&doc["extensionsRequired"], "extensionsRequired")?;
     let required_names: BTreeSet<_> = required.iter().filter_map(|v| v.as_str()).collect();
     for name in &required_names {
+        if *name == "KHR_texture_transform" {
+            continue;
+        }
         add(
             "Document".into(),
             format!("Required extension {name} prevents import"),
@@ -35,7 +38,7 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
     }
     for extension in optional_array(&doc["extensionsUsed"], "extensionsUsed")? {
         if let Some(name) = extension.as_str() {
-            if !required_names.contains(name) {
+            if !required_names.contains(name) && name != "KHR_texture_transform" {
                 add(
                     "Document".into(),
                     format!("Extension {name} may be ignored or rejected"),
@@ -84,18 +87,15 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
             if !primitive["material"].is_null() {
                 let index = number(&primitive["material"], "material index")?;
                 let material = &doc["materials"][index];
-                let pbr = &material["pbrMetallicRoughness"];
-                let textured = [
-                    &pbr["baseColorTexture"],
-                    &pbr["metallicRoughnessTexture"],
-                    &material["normalTexture"],
-                    &material["emissiveTexture"],
-                    &material["occlusionTexture"],
-                ]
-                .iter()
-                .any(|info| !info.is_null());
-                if textured && primitive["attributes"]["TEXCOORD_0"].is_null() {
-                    add(location, "Textured primitives require TEXCOORD_0".into());
+                match super::material_texture_coordinates(material) {
+                    Ok(Some(uv)) => {
+                        let attribute = format!("TEXCOORD_{}", uv.set);
+                        if primitive["attributes"][attribute.as_str()].is_null() {
+                            add(location, format!("Textured primitives require {attribute}"));
+                        }
+                    }
+                    Err(error) => add(location, error),
+                    Ok(None) => {}
                 }
             }
         }
@@ -105,23 +105,8 @@ fn inspect(doc: &JsonValue) -> Result<Vec<ImportNotice>, String> {
         .enumerate()
     {
         let location = format!("Material {i}");
-        let pbr = &material["pbrMetallicRoughness"];
-        for (name, info) in [
-            ("Base color", &pbr["baseColorTexture"]),
-            ("Metallic roughness", &pbr["metallicRoughnessTexture"]),
-            ("Normal", &material["normalTexture"]),
-            ("Emissive", &material["emissiveTexture"]),
-            ("Occlusion", &material["occlusionTexture"]),
-        ] {
-            if !info.is_null()
-                && (super::opt_num(&info["texCoord"], "texture coordinate set", 0)? != 0
-                    || !info["extensions"].is_null())
-            {
-                add(
-                    location.clone(),
-                    format!("{name} texture requires untransformed UV set zero"),
-                );
-            }
+        if let Err(error) = super::material_texture_coordinates(material) {
+            add(location.clone(), error);
         }
         match material["alphaMode"].as_str().unwrap_or("OPAQUE") {
             "OPAQUE" => {}
@@ -160,10 +145,29 @@ mod tests {
         )
         .unwrap();
         let notices = inspect(&doc).unwrap();
-        assert_eq!(notices.len(), 3);
+        assert_eq!(notices.len(), 2);
         assert!(notices.iter().any(|n| n.message.contains("Vertex colors")));
-        assert!(notices.iter().any(|n| n.message.contains("TEXCOORD_0")));
-        assert!(notices.iter().any(|n| n.message.contains("Base color")));
+        assert!(notices.iter().any(|n| n.message.contains("TEXCOORD_1")));
+    }
+
+    #[test]
+    fn accepts_required_texture_transform_and_reports_conflicting_maps() {
+        let doc = json::parse(
+            r#"{
+            "asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform"],
+            "meshes":[{"primitives":[{"material":0,"attributes":{"TEXCOORD_1":1}}]}],
+            "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,
+            "extensions":{"KHR_texture_transform":{"texCoord":1,"scale":[2,2]}}}}}]
+        }"#,
+        )
+        .unwrap();
+        assert!(inspect(&doc).unwrap().is_empty());
+        let mut conflicting = doc;
+        conflicting["materials"][0]["normalTexture"] = json::parse(r#"{"index":1}"#).unwrap();
+        assert!(inspect(&conflicting)
+            .unwrap()
+            .iter()
+            .any(|notice| notice.message.contains("different UV")));
     }
 
     #[test]

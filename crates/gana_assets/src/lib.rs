@@ -898,6 +898,109 @@ struct Geometry {
     has_vertex_normals: bool,
 }
 
+/// A mesh currently stores one UV set shared by its material textures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextureCoordinates {
+    set: usize,
+    offset: [f32; 2],
+    scale: [f32; 2],
+    sin: f32,
+    cos: f32,
+}
+
+impl TextureCoordinates {
+    fn apply(self, uv: [f32; 2]) -> [f32; 2] {
+        let [u, v] = [uv[0] * self.scale[0], uv[1] * self.scale[1]];
+        [
+            self.offset[0] + self.cos * u - self.sin * v,
+            self.offset[1] + self.sin * u + self.cos * v,
+        ]
+    }
+}
+
+fn texture_coordinates(info: &JsonValue) -> Result<TextureCoordinates, String> {
+    let extensions = &info["extensions"];
+    let transform = &extensions["KHR_texture_transform"];
+    if (!extensions.is_null() && !extensions.is_object())
+        || (!transform.is_null() && !transform.is_object())
+    {
+        return Err("Invalid texture transform extension".into());
+    }
+    if !extensions.is_null()
+        && extensions
+            .entries()
+            .any(|(name, _)| name != "KHR_texture_transform")
+    {
+        return Err("Unsupported texture information extension".into());
+    }
+    let set = if !transform["texCoord"].is_null() {
+        number(&transform["texCoord"], "texture coordinate set")?
+    } else {
+        opt_num(&info["texCoord"], "texture coordinate set", 0)?
+    };
+    let offset = if transform["offset"].is_null() {
+        [0.; 2]
+    } else {
+        floats(&transform["offset"], "texture offset")?
+    };
+    let scale = if transform["scale"].is_null() {
+        [1.; 2]
+    } else {
+        floats(&transform["scale"], "texture scale")?
+    };
+    let rotation = if transform["rotation"].is_null() {
+        0.
+    } else {
+        transform["rotation"]
+            .as_f32()
+            .ok_or("Invalid texture rotation")?
+    };
+    if !offset.iter().chain(&scale).all(|v| v.is_finite()) || !rotation.is_finite() {
+        return Err("Non-finite texture transform".into());
+    }
+    let (sin, cos) = rotation.sin_cos();
+    Ok(TextureCoordinates {
+        set,
+        offset,
+        scale,
+        sin,
+        cos,
+    })
+}
+
+fn material_texture_coordinates(
+    material: &JsonValue,
+) -> Result<Option<TextureCoordinates>, String> {
+    let pbr = &material["pbrMetallicRoughness"];
+    let mut coordinates = None;
+    for info in [
+        &pbr["baseColorTexture"],
+        &pbr["metallicRoughnessTexture"],
+        &material["normalTexture"],
+        &material["emissiveTexture"],
+        &material["occlusionTexture"],
+    ] {
+        if info.is_null() {
+            continue;
+        }
+        let next = texture_coordinates(info)?;
+        if coordinates.is_some_and(|previous| previous != next) {
+            return Err("Material textures use different UV sets or transforms; the mesh supports one shared mapping".into());
+        }
+        coordinates = Some(next);
+    }
+    Ok(coordinates)
+}
+
+fn validate_gltf_extensions(doc: &JsonValue) -> Result<(), String> {
+    for extension in optional_array(&doc["extensionsRequired"], "extensionsRequired")? {
+        if extension.as_str() != Some("KHR_texture_transform") {
+            return Err("Required glTF extension is not supported".into());
+        }
+    }
+    Ok(())
+}
+
 fn texture_info(
     doc: &JsonValue,
     info: &JsonValue,
@@ -908,11 +1011,7 @@ fn texture_info(
     if info.is_null() {
         return Ok(None);
     }
-    if opt_num(&info["texCoord"], "texture coordinate set", 0)? != 0
-        || !info["extensions"].is_null()
-    {
-        return Err("Only untransformed TEXCOORD_0 textures are supported".into());
-    }
+    texture_coordinates(info)?;
     let texture = &doc["textures"][number(&info["index"], "texture index")?];
     if texture.is_null() {
         return Err("Missing texture".into());
@@ -1186,14 +1285,12 @@ fn append_mesh_selected(
             } else {
                 None
             };
-        let uv = if texture.is_some()
-            || normal.is_some()
-            || metallic_roughness.is_some()
-            || surface != SurfaceTextures::default()
-        {
+        let coordinates = material_texture_coordinates(source_material)?;
+        let uv = if let Some(coordinates) = coordinates {
+            let attribute = format!("TEXCOORD_{}", coordinates.set);
             let index = number(
-                &primitive["attributes"]["TEXCOORD_0"],
-                "TEXCOORD_0 accessor",
+                &primitive["attributes"][attribute.as_str()],
+                &format!("{attribute} accessor"),
             )?;
             let (access, size) = accessor(doc, buffers, index, "VEC2", 2, &[5121, 5123, 5126])?;
             let component = number(&doc["accessors"][index]["componentType"], "UV component")?;
@@ -1203,7 +1300,7 @@ fn append_mesh_selected(
             {
                 return Err("Invalid texture coordinates".into());
             }
-            Some((access, size))
+            Some((access, size, coordinates))
         } else {
             None
         };
@@ -1242,7 +1339,7 @@ fn append_mesh_selected(
                 geometry.vertex_normals.push(normal);
             }
             let mut coord = [0.; 2];
-            if let Some((access, size)) = &uv {
+            if let Some((access, size, coordinates)) = &uv {
                 for (axis, value) in coord.iter_mut().enumerate() {
                     let start = i * access.stride + axis * size;
                     *value = match size {
@@ -1258,6 +1355,10 @@ fn append_mesh_selected(
                 }
                 if !coord.iter().all(|v| v.is_finite()) {
                     return Err("Non-finite texture coordinates".into());
+                }
+                coord = coordinates.apply(coord);
+                if !coord.iter().all(|v| v.is_finite()) {
+                    return Err("Transformed texture coordinates overflow".into());
                 }
             }
             geometry.texcoords.push(coord);
@@ -1339,9 +1440,7 @@ fn visit_static_meshes(
     if doc["asset"]["version"].as_str() != Some("2.0") {
         return Err("Only glTF 2.0 is supported".into());
     }
-    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
-        return Err("Required glTF extensions are not supported yet".into());
-    }
+    validate_gltf_extensions(doc)?;
     let nodes = optional_array(&doc["nodes"], "nodes")?;
     if nodes.is_empty() {
         for i in 0..array(&doc["meshes"], "meshes")?.len() {

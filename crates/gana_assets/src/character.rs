@@ -74,9 +74,7 @@ fn mesh_audit_summary(mesh: &MeshAsset) -> MeshAuditSummary {
 /// Validate static mesh nodes alongside skinned nodes without writing products.
 pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, String> {
     let (doc, bin) = read_model_document(path, true)?;
-    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
-        return Err("Required glTF extensions are not supported".into());
-    }
+    validate_gltf_extensions(&doc)?;
     let nodes = optional_array(&doc["nodes"], "nodes")?;
     if nodes.len() > 100_000 {
         return Err("Too many glTF nodes".into());
@@ -158,9 +156,7 @@ pub fn audit_gltf_static_nodes(path: &Path) -> Result<Vec<StaticNodeAudit>, Stri
 /// Document and buffers are loaded once. Individual node failures are retained.
 pub fn audit_gltf_characters(path: &Path) -> Result<Vec<CharacterImportAudit>, String> {
     let (doc, bin) = read_model_document(path, true)?;
-    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
-        return Err("Required glTF extensions are not supported".into());
-    }
+    validate_gltf_extensions(&doc)?;
     let nodes = optional_array(&doc["nodes"], "nodes")?;
     let indices: Vec<_> = nodes
         .iter()
@@ -338,9 +334,7 @@ fn import_character_node(
     requested: Option<usize>,
 ) -> Result<ImportedCharacter, String> {
     let (doc, bin) = read_model_document(path, true)?;
-    if !optional_array(&doc["extensionsRequired"], "extensionsRequired")?.is_empty() {
-        return Err("Required glTF extensions are not supported".into());
-    }
+    validate_gltf_extensions(&doc)?;
     let files = SourceFiles::Live(path.parent().unwrap_or_else(|| Path::new(".")));
     let buffers = load_buffers_owned(&doc, bin, files)?;
     let node_index = match requested {

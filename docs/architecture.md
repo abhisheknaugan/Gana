@@ -3532,6 +3532,11 @@ scene links. Registry refresh checks that fingerprint again before publishing
 the updated dependency graph. See
 [sectioned models](asset-import.md#sectioned-static-models).
 
+The glTF importer bakes `KHR_texture_transform` into the selected UV set.
+All texture roles in a primitive share the resulting mapping. Conflicting
+mappings are reported during compatibility inspection and rejected at import.
+See the [texture transform evidence](engineering-evidence/gltf-texture-transform.md).
+
 ## Verified world mesh pages
 
 World asset bundles externalize mesh documents per cell. A bundle reader captures
