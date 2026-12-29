@@ -161,8 +161,7 @@ impl Mesh {
         if positions.len() != self.vertices.len() || normals.len() != positions.len() {
             return Err("Deformed mesh vertex count mismatch".into());
         }
-        let mut result =
-            Self::new_with_vertex_normals(positions, self.triangles.to_vec(), normals)?;
+        let mut result = Self::build(positions, self.triangles.clone(), Some(normals))?;
         result.materials = self.materials.clone();
         result.triangle_materials = self.triangle_materials.clone();
         result.used_material_slots = self.used_material_slots.clone();
@@ -176,7 +175,7 @@ impl Mesh {
     }
 
     pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
-        Self::build(vertices, triangles, None)
+        Self::build(vertices, triangles.into(), None)
     }
 
     /// Construct a mesh with supplied vertex normals without allocating face normals
@@ -186,12 +185,12 @@ impl Mesh {
         triangles: Vec<[u32; 3]>,
         normals: Vec<[f32; 3]>,
     ) -> Result<Self, String> {
-        Self::build(vertices, triangles, Some(normals))
+        Self::build(vertices, triangles.into(), Some(normals))
     }
 
     fn build(
         vertices: Vec<[f32; 3]>,
-        triangles: Vec<[u32; 3]>,
+        triangles: Arc<[[u32; 3]]>,
         normals: Option<Vec<[f32; 3]>>,
     ) -> Result<Self, String> {
         if vertices.is_empty() || triangles.is_empty() || u32::try_from(vertices.len()).is_err() {
@@ -219,7 +218,7 @@ impl Mesh {
         } else {
             Vec::new()
         };
-        for t in &triangles {
+        for t in triangles.iter() {
             let [a, b, c] = t.map(|i| vertices[i as usize]);
             let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
             let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
@@ -246,7 +245,7 @@ impl Mesh {
             geometry_hash: Self::hash_geometry(&vertices, &triangles),
             content_hash: OnceLock::new(),
             vertices: vertices.into(),
-            triangles: triangles.into(),
+            triangles,
             bounds,
             shades: shades.into(),
             face_normals: face_normals.into(),
@@ -545,6 +544,10 @@ impl Mesh {
     }
     pub fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
+    }
+    /// Share immutable topology with consumers that retain index buffers.
+    pub fn shared_triangles(&self) -> Arc<[[u32; 3]]> {
+        self.triangles.clone()
     }
     pub fn bounds(&self) -> [[f32; 3]; 2] {
         self.bounds

@@ -1522,3 +1522,5 @@ Single-material terrain versions share triangle material slots. General material
 assignments retain validation under T04.
 The editor packs complete-normal meshes using direct indices. GPU transfer and
 representative frame latency still require qualification under T04.
+Character preview updates reuse the index buffer for shared indexed topology.
+GPU transfer timing remains open under T04.

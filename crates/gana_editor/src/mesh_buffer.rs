@@ -53,39 +53,51 @@ pub struct Run {
     pub count: i32,
 }
 
-fn stream(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<u32>, Vec<Run>) {
+fn indexed_eligible(mesh: &Mesh) -> bool {
     // A complete vertex-normal stream needs no per-corner normal splitting.
     // Keep sparse meshes on the original path to avoid uploading unused vertices.
     let normals = mesh.vertex_normals();
-    if normals.len() == mesh.vertices().len()
+    normals.len() == mesh.vertices().len()
         && mesh.vertices().len() <= mesh.triangles().len().saturating_mul(3)
         && normals.iter().all(|n| *n != [0.; 3])
-    {
-        let vertices = mesh
-            .vertices()
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let n = normals[i];
-                let uv = mesh.texcoords().get(i).copied().unwrap_or([0.; 2]);
-                [p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]]
-            })
-            .collect();
+}
+
+fn indexed_vertices(mesh: &Mesh) -> Vec<[f32; 8]> {
+    mesh.vertices()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let n = mesh.vertex_normals()[i];
+            let uv = mesh.texcoords().get(i).copied().unwrap_or([0.; 2]);
+            [p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]]
+        })
+        .collect()
+}
+
+fn indexed_runs(mesh: &Mesh) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    for i in 0..mesh.triangles().len() {
+        let slot = mesh.triangle_materials().get(i).copied();
+        if runs.last().is_none_or(|r| r.slot != slot) {
+            runs.push(Run {
+                slot,
+                first: (i * 3) as i32,
+                count: 0,
+            });
+        }
+        runs.last_mut().unwrap().count += 3;
+    }
+    runs
+}
+
+fn stream(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<u32>, Vec<Run>) {
+    if indexed_eligible(mesh) {
+        let vertices = indexed_vertices(mesh);
         let mut indices = Vec::with_capacity(mesh.triangles().len() * 3);
-        let mut runs: Vec<Run> = Vec::new();
-        for (i, tri) in mesh.triangles().iter().enumerate() {
-            let slot = mesh.triangle_materials().get(i).copied();
-            if runs.last().is_none_or(|r| r.slot != slot) {
-                runs.push(Run {
-                    slot,
-                    first: indices.len() as i32,
-                    count: 0,
-                });
-            }
-            runs.last_mut().unwrap().count += 3;
+        for tri in mesh.triangles() {
             indices.extend_from_slice(tri);
         }
-        return (vertices, indices, runs);
+        return (vertices, indices, indexed_runs(mesh));
     }
     stream_split_normals(mesh)
 }
@@ -133,6 +145,15 @@ struct Buffer {
     bytes: usize,
     used: u64,
     runs: Arc<[Run]>,
+    indexed_topology: Option<Arc<[[u32; 3]]>>,
+}
+
+fn can_update_vertices(topology: Option<&Arc<[[u32; 3]]>>, bytes: usize, mesh: &Mesh) -> bool {
+    topology.is_some_and(|old| Arc::ptr_eq(old, &mesh.shared_triangles()))
+        && indexed_eligible(mesh)
+        && mesh.vertices().len() * std::mem::size_of::<[f32; 8]>()
+            + mesh.triangles().len() * 3 * std::mem::size_of::<u32>()
+            == bytes
 }
 
 #[derive(Default)]
@@ -214,6 +235,7 @@ pub fn prepare(id: u64, mesh: &Mesh) -> Option<([u32; 2], Arc<[Run]>)> {
                 bytes,
                 used: now,
                 runs: runs.clone(),
+                indexed_topology: indexed_eligible(mesh).then(|| mesh.shared_triangles()),
             },
         );
         Some((names, runs))
@@ -233,6 +255,31 @@ pub fn update_dynamic(id: u64, mesh: &Mesh) {
         };
         let names = buffer.names;
         let old_bytes = buffer.bytes;
+        let expected_vertex_bytes = mesh.vertices().len() * std::mem::size_of::<[f32; 8]>();
+        if can_update_vertices(buffer.indexed_topology.as_ref(), old_bytes, mesh) {
+            let vertices = indexed_vertices(mesh);
+            let mut size = 0;
+            unsafe {
+                (api.bind)(ARRAY_BUFFER, names[0]);
+                (api.data)(
+                    ARRAY_BUFFER,
+                    expected_vertex_bytes as isize,
+                    vertices.as_ptr().cast(),
+                    0x88e8,
+                );
+                (api.size)(ARRAY_BUFFER, 0x8764, &mut size);
+                (api.bind)(ARRAY_BUFFER, 0);
+            }
+            if size != expected_vertex_bytes as i32 {
+                cache.buffers.remove(&id);
+                unsafe {
+                    (api.delete)(2, names.as_ptr());
+                }
+            } else if let Some(buffer) = cache.buffers.get_mut(&id) {
+                buffer.runs = indexed_runs(mesh).into();
+            }
+            return;
+        }
         let (vertices, indices, runs) = stream(mesh);
         let vertex_bytes = std::mem::size_of_val(vertices.as_slice());
         let index_bytes = std::mem::size_of_val(indices.as_slice());
@@ -268,6 +315,7 @@ pub fn update_dynamic(id: u64, mesh: &Mesh) {
         } else if let Some(buffer) = cache.buffers.get_mut(&id) {
             buffer.bytes = bytes;
             buffer.runs = runs.into();
+            buffer.indexed_topology = indexed_eligible(mesh).then(|| mesh.shared_triangles());
         }
     });
 }
@@ -348,6 +396,32 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_vertex_updates_require_shared_indexed_topology() {
+        let mesh = Mesh::new_with_vertex_normals(
+            vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+            vec![[0., 0., 1.]; 3],
+        )
+        .unwrap();
+        let topology = mesh.shared_triangles();
+        let bytes = 3 * std::mem::size_of::<[f32; 8]>() + 3 * std::mem::size_of::<u32>();
+        let posed = mesh
+            .deformed(mesh.vertices().to_vec(), vec![[0., 1., 0.]; 3])
+            .unwrap();
+        assert!(can_update_vertices(Some(&topology), bytes, &posed));
+        assert!(!can_update_vertices(Some(&topology), bytes - 1, &posed));
+        let independent = Mesh::new_with_vertex_normals(
+            mesh.vertices().to_vec(),
+            mesh.triangles().to_vec(),
+            vec![[0., 1., 0.]; 3],
+        )
+        .unwrap();
+        assert!(!can_update_vertices(Some(&topology), bytes, &independent));
+        let split = posed.with_vertex_normals(vec![[0.; 3]; 3]).unwrap();
+        assert!(!can_update_vertices(Some(&topology), bytes, &split));
+    }
 
     #[test]
     fn indexed_stream_preserves_corner_attributes_and_material_runs() {

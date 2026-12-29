@@ -4081,3 +4081,9 @@ the corner splitting path. Tests compare expanded corner attributes and material
 runs against the original stream. Three synthetic Windows release CPU streams
 for a 257 by 257 terrain took 2.10 ms indexed versus 36.73 ms with corner hashing.
 This measures CPU packing only and excludes GPU transfer and frame latency.
+
+Deformed meshes share their immutable triangle topology with the source. The
+Windows editor retains the topology identity for indexed preview buffers and
+uploads only vertices when the topology and buffer sizes still match. Changes
+to topology or normal splitting use the full upload path. Material runs are
+rebuilt for the current mesh. Actual GPU transfer time remains unmeasured.
