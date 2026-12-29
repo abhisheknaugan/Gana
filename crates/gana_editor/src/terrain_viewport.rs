@@ -1,5 +1,5 @@
 use gana_core::{Affine, HeightField, MeshAsset, Scene, TerrainEdgeNormalSet, TerrainRenderCache};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 struct Entry {
     mesh: u64,
@@ -25,14 +25,10 @@ impl TerrainViewport {
         editing: Option<usize>,
     ) -> BTreeMap<usize, Vec<MeshAsset>> {
         let visible: Vec<_> = visible.into_iter().collect();
-        let visible_ids: BTreeSet<_> = visible
-            .iter()
-            .filter_map(|&i| scene.objects.get(i).map(|o| o.id))
-            .collect();
-        self.seams.update(scene, &visible_ids);
-        let current: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o.mesh)).collect();
+        self.seams.update_viewport(scene, &visible);
+        let seams = &self.seams;
         self.entries
-            .retain(|id, entry| current.get(id) == Some(&Some(entry.mesh)));
+            .retain(|id, entry| seams.mesh_for(*id) == Some(entry.mesh));
         let mut result = BTreeMap::new();
         for i in visible {
             if editing == Some(i) {

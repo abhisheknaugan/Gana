@@ -16,6 +16,94 @@ struct Placement {
     spacing: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ObjectInput {
+    index: usize,
+    id: u64,
+    mesh: Option<u64>,
+    parent: Option<u64>,
+    transform: [u32; 9],
+}
+
+impl ObjectInput {
+    fn from_object((index, object): (usize, &SceneObject)) -> Self {
+        let t = &object.transform;
+        let components = [t.position, t.rotation, t.scale];
+        Self {
+            index,
+            id: object.id,
+            mesh: object.mesh,
+            parent: object.parent,
+            transform: std::array::from_fn(|i| components[i / 3][i % 3].to_bits()),
+        }
+    }
+}
+
+/// Compare borrowed scene data before allocating placement maps on idle frames.
+struct TerrainInputs {
+    fields: Vec<(u64, TerrainHeightSnapshot)>,
+    meshes: HashMap<u64, usize>,
+    objects: Vec<ObjectInput>,
+    bindings: HashMap<u64, (usize, usize)>,
+}
+
+impl TerrainInputs {
+    fn capture(scene: &Scene) -> Self {
+        let fields: Vec<_> = scene
+            .terrains
+            .iter()
+            .map(|t| (t.mesh, t.field.height_snapshot()))
+            .collect();
+        let meshes: HashMap<_, _> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (*id, i))
+            .collect();
+        let objects: Vec<_> = scene
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.mesh.is_some_and(|m| meshes.contains_key(&m)))
+            .map(ObjectInput::from_object)
+            .collect();
+        let bindings = objects
+            .iter()
+            .map(|o| (o.id, (o.index, meshes[&o.mesh.unwrap()])))
+            .collect();
+        Self {
+            fields,
+            meshes,
+            objects,
+            bindings,
+        }
+    }
+
+    fn matches(&self, scene: &Scene) -> bool {
+        if self.meshes.is_empty() && scene.terrains.is_empty() {
+            return true;
+        }
+        self.fields.len() == scene.terrains.len()
+            && self
+                .fields
+                .iter()
+                .zip(&scene.terrains)
+                .all(|((id, heights), field)| {
+                    *id == field.mesh && heights.matches_field(&field.field)
+                })
+            && self.objects.iter().copied().eq(scene
+                .objects
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o.mesh.is_some_and(|m| self.meshes.contains_key(&m)))
+                .map(ObjectInput::from_object))
+    }
+
+    fn tile<'a>(&self, scene: &'a Scene, id: u64) -> Option<(&'a SceneObject, &'a TerrainAsset)> {
+        let &(object, field) = self.bindings.get(&id)?;
+        Some((scene.objects.get(object)?, scene.terrains.get(field)?))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TileBounds {
     id: u64,
@@ -293,13 +381,14 @@ impl SeamJob {
 
     fn advance(
         &mut self,
-        tiles: &BTreeMap<u64, (&SceneObject, &TerrainAsset)>,
+        scene: &Scene,
+        inputs: &TerrainInputs,
         budget: &mut SeamBudget,
     ) -> Result<Option<TerrainSeamNormalSets>, String> {
         if let Some(setup) = &mut self.setup {
             while self.captured < self.ids.len() && budget.capture > 0 {
-                let &(object, asset) = tiles
-                    .get(&self.ids[self.captured])
+                let (object, asset) = inputs
+                    .tile(scene, self.ids[self.captured])
                     .ok_or("Terrain removed")?;
                 setup.capture_tile(object, asset)?;
                 self.captured += 1;
@@ -352,6 +441,7 @@ impl SeamJob {
 
 #[derive(Default)]
 pub struct TerrainSeamPreview {
+    inputs: Option<TerrainInputs>,
     placements: Arc<BTreeMap<u64, Placement>>,
     heights: BTreeMap<u64, TerrainHeightSnapshot>,
     neighbors: BTreeMap<u64, Vec<u64>>,
@@ -362,20 +452,114 @@ pub struct TerrainSeamPreview {
 }
 
 impl TerrainSeamPreview {
+    pub fn mesh_for(&self, id: u64) -> Option<u64> {
+        let inputs = self.inputs.as_ref()?;
+        let &(_, field) = inputs.bindings.get(&id)?;
+        inputs.fields.get(field).map(|(mesh, _)| *mesh)
+    }
+
     pub fn normals(&self, id: u64) -> Option<&TerrainEdgeNormalSet> {
         self.normals.get(&id)
     }
 
-    pub fn update(&mut self, scene: &Scene, visible: &BTreeSet<u64>) {
+    #[cfg(test)]
+    fn update(&mut self, scene: &Scene, visible: &BTreeSet<u64>) {
         self.update_with_budget(scene, visible, &mut SeamBudget::default());
     }
 
+    pub fn update_viewport(&mut self, scene: &Scene, visible: &[usize]) {
+        self.prepare(scene);
+        if self.pending.is_empty() {
+            return;
+        }
+        let visible = visible
+            .iter()
+            .filter_map(|&i| scene.objects.get(i).map(|o| o.id))
+            .collect();
+        self.advance(scene, &visible, &mut SeamBudget::default());
+    }
+
+    fn prepare(&mut self, scene: &Scene) {
+        if !self
+            .inputs
+            .as_ref()
+            .is_some_and(|inputs| inputs.matches(scene))
+        {
+            self.refresh_inputs(scene);
+        }
+        self.poll_discovery();
+    }
+
+    #[cfg(test)]
     fn update_with_budget(
         &mut self,
         scene: &Scene,
         visible: &BTreeSet<u64>,
         budget: &mut SeamBudget,
     ) {
+        self.prepare(scene);
+        self.advance(scene, visible, budget);
+    }
+
+    fn advance(&mut self, scene: &Scene, visible: &BTreeSet<u64>, budget: &mut SeamBudget) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut work: Vec<_> = self
+            .pending
+            .iter()
+            .filter(|id| visible.contains(id))
+            .copied()
+            .take(8)
+            .collect();
+        if work.len() < 8 {
+            work.extend(
+                self.pending
+                    .iter()
+                    .filter(|id| !visible.contains(id))
+                    .copied()
+                    .take(8 - work.len()),
+            );
+        }
+        for id in work {
+            if !self.jobs.contains_key(&id) {
+                let mut ids = self.neighbors[&id].clone();
+                ids.push(id);
+                match SeamJob::new(ids) {
+                    Ok(job) => {
+                        self.jobs.insert(id, job);
+                    }
+                    Err(_) => {
+                        self.normals.remove(&id);
+                        self.pending.remove(&id);
+                        continue;
+                    }
+                }
+            }
+            match self.jobs.get_mut(&id).unwrap().advance(
+                scene,
+                self.inputs.as_ref().unwrap(),
+                budget,
+            ) {
+                Ok(Some(sets)) => {
+                    if let Some(set) = sets.get(&id) {
+                        self.normals.insert(id, set.clone());
+                    } else {
+                        self.normals.remove(&id);
+                    }
+                    self.jobs.remove(&id);
+                    self.pending.remove(&id);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    self.normals.remove(&id);
+                    self.jobs.remove(&id);
+                    self.pending.remove(&id);
+                }
+            }
+        }
+    }
+    fn refresh_inputs(&mut self, scene: &Scene) {
         let fields: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, t)).collect();
         let mut tiles = BTreeMap::new();
         let mut placements = BTreeMap::new();
@@ -425,20 +609,6 @@ impl TerrainSeamPreview {
             }
             self.placements = placements;
         }
-        if let Some(worker) = &self.discovery {
-            match worker.latest() {
-                Ok(Some(neighbors)) => {
-                    self.neighbors = neighbors;
-                    self.pending.extend(self.neighbors.keys().copied());
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    self.discovery = None;
-                    self.neighbors = discover_neighbors(&self.placements);
-                    self.pending.extend(self.neighbors.keys().copied());
-                }
-            }
-        }
         let changed: Vec<_> = tiles
             .iter()
             .filter_map(|(&id, (_, t))| {
@@ -463,52 +633,21 @@ impl TerrainSeamPreview {
                 }
             }
         }
-        let mut work: Vec<_> = self
-            .pending
-            .iter()
-            .filter(|id| visible.contains(id))
-            .copied()
-            .take(8)
-            .collect();
-        if work.len() < 8 {
-            work.extend(
-                self.pending
-                    .iter()
-                    .filter(|id| !visible.contains(id))
-                    .copied()
-                    .take(8 - work.len()),
-            );
-        }
-        for id in work {
-            if !self.jobs.contains_key(&id) {
-                let mut ids = self.neighbors[&id].clone();
-                ids.push(id);
-                match SeamJob::new(ids) {
-                    Ok(job) => {
-                        self.jobs.insert(id, job);
-                    }
-                    Err(_) => {
-                        self.normals.remove(&id);
-                        self.pending.remove(&id);
-                        continue;
-                    }
-                }
-            }
-            match self.jobs.get_mut(&id).unwrap().advance(&tiles, budget) {
-                Ok(Some(sets)) => {
-                    if let Some(set) = sets.get(&id) {
-                        self.normals.insert(id, set.clone());
-                    } else {
-                        self.normals.remove(&id);
-                    }
-                    self.jobs.remove(&id);
-                    self.pending.remove(&id);
+        self.inputs = Some(TerrainInputs::capture(scene));
+    }
+
+    fn poll_discovery(&mut self) {
+        if let Some(worker) = &self.discovery {
+            match worker.latest() {
+                Ok(Some(neighbors)) => {
+                    self.neighbors = neighbors;
+                    self.pending.extend(self.neighbors.keys().copied());
                 }
                 Ok(None) => {}
                 Err(_) => {
-                    self.normals.remove(&id);
-                    self.jobs.remove(&id);
-                    self.pending.remove(&id);
+                    self.discovery = None;
+                    self.neighbors = discover_neighbors(&self.placements);
+                    self.pending.extend(self.neighbors.keys().copied());
                 }
             }
         }
@@ -518,6 +657,79 @@ impl TerrainSeamPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_inputs_detect_height_binding_and_index_changes() {
+        let map =
+            gana_core::TiledHeightmap::decode(b"P5\n5 3\n255\n\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0")
+                .unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let inputs = TerrainInputs::capture(&scene);
+        assert!(inputs.matches(&scene));
+        let mut other = scene.objects[0].clone();
+        other.id = 999;
+        other.mesh = None;
+        scene.objects.insert(0, other);
+        assert!(!inputs.matches(&scene));
+        let inputs = TerrainInputs::capture(&scene);
+        scene.objects[0].transform.position[0] += 1.;
+        assert!(inputs.matches(&scene));
+        assert_eq!(inputs.tile(&scene, ids[0]).unwrap().0.id, ids[0]);
+        scene.objects[1].transform.position[0] += 1.;
+        assert!(!inputs.matches(&scene));
+        scene.objects[1].transform.position[0] -= 1.;
+        let inputs = TerrainInputs::capture(&scene);
+        scene
+            .sculpt_terrain_tiles(
+                &ids,
+                [0.5, 0.5],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 2.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        assert!(!inputs.matches(&scene));
+        let inputs = TerrainInputs::capture(&scene);
+        scene.terrains.reverse();
+        assert!(!inputs.matches(&scene));
+    }
+
+    #[test]
+    #[ignore = "manual terrain input comparison timing"]
+    fn benchmark_idle_terrain_inputs() {
+        use std::{hint::black_box, time::Instant};
+        let map = gana_core::TiledHeightmap::decode(b"P5\n3 3\n255\n\0\0\0\0\0\0\0\0\0").unwrap();
+        let mut scene = Scene::default();
+        scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let template = scene.objects[0].clone();
+        scene.objects = (0..20480)
+            .map(|i| {
+                let mut object = template.clone();
+                object.id = i + 1;
+                if i >= 4096 {
+                    object.mesh = None;
+                }
+                object
+            })
+            .collect();
+        let inputs = TerrainInputs::capture(&scene);
+        let start = Instant::now();
+        for _ in 0..20 {
+            black_box(TerrainInputs::capture(black_box(&scene)));
+        }
+        let capture = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..20 {
+            assert!(black_box(&inputs).matches(black_box(&scene)));
+        }
+        eprintln!(
+            "20 iterations: capture {capture:?}, idle comparison {:?}",
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn large_preview_discards_obsolete_discovery_and_publishes_latest() {

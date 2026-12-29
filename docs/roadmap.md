@@ -1485,3 +1485,6 @@ changes. The T01 large-world qualification remains open.
 
 Large editor terrain placement changes now use cancellable background neighbor
 discovery. Scene scanning and representative T01 qualification remain open.
+
+Idle editor terrain frames reuse input bindings and avoid rebuilding scene
+lookup maps. Large-scene viewport qualification remains open under T01.

@@ -3932,3 +3932,12 @@ work and replace the pending request. Results are accepted only for the
 current generation. Small scenes and worker startup or failure fall back to
 synchronous discovery. Scene scanning and snapshot construction remain on the
 editor thread.
+
+The editor retains terrain input bindings and height snapshots between frames.
+It compares borrowed scene data before rebuilding placement maps. Object
+indices, mesh bindings, parent links, transforms and height storage identity
+participate in invalidation. Idle terrain frames avoid allocating visibility
+sets and scene lookup maps. A synthetic Windows debug comparison with 4096
+terrain objects and 16384 other objects measured 24.1 to 24.4 ms for 20 idle
+comparisons and 47.7 to 48.4 ms for 20 snapshot captures. Scene traversal remains
+linear when terrain is present. These timings exclude viewport rendering.
