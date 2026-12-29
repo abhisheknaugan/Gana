@@ -1520,3 +1520,5 @@ Terrain surface versions share matching canonical UV layouts. Layout changes
 rebuild coordinates and external UV assignments remain validated.
 Single-material terrain versions share triangle material slots. General material
 assignments retain validation under T04.
+The editor packs complete-normal meshes using direct indices. GPU transfer and
+representative frame latency still require qualification under T04.

@@ -46,7 +46,7 @@ unsafe fn load() -> Option<Api> {
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
     pub slot: Option<u32>,
     pub first: i32,
@@ -54,6 +54,43 @@ pub struct Run {
 }
 
 fn stream(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<u32>, Vec<Run>) {
+    // A complete vertex-normal stream needs no per-corner normal splitting.
+    // Keep sparse meshes on the original path to avoid uploading unused vertices.
+    let normals = mesh.vertex_normals();
+    if normals.len() == mesh.vertices().len()
+        && mesh.vertices().len() <= mesh.triangles().len().saturating_mul(3)
+        && normals.iter().all(|n| *n != [0.; 3])
+    {
+        let vertices = mesh
+            .vertices()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let n = normals[i];
+                let uv = mesh.texcoords().get(i).copied().unwrap_or([0.; 2]);
+                [p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]]
+            })
+            .collect();
+        let mut indices = Vec::with_capacity(mesh.triangles().len() * 3);
+        let mut runs: Vec<Run> = Vec::new();
+        for (i, tri) in mesh.triangles().iter().enumerate() {
+            let slot = mesh.triangle_materials().get(i).copied();
+            if runs.last().is_none_or(|r| r.slot != slot) {
+                runs.push(Run {
+                    slot,
+                    first: indices.len() as i32,
+                    count: 0,
+                });
+            }
+            runs.last_mut().unwrap().count += 3;
+            indices.extend_from_slice(tri);
+        }
+        return (vertices, indices, runs);
+    }
+    stream_split_normals(mesh)
+}
+
+fn stream_split_normals(mesh: &Mesh) -> (Vec<[f32; 8]>, Vec<u32>, Vec<Run>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::with_capacity(mesh.triangles().len() * 3);
     let mut lookup = HashMap::<(u32, [u32; 3]), u32>::new();
@@ -311,6 +348,55 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_stream_preserves_corner_attributes_and_material_runs() {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            vec![[2, 0, 1], [2, 1, 3]],
+        )
+        .unwrap()
+        .with_vertex_normals(vec![[0., 0., 1.]; 4])
+        .unwrap()
+        .with_materials(vec![gana_core::Material::default(); 2], vec![1, 0])
+        .unwrap();
+        let (vertices, indices, runs) = stream(&mesh);
+        let (reference, reference_indices, reference_runs) = stream_split_normals(&mesh);
+        let corners: Vec<_> = indices.iter().map(|&i| vertices[i as usize]).collect();
+        let expected: Vec<_> = reference_indices
+            .iter()
+            .map(|&i| reference[i as usize])
+            .collect();
+        assert_eq!(corners, expected);
+        assert_eq!(runs, reference_runs);
+
+        let flat = Mesh::new(mesh.vertices().to_vec(), mesh.triangles().to_vec()).unwrap();
+        assert_eq!(stream(&flat), stream_split_normals(&flat));
+    }
+
+    #[test]
+    #[ignore = "manual CPU mesh stream benchmark"]
+    fn benchmark_indexed_terrain_stream() {
+        use std::{hint::black_box, time::Instant};
+        let mesh = gana_core::HeightField::flat(257, 257, 1., 0.)
+            .unwrap()
+            .to_mesh()
+            .unwrap();
+        let start = Instant::now();
+        for _ in 0..3 {
+            black_box(stream_split_normals(black_box(&mesh)));
+        }
+        let split = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..3 {
+            black_box(stream(black_box(&mesh)));
+        }
+        eprintln!(
+            "257 by 257 terrain, three CPU streams: split {split:?}, indexed {:?}",
+            start.elapsed()
+        );
+    }
+
     #[test]
     fn stream_preserves_flat_normals_and_material_runs() {
         let mesh = Mesh::new(

@@ -4074,3 +4074,10 @@ layout hint. Each additional 257 by 257 tile version avoids a 524,288 byte slot
 allocation. Three synthetic Windows release CPU strokes measured 3.74 to
 3.91 ms versus 3.78 to 3.87 ms previously. The ranges overlap, so this change
 primarily reduces retained memory. GPU upload remains unmeasured.
+
+The Windows editor mesh stream directly indexes vertices when every vertex has
+a normal and the mesh is sufficiently dense. Meshes with missing normals retain
+the corner splitting path. Tests compare expanded corner attributes and material
+runs against the original stream. Three synthetic Windows release CPU streams
+for a 257 by 257 terrain took 2.10 ms indexed versus 36.73 ms with corner hashing.
+This measures CPU packing only and excludes GPU transfer and frame latency.
