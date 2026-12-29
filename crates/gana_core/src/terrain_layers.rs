@@ -231,20 +231,24 @@ impl TextureSampler {
     }
 
     fn sample_with(&self, x: usize, z: usize, decode: impl Fn(u8) -> f32) -> [f32; 3] {
+        std::array::from_fn(|c| self.sample_channel(x, z, c, &decode))
+    }
+
+    fn sample_channel(&self, x: usize, z: usize, c: usize, decode: &impl Fn(u8) -> f32) -> f32 {
         let (x, z) = (self.x[x], self.z[z]);
         let width = self.texture.width() as usize;
-        let texel = |px: usize, pz: usize, c: usize| {
-            decode(self.texture.pixels()[(pz * width + px) * 4 + c])
-        };
+        let texel = |px: usize, pz: usize| decode(self.texture.pixels()[(pz * width + px) * 4 + c]);
         let (fx, fz) = (x.fraction, z.fraction);
-        std::array::from_fn(|c| {
-            (texel(x.low, z.low, c) * (1. - fx) + texel(x.high, z.low, c) * fx) * (1. - fz)
-                + (texel(x.low, z.high, c) * (1. - fx) + texel(x.high, z.high, c) * fx) * fz
-        })
+        (texel(x.low, z.low) * (1. - fx) + texel(x.high, z.low) * fx) * (1. - fz)
+            + (texel(x.low, z.high) * (1. - fx) + texel(x.high, z.high) * fx) * fz
     }
 
     pub(super) fn sample_data(&self, x: usize, z: usize) -> [f32; 3] {
         self.sample_with(x, z, |byte| f32::from(byte) / 255.)
+    }
+
+    pub(super) fn sample_data_red(&self, x: usize, z: usize) -> f32 {
+        self.sample_channel(x, z, 0, &(|byte| f32::from(byte) / 255.))
     }
 
     fn sample_color(&self, x: usize, z: usize, linear: &[f32; 256]) -> [f32; 3] {

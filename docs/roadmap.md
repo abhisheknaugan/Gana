@@ -1509,3 +1509,4 @@ Layered color baking also retains wrapped sampling coordinates across rows.
 Normal and roughness bakes now reuse the same coordinate sampling. T04
 representative editing qualification remains open.
 Layered terrain bakes share precomputed paint-weight grid coordinates.
+Roughness baking samples only its required source channel under T04.

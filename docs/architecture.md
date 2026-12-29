@@ -4024,3 +4024,8 @@ weight corners once. Tests compare interpolated float bits against the direct
 calculation and compare complete baked outputs. Synthetic Windows release
 tests measured 4.03 ms versus 2.15 ms for color and 17.06 ms versus 3.71 ms for
 normals, including sampler setup. Full editor stroke latency remains unmeasured.
+
+Roughness baking samples only the red source channel, which supplies the packed
+roughness value. The normal path still samples all three channels. A synthetic
+Windows release bake of 256 by 256 pixels measured 2.84 to 2.90 ms for three
+channels and 1.58 to 1.65 ms for red only over three runs. The baked bytes matched.

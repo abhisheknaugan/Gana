@@ -51,7 +51,15 @@ impl MapBake {
             normals,
             rows,
             pixels,
-            |layer, x, z| self.maps[layer].as_ref().map(|map| map.sample_data(x, z)),
+            |layer, x, z| {
+                self.maps[layer].as_ref().map(|map| {
+                    if normals {
+                        map.sample_data(x, z)
+                    } else {
+                        [map.sample_data_red(x, z), 0., 0.]
+                    }
+                })
+            },
         );
     }
 }
@@ -105,6 +113,42 @@ fn bake_rows_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual roughness channel sampling timing"]
+    fn benchmark_roughness_channel_sampling() {
+        use std::time::Instant;
+        let maps: Maps = std::array::from_fn(|layer| {
+            let pixels = (0..128 * 256 * 4)
+                .map(|i| ((i * 31 + layer * 17) % 256) as u8)
+                .collect();
+            Some(Arc::new(Texture::new(128, 256, pixels).unwrap()))
+        });
+        let weights = vec![[80, 70, 65, 40]; 64 * 64];
+        let side = super::super::layers::PREVIEW_SIDE;
+        let grid = super::super::layers::WeightSampler::new(64, 64);
+        let sampler = MapBake::new(&maps, 4);
+        let start = Instant::now();
+        let mut expected = Vec::new();
+        bake_rows_with(
+            |x, z| grid.sample(Some(&weights), x, z),
+            false,
+            0..side,
+            &mut expected,
+            |layer, x, z| {
+                sampler.maps[layer]
+                    .as_ref()
+                    .map(|map| map.sample_data(x, z))
+            },
+        );
+        let all_channels = start.elapsed();
+        let start = Instant::now();
+        let mut actual = Vec::new();
+        sampler.bake_rows(Some(&weights), &grid, false, 0..side, &mut actual);
+        let red_only = start.elapsed();
+        assert_eq!(actual, expected);
+        eprintln!("256 by 256 roughness bake, debug assertions {}: all channels {all_channels:?}, red only {red_only:?}", cfg!(debug_assertions));
+    }
 
     #[test]
     #[ignore = "manual terrain data map bake timing"]
