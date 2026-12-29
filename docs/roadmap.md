@@ -1,5 +1,8 @@
 # Development roadmap
 
+Editor directional shadows now respect base-texture cutouts and blended
+material runs on ordinary and instanced meshes. GPU readback covers both paths.
+
 Editor cascade depth bounds now snap outward to reduce shadow map rebuilds
 during small camera movements along the light axis. Projection reuse is covered
 by the [shadow evidence](engineering-evidence/runtime-shadow-cascades.md).

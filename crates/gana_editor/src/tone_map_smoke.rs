@@ -2357,6 +2357,167 @@ fn expected_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Exercise the editor's ordinary and instanced alpha-tested shadow draws.
+unsafe fn editor_shadow_cutout_smoke(target: &mut GlHdrTarget) -> Result<(), String> {
+    use crate::{instancing, mesh_buffer, native::*, normal_preview, render};
+    use gana_core::Affine;
+
+    const WIDTH: i32 = 32;
+    const HEIGHT: i32 = 16;
+    target.resize(WIDTH as u32, HEIGHT as u32)?;
+    let image = Texture::new(2, 1, vec![255, 255, 255, 0, 255, 255, 255, 255])?;
+    let mesh = Mesh::new(
+        vec![
+            [-0.9, -0.9, 0.],
+            [0.9, -0.9, 0.],
+            [0.9, 0.9, 0.],
+            [-0.9, 0.9, 0.],
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+    )?
+    .with_materials(vec![Material::default()], vec![0, 0])?
+    .with_textures(
+        vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        vec![image],
+        vec![Some(0)],
+    )?;
+    let asset = MeshAsset::new("Shadow cutout".into(), mesh)?;
+    let mixed = Mesh::new(
+        vec![
+            [-0.9, -0.9, 0.],
+            [0., -0.9, 0.],
+            [0., 0.9, 0.],
+            [-0.9, 0.9, 0.],
+            [0., -0.9, 0.],
+            [0.9, -0.9, 0.],
+            [0.9, 0.9, 0.],
+            [0., 0.9, 0.],
+        ],
+        vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]],
+    )?
+    .with_materials(
+        vec![
+            Material::default(),
+            Material {
+                base_color: [1., 1., 1., 0.5],
+                ..Default::default()
+            },
+        ],
+        vec![0, 0, 1, 1],
+    )?;
+    let mixed = MeshAsset::new("Mixed shadow materials".into(), mixed)?;
+    let (buffers, runs) =
+        mesh_buffer::prepare(asset.id, &asset.mesh).ok_or("Shadow cutout mesh upload failed")?;
+    let worlds = [-0.5, 0.5].map(|x| {
+        Affine::from_transform(&Transform {
+            position: [x, 0., 0.],
+            scale: [0.5, 1., 1.],
+            ..Default::default()
+        })
+    });
+    let instances = instancing::upload((asset.id, None, usize::MAX, true), &worlds)
+        .ok_or("Shadow cutout instance upload failed")?;
+    unsafe {
+        glMatrixMode(0x1701);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(0x1700);
+        glPushMatrix();
+        glLoadIdentity();
+        for state in [0x0b71, 0x0b44, 0x0be2, 0x0c11, 0x0b90] {
+            glDisable(state);
+        }
+        glColorMask(1, 1, 1, 1);
+    }
+    let result = (|| {
+        let mut samples = [[0u8; 4]; 4];
+        for (case, (instanced, opacity)) in [(false, 1.), (true, 1.), (false, 0.5), (true, 0.5)]
+            .into_iter()
+            .enumerate()
+        {
+            target.begin()?;
+            unsafe {
+                glClearColor(0., 0., 0., 0.);
+                glClear(0x4000 | 0x0100);
+            }
+            let material = Some(Material {
+                base_color: [1., 1., 1., opacity],
+                ..Default::default()
+            });
+            if instanced {
+                for &run in runs.iter() {
+                    if !render::shadow_depth_material(&asset, material, run.slot, true, false) {
+                        return Err("Instanced shadow depth shader unavailable".into());
+                    }
+                    instancing::draw_shadow(buffers, instances, run, worlds.len());
+                }
+                normal_preview::disable();
+            } else {
+                for world in worlds {
+                    unsafe {
+                        glPushMatrix();
+                        glMultMatrixf(world.matrix().as_ptr());
+                    }
+                    render::shadow_depth_mesh(&asset, material, false);
+                    unsafe {
+                        glPopMatrix();
+                    }
+                }
+            }
+            for (i, x) in [4, 12, 20, 28].into_iter().enumerate() {
+                let mut rgba = [0u8; 4];
+                unsafe {
+                    glReadPixels(x, 8, 1, 1, 0x1908, 0x1401, rgba.as_mut_ptr().cast());
+                }
+                samples[case][i] = rgba[0];
+            }
+            target.end([WIDTH as u32, HEIGHT as u32])?;
+        }
+        if samples[0] != samples[1]
+            || samples[2] != samples[3]
+            || samples[0] != [0, 255, 0, 255]
+            || samples[2] != [0; 4]
+        {
+            return Err(format!("Editor shadow cutout mismatch: {samples:?}"));
+        }
+        target.begin()?;
+        unsafe {
+            glClearColor(0., 0., 0., 0.);
+            glClear(0x4000 | 0x0100);
+        }
+        render::shadow_depth_mesh(&mixed, None, false);
+        let mut mixed_samples = [[0u8; 4]; 2];
+        for (i, x) in [8, 24].into_iter().enumerate() {
+            unsafe {
+                glReadPixels(
+                    x,
+                    8,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    mixed_samples[i].as_mut_ptr().cast(),
+                );
+            }
+        }
+        target.end([WIDTH as u32, HEIGHT as u32])?;
+        if mixed_samples[0][0] != 255 || mixed_samples[1][0] != 0 {
+            return Err(format!("Mixed shadow material mismatch: {mixed_samples:?}"));
+        }
+        println!("Editor shadow cutouts and blended opacity verified: {samples:?}");
+        Ok(())
+    })();
+    unsafe {
+        glMatrixMode(0x1700);
+        glPopMatrix();
+        glMatrixMode(0x1701);
+        glPopMatrix();
+        glMatrixMode(0x1700);
+        glEnable(0x0b71);
+    }
+    result
+}
+
 /// Compare shadow filtering and cascade selection in both HDR renderers.
 unsafe fn editor_shadow_parity_smoke(
     target: &mut GlHdrTarget,
@@ -2900,6 +3061,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     unsafe { material_response_smoke(&mut target, material_api)? };
     unsafe { editor_material_parity_smoke(&mut target, material_api)? };
     unsafe { editor_shadow_parity_smoke(&mut target, material_api)? };
+    unsafe { editor_shadow_cutout_smoke(&mut target)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(

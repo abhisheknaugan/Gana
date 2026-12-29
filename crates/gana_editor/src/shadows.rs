@@ -146,6 +146,15 @@ fn projected_bounds(transform: Affine, [lo, hi]: [[f32; 3]; 2], axes: [V3; 3]) -
 
 type Caster = ([[f32; 3]; 2], Affine);
 
+/// Mixed-material meshes can contain both opaque and blended runs.
+/// The depth shader rejects blended runs individually.
+pub(crate) fn shadow_caster(object: &gana_core::SceneObject) -> bool {
+    object.material.map_or(
+        object.mesh != Some(gana_core::water_mesh_id()),
+        |material| material.base_color[3] >= 1.,
+    )
+}
+
 fn fit_with_axes(
     scene: &Scene,
     transforms: &[Affine],
@@ -157,7 +166,7 @@ fn fit_with_axes(
     let assets: HashMap<_, _> = scene.assets.iter().map(|a| (a.id, a)).collect();
     for (object, transform) in scene.objects.iter().zip(transforms) {
         let asset = object.mesh.and_then(|id| assets.get(&id).copied());
-        if crate::render::transparent_object(object, asset) {
+        if !shadow_caster(object) {
             continue;
         }
         let bounds = asset
@@ -287,7 +296,7 @@ fn cascade_clip_with_axes(
     let mut zhi = axes[2].dot(center) + radius;
     for (object, transform) in scene.objects.iter().zip(transforms) {
         let asset = object.mesh.and_then(|id| assets.get(&id).copied());
-        if crate::render::transparent_object(object, asset) {
+        if !shadow_caster(object) {
             continue;
         }
         let bounds = asset

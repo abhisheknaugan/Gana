@@ -180,6 +180,7 @@ fn pack(worlds: &[Affine]) -> Option<Vec<f32>> {
 }
 
 /// Preserve first-seen order and allocate member lists only for repeated meshes.
+#[cfg(test)]
 pub fn groups<'a>(
     objects: impl Iterator<Item = (usize, &'a MeshAsset)>,
 ) -> Vec<(&'a MeshAsset, Vec<usize>)> {

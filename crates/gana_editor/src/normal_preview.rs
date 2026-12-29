@@ -63,8 +63,10 @@ const DEPTH_FRAGMENT: &str = r#"
 #version 330 compatibility
 uniform sampler2D base_map;
 uniform float alpha_cutoff;
+uniform vec4 base_color;
 varying vec2 uv;
 void main() {
+    if (base_color.a < 1.0) discard;
     if (alpha_cutoff > 0.0 && texture2D(base_map, uv).a < alpha_cutoff) discard;
     gl_FragColor = vec4(1.0);
 }
@@ -1401,6 +1403,22 @@ pub fn set_alpha_cutoff(instanced: bool, depth: bool, cutoff: f32) {
         if let Some(Some(api)) = cell.borrow().as_ref() {
             unsafe {
                 (api.uniform1f)(api.alpha_cutoff, cutoff);
+            }
+        }
+    });
+}
+
+/// Apply the source material's opacity to the directional depth program.
+pub fn set_depth_opacity(instanced: bool, opacity: f32) {
+    let cell = if instanced {
+        &DEPTH_API
+    } else {
+        &DEPTH_SINGLE_API
+    };
+    cell.with(|cell| {
+        if let Some(Some(api)) = cell.borrow().as_ref() {
+            unsafe {
+                (api.uniform4f)(api.base_color, 1., 1., 1., opacity);
             }
         }
     });

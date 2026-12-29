@@ -1672,11 +1672,12 @@ fn depth_mesh(asset: &gana_core::MeshAsset) {
     }
 }
 
-fn vegetation_depth_material(
+pub(crate) fn shadow_depth_material(
     asset: &gana_core::MeshAsset,
     material: Option<Material>,
     slot: Option<u32>,
     instanced: bool,
+    vegetation: bool,
 ) -> bool {
     let surface = gana_runtime::resolve_render_surface(&asset.mesh, slot, material);
     let base = material_texture_id(
@@ -1692,20 +1693,28 @@ fn vegetation_depth_material(
         normal_preview::enable_depth_single()
     };
     let virtual_base = enabled && bind_virtual_maps(asset.id, slot, instanced, true);
+    if enabled {
+        normal_preview::set_depth_opacity(instanced, surface.material.base_color[3]);
+    }
     if enabled
         && (base.is_some() || virtual_base)
         && surface.material.base_color[3] >= 1.
-        && !VEGETATION_DEPTH_CUTOUTS_DISABLED.get()
+        && !(vegetation && VEGETATION_DEPTH_CUTOUTS_DISABLED.get())
     {
         normal_preview::set_alpha_cutoff(instanced, true, 0.5);
     }
     enabled
 }
 
-fn vegetation_depth_mesh(asset: &gana_core::MeshAsset, material: Option<Material>) {
+pub(crate) fn shadow_depth_mesh(
+    asset: &gana_core::MeshAsset,
+    material: Option<Material>,
+    vegetation: bool,
+) {
     if let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) {
         for &run in runs.iter() {
-            if !vegetation_depth_material(asset, material, run.slot, false) {
+            if !shadow_depth_material(asset, material, run.slot, false, vegetation) {
+                normal_preview::disable();
                 bind_texture(None);
                 depth_mesh(asset);
                 return;
@@ -1723,7 +1732,8 @@ fn vegetation_depth_mesh(asset: &gana_core::MeshAsset, material: Option<Material
                     }
                 }
                 normal_preview::disable();
-                if !vegetation_depth_material(asset, material, slot, false) {
+                if !shadow_depth_material(asset, material, slot, false, vegetation) {
+                    normal_preview::disable();
                     bind_texture(None);
                     depth_mesh(asset);
                     return;
@@ -1762,52 +1772,56 @@ fn shadow_geometry_tiles(
 ) {
     instancing::begin_shadow_pass();
     let assets: HashMap<_, _> = e.render_scene().assets.iter().map(|a| (a.id, a)).collect();
-    let groups = instancing::groups(e.render_scene().objects.iter().enumerate().filter_map(
-        |(i, o)| {
-            if terrain.contains_key(&i)
-                || !object_visible(e, o.id)
-                || hlod.is_some_and(|h| h.hidden.contains(&o.id))
-            {
-                return None;
-            }
-            let asset = match o.mesh {
-                Some(id) => *assets.get(&id)?,
-                None => cube_asset(),
-            };
-            if transparent_object(o, Some(asset)) {
-                return None;
-            }
-            shadows::intersects(clip, asset.mesh.bounds(), transforms[i]).then_some((i, asset))
-        },
-    ));
+    let groups =
+        instancing::material_groups(e.render_scene().objects.iter().enumerate().filter_map(
+            |(i, o)| {
+                if terrain.contains_key(&i)
+                    || !object_visible(e, o.id)
+                    || hlod.is_some_and(|h| h.hidden.contains(&o.id))
+                {
+                    return None;
+                }
+                let asset = match o.mesh {
+                    Some(id) => *assets.get(&id)?,
+                    None => cube_asset(),
+                };
+                if !shadows::shadow_caster(o) {
+                    return None;
+                }
+                shadows::intersects(clip, asset.mesh.bounds(), transforms[i])
+                    .then_some((i, asset, o.material))
+            },
+        ));
     let mut drawn = vec![false; transforms.len()];
     for (asset, indices) in groups {
         for (number, chunk) in indices.chunks(instancing::MAX_INSTANCES).enumerate() {
             if chunk.len() < 2 {
                 continue;
             }
-            let Some((buffers, _)) = mesh_buffer::prepare(asset.id, &asset.mesh) else {
+            let Some((buffers, runs)) = mesh_buffer::prepare(asset.id, &asset.mesh) else {
                 continue;
             };
             let worlds: Vec<_> = chunk.iter().map(|&i| transforms[i]).collect();
-            let Some(instances) = instancing::upload((asset.id, None, number, true), &worlds)
+            let material = e.render_scene().objects[chunk[0]].material;
+            let material_key = material.map(|m| m.all_factors().map(f32::to_bits));
+            let Some(instances) =
+                instancing::upload((asset.id, material_key, number, true), &worlds)
             else {
                 continue;
             };
-            if !normal_preview::enable_depth_instances() {
+            let mut complete = true;
+            for &run in runs.iter() {
+                if !shadow_depth_material(asset, material, run.slot, true, false) {
+                    complete = false;
+                    break;
+                }
+                instancing::draw_shadow(buffers, instances, run, chunk.len());
+            }
+            normal_preview::disable();
+            bind_texture(None);
+            if !complete {
                 continue;
             }
-            instancing::draw_shadow(
-                buffers,
-                instances,
-                mesh_buffer::Run {
-                    slot: None,
-                    first: 0,
-                    count: (asset.mesh.triangles().len() * 3) as i32,
-                },
-                chunk.len(),
-            );
-            normal_preview::disable();
             for &i in chunk {
                 drawn[i] = true;
             }
@@ -1827,7 +1841,7 @@ fn shadow_geometry_tiles(
             }
             for tile in tiles {
                 if shadows::intersects(clip, tile.mesh.bounds(), *transform) {
-                    depth_mesh(tile);
+                    shadow_depth_mesh(tile, object.material, false);
                     TERRAIN_SHADOW_DRAWS.with(|count| count.set(count.get() + 1));
                 }
             }
@@ -1837,7 +1851,7 @@ fn shadow_geometry_tiles(
             continue;
         }
         let asset = object.mesh.and_then(|id| assets.get(&id).copied());
-        if transparent_object(object, asset) {
+        if !shadows::shadow_caster(object) {
             continue;
         }
         let bounds = asset.map_or([[-0.5; 3], [0.5; 3]], |a| a.mesh.bounds());
@@ -1849,7 +1863,7 @@ fn shadow_geometry_tiles(
             glMultMatrixf(transform.matrix().as_ptr());
         }
         if let Some(asset) = asset {
-            depth_mesh(asset);
+            shadow_depth_mesh(asset, object.material, false);
         } else {
             unsafe {
                 glBegin(QUADS);
@@ -1879,7 +1893,7 @@ fn shadow_geometry_tiles(
                 glPushMatrix();
                 glMultMatrixf(proxy.transform.matrix().as_ptr());
             }
-            depth_mesh(asset);
+            shadow_depth_mesh(asset, None, false);
             unsafe {
                 glPopMatrix();
             }
@@ -1908,7 +1922,7 @@ fn shadow_geometry_tiles(
                     if normal_preview::enable_depth_instances() {
                         normal_preview::disable();
                         for &run in runs.iter() {
-                            if vegetation_depth_material(asset, batch.material, run.slot, true) {
+                            if shadow_depth_material(asset, batch.material, run.slot, true, true) {
                                 instancing::draw_shadow(buffers, instances, run, worlds.len());
                             }
                         }
@@ -1923,13 +1937,15 @@ fn shadow_geometry_tiles(
                     glPushMatrix();
                     glMultMatrixf(world.matrix().as_ptr());
                 }
-                vegetation_depth_mesh(asset, batch.material);
+                shadow_depth_mesh(asset, batch.material, true);
                 unsafe {
                     glPopMatrix();
                 }
             }
         }
     }
+    normal_preview::disable();
+    bind_texture(None);
 }
 
 fn bind_mesh_material(

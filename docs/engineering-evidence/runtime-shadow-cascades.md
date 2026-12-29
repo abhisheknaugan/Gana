@@ -71,6 +71,11 @@ readback checks. The exported player package smoke test also exercises the
 runtime shadow cache and virtual texture path.
 
 The local Windows GPU smoke and exported player package smoke passed.
+The editor shadow path now samples base-color alpha for ordinary meshes,
+terrain tiles and HLOD proxies as well as vegetation. Instanced draws retain
+material overrides and submit each material run. Blended runs are discarded
+individually by the depth shader. The GPU smoke checks single and instanced
+cutouts and blended opacity, including a mixed-material mesh.
 The editor GPU smoke also compares five shadow configurations against the
 runtime using a sloped receiver and distinct synthetic cascade depth maps.
 It checks linear HDR pixels, transition ranges, map borders and a single-map
