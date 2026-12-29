@@ -3905,3 +3905,17 @@ rotating the shadow grid. All cascades share the same frame. Static projection
 helpers remain available for callers without animation state. Abrupt opposite
 directions preserve the previous roll where possible. Invalid directions leave
 the frame unchanged. Shadow cache keys include the transported axes.
+
+The editor terrain seam preview advances capture, alignment, pair validation,
+finalization, normal samples and publication under shared per-frame budgets.
+Height edits cancel affected jobs and retain the last published border normals
+until replacement data is ready. Placement changes clear the preview cache.
+Invalid seams discard the affected published result. Terrain placement discovery
+still runs synchronously when the scene changes. The aligned terrain path keeps
+its existing transform and selection constraints.
+
+A synthetic four-tile, 257 by 257 heightfield timing test compares unlimited
+and default editor seam budgets. Three Windows debug runs measured 2.24 to
+2.31 ms for the longest unlimited update and 0.90 to 0.91 ms for the longest
+of three budgeted updates. This includes scene discovery. These timings are
+local CPU measurements and do not establish a frame-time guarantee.

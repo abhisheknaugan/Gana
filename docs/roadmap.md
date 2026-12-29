@@ -1475,3 +1475,7 @@ The Windows player now captures opaque color and depth for water refraction,
 absorption, approximate shore foam and screen-space reflections. The reflection
 path has a configurable trace budget and environment fallback. Representative
 GPU qualification and moving-camera visual review remain open under R06.
+
+Editor terrain seam previews now process normal generation in bounded steps.
+The T01 and T03 goals still require representative large-world visual and
+performance qualification.

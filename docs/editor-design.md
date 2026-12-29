@@ -426,3 +426,8 @@ Export World writes a new world directory with verified virtual texture
 products from the open scene bundle or project content folder. Export fails
 without publishing the destination if a required product is missing or invalid.
 Streamed world preview virtual page rendering remains open.
+
+Aligned terrain border normals update progressively while editing. The viewport
+keeps the previous published border during a rebuild and replaces it when the
+new result is ready. Mismatched heights require seam repair before shared
+normals can be generated.
