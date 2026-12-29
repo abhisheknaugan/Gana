@@ -1482,3 +1482,6 @@ performance qualification.
 
 Editor terrain neighbor discovery now uses a bounds hierarchy for placement
 changes. The T01 large-world qualification remains open.
+
+Large editor terrain placement changes now use cancellable background neighbor
+discovery. Scene scanning and representative T01 qualification remain open.

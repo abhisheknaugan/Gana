@@ -4,6 +4,10 @@ use gana_core::{
     TerrainSeamNormalSets, TerrainSeamPublisher, TerrainSeamSetup,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc, Arc, Condvar, Mutex,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Placement {
@@ -59,7 +63,10 @@ struct TileIndex {
 }
 
 impl TileIndex {
-    fn build(tiles: &mut [TileBounds]) -> Self {
+    fn build(tiles: &mut [TileBounds], cancelled: &impl Fn() -> bool) -> Option<Self> {
+        if cancelled() {
+            return None;
+        }
         let lo =
             std::array::from_fn(|i| tiles.iter().map(|t| t.lo[i]).fold(f64::INFINITY, f64::min));
         let hi = std::array::from_fn(|i| {
@@ -69,12 +76,12 @@ impl TileIndex {
                 .fold(f64::NEG_INFINITY, f64::max)
         });
         if tiles.len() <= 8 {
-            return Self {
+            return Some(Self {
                 lo,
                 hi,
                 children: None,
                 leaves: tiles.to_vec(),
-            };
+            });
         }
         let axis = usize::from(hi[1] - lo[1] > hi[0] - lo[0]);
         let mid = tiles.len() / 2;
@@ -84,12 +91,15 @@ impl TileIndex {
                 .then(a.id.cmp(&b.id))
         });
         let (left, right) = tiles.split_at_mut(mid);
-        Self {
+        Some(Self {
             lo,
             hi,
-            children: Some(Box::new([Self::build(left), Self::build(right)])),
+            children: Some(Box::new([
+                Self::build(left, cancelled)?,
+                Self::build(right, cancelled)?,
+            ])),
             leaves: Vec::new(),
-        }
+        })
     }
 
     fn query(&self, tile: TileBounds, spacing: f64, visit: &mut impl FnMut(u64)) {
@@ -116,8 +126,20 @@ impl TileIndex {
 }
 
 fn discover_neighbors(placements: &BTreeMap<u64, Placement>) -> BTreeMap<u64, Vec<u64>> {
+    discover_neighbors_cancellable(placements, || false).unwrap()
+}
+
+type Neighbors = BTreeMap<u64, Vec<u64>>;
+
+fn discover_neighbors_cancellable(
+    placements: &BTreeMap<u64, Placement>,
+    cancelled: impl Fn() -> bool,
+) -> Option<Neighbors> {
     let mut groups: BTreeMap<u32, Vec<TileBounds>> = BTreeMap::new();
     for (&id, placement) in placements {
+        if cancelled() {
+            return None;
+        }
         groups
             .entry(placement.spacing)
             .or_default()
@@ -125,9 +147,12 @@ fn discover_neighbors(placements: &BTreeMap<u64, Placement>) -> BTreeMap<u64, Ve
     }
     let mut neighbors: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for (spacing, mut tiles) in groups {
-        let index = TileIndex::build(&mut tiles);
+        let index = TileIndex::build(&mut tiles, &cancelled)?;
         let spacing = f64::from(f32::from_bits(spacing));
         for tile in tiles {
+            if cancelled() {
+                return None;
+            }
             index.query(tile, spacing, &mut |other| {
                 neighbors.entry(tile.id).or_default().push(other);
                 neighbors.entry(other).or_default().push(tile.id);
@@ -137,7 +162,91 @@ fn discover_neighbors(placements: &BTreeMap<u64, Placement>) -> BTreeMap<u64, Ve
     for ids in neighbors.values_mut() {
         ids.sort_unstable();
     }
-    neighbors
+    Some(neighbors)
+}
+
+#[derive(Default)]
+struct DiscoveryRequest {
+    pending: Option<(u64, Arc<BTreeMap<u64, Placement>>)>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct DiscoveryShared {
+    generation: AtomicU64,
+    request: Mutex<DiscoveryRequest>,
+    ready: Condvar,
+}
+
+/// One worker handles the latest placement snapshot. Older requests are cancelled.
+struct DiscoveryWorker {
+    shared: Arc<DiscoveryShared>,
+    results: mpsc::Receiver<(u64, Neighbors)>,
+}
+
+impl DiscoveryWorker {
+    fn start() -> std::io::Result<Self> {
+        let shared = Arc::new(DiscoveryShared::default());
+        let worker = shared.clone();
+        let (send, results) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("terrain-neighbors".into())
+            .spawn(move || loop {
+                let mut request = worker.request.lock().unwrap();
+                while request.pending.is_none() && !request.closed {
+                    request = worker.ready.wait(request).unwrap();
+                }
+                if request.closed {
+                    break;
+                }
+                let (generation, placements) = request.pending.take().unwrap();
+                drop(request);
+                let cancelled = || worker.generation.load(Ordering::Acquire) != generation;
+                if let Some(neighbors) = discover_neighbors_cancellable(&placements, cancelled) {
+                    if !cancelled() && send.send((generation, neighbors)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self { shared, results })
+    }
+
+    fn request(&self, placements: Option<Arc<BTreeMap<u64, Placement>>>) {
+        let mut request = self.shared.request.lock().unwrap();
+        let generation = self
+            .shared
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        request.pending = placements.map(|p| (generation, p));
+        self.shared.ready.notify_one();
+    }
+
+    fn latest(&self) -> Result<Option<Neighbors>, mpsc::TryRecvError> {
+        let generation = self.shared.generation.load(Ordering::Acquire);
+        let mut latest = None;
+        loop {
+            match self.results.try_recv() {
+                Ok((g, n)) => {
+                    if g == generation {
+                        latest = Some(n);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(latest),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for DiscoveryWorker {
+    fn drop(&mut self) {
+        let mut request = self.shared.request.lock().unwrap();
+        request.closed = true;
+        request.pending = None;
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
+        self.shared.ready.notify_one();
+    }
 }
 
 struct SeamBudget {
@@ -243,12 +352,13 @@ impl SeamJob {
 
 #[derive(Default)]
 pub struct TerrainSeamPreview {
-    placements: BTreeMap<u64, Placement>,
+    placements: Arc<BTreeMap<u64, Placement>>,
     heights: BTreeMap<u64, TerrainHeightSnapshot>,
     neighbors: BTreeMap<u64, Vec<u64>>,
     normals: BTreeMap<u64, TerrainEdgeNormalSet>,
     pending: BTreeSet<u64>,
     jobs: BTreeMap<u64, SeamJob>,
+    discovery: Option<DiscoveryWorker>,
 }
 
 impl TerrainSeamPreview {
@@ -293,15 +403,41 @@ impl TerrainSeamPreview {
             );
             tiles.insert(object.id, (object, field));
         }
-        if placements != self.placements {
+        if placements != *self.placements {
+            let placements = Arc::new(placements);
             self.neighbors.clear();
             self.normals.clear();
             self.pending.clear();
             self.jobs.clear();
             self.heights.clear();
-            self.neighbors = discover_neighbors(&placements);
-            self.pending.extend(self.neighbors.keys().copied());
+            let asynchronous = placements.len() >= 128;
+            if asynchronous && self.discovery.is_none() {
+                self.discovery = DiscoveryWorker::start().ok();
+            }
+            if let Some(worker) = self.discovery.as_ref().filter(|_| asynchronous) {
+                worker.request(Some(placements.clone()));
+            } else {
+                if let Some(worker) = &self.discovery {
+                    worker.request(None);
+                }
+                self.neighbors = discover_neighbors(&placements);
+                self.pending.extend(self.neighbors.keys().copied());
+            }
             self.placements = placements;
+        }
+        if let Some(worker) = &self.discovery {
+            match worker.latest() {
+                Ok(Some(neighbors)) => {
+                    self.neighbors = neighbors;
+                    self.pending.extend(self.neighbors.keys().copied());
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    self.discovery = None;
+                    self.neighbors = discover_neighbors(&self.placements);
+                    self.pending.extend(self.neighbors.keys().copied());
+                }
+            }
         }
         let changed: Vec<_> = tiles
             .iter()
@@ -382,6 +518,41 @@ impl TerrainSeamPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_preview_discards_obsolete_discovery_and_publishes_latest() {
+        use std::time::{Duration, Instant};
+        let map = gana_core::TiledHeightmap::decode(b"P5\n3 3\n255\n\0\0\0\0\0\0\0\0\0").unwrap();
+        let mut scene = Scene::default();
+        scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let template = scene.objects[0].clone();
+        scene.objects = (0..160)
+            .map(|i| {
+                let mut object = template.clone();
+                object.id = i + 1;
+                object.transform.position = [i as f32 * 2., 0., 0.];
+                object
+            })
+            .collect();
+        let visible = BTreeSet::new();
+        let mut preview = TerrainSeamPreview::default();
+        preview.update(&scene, &visible);
+        assert!(preview.discovery.is_some());
+        scene.objects[80].transform.position[2] = 20.;
+        preview.update(&scene, &visible);
+        let expected = discover_neighbors(&preview.placements);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while preview.neighbors != expected {
+            assert!(Instant::now() < deadline, "discovery did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+            preview.update(&scene, &visible);
+        }
+        assert!(!preview.neighbors.contains_key(&81));
+        assert!(discover_neighbors_cancellable(&preview.placements, || true).is_none());
+        scene.objects.truncate(2);
+        preview.update(&scene, &visible);
+        assert_eq!(preview.neighbors, discover_neighbors(&preview.placements));
+    }
 
     fn placement(x: f32, z: f32, dimensions: [usize; 2], spacing: f32) -> Placement {
         Placement {

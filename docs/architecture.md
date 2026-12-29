@@ -3910,9 +3910,7 @@ The editor terrain seam preview advances capture, alignment, pair validation,
 finalization, normal samples and publication under shared per-frame budgets.
 Height edits cancel affected jobs and retain the last published border normals
 until replacement data is ready. Placement changes clear the preview cache.
-Invalid seams discard the affected published result. Terrain placement discovery
-still runs synchronously when the scene changes. The aligned terrain path keeps
-its existing transform and selection constraints.
+Invalid seams discard the affected published result. The aligned terrain path keeps its existing transform and selection constraints.
 
 A synthetic four-tile, 257 by 257 heightfield timing test compares unlimited
 and default editor seam budgets. Three Windows debug runs measured 2.24 to
@@ -3926,4 +3924,11 @@ alignment and touching edges. The hierarchy is discarded after discovery.
 A synthetic Windows debug test with 4096 vertically arranged tiles measured
 30.6 to 30.9 ms for the previous X sweep and 10.8 to 11.1 ms for indexed
 discovery over three runs. Dense overlapping bounds can still require many
-candidate checks. Placement discovery remains synchronous.
+candidate checks.
+
+For 128 or more placements, editor terrain neighbor discovery runs on a single
+worker using an immutable shared placement snapshot. New requests cancel older
+work and replace the pending request. Results are accepted only for the
+current generation. Small scenes and worker startup or failure fall back to
+synchronous discovery. Scene scanning and snapshot construction remain on the
+editor thread.
