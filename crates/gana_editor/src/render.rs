@@ -31,6 +31,7 @@ thread_local! {
     static SOFT_PARTICLE_TEXTURE: Cell<u32> = const { Cell::new(0) };
     static PARTICLE_VIEW: RefCell<crate::particle_view::ParticleView> = RefCell::new(Default::default());
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
+    static ANISOTROPY: RefCell<gana_runtime::GlAnisotropy> = RefCell::new(Default::default());
     static TERRAIN_TEXTURES: RefCell<HashMap<u64, Vec<gana_core::Texture>>> = RefCell::new(HashMap::new());
     static TERRAIN_EDIT_TEXTURES: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
     static TEXTURE_REUSES: Cell<usize> = const { Cell::new(0) };
@@ -55,6 +56,18 @@ thread_local! {
     static LIGHT_HISTORY: RefCell<(LightSelection, LightSelection)> = RefCell::new(Default::default());
     static VIRTUAL_PREVIEW: RefCell<crate::virtual_texture_preview::VirtualTexturePreview> = Default::default();
     static VIRTUAL_VIEWPORT: RefCell<crate::virtual_texture_viewport::VirtualTextureViewport> = Default::default();
+}
+
+fn material_anisotropy() -> bool {
+    ANISOTROPY.with(|state| {
+        match unsafe { state.borrow_mut().apply(glTexParameteri, glGetError) } {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("Material texture filtering failed: {error}");
+                false
+            }
+        }
+    })
 }
 
 pub fn vegetation_pending() -> bool {
@@ -835,6 +848,12 @@ pub(crate) fn texture_resource_id(
                         texture.pixels().as_ptr().cast(),
                     );
                 }
+                if !material_anisotropy() {
+                    unsafe {
+                        glDeleteTextures(1, &id);
+                    }
+                    return None;
+                }
                 cache.insert(
                     key,
                     GpuTexture {
@@ -874,6 +893,12 @@ pub(crate) fn texture_resource_id(
                 for (level, mip) in levels.iter().enumerate().skip(base) {
                     upload_mip(level, mip, usage);
                 }
+            }
+            if !material_anisotropy() {
+                unsafe {
+                    glDeleteTextures(1, &id);
+                }
+                return None;
             }
             cache.insert(
                 key,
@@ -1009,6 +1034,7 @@ pub fn shutdown() {
             }
         }
     });
+    ANISOTROPY.with(|state| *state.borrow_mut() = Default::default());
     TERRAIN_TEXTURES.with(|versions| versions.borrow_mut().clear());
     TERRAIN_EDIT_TEXTURES.with(|ids| ids.borrow_mut().clear());
 }

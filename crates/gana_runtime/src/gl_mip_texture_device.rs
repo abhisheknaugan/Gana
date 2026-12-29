@@ -19,6 +19,7 @@ struct Entry {
 /// The budget covers steady-state RGBA payload, excluding driver overhead.
 pub struct GlMipTextureDevice {
     api: GlTextureApi,
+    anisotropy: crate::GlAnisotropy,
     entries: BTreeMap<TextureMip, Entry>,
     bytes: usize,
     budget: usize,
@@ -32,6 +33,7 @@ impl GlMipTextureDevice {
     pub unsafe fn new(api: GlTextureApi, budget: usize) -> Self {
         Self {
             api,
+            anisotropy: Default::default(),
             entries: BTreeMap::new(),
             bytes: 0,
             budget,
@@ -106,7 +108,6 @@ impl GlMipTextureDevice {
                 (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2601);
                 (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x2901);
                 (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x2901);
-                (self.api.bind_texture)(TEXTURE_2D, 0);
             },
         );
         let error = unsafe { (self.api.get_error)() };
@@ -115,6 +116,26 @@ impl GlMipTextureDevice {
                 (self.api.delete_textures)(1, &name);
             }
             return Err(format!("OpenGL mip upload error 0x{error:04x}"));
+        }
+        let filtering = unsafe {
+            self.anisotropy
+                .apply(self.api.tex_parameter_i, self.api.get_error)
+        };
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        if let Err(error) = filtering {
+            unsafe {
+                (self.api.delete_textures)(1, &name);
+            }
+            return Err(error);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            unsafe {
+                (self.api.delete_textures)(1, &name);
+            }
+            return Err(format!("OpenGL mip filtering error 0x{error:04x}"));
         }
         for key in removed {
             self.remove(key);

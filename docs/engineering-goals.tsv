@@ -22,7 +22,7 @@ A03	assets	Incremental dependency rebuild	Change one source and verify only depe
 A04	assets	Production material and scene interchange	Validate units transforms materials metadata and remapping on round trips	building	docs/engineering-evidence/gltf-texture-transform.md	-	-
 A05	assets	Format extension and diagnostics	Register a custom importer and surface actionable errors for malformed inputs	integrating	docs/engineering-evidence/model-importer-registry.md	docs/engineering-evidence/model-importer-registry.md	-
 X01	textures	High resolution texture products	Stream tiled color normal data and HDR inputs under measured residency budgets	planned	-	-	-
-X02	textures	Consistent texture sampling	Compare mip filtering anisotropy and seam quality in motion	planned	-	-	-
+X02	textures	Consistent texture sampling	Compare mip filtering anisotropy and seam quality in motion	integrating	docs/engineering-evidence/texture-anisotropy.md	docs/engineering-evidence/texture-anisotropy.md	-
 X03	textures	Material graph authoring	Edit compile preview and package a multi-channel material with dependency tracking	planned	-	-	-
 G01	geometry	Spatial geometry and level detail	Measure culling and detail transitions across instanced and unique geometry	planned	-	-	-
 G02	geometry	Transform hierarchy at scale	Validate incremental edits against full recomputation on large hierarchies	planned	-	-	-

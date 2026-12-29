@@ -302,6 +302,7 @@ crates/gana_runtime/src/facial.rs	animation
 crates/gana_runtime/src/foot_lock.rs	animation
 crates/gana_runtime/src/foot_plant.rs	animation
 crates/gana_runtime/src/fragments.rs	physics
+crates/gana_runtime/src/gl_anisotropy.rs	render
 crates/gana_runtime/src/gl_camera_clusters.rs	render
 crates/gana_runtime/src/gl_clustered_lights.rs	render
 crates/gana_runtime/src/gl_directional_shadow.rs	render

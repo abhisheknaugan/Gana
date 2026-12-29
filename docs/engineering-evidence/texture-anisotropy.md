@@ -1,0 +1,26 @@
+# Material texture anisotropy
+
+The editor and runtime request up to 8x anisotropy for ordinary material
+textures. The runtime also applies the request to individually streamed mips.
+The complete-chain device accepts an explicit request through
+`new_with_anisotropy`. A request of zero or one leaves isotropic filtering
+in place.
+
+The first texture probes the current context. An unsupported enum disables
+further attempts for that device. Other GL errors are reported. The driver
+may clamp the request to its supported maximum. Shadow maps, virtual texture
+atlases, render targets and UI glyph textures retain their existing filters.
+See the [Khronos extension specification](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_filter_anisotropic.txt).
+
+## Verification
+
+Run `cargo test -p gana_runtime gl_anisotropy` for capability probing and
+fallback tests. Run the editor with `--runtime-tone-map-smoke-test` on Windows
+to check texture parameters and the GPU stripe fixture.
+
+On the local RTX 4070 with driver 621.14, the grazing fixture measured red
+channel contrast of 0.0 with isotropic filtering and 0.5 with anisotropy.
+The fixture uses a synthetic 64 by 64 stripe texture and an eight-to-one
+texture footprint. This result does not establish performance or quality on
+representative terrain, across motion, or for virtual textures. Measure those
+workloads before qualification under X02.

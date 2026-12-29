@@ -2357,6 +2357,185 @@ fn expected_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Verify material texture filtering on the current GL context.
+unsafe fn anisotropy_smoke(target: &mut GlHdrTarget, api: GlMaterialApi) -> Result<(), String> {
+    use crate::native::*;
+    #[link(name = "opengl32")]
+    unsafe extern "system" {
+        fn glGetTexParameteriv(target: u32, name: u32, value: *mut i32);
+    }
+    let active: unsafe extern "system" fn(u32) = unsafe { load(b"glActiveTexture\0")? };
+    let mut old_unit = 0;
+    unsafe {
+        glGetIntegerv(0x84e0, &mut old_unit);
+        active(0x84c0);
+    }
+    let mut old_binding = 0;
+    unsafe {
+        glGetIntegerv(0x8069, &mut old_binding);
+    }
+    let result = (|| {
+        let image = Texture::new(2, 2, [75, 120, 160, 255].repeat(4))?;
+        let key = gana_runtime::SurfaceTextureKey {
+            content: image.content_id(),
+            usage: gana_core::TextureUsage::Color,
+        };
+        let (_, _, texture_api) = unsafe { draw_apis()? };
+        let mut filtered = unsafe { GlTextureDevice::new(texture_api, 1024 * 1024) };
+        let mut isotropic =
+            unsafe { GlTextureDevice::new_with_anisotropy(texture_api, 1024 * 1024, 1) };
+        filtered.ensure(key, &image)?;
+        isotropic.ensure(key, &image)?;
+        let supported = filtered
+            .anisotropy_supported()
+            .ok_or("Missing anisotropy probe")?;
+        if supported {
+            let editor = crate::render::texture_resource_id(&image, gana_core::TextureUsage::Color)
+                .ok_or("Editor anisotropy texture upload failed")?;
+            for (name, expected) in [
+                (filtered.name(key).unwrap(), 8),
+                (isotropic.name(key).unwrap(), 1),
+                (editor, 8),
+            ] {
+                let mut value = 0;
+                unsafe {
+                    glBindTexture(0x0de1, name);
+                    glGetTexParameteriv(0x0de1, 0x84fe, &mut value);
+                }
+                if value < 1 || value > expected || (expected > 1 && value == 1) {
+                    return Err(format!(
+                        "Anisotropy mismatch: requested {expected}, got {value}"
+                    ));
+                }
+            }
+            // A grazing footprint spans eight texels horizontally and one
+            // vertically. Horizontal stripes reveal isotropic mip blur.
+            let pixels: Vec<_> = (0..64)
+                .flat_map(|y| {
+                    (0..64).flat_map(move |_| {
+                        let c = if (y / 2) % 2 == 0 { 255 } else { 0 };
+                        [c, c, c, 255]
+                    })
+                })
+                .collect();
+            let stripes = Texture::new(64, 64, pixels)?;
+            let stripe_key = gana_runtime::SurfaceTextureKey {
+                content: stripes.content_id(),
+                ..key
+            };
+            filtered.ensure(stripe_key, &stripes)?;
+            isotropic.ensure(stripe_key, &stripes)?;
+            let sources: [(u32, &[u8]); 2] = [
+                (0x8b31, b"#version 330 compatibility\nvoid main() { gl_Position = gl_Vertex; gl_TexCoord[0] = gl_MultiTexCoord0; }\0"),
+                (0x8b30, b"#version 330 compatibility\nuniform sampler2D image; void main() { gl_FragColor = texture(image, gl_TexCoord[0].xy); }\0"),
+            ];
+            let mut shaders = [0; 2];
+            let mut compiled = true;
+            for (i, (kind, source)) in sources.into_iter().enumerate() {
+                shaders[i] = unsafe { (api.create_shader)(kind) };
+                let ptr = source.as_ptr();
+                let mut status = 0;
+                unsafe {
+                    (api.shader_source)(shaders[i], 1, &ptr, std::ptr::null());
+                    (api.compile_shader)(shaders[i]);
+                    (api.shader_iv)(shaders[i], 0x8b81, &mut status);
+                }
+                compiled &= status != 0;
+            }
+            let program = unsafe { (api.create_program)() };
+            let mut linked = 0;
+            unsafe {
+                for shader in shaders {
+                    (api.attach_shader)(program, shader);
+                }
+                (api.link_program)(program);
+                (api.program_iv)(program, 0x8b82, &mut linked);
+                for shader in shaders {
+                    (api.delete_shader)(shader);
+                }
+            }
+            if !compiled || linked == 0 {
+                unsafe {
+                    (api.delete_program)(program);
+                }
+                return Err("Anisotropy test shader failed".into());
+            }
+            target.resize(64, 64)?;
+            unsafe {
+                (api.use_program)(program);
+                glMatrixMode(0x1701);
+                glPushMatrix();
+                glLoadIdentity();
+                glMatrixMode(0x1700);
+                glPushMatrix();
+                glLoadIdentity();
+                glDisable(0x0b71);
+                glDisable(0x0be2);
+                glDisable(0x0b44);
+                glDisable(0x0b50);
+                glDisable(0x0b60);
+                glDisable(0x0bc0);
+                glEnable(0x0de1);
+                glColor4f(1., 1., 1., 1.);
+            }
+            let mut contrast = [0_f32; 2];
+            for (i, name) in [
+                isotropic.name(stripe_key).unwrap(),
+                filtered.name(stripe_key).unwrap(),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                target.begin()?;
+                let mut pixels = [0_f32; 64 * 64 * 4];
+                unsafe {
+                    glBindTexture(0x0de1, name);
+                    glBegin(0x0007);
+                    for (x, y, u, v) in [
+                        (-1., -1., 0., 0.),
+                        (1., -1., 8., 0.),
+                        (1., 1., 8., 1.),
+                        (-1., 1., 0., 1.),
+                    ] {
+                        glTexCoord2f(u, v);
+                        glVertex3f(x, y, 0.);
+                    }
+                    glEnd();
+                    glReadPixels(0, 0, 64, 64, 0x1908, 0x1406, pixels.as_mut_ptr().cast());
+                }
+                target.end([64, 64])?;
+                let values: Vec<_> = pixels.iter().step_by(4).copied().collect();
+                let mean = values.iter().sum::<f32>() / values.len() as f32;
+                contrast[i] = (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>()
+                    / values.len() as f32)
+                    .sqrt();
+            }
+            unsafe {
+                (api.use_program)(0);
+                (api.delete_program)(program);
+                glDisable(0x0de1);
+                glMatrixMode(0x1700);
+                glPopMatrix();
+                glMatrixMode(0x1701);
+                glPopMatrix();
+                glMatrixMode(0x1700);
+                glEnable(0x0b71);
+            }
+            if contrast.iter().any(|v| !v.is_finite()) || contrast[1] < 0.01 {
+                return Err(format!("Invalid anisotropic stripe readback: {contrast:?}"));
+            }
+            println!("Grazing texture contrast, isotropic and anisotropic: {contrast:?}");
+        }
+        println!("Material anisotropy GPU check passed, supported {supported}");
+        Ok(())
+    })();
+    unsafe {
+        glBindTexture(0x0de1, old_binding as u32);
+        active(old_unit as u32);
+    }
+    result
+}
+
 /// Exercise the editor's ordinary and instanced alpha-tested shadow draws.
 unsafe fn editor_shadow_cutout_smoke(
     target: &mut GlHdrTarget,
@@ -3132,6 +3311,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     unsafe { editor_shadow_parity_smoke(&mut target, material_api)? };
     unsafe { editor_shadow_cutout_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
+    unsafe { anisotropy_smoke(&mut target, material_api)? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
         "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",

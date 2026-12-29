@@ -1,5 +1,9 @@
 # Development roadmap
 
+Material textures now request hardware anisotropy in the editor and runtime.
+The [GPU sampling evidence](engineering-evidence/texture-anisotropy.md) covers
+the supported path and the remaining qualification work.
+
 Runtime shadow submission now skips blended material ranges and their texture
 preparation. GPU depth readback verifies mixed materials and overrides.
 

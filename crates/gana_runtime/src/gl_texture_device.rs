@@ -137,6 +137,7 @@ pub struct GlTexturePins {
 /// device budget. Budget counts RGBA payload bytes across resident levels.
 pub struct GlTextureDevice {
     api: GlTextureApi,
+    anisotropy: crate::GlAnisotropy,
     entries: BTreeMap<SurfaceTextureKey, Entry>,
     /// Oldest first. Superseded stamps are discarded during compaction.
     usage_order: VecDeque<(u64, SurfaceTextureKey, usize)>,
@@ -164,8 +165,18 @@ impl GlTextureDevice {
     /// operations and destruction. Texture upload uses the current active unit
     /// and leaves its 2D binding at zero. Pixel unpack state must be default.
     pub unsafe fn new(api: GlTextureApi, budget: usize) -> Self {
+        unsafe { Self::new_with_anisotropy(api, budget, 8) }
+    }
+
+    /// As `new`, with an explicit maximum material anisotropy. Values of one
+    /// or zero use isotropic filtering. The driver may clamp larger values.
+    ///
+    /// # Safety
+    /// The same context requirements as `new` apply.
+    pub unsafe fn new_with_anisotropy(api: GlTextureApi, budget: usize, requested: u16) -> Self {
         Self {
             api,
+            anisotropy: crate::GlAnisotropy::new(requested),
             entries: BTreeMap::new(),
             usage_order: VecDeque::new(),
             usage_slots: Vec::new(),
@@ -187,6 +198,11 @@ impl GlTextureDevice {
 
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// None means no material texture has yet probed the current context.
+    pub fn anisotropy_supported(&self) -> Option<bool> {
+        self.anisotropy.supported()
     }
 
     /// Begin a frame shared by all consumers of this device. Textures used in
@@ -542,7 +558,6 @@ impl GlTextureDevice {
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2800, 0x2601);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2802, 0x2901);
             (self.api.tex_parameter_i)(TEXTURE_2D, 0x2803, 0x2901);
-            (self.api.bind_texture)(TEXTURE_2D, 0);
         });
         let error = unsafe { (self.api.get_error)() };
         if error != 0 {
@@ -550,6 +565,26 @@ impl GlTextureDevice {
                 (self.api.delete_textures)(1, &name);
             }
             return Err(format!("OpenGL texture upload error 0x{error:04x}"));
+        }
+        let filtering = unsafe {
+            self.anisotropy
+                .apply(self.api.tex_parameter_i, self.api.get_error)
+        };
+        unsafe {
+            (self.api.bind_texture)(TEXTURE_2D, 0);
+        }
+        if let Err(error) = filtering {
+            unsafe {
+                (self.api.delete_textures)(1, &name);
+            }
+            return Err(error);
+        }
+        let error = unsafe { (self.api.get_error)() };
+        if error != 0 {
+            unsafe {
+                (self.api.delete_textures)(1, &name);
+            }
+            return Err(format!("OpenGL texture filtering error 0x{error:04x}"));
         }
         // Keep the old cache usable if allocation or upload fails. The upload
         // can temporarily require one additional chain of driver storage.
