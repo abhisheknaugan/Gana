@@ -4067,3 +4067,10 @@ Each additional surface version on a 257 by 257 grid avoids a 528,392 byte UV
 allocation. Three synthetic Windows release complete CPU paint strokes on one
 textured tile measured 3.78 to 3.87 ms versus 3.94 to 4.50 ms at the previous
 checkpoint. This small sample excludes editor rendering and GPU upload.
+
+Terrain surface versions also share immutable single-material triangle slots
+when the canonical grid matches. Public material assignment invalidates the
+layout hint. Each additional 257 by 257 tile version avoids a 524,288 byte slot
+allocation. Three synthetic Windows release CPU strokes measured 3.74 to
+3.91 ms versus 3.78 to 3.87 ms previously. The ranges overlap, so this change
+primarily reduces retained memory. GPU upload remains unmeasured.

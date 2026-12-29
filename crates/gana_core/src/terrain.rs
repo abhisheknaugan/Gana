@@ -997,8 +997,7 @@ impl HeightField {
             return Ok(mesh);
         }
         let layered = self.has_layer_maps();
-        let count = mesh.triangles().len();
-        let mesh = mesh.with_materials(surface.materials, vec![0; count])?;
+        let mesh = mesh.with_terrain_material(surface.materials, self, source)?;
         let mesh = if let Some(source) = source.filter(|m| m.can_reuse_terrain_uv(self, layered)) {
             mesh.reuse_terrain_uv(
                 source,
@@ -1168,6 +1167,10 @@ mod tests {
         assert_eq!(
             refreshed.texcoords().as_ptr(),
             original.texcoords().as_ptr()
+        );
+        assert_eq!(
+            refreshed.triangle_materials().as_ptr(),
+            original.triangle_materials().as_ptr()
         );
         let mut unlayered = painted.clone();
         unlayered.set_layer_texture(0, None).unwrap();

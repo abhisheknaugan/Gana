@@ -1518,3 +1518,5 @@ Immutable mesh content IDs are cached across asset validation, with mutation
 invalidation. First identification and GPU upload costs remain open under T04.
 Terrain surface versions share matching canonical UV layouts. Layout changes
 rebuild coordinates and external UV assignments remain validated.
+Single-material terrain versions share triangle material slots. General material
+assignments retain validation under T04.

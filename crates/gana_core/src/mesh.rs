@@ -21,7 +21,8 @@ pub struct Mesh {
     vertex_normals: Arc<[[f32; 3]]>,
     terrain_grid: Option<crate::terrain::TerrainHeightSnapshot>,
     materials: Vec<Material>,
-    triangle_materials: Vec<u32>,
+    triangle_materials: Arc<[u32]>,
+    terrain_uniform_slots: bool,
     used_material_slots: Vec<u32>,
     texcoords: Arc<[[f32; 2]]>,
     terrain_uv_layered: Option<bool>,
@@ -68,7 +69,8 @@ impl Mesh {
             vertex_normals: self.vertex_normals.clone(),
             terrain_grid: self.terrain_grid.clone(),
             materials: Vec::new(),
-            triangle_materials: Vec::new(),
+            triangle_materials: Arc::from([]),
+            terrain_uniform_slots: false,
             used_material_slots: Vec::new(),
             texcoords: Arc::from([]),
             terrain_uv_layered: None,
@@ -104,7 +106,7 @@ impl Mesh {
             grid.account_heap(heap);
         }
         heap.vec(&self.materials);
-        heap.vec(&self.triangle_materials);
+        shared_slice(heap, &self.triangle_materials);
         heap.vec(&self.used_material_slots);
         shared_slice(heap, &self.texcoords);
         heap.vec(&self.textures);
@@ -251,7 +253,8 @@ impl Mesh {
             vertex_normals: Arc::from([]),
             terrain_grid: None,
             materials: Vec::new(),
-            triangle_materials: Vec::new(),
+            triangle_materials: Arc::from([]),
+            terrain_uniform_slots: false,
             used_material_slots: Vec::new(),
             texcoords: Arc::from([]),
             terrain_uv_layered: None,
@@ -295,7 +298,33 @@ impl Mesh {
             .collect();
         self.content_hash.take();
         self.materials = materials;
+        self.triangle_materials = slots.into();
+        self.terrain_uniform_slots = false;
+        Ok(self)
+    }
+
+    /// Assign the single material used by a terrain surface, sharing its slot
+    /// layout when the source was generated for the same canonical grid.
+    pub(crate) fn with_terrain_material(
+        mut self,
+        materials: Vec<Material>,
+        field: &crate::HeightField,
+        source: Option<&Self>,
+    ) -> Result<Self, String> {
+        if !self.matches_terrain_grid(field) || !self.textures.is_empty() || materials.len() != 1 {
+            return Err("Invalid terrain material layout".into());
+        }
+        materials[0].validate()?;
+        let slots =
+            match source.filter(|m| m.matches_terrain_grid(field) && m.terrain_uniform_slots) {
+                Some(source) => source.triangle_materials.clone(),
+                None => vec![0; self.triangles.len()].into(),
+            };
+        self.content_hash.take();
+        self.materials = materials;
         self.triangle_materials = slots;
+        self.used_material_slots = vec![0];
+        self.terrain_uniform_slots = true;
         Ok(self)
     }
     pub fn materials(&self) -> &[Material] {
@@ -641,7 +670,7 @@ impl Mesh {
                     }
                 }
             }
-            for slot in &self.triangle_materials {
+            for slot in self.triangle_materials.iter() {
                 for b in slot.to_le_bytes() {
                     byte(b);
                 }
