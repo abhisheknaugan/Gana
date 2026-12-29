@@ -539,10 +539,7 @@ fn surface_maps_survive_import_cache_scene_and_validate_strength() {
     assert_eq!(maps.occlusion.unwrap().strength, 0.4);
     let key = "c".repeat(64);
     let product = cache_product::encode(&asset, &key).unwrap();
-    assert_eq!(
-        cache_product::decode(&product, &key, "Surface").unwrap(),
-        asset
-    );
+    assert_eq!(cache_product::decode(&product, &key).unwrap(), asset);
     let mut scene = Scene::default();
     scene.add_asset(asset.clone()).unwrap();
     assert_eq!(
@@ -591,10 +588,7 @@ fn emissive_factor_survives_import_cache_and_scene() {
     assert_ne!(asset.id, original.id);
     let key = "b".repeat(64);
     let product = cache_product::encode(&asset, &key).unwrap();
-    assert_eq!(
-        cache_product::decode(&product, &key, "Quad").unwrap(),
-        asset
-    );
+    assert_eq!(cache_product::decode(&product, &key).unwrap(), asset);
     let mut scene = gana_core::Scene::default();
     scene.add_asset(asset).unwrap();
     let encoded = gana_core::scene_io::encode(&scene).unwrap();
@@ -641,10 +635,7 @@ fn metallic_roughness_maps_round_trip_and_validate() {
         .is_err());
     let key = "a".repeat(64);
     let bytes = cache_product::encode(&asset, &key).unwrap();
-    assert_eq!(
-        cache_product::decode(&bytes, &key, "Packed").unwrap(),
-        asset
-    );
+    assert_eq!(cache_product::decode(&bytes, &key).unwrap(), asset);
     let mut scene = Scene::default();
     scene.add_asset(asset).unwrap();
     assert_eq!(

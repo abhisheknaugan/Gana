@@ -647,6 +647,25 @@ fn line(x: f32, y: f32, a: f32, b: f32, c: f32) {
     }
 }
 
+fn transform_arrow(start: [f32; 2], end: [f32; 2], rgb: [f32; 3]) {
+    let vertices = crate::gizmo_paint::arrow(start, end);
+    unsafe {
+        let blend = glIsEnabled(0x0be2) != 0;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302, 0x0303);
+        glBegin(0x0004);
+        for vertex in vertices {
+            glColor4f(rgb[0], rgb[1], rgb[2], vertex.alpha);
+            glVertex3f(vertex.position[0], vertex.position[1], 0.);
+        }
+        glEnd();
+        glColor4f(1., 1., 1., 1.);
+        if !blend {
+            glDisable(0x0be2);
+        }
+    }
+}
+
 fn disclosure(x: f32, y: f32, collapsed: bool) {
     if collapsed {
         line(x + 1., y + 1., x + 4., y + 4., 0.66);
@@ -3761,8 +3780,8 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
             for (i, (ex, ey)) in ends.iter().enumerate() {
                 let ex = &(ex + vx as f32);
                 let c = [0.98, 0.72, 0.48][i];
-                line(cx, cy + TOP as f32, *ex, *ey + TOP as f32, c);
-                rect(*ex - 3., *ey + TOP as f32 - 3., 6., 6., c);
+                let rgb = [[0.92, 0.29, 0.24], [0.30, 0.79, 0.40], [0.29, 0.55, 0.98]][i];
+                transform_arrow([cx, cy + TOP as f32], [*ex, *ey + TOP as f32], rgb);
                 label(
                     base,
                     *ex + 5.,

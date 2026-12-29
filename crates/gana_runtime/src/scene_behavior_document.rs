@@ -196,9 +196,14 @@ mod tests {
     #[test]
     fn scene_behavior_files_validate_before_replacing() {
         let scene = Scene::default();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("scene-behavior-file-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "gana-scene-behavior-file-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("scene.gana-behavior");
         let doc = SceneBehaviorDocument::default();

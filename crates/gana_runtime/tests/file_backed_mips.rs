@@ -8,9 +8,7 @@ use std::{
 
 #[test]
 fn file_backed_mips_stream_and_preserve_fallback_on_corruption() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(format!("mip-archive-test-{}.bin", std::process::id()));
+    let path = std::env::temp_dir().join(format!("mip-archive-test-{}.bin", std::process::id()));
     let image = Texture::new(8, 4, [23, 80, 140, 255].repeat(32)).unwrap();
     let mut bytes = Vec::new();
     write_texture_mip_archive(&mut bytes, &image, TextureUsage::Color).unwrap();
@@ -47,9 +45,7 @@ fn material_sources_use_cached_archives_by_usage() {
     use gana_assets::{open_cached_texture_mips, CacheState};
     use gana_core::{Material, Mesh, NormalTexture, TextureMipSource};
     use gana_runtime::{resolve_render_surface, SurfaceMipStream};
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(format!("surface-mip-cache-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("surface-mip-cache-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let image = Texture::new(4, 4, [128, 128, 255, 255].repeat(16)).unwrap();
     let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]])

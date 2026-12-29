@@ -17,7 +17,7 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceDependency {
-    /// URI as written in the glTF document.
+    /// Source-relative URI declared by the importer.
     pub uri: String,
     pub fingerprint: String,
 }
@@ -265,9 +265,9 @@ pub fn model_fingerprint(path: &Path) -> Result<String, String> {
     Ok(key(&bytes, path, &files, version).0)
 }
 
-fn read_product(path: &Path, key: &str, name: &str) -> Option<MeshAsset> {
+fn read_product(path: &Path, key: &str) -> Option<MeshAsset> {
     let bytes = read_file(path, super::cache_product::MAX_PRODUCT).ok()?;
-    super::cache_product::decode(&bytes, key, name)
+    super::cache_product::decode(&bytes, key)
 }
 
 fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String> {
@@ -344,6 +344,43 @@ pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String>
     }
 }
 
+/// Import any registered model using the persistent product cache.
+/// Built-in formats retain their streaming and snapshot implementations.
+pub fn import_model_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("obj") {
+        return import_obj_cached(path, cache_dir);
+    }
+    if extension.eq_ignore_ascii_case("gltf") || extension.eq_ignore_ascii_case("glb") {
+        return import_gltf_cached(path, cache_dir);
+    }
+    let (key, dependencies) = super::model_importer::fingerprint_with_dependencies(path)?;
+    let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
+    let (asset, hit) = match read_product(&product, &key) {
+        Some(asset) => (asset, true),
+        None => (super::import_model(path)?, false),
+    };
+    if super::model_importer::fingerprint(path)? != key {
+        return Err("Model or dependency changed during import; retry".into());
+    }
+    let state = if hit {
+        CacheState::Hit
+    } else {
+        match write_product(&product, &key, &asset) {
+            Ok(()) => CacheState::Built,
+            Err(error) => CacheState::Bypassed(error),
+        }
+    };
+    Ok(CachedImport {
+        asset,
+        state,
+        dependencies,
+    })
+}
+
 /// Cache errors never prevent an otherwise valid import.
 pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, String> {
     if is_large_glb(path)? {
@@ -351,7 +388,7 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
         let product = cache_dir
             .join(&snapshot.key[..2])
             .join(format!("{}.gana-import", snapshot.key));
-        if let Some(asset) = read_product(&product, &snapshot.key, &source_name(path)) {
+        if let Some(asset) = read_product(&product, &snapshot.key) {
             verify_streamed_glb(path, snapshot.fingerprint)?;
             return Ok(CachedImport {
                 asset,
@@ -388,7 +425,7 @@ pub fn import_gltf_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport,
     let (key, dependencies) = key(&bytes, path, &files, VERSION);
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
     let name = source_name(path);
-    if let Some(asset) = read_product(&product, &key, &name) {
+    if let Some(asset) = read_product(&product, &key) {
         return Ok(CachedImport {
             asset,
             state: CacheState::Hit,
@@ -419,7 +456,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
             dependencies,
         } = streamed_obj_snapshot(path)?;
         let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
-        if let Some(asset) = read_product(&product, &key, &source_name(path)) {
+        if let Some(asset) = read_product(&product, &key) {
             verify_streamed_obj(path, fingerprint)?;
             return Ok(CachedImport {
                 asset,
@@ -444,8 +481,7 @@ pub fn import_obj_cached(path: &Path, cache_dir: &Path) -> Result<CachedImport, 
     let files = super::obj::snapshot_obj(&bytes, base)?;
     let (key, dependencies) = key(&bytes, path, &files, "gana-obj-conversion-7");
     let product = cache_dir.join(&key[..2]).join(format!("{key}.gana-import"));
-    let name = source_name(path);
-    if let Some(asset) = read_product(&product, &key, &name) {
+    if let Some(asset) = read_product(&product, &key) {
         return Ok(CachedImport {
             asset,
             state: CacheState::Hit,

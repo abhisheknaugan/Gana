@@ -143,8 +143,9 @@ mod virtual_texture;
 mod wav;
 pub use asset_watch::{AssetWatch, AssetWatchMode, WatchChanges, WatchIssue};
 pub use cache::{
-    import_gltf_cached, import_model_snapshot, import_obj_cached, inspect_gltf_dependencies,
-    model_fingerprint, CacheState, CachedImport, DependencyInspection, SourceDependency,
+    import_gltf_cached, import_model_cached, import_model_snapshot, import_obj_cached,
+    inspect_gltf_dependencies, model_fingerprint, CacheState, CachedImport, DependencyInspection,
+    SourceDependency,
 };
 pub use character::{
     audit_gltf_characters, audit_gltf_static_nodes, import_first_gltf_character,

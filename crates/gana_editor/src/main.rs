@@ -22,6 +22,8 @@ mod dock;
 mod editor;
 #[cfg(any(windows, test))]
 mod editor_chrome;
+#[cfg(any(windows, test))]
+mod gizmo_paint;
 #[cfg(windows)]
 mod gl_api;
 #[cfg(any(windows, test))]

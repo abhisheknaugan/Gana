@@ -16,11 +16,16 @@ contents and dependency fingerprints. Snapshot import checks the fingerprint
 again before returning. Section snapshots and dependency indexing use the same
 dispatch. Change the importer version when conversion behavior changes.
 
-Tests register a fixture format, discover and index it, import and fingerprint it,
-change a dependency, and reject a source changed during conversion. The built-in
-glTF and OBJ importers retain their specialized cache implementations.
+`import_model_cached` stores registered model products in the persistent import
+cache. Cache keys include the importer version and declared dependencies. The
+source and dependencies are checked again before returning a product. Cache write
+failures allow import to proceed with a bypass status. The built-in glTF and OBJ
+importers retain their specialized cache implementations.
+
+Tests register a fixture format, discover and index it, exercise cache hits and
+invalidation, and reject a source changed during conversion or a missing dependency.
 
 Custom importers are Rust implementations linked into the process. Dynamic plugin
-loading, a custom persistent product cache and format-specific editor controls
-remain open. Importers must accurately enumerate their dependencies and return
+loading and format-specific editor controls remain open. Importers must accurately
+enumerate their dependencies and return
 actionable errors for malformed input.

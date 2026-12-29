@@ -3,7 +3,7 @@ use gana_core::{
     Material, Mesh, MeshAsset, NormalTexture, OcclusionTexture, SurfaceTextures, Texture,
 };
 
-const MAGIC: &[u8; 8] = b"GANAIC06";
+const MAGIC: &[u8; 8] = b"GANAIC07";
 pub(super) const MAX_PRODUCT: usize = 64 * 1024 * 1024;
 
 fn word(out: &mut Vec<u8>, v: u32) {
@@ -19,9 +19,14 @@ fn floats<const N: usize>(out: &mut Vec<u8>, values: &[f32; N]) {
 }
 
 pub(super) fn encode(asset: &MeshAsset, key: &str) -> Result<Vec<u8>, String> {
+    if asset.name.trim().is_empty() || asset.name.len() > 1024 {
+        return Err("Invalid cached asset name".into());
+    }
     let mesh = &asset.mesh;
     let mut data = Vec::new();
     data.extend_from_slice(&asset.id.to_le_bytes());
+    count(&mut data, asset.name.len());
+    data.extend_from_slice(asset.name.as_bytes());
     count(&mut data, mesh.vertices().len());
     for v in mesh.vertices() {
         floats(&mut data, v);
@@ -108,7 +113,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
+pub(super) fn decode(bytes: &[u8], key: &str) -> Option<MeshAsset> {
     let mut r = Reader(bytes);
     if r.take(8)? != MAGIC || r.take(64)? != key.as_bytes() {
         return None;
@@ -118,6 +123,8 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
         return None;
     }
     let id = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
+    let name_len = r.count(1024)?;
+    let name = std::str::from_utf8(r.take(name_len)?).ok()?.to_owned();
     let n = r.count(r.0.len() / 12)?;
     let vertices = (0..n).map(|_| r.floats()).collect::<Option<Vec<_>>>()?;
     let n = r.count(r.0.len() / 12)?;
@@ -214,6 +221,6 @@ pub(super) fn decode(bytes: &[u8], key: &str, name: &str) -> Option<MeshAsset> {
     if !vertex_normals.is_empty() {
         mesh = mesh.with_vertex_normals(vertex_normals).ok()?;
     }
-    let asset = MeshAsset::new(name.to_owned(), mesh).ok()?;
+    let asset = MeshAsset::new(name, mesh).ok()?;
     (asset.id == id).then_some(asset)
 }

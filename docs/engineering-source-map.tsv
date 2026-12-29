@@ -135,6 +135,7 @@ crates/gana_editor/src/details.rs	editor
 crates/gana_editor/src/dock.rs	editor
 crates/gana_editor/src/editor.rs	editor
 crates/gana_editor/src/editor_chrome.rs	editor
+crates/gana_editor/src/gizmo_paint.rs	editor
 crates/gana_editor/src/gl_api.rs	render
 crates/gana_editor/src/gpu_timing.rs	editor
 crates/gana_editor/src/graph_editor.rs	behavior

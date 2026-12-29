@@ -1,5 +1,5 @@
 //! Registered static model importers. Importers own format-specific validation.
-use crate::{DependencyInspection, ImportNotice};
+use crate::{DependencyInspection, ImportNotice, SourceDependency};
 use gana_core::MeshAsset;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -177,6 +177,12 @@ pub(crate) fn builtin(path: &Path) -> bool {
 
 /// Fingerprint source contents, importer version and declared dependencies.
 pub(crate) fn fingerprint(path: &Path) -> Result<String, String> {
+    fingerprint_with_dependencies(path).map(|(key, _)| key)
+}
+
+pub(crate) fn fingerprint_with_dependencies(
+    path: &Path,
+) -> Result<(String, Vec<SourceDependency>), String> {
     let importer = find(path)?;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
@@ -203,6 +209,7 @@ pub(crate) fn fingerprint(path: &Path) -> Result<String, String> {
     );
     field(&source);
     let mut previous = None;
+    let mut records = Vec::with_capacity(dependencies.len());
     for dependency in dependencies {
         if previous.as_ref() == Some(&dependency.uri) {
             return Err("Duplicate model dependency".into());
@@ -210,9 +217,16 @@ pub(crate) fn fingerprint(path: &Path) -> Result<String, String> {
         let hash = dependency.fingerprint?;
         field(dependency.uri.as_bytes());
         field(hash.as_bytes());
-        previous = Some(dependency.uri);
+        previous = Some(dependency.uri.clone());
+        records.push(SourceDependency {
+            uri: dependency.uri,
+            fingerprint: hash,
+        });
     }
-    Ok(crate::digest::hex(&crate::digest::digest(&manifest)))
+    Ok((
+        crate::digest::hex(&crate::digest::digest(&manifest)),
+        records,
+    ))
 }
 
 #[cfg(test)]
@@ -289,12 +303,34 @@ mod tests {
             crate::import_model_sections_snapshot(&path).unwrap().1,
             first
         );
+        let cache = root.join("cache");
+        let built = crate::import_model_cached(&path, &cache).unwrap();
+        assert_eq!(built.state, crate::CacheState::Built);
+        assert_eq!(built.dependencies.len(), 1);
+        let hit = crate::import_model_cached(&path, &cache).unwrap();
+        assert_eq!(hit.state, crate::CacheState::Hit);
+        assert_eq!(hit.asset, built.asset);
         std::fs::write(root.join("dependency.bin"), "second").unwrap();
         assert_ne!(crate::model_fingerprint(&path).unwrap(), first);
+        let rebuilt = crate::import_model_cached(&path, &cache).unwrap();
+        assert_eq!(rebuilt.state, crate::CacheState::Built);
+        assert_ne!(rebuilt.dependencies, built.dependencies);
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, "file").unwrap();
+        assert!(matches!(
+            crate::import_model_cached(&path, &blocked).unwrap().state,
+            crate::CacheState::Bypassed(_)
+        ));
         std::fs::write(&path, "change").unwrap();
         assert!(crate::import_model_snapshot(&path)
             .unwrap_err()
             .contains("changed"));
+        std::fs::write(&path, "change").unwrap();
+        assert!(crate::import_model_cached(&path, &cache)
+            .unwrap_err()
+            .contains("changed"));
+        std::fs::remove_file(root.join("dependency.bin")).unwrap();
+        assert!(crate::import_model_cached(&path, &cache).is_err());
         assert!(crate::inspect_model_file_dependency(&path, "../outside")
             .fingerprint
             .is_err());

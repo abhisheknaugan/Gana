@@ -45,9 +45,7 @@ fn rigid_cli_loads_scene_and_verifies_repeat() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(format!("rigid-cli-test-{}-{nonce}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rigid-cli-test-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
     std::fs::create_dir(&dir).unwrap();
     let fixture = Fixture(dir);

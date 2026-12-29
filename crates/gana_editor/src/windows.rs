@@ -1312,22 +1312,12 @@ fn import_model_sections(hwnd: Handle, e: &mut Editor) {
 fn import_static_model(
     path: &std::path::Path,
 ) -> Result<(gana_core::MeshAsset, Option<String>), String> {
-    let gltf = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb"));
-    let obj = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("obj"));
-    if let Some(root) = std::env::var_os("LOCALAPPDATA").filter(|_| gltf || obj) {
+    if let Some(root) = std::env::var_os("LOCALAPPDATA") {
         let cache = PathBuf::from(root)
             .join("Gana")
             .join("cache")
             .join("imports");
-        let result = if obj {
-            gana_assets::import_obj_cached(path, &cache)
-        } else {
-            gana_assets::import_gltf_cached(path, &cache)
-        };
+        let result = gana_assets::import_model_cached(path, &cache);
         result.map(|result| {
             let detail = match result.state {
                 gana_assets::CacheState::Hit => {
@@ -1336,7 +1326,7 @@ fn import_static_model(
                 gana_assets::CacheState::Built => {
                     format!("cache built - {} external files", result.dependencies.len())
                 }
-                gana_assets::CacheState::Bypassed(_) => "cache bypassed".into(),
+                gana_assets::CacheState::Bypassed(reason) => format!("cache bypassed: {reason}"),
             };
             (result.asset, Some(detail))
         })
