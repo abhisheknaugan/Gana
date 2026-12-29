@@ -26,6 +26,14 @@ impl StreamedWorld {
         WorldChangeLayers::decode_in(text, &self.store, &self.catalog)
     }
 
+    /// Decode streamed layer sections against this world's source cells.
+    pub fn decode_world_layers_reader(
+        &self,
+        reader: impl std::io::BufRead,
+    ) -> Result<WorldChangeLayers, String> {
+        WorldChangeLayers::decode_reader_in(reader, &self.store, &self.catalog)
+    }
+
     /// Prepare edits using the same source catalog as the live world.
     pub fn validate_world_layers(
         &self,

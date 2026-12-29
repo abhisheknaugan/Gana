@@ -1,9 +1,11 @@
 # Gana architecture
 
 Save slots support streaming producers and validated streaming reads. Current-version
-world changes write and decode records incrementally. The slot lock protects
-backup rotation and publication. Older migrations and layered checkpoints still
-use materialized documents. See [save evidence](engineering-evidence/save-scale.md).
+world changes and layer sections write and decode records incrementally. The slot
+lock protects backup rotation and publication. The player validates streamed
+layers against its source world before installing a checkpoint. Play payloads
+and older migrations still use materialized documents. See
+[save evidence](engineering-evidence/save-scale.md).
 
 The Windows player binds the session wave field and clock to the material program. Bounded f64 phase offsets preserve GPU precision during long sessions. See the [water evidence](engineering-evidence/sky-water-rendering.md).
 

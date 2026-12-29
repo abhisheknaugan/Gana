@@ -632,17 +632,17 @@ impl StreamedGame {
         layer_history: Option<&mut gana_runtime::WorldLayerHistory>,
         effects: Option<CheckpointEffects<'_>>,
     ) -> Result<gana_runtime::LoadedGameSession, String> {
-        let (loaded, document) = store
-            .load_migrated(slot, recovery, |_, _| {
-                Err("Checkpoint migration is unavailable".into())
-            })?
-            .split_world_layers()?;
+        let (loaded, decoded_layers) = store.load_layered_checkpoint(
+            slot,
+            recovery,
+            |reader| self.preview.world.decode_world_layers_reader(reader),
+            |_, _| Err("Checkpoint migration is unavailable".into()),
+        )?;
         let catalog = self.preview.world.catalog().clone();
         let world = &mut self.preview.world;
         let mut next_layers = None;
         let install = |changes: &gana_runtime::WorldChanges, position| {
-            if let Some(document) = document.as_deref() {
-                let decoded = world.decode_world_layers(document)?;
+            if let Some(decoded) = decoded_layers {
                 if decoded.resolved() != changes {
                     return Err("Checkpoint layers do not match world overrides".into());
                 }

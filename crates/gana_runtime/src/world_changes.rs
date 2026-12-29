@@ -259,32 +259,42 @@ impl WorldChanges {
 
     /// Write records incrementally in the same format as `encode`.
     pub fn write_to(&self, output: &mut (impl Write + ?Sized)) -> Result<(), String> {
-        fn write_transform(text: &mut String, t: &Transform) -> Result<(), String> {
-            for v in t.position.iter().chain(&t.rotation).chain(&t.scale) {
-                write!(text, " {v}").map_err(|e| e.to_string())?;
-            }
-            Ok(())
-        }
         writeln!(output, "{HEADER}").map_err(|error| error.to_string())?;
         let mut text = String::new();
         for (&cell, changes) in &self.transforms {
             for (&id, change) in changes {
-                Self::validate_transform(id, &change.value)?;
-                write!(&mut text, "transform {} {} {id}", cell.x, cell.z)
-                    .map_err(|e| e.to_string())?;
-                write_transform(&mut text, &change.value)?;
-                if let Some(source) = &change.source {
-                    Self::validate_transform(id, source)?;
-                    text.push_str(" from");
-                    write_transform(&mut text, source)?;
-                }
-                text.push('\n');
+                Self::format_record(&mut text, cell, id, change)?;
                 output
                     .write_all(text.as_bytes())
                     .map_err(|error| error.to_string())?;
                 text.clear();
             }
         }
+        Ok(())
+    }
+
+    fn format_record(
+        text: &mut String,
+        cell: CellCoord,
+        id: u64,
+        change: &TransformOverride,
+    ) -> Result<(), String> {
+        fn write_transform(text: &mut String, t: &Transform) -> Result<(), String> {
+            for v in t.position.iter().chain(&t.rotation).chain(&t.scale) {
+                write!(text, " {v}").map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        text.clear();
+        Self::validate_transform(id, &change.value)?;
+        write!(text, "transform {} {} {id}", cell.x, cell.z).map_err(|e| e.to_string())?;
+        write_transform(text, &change.value)?;
+        if let Some(source) = &change.source {
+            Self::validate_transform(id, source)?;
+            text.push_str(" from");
+            write_transform(text, source)?;
+        }
+        text.push('\n');
         Ok(())
     }
 
@@ -295,6 +305,13 @@ impl WorldChanges {
     /// Decode one record at a time. Individual records have a bounded length
     /// to reject malformed input without allocating an unbounded line.
     pub fn decode_reader(mut reader: impl BufRead) -> Result<Self, String> {
+        Self::decode_reader_until(&mut reader, None).map(|(changes, _)| changes)
+    }
+
+    fn decode_reader_until(
+        reader: &mut impl BufRead,
+        stop: Option<&str>,
+    ) -> Result<(Self, bool), String> {
         fn line(reader: &mut impl BufRead, text: &mut String) -> Result<bool, String> {
             text.clear();
             let count = reader
@@ -313,7 +330,7 @@ impl WorldChanges {
             Ok(count != 0)
         }
         let mut text = String::new();
-        if !line(&mut reader, &mut text)? {
+        if !line(reader, &mut text)? {
             return Err("Missing world changes header".into());
         }
         let header = text.clone();
@@ -332,7 +349,10 @@ impl WorldChanges {
             })
         }
         let mut result = Self::default();
-        while line(&mut reader, &mut text)? {
+        while line(reader, &mut text)? {
+            if stop == Some(text.as_str()) {
+                return Ok((result, true));
+            }
             let fields: Vec<_> = text.split_whitespace().collect();
             if fields.len() < 13 || fields[0] != "transform" {
                 return Err("Invalid world change".into());
@@ -364,7 +384,7 @@ impl WorldChanges {
                 return Err("Duplicate world change".into());
             }
         }
-        Ok(result)
+        Ok((result, false))
     }
 
     pub(crate) fn audit_cell(
@@ -410,7 +430,11 @@ impl WorldChanges {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        scene_io::save_text(path, &self.encode()?)
+        scene_io::save_with(path, |file| {
+            let mut writer = std::io::BufWriter::new(file);
+            self.write_to(&mut writer).map_err(std::io::Error::other)?;
+            writer.flush()
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -454,6 +478,38 @@ mod tests {
         assert!(decoded == changes);
         let malformed = format!("{HEADER}\n{}\n", "x".repeat(4097));
         assert!(WorldChanges::decode(&malformed).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic serialization benchmark, run in release mode"]
+    fn world_patch_streaming_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let mut changes = WorldChanges::default();
+        let cell = changes
+            .transforms
+            .entry(CellCoord { x: 0, z: 0 })
+            .or_default();
+        for id in 1..=100_000 {
+            cell.insert(
+                id,
+                TransformOverride {
+                    value: Transform::default(),
+                    source: None,
+                },
+            );
+        }
+        let patch = WorldChangePatch::between(&WorldChanges::default(), &changes);
+        let start = Instant::now();
+        let text = black_box(&patch).encode().unwrap();
+        let materialized = start.elapsed();
+        let start = Instant::now();
+        black_box(&patch).write_to(&mut std::io::sink()).unwrap();
+        println!(
+            "100,000 patch records, {} bytes: encode {:?}, stream to sink {:?}",
+            text.len(),
+            materialized,
+            start.elapsed()
+        );
     }
 
     #[test]

@@ -483,15 +483,115 @@ impl SaveStore {
         if !play.starts_with("gana-origin-play 1\n") {
             return Err("Layered checkpoints require an origin play payload".into());
         }
-        let layers = layers.encode()?;
-        let payload = format!(
-            "gana-layered-play 1\nlayers {}\n{}play {}\n{}",
-            layers.len(),
-            layers,
-            play.len(),
-            play
-        );
-        self.save(slot, payload.as_bytes())
+        // Count once for the existing length-prefixed envelope, then stream it.
+        struct Count(u64);
+        impl Write for Count {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len() as u64)
+                    .ok_or_else(|| io::Error::other("Layer size overflow"))?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut count = Count(0);
+        layers.write_to(&mut count)?;
+        self.save_with_writer(slot, |writer| {
+            writeln!(writer, "gana-layered-play 1\nlayers {}", count.0)?;
+            layers.write_to(writer).map_err(io::Error::other)?;
+            writeln!(writer, "play {}", play.len())?;
+            writer.write_all(play.as_bytes())
+        })
+    }
+
+    /// Decode layer sections directly from a verified slot. The play payload
+    /// remains materialized for the session restoration API. Legacy slots use
+    /// the supplied migration function before their layers are decoded.
+    pub fn load_layered_checkpoint<T>(
+        &self,
+        slot: &str,
+        recovery: SaveRecovery,
+        decode_layers: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<(LoadedSave, Option<T>), String> {
+        fn header(reader: &mut impl BufRead) -> Result<String, String> {
+            let mut line = String::new();
+            (&mut *reader)
+                .take(129)
+                .read_line(&mut line)
+                .map_err(|e| e.to_string())?;
+            if line.len() > 128 || !line.ends_with('\n') {
+                return Err("Invalid layered checkpoint header".into());
+            }
+            Ok(line)
+        }
+        fn length(line: &str, label: &str) -> Result<u64, String> {
+            line.strip_prefix(label)
+                .and_then(|s| s.strip_suffix('\n'))
+                .ok_or("Invalid layered checkpoint section")?
+                .parse()
+                .map_err(|_| "Invalid layered checkpoint length".into())
+        }
+        {
+            let _lock = self.lock(slot)?;
+            let (source, mut file, version, size) = self.validated_record(slot, recovery)?;
+            if version == self.version {
+                Self::payload_header(&mut file).map_err(|e| e.to_string())?;
+                let mut reader = io::BufReader::new(file.take(size as u64));
+                let mut first = Vec::new();
+                (&mut reader)
+                    .take(128)
+                    .read_until(b'\n', &mut first)
+                    .map_err(|e| e.to_string())?;
+                let (data, layers) = if first == b"gana-layered-play 1\n" {
+                    let layer_len = length(&header(&mut reader)?, "layers ")?;
+                    let mut section = (&mut reader).take(layer_len);
+                    let layers = decode_layers(&mut section)?;
+                    if section.limit() != 0 {
+                        return Err("Truncated layered checkpoint section".into());
+                    }
+                    let play_len = length(&header(&mut reader)?, "play ")?;
+                    let mut data = Vec::new();
+                    let copied = (&mut reader)
+                        .take(play_len)
+                        .read_to_end(&mut data)
+                        .map_err(|e| e.to_string())?;
+                    if copied as u64 != play_len {
+                        return Err("Truncated layered checkpoint play payload".into());
+                    }
+                    (data, Some(layers))
+                } else {
+                    if first.starts_with(b"gana-layered-play ") {
+                        return Err("Unsupported layered checkpoint".into());
+                    }
+                    let mut data = first;
+                    reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
+                    (data, None)
+                };
+                if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+                    return Err("Unexpected layered checkpoint data".into());
+                }
+                return Ok((
+                    LoadedSave {
+                        source,
+                        original_version: version,
+                        version,
+                        data,
+                    },
+                    layers,
+                ));
+            }
+        }
+        let (loaded, document) = self
+            .load_migrated(slot, recovery, migrate)?
+            .split_world_layers()?;
+        let layers = document
+            .map(|text| decode_layers(&mut text.as_bytes()))
+            .transpose()?;
+        Ok((loaded, layers))
     }
     pub fn new(root: PathBuf, version: u32) -> Result<Self, String> {
         if version == 0 {

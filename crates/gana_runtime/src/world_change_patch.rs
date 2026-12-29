@@ -3,7 +3,7 @@ use crate::{WorldBundle, WorldCellStore};
 use gana_core::{scene_io, CellCoord, WorldCellCatalog};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Read,
+    io::{BufRead, Write},
     path::Path,
 };
 
@@ -43,46 +43,50 @@ impl WorldChangePatch {
 
     /// Encode expected and replacement overrides as two change documents.
     pub fn encode(&self) -> Result<String, String> {
-        let mut before = WorldChanges::default();
-        let mut after = WorldChanges::default();
-        for (&(cell, id), (old, new)) in &self.entries {
-            if let Some(value) = old {
-                before
-                    .transforms
-                    .entry(cell)
-                    .or_default()
-                    .insert(id, value.clone());
+        let mut bytes = Vec::new();
+        self.write_to(&mut bytes)?;
+        String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    /// Write a patch without cloning its override maps.
+    pub fn write_to(&self, output: &mut (impl Write + ?Sized)) -> Result<(), String> {
+        writeln!(output, "{PATCH_HEADER}").map_err(|error| error.to_string())?;
+        let mut record = String::new();
+        for after in [false, true] {
+            if after {
+                writeln!(output, "{AFTER_MARKER}").map_err(|error| error.to_string())?;
             }
-            if let Some(value) = new {
-                after
-                    .transforms
-                    .entry(cell)
-                    .or_default()
-                    .insert(id, value.clone());
+            writeln!(output, "{HEADER}").map_err(|error| error.to_string())?;
+            for (&(cell, id), (old, new)) in &self.entries {
+                if let Some(value) = if after { new } else { old } {
+                    WorldChanges::format_record(&mut record, cell, id, value)?;
+                    output
+                        .write_all(record.as_bytes())
+                        .map_err(|error| error.to_string())?;
+                }
             }
         }
-        let text = format!(
-            "{PATCH_HEADER}\n{}{AFTER_MARKER}\n{}",
-            before.encode()?,
-            after.encode()?
-        );
-        Ok(text)
+        Ok(())
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        let normalized = text.replace("\r\n", "\n");
-        let body = normalized
-            .strip_prefix(&format!("{PATCH_HEADER}\n"))
-            .ok_or("Unsupported world patch")?;
-        let (before, after) = body
-            .split_once(&format!("{AFTER_MARKER}\n"))
-            .ok_or("Missing world patch replacement section")?;
-        let header = format!("{HEADER}\n");
-        if !before.starts_with(&header) || !after.starts_with(&header) {
-            return Err("Unsupported world patch change document".into());
+        Self::decode_reader(text.as_bytes())
+    }
+
+    /// Decode both change sections incrementally from a bounded reader.
+    pub fn decode_reader(mut reader: impl BufRead) -> Result<Self, String> {
+        let mut header = String::new();
+        std::io::Read::take(&mut reader, 128)
+            .read_line(&mut header)
+            .map_err(|error| error.to_string())?;
+        if header.trim_end_matches(['\r', '\n']) != PATCH_HEADER {
+            return Err("Unsupported world patch".into());
         }
-        let before = WorldChanges::decode(before)?;
-        let after = WorldChanges::decode(after)?;
+        let (before, found) = WorldChanges::decode_reader_until(&mut reader, Some(AFTER_MARKER))?;
+        if !found {
+            return Err("Missing world patch replacement section".into());
+        }
+        let after = WorldChanges::decode_reader(reader)?;
         let patch = Self::between(&before, &after);
         let expected_count: usize = before.transforms.values().map(BTreeMap::len).sum::<usize>()
             + after.transforms.values().map(BTreeMap::len).sum::<usize>();
@@ -98,14 +102,16 @@ impl WorldChangePatch {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        scene_io::save_text(path, &self.encode()?)
+        scene_io::save_with(path, |file| {
+            let mut writer = std::io::BufWriter::new(file);
+            self.write_to(&mut writer).map_err(std::io::Error::other)?;
+            writer.flush()
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.read_to_string(&mut text).map_err(|e| e.to_string())?;
-        Self::decode(&text)
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        Self::decode_reader(std::io::BufReader::new(file))
     }
 
     /// List objects whose current override differs from this patch's expected value.

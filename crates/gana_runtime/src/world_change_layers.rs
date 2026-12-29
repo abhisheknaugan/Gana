@@ -1,7 +1,28 @@
 use crate::WorldCellStore;
 use crate::{WorldBundle, WorldChangePatch, WorldChanges};
 use gana_core::{scene_io, WorldCellCatalog};
-use std::{collections::HashSet, fmt::Write, io::Read, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    io::{BufRead, Read, Write},
+    path::Path,
+    sync::Arc,
+};
+
+#[derive(Default)]
+struct ByteCount(u64);
+
+impl Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| std::io::Error::other("World layer size overflow"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// One ordered set of world overrides. IDs remain stable when layers are reordered.
 #[derive(Clone, PartialEq)]
@@ -101,30 +122,43 @@ impl WorldChangeLayers {
 
     /// Encode the base and ordered layers in a length-prefixed document.
     pub fn encode(&self) -> Result<String, String> {
-        let base = self.base.encode()?;
-        let mut text = format!("gana-world-layers 1\nbase {}\n", base.len());
-        text.push_str(&base);
-        writeln!(&mut text, "layers {}", self.layers.len()).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        self.write_to(&mut bytes)?;
+        String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    /// Stream the document without retaining encoded layers or cloning patches.
+    pub fn write_to(&self, output: &mut (impl Write + ?Sized)) -> Result<(), String> {
+        let mut base_size = ByteCount::default();
+        self.base.write_to(&mut base_size)?;
+        writeln!(output, "gana-world-layers 1\nbase {}", base_size.0).map_err(|e| e.to_string())?;
+        self.base.write_to(output)?;
+        writeln!(output, "layers {}", self.layers.len()).map_err(|e| e.to_string())?;
         for layer in &self.layers {
-            let patch = layer.patch.encode()?;
+            let mut patch_size = ByteCount::default();
+            layer.patch.write_to(&mut patch_size)?;
             writeln!(
-                &mut text,
+                output,
                 "layer {} {} {} {}",
                 layer.id,
                 u8::from(layer.enabled),
                 layer.name.len(),
-                patch.len()
+                patch_size.0
             )
             .map_err(|e| e.to_string())?;
-            text.push_str(&layer.name);
-            text.push('\n');
-            text.push_str(&patch);
+            writeln!(output, "{}", layer.name).map_err(|e| e.to_string())?;
+            layer.patch.write_to(output)?;
         }
-        Ok(text)
+        Ok(())
     }
 
     pub fn decode(text: &str, bundle: &WorldBundle) -> Result<Self, String> {
         Self::decode_in(text, &bundle.store, &bundle.catalog)
+    }
+
+    /// Decode length-delimited sections from a buffered stream.
+    pub fn decode_reader(reader: impl BufRead, bundle: &WorldBundle) -> Result<Self, String> {
+        Self::decode_reader_in(reader, &bundle.store, &bundle.catalog)
     }
 
     pub(crate) fn decode_in(
@@ -132,42 +166,64 @@ impl WorldChangeLayers {
         store: &WorldCellStore,
         catalog: &WorldCellCatalog,
     ) -> Result<Self, String> {
-        fn line<'a>(rest: &mut &'a str) -> Result<&'a str, String> {
-            let (head, tail) = rest.split_once('\n').ok_or("Truncated world layers")?;
-            *rest = tail;
-            Ok(head)
+        Self::decode_reader_in(text.as_bytes(), store, catalog)
+    }
+
+    pub(crate) fn decode_reader_in(
+        mut reader: impl BufRead,
+        store: &WorldCellStore,
+        catalog: &WorldCellCatalog,
+    ) -> Result<Self, String> {
+        fn line(reader: &mut impl BufRead) -> Result<String, String> {
+            let mut text = String::new();
+            let count = (&mut *reader)
+                .take(257)
+                .read_line(&mut text)
+                .map_err(|e| e.to_string())?;
+            if count > 256 || !text.ends_with('\n') {
+                return Err("Invalid world layer header".into());
+            }
+            text.pop();
+            Ok(text)
         }
-        fn take<'a>(rest: &mut &'a str, len: usize) -> Result<&'a str, String> {
-            let head = rest.get(..len).ok_or("Invalid world layer length")?;
-            *rest = &rest[len..];
-            Ok(head)
+        fn section<T>(
+            reader: &mut impl BufRead,
+            length: usize,
+            decode: impl FnOnce(
+                &mut std::io::BufReader<std::io::Take<&mut dyn BufRead>>,
+            ) -> Result<T, String>,
+        ) -> Result<T, String> {
+            let limited = (reader as &mut dyn BufRead).take(length as u64);
+            let mut section = std::io::BufReader::new(limited);
+            let value = decode(&mut section)?;
+            if section.into_inner().limit() != 0 {
+                return Err("Truncated world layer section".into());
+            }
+            Ok(value)
         }
         fn number(text: &str) -> Result<usize, String> {
             text.parse()
                 .map_err(|_| "Invalid world layer length".into())
         }
-        let mut rest = text;
-        if line(&mut rest)? != "gana-world-layers 1" {
+        if line(&mut reader)? != "gana-world-layers 1" {
             return Err("Unsupported world layers".into());
         }
         let base_len = number(
-            line(&mut rest)?
+            line(&mut reader)?
                 .strip_prefix("base ")
                 .ok_or("Invalid world layer base")?,
         )?;
-        let base = WorldChanges::decode(take(&mut rest, base_len)?)?;
+        let base = section(&mut reader, base_len, |r| WorldChanges::decode_reader(r))?;
         let count = number(
-            line(&mut rest)?
+            line(&mut reader)?
                 .strip_prefix("layers ")
                 .ok_or("Invalid world layer count")?,
         )?;
-        if count > rest.len() {
-            return Err("Invalid world layer count".into());
-        }
         let mut layers = Vec::new();
         let mut ids = HashSet::new();
         for _ in 0..count {
-            let fields: Vec<_> = line(&mut rest)?.split_whitespace().collect();
+            let header = line(&mut reader)?;
+            let fields: Vec<_> = header.split_whitespace().collect();
             let ["layer", id, enabled, name_len, patch_len] = fields.as_slice() else {
                 return Err("Invalid world layer header".into());
             };
@@ -177,12 +233,21 @@ impl WorldChangeLayers {
                 "1" => true,
                 _ => return Err("Invalid world layer state".into()),
             };
-            let name = take(&mut rest, number(name_len)?)?.to_owned();
-            if !rest.starts_with('\n') {
+            let name_len = number(name_len)?;
+            if name_len > 128 {
+                return Err("Invalid world layer name".into());
+            }
+            let mut name = vec![0; name_len];
+            reader.read_exact(&mut name).map_err(|e| e.to_string())?;
+            let name = String::from_utf8(name).map_err(|e| e.to_string())?;
+            let mut newline = [0];
+            reader.read_exact(&mut newline).map_err(|e| e.to_string())?;
+            if newline[0] != b'\n' {
                 return Err("Invalid world layer name boundary".into());
             }
-            rest = &rest[1..];
-            let patch = WorldChangePatch::decode(take(&mut rest, number(patch_len)?)?)?;
+            let patch = section(&mut reader, number(patch_len)?, |r| {
+                WorldChangePatch::decode_reader(r)
+            })?;
             let mut layer = WorldChangeLayer::new(id, name, patch)?;
             if !ids.insert(id) {
                 return Err("Duplicate world layer ID".into());
@@ -190,16 +255,19 @@ impl WorldChangeLayers {
             layer.enabled = enabled;
             layers.push(layer);
         }
-        if !rest.is_empty() {
+        if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
             return Err("Trailing world layer data".into());
         }
         let mut result = Self::from_validated_base(WorldChanges::default());
         result.install_in(base, layers, store, catalog, |_, _| Ok(()))?;
         Ok(result)
     }
-
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        scene_io::save_text(path, &self.encode()?)
+        scene_io::save_with(path, |file| {
+            let mut writer = std::io::BufWriter::new(file);
+            self.write_to(&mut writer).map_err(std::io::Error::other)?;
+            writer.flush()
+        })
     }
 
     pub fn load(path: &Path, bundle: &WorldBundle) -> Result<Self, String> {
@@ -220,10 +288,8 @@ impl WorldChangeLayers {
         store: &WorldCellStore,
         catalog: &WorldCellCatalog,
     ) -> Result<Self, String> {
-        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.read_to_string(&mut text).map_err(|e| e.to_string())?;
-        Self::decode_in(&text, store, catalog)
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        Self::decode_reader_in(std::io::BufReader::new(file), store, catalog)
     }
 
     fn install_in(
@@ -480,11 +546,58 @@ mod tests {
             })
             .collect();
         let encoded = layers.encode().unwrap();
-        let decoded = WorldChangeLayers::decode(&encoded, &bundle).unwrap();
+        let reader = std::io::BufReader::with_capacity(7, encoded.as_bytes());
+        let decoded = WorldChangeLayers::decode_reader(reader, &bundle).unwrap();
         assert_eq!(decoded.layers.len(), 300);
         assert!(decoded == layers);
         let malformed = encoded.replacen("layers 300\n", "layers 999999999\n", 1);
         assert!(WorldChangeLayers::decode(&malformed, &bundle).is_err());
+        let store = crate::SaveStore::new(root.join("saves"), 1).unwrap();
+        let play = "gana-origin-play 1\nexample";
+        store
+            .save_layered_checkpoint("layers", play, &layers)
+            .unwrap();
+        let raw = String::from_utf8(store.load("layers").unwrap().1).unwrap();
+        assert_eq!(
+            raw,
+            format!(
+                "gana-layered-play 1\nlayers {}\n{encoded}play {}\n{play}",
+                encoded.len(),
+                play.len()
+            )
+        );
+        let (loaded, restored) = store
+            .load_layered_checkpoint(
+                "layers",
+                crate::SaveRecovery::PrimaryOnly,
+                |reader| WorldChangeLayers::decode_reader(reader, &bundle),
+                |_, _| Err("unexpected migration".into()),
+            )
+            .unwrap();
+        assert_eq!(loaded.data, play.as_bytes());
+        assert!(restored.unwrap() == layers);
+        store.save("plain", play.as_bytes()).unwrap();
+        let (loaded, restored) = store
+            .load_layered_checkpoint(
+                "plain",
+                crate::SaveRecovery::PrimaryOnly,
+                |reader| WorldChangeLayers::decode_reader(reader, &bundle),
+                |_, _| Err("unexpected migration".into()),
+            )
+            .unwrap();
+        assert_eq!(loaded.data, play.as_bytes());
+        assert!(restored.is_none());
+        store
+            .save("broken", b"gana-layered-play 1\nlayers 999999\nshort")
+            .unwrap();
+        assert!(store
+            .load_layered_checkpoint(
+                "broken",
+                crate::SaveRecovery::PrimaryOnly,
+                |reader| WorldChangeLayers::decode_reader(reader, &bundle),
+                |_, _| Err("unexpected migration".into()),
+            )
+            .is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

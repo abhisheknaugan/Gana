@@ -21,6 +21,20 @@ can recover from a corrupt primary. Output errors may leave partial output.
 Current-version world change saves and loads stream records through these paths.
 World changes, patches and layer stacks no longer have aggregate byte or count
 ceilings. Individual world-change records are limited to 4 KiB to reject malformed
-lines. The decoded overrides remain resident, and older-version migrations and
-layered checkpoints still materialize documents. Large-scale IO and crash-recovery
+lines. Layer and patch files also stream their sections. Layered slot saves
+count encoded bytes for the existing section lengths, then stream the sections
+into the atomic slot. The player decodes layers directly from the verified slot
+and checks their resolved overrides against the play checkpoint before installation.
+Tests cover 300 layers, small read buffers, legacy unlayered payloads and truncated
+sections. Decoded overrides and play payloads remain resident, and older-version
+migrations still materialize documents. Large-scale IO and crash-recovery
 qualification remain open.
+
+The release-mode synthetic patch benchmark on an AMD Ryzen 9 7900X with
+Rust 1.100.1 serialized 100,000 records to 3,788,970 bytes. One run measured
+27.0 ms for a materialized string and 24.5 ms for streaming to a sink. This
+measures serialization only and does not establish disk throughput or peak RAM.
+
+```powershell
+cargo test --release -p gana_runtime world_patch_streaming_benchmark --lib -- --ignored --nocapture
+```
