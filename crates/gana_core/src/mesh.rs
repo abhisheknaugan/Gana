@@ -26,6 +26,27 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    /// Copy geometry and lighting data without copying the source surface.
+    pub(crate) fn geometry_only(&self) -> Self {
+        Self {
+            vertices: self.vertices.clone(),
+            triangles: self.triangles.clone(),
+            bounds: self.bounds,
+            shades: self.shades.clone(),
+            face_normals: self.face_normals.clone(),
+            vertex_normals: self.vertex_normals.clone(),
+            materials: Vec::new(),
+            triangle_materials: Vec::new(),
+            used_material_slots: Vec::new(),
+            texcoords: Vec::new(),
+            textures: Vec::new(),
+            material_textures: Vec::new(),
+            normal_textures: Vec::new(),
+            metallic_roughness_textures: Vec::new(),
+            surface_textures: Vec::new(),
+        }
+    }
+
     pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
         heap.vec(&self.vertices);
         heap.vec(&self.triangles);

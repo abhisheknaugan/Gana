@@ -904,22 +904,26 @@ impl HeightField {
         Ok(bounds)
     }
 
+    fn grid_normal(&self, x: usize, z: usize) -> [f32; 3] {
+        let lx = x.saturating_sub(1);
+        let rx = (x + 1).min(self.width - 1);
+        let bz = z.saturating_sub(1);
+        let fz = (z + 1).min(self.depth - 1);
+        let dx = (self.heights[z * self.width + rx] - self.heights[z * self.width + lx])
+            / ((rx - lx) as f32 * self.spacing);
+        let dz = (self.heights[fz * self.width + x] - self.heights[bz * self.width + x])
+            / ((fz - bz) as f32 * self.spacing);
+        let length = (dx * dx + 1. + dz * dz).sqrt();
+        [-dx / length, 1. / length, -dz / length]
+    }
+
     pub fn to_mesh(&self) -> Result<Mesh, String> {
         let mut vertices = Vec::with_capacity(self.width * self.depth);
         let mut normals = Vec::with_capacity(self.width * self.depth);
         for z in 0..self.depth {
             for x in 0..self.width {
                 vertices.push(self.grid_position(x, z));
-                let lx = x.saturating_sub(1);
-                let rx = (x + 1).min(self.width - 1);
-                let bz = z.saturating_sub(1);
-                let fz = (z + 1).min(self.depth - 1);
-                let dx = (self.heights[z * self.width + rx] - self.heights[z * self.width + lx])
-                    / ((rx - lx) as f32 * self.spacing);
-                let dz = (self.heights[fz * self.width + x] - self.heights[bz * self.width + x])
-                    / ((fz - bz) as f32 * self.spacing);
-                let length = (dx * dx + 1. + dz * dz).sqrt();
-                normals.push([-dx / length, 1. / length, -dz / length]);
+                normals.push(self.grid_normal(x, z));
             }
         }
         let mut triangles = Vec::with_capacity((self.width - 1) * (self.depth - 1) * 2);
@@ -931,6 +935,48 @@ impl HeightField {
             }
         }
         let mesh = Mesh::new_with_vertex_normals(vertices, triangles, normals)?;
+        self.apply_mesh_surface(mesh)
+    }
+
+    /// Reuse a verified canonical grid when only paint or layer data changed.
+    /// Fall back to a full build for externally supplied or stale geometry.
+    pub(crate) fn refresh_surface_mesh(
+        &self,
+        previous: &Self,
+        mesh: &Mesh,
+    ) -> Result<Mesh, String> {
+        if !previous.height_snapshot().matches_field(self)
+            || mesh.vertices().len() != self.width * self.depth
+            || mesh.vertex_normals().len() != self.width * self.depth
+            || mesh.triangles().len() != (self.width - 1) * (self.depth - 1) * 2
+        {
+            return self.to_mesh();
+        }
+        for z in 0..self.depth {
+            for x in 0..self.width {
+                let i = z * self.width + x;
+                if mesh.vertices()[i].map(f32::to_bits)
+                    != self.grid_position(x, z).map(f32::to_bits)
+                    || mesh.vertex_normals()[i].map(f32::to_bits)
+                        != self.grid_normal(x, z).map(f32::to_bits)
+                {
+                    return self.to_mesh();
+                }
+            }
+        }
+        for (cell, pair) in mesh.triangles().as_chunks::<2>().0.iter().enumerate() {
+            let x = cell % (self.width - 1);
+            let z = cell / (self.width - 1);
+            let a = (z * self.width + x) as u32;
+            let c = a + self.width as u32;
+            if *pair != [[a, c, a + 1], [a + 1, c, c + 1]] {
+                return self.to_mesh();
+            }
+        }
+        self.apply_mesh_surface(mesh.geometry_only())
+    }
+
+    fn apply_mesh_surface(&self, mesh: Mesh) -> Result<Mesh, String> {
         let surface = TerrainSurface::new(self)?;
         if surface.materials.is_empty() {
             return Ok(mesh);
@@ -1082,6 +1128,91 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_refresh_matches_full_build_and_rejects_stale_geometry() {
+        let mut previous = HeightField::flat(17, 13, 0.75, 2.).unwrap();
+        previous
+            .sculpt(
+                [1., -1.],
+                Brush {
+                    mode: BrushMode::Raise,
+                    radius: 3.,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        let original = previous.to_mesh().unwrap();
+        let mut painted = previous.clone();
+        painted
+            .set_layer_texture(2, Some(Texture::new(2, 2, vec![100; 16]).unwrap()))
+            .unwrap();
+        painted.paint([0., 0.], 2., 0.9, 2).unwrap();
+        let refreshed = painted.refresh_surface_mesh(&previous, &original).unwrap();
+        let rebuilt = painted.to_mesh().unwrap();
+        assert_eq!(refreshed, rebuilt);
+        assert_eq!(refreshed.content_id(), rebuilt.content_id());
+
+        let mut stale = original.vertices().to_vec();
+        stale[0][1] += 1.;
+        let external = Mesh::new_with_vertex_normals(
+            stale,
+            original.triangles().to_vec(),
+            original.vertex_normals().to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            painted.refresh_surface_mesh(&previous, &external).unwrap(),
+            rebuilt
+        );
+        let wrong_normals = Mesh::new_with_vertex_normals(
+            original.vertices().to_vec(),
+            original.triangles().to_vec(),
+            vec![[0., 0., 1.]; original.vertices().len()],
+        )
+        .unwrap();
+        assert_eq!(
+            painted
+                .refresh_surface_mesh(&previous, &wrong_normals)
+                .unwrap(),
+            rebuilt
+        );
+
+        painted
+            .sculpt(
+                [0., 0.],
+                Brush {
+                    mode: BrushMode::Raise,
+                    radius: 2.,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            painted.refresh_surface_mesh(&previous, &original).unwrap(),
+            painted.to_mesh().unwrap()
+        );
+    }
+
+    #[test]
+    #[ignore = "manual terrain surface refresh timing"]
+    fn benchmark_terrain_surface_refresh() {
+        use std::{hint::black_box, time::Instant};
+        let previous = HeightField::flat(257, 257, 1., 0.).unwrap();
+        let original = previous.to_mesh().unwrap();
+        let mut painted = previous.clone();
+        painted.paint([0., 0.], 4., 1., 1).unwrap();
+        let start = Instant::now();
+        let rebuilt = black_box(painted.to_mesh().unwrap());
+        let full = start.elapsed();
+        let start = Instant::now();
+        let refreshed = black_box(painted.refresh_surface_mesh(&previous, &original).unwrap());
+        let reuse = start.elapsed();
+        assert_eq!(rebuilt, refreshed);
+        eprintln!(
+            "257 by 257 grid, debug: full build {full:?}, verified surface refresh {reuse:?}"
+        );
+    }
 
     #[test]
     #[ignore = "manual small-brush traversal timing"]

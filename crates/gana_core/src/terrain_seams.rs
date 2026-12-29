@@ -442,7 +442,11 @@ fn install_fields(
             .ok_or("Missing terrain object")?;
         let old = next.objects[object].mesh.ok_or("Missing terrain mesh")?;
         let field = fields[index].clone();
-        let asset = crate::MeshAsset::new("Edited terrain".into(), field.to_mesh()?)?;
+        let geometry = match scene.asset(old) {
+            Some(asset) => field.refresh_surface_mesh(tiles[index].field, &asset.mesh)?,
+            None => field.to_mesh()?,
+        };
+        let asset = crate::MeshAsset::new("Edited terrain".into(), geometry)?;
         let mesh = asset.id;
         if next
             .terrains

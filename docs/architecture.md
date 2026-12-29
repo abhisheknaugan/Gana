@@ -3970,3 +3970,12 @@ grid measured 127.5 ms for the previous construction path and 108.7 ms for
 direct construction. The previous path temporarily allocated 6,266,904 bytes
 for face normals. This measures mesh construction only, excluding terrain
 sampling, surface baking, asset hashing and GPU upload.
+
+Paint and layer edits can reuse mesh geometry when height storage is unchanged.
+The refresh verifies canonical positions, normals and triangle topology before
+copying geometry and rebuilding the surface. Unrecognized geometry and height
+changes use the full build. Surface baking and asset hashing still run.
+
+A synthetic Windows debug test on a flat 257 by 257 field measured 55.2 ms
+for a full mesh build and 34.8 ms for verified surface refresh. The test excludes
+scene updates, asset hashing and GPU upload. Timings vary with layer content.

@@ -1498,3 +1498,6 @@ intervals. T01 and T04 representative editing qualification remains open.
 Terrain mesh construction skips temporary face normals when vertex normals
 are supplied. Full terrain editing and GPU upload costs still require
 representative qualification under T01 and T04.
+
+Terrain paint edits reuse verified grid geometry when heights are unchanged.
+Layer baking and asset hashing remain part of the edit path under T04.
