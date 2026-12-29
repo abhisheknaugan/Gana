@@ -1,8 +1,9 @@
 # Development roadmap
 
 Direct and HDR sky rendering now share the same highlight compression.
-The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers exposure
-and cloud settings. Full image parity remains open under R05.
+The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers editor and
+runtime sky output across exposure, cloud and camera settings. Full image
+parity remains open under R05.
 
 Water wave rendering now follows simulation time in the Windows player. Depth, shoreline interaction and representative qualification remain open. See the [water evidence](engineering-evidence/sky-water-rendering.md).
 

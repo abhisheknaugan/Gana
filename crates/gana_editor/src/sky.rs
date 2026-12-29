@@ -231,6 +231,83 @@ pub fn tone_mapping_smoke() -> Result<(), String> {
     println!("Sky direct and HDR tone mapping agree within 3 levels across 18 samples");
     Ok(())
 }
+
+/// Compare the editor sky with the runtime sky and runtime HDR compositor.
+pub fn runtime_parity_smoke() -> Result<(), String> {
+    use gana_runtime::{GlHdrTarget, GlSkyProgram, GlToneMapper, ToneMapper};
+
+    const SIZE: i32 = 64;
+    let (target_api, mapper_api) = unsafe { crate::gl_api::apis()? };
+    let mut target = unsafe { GlHdrTarget::new(target_api, 1024 * 1024) };
+    target.resize(SIZE as u32, SIZE as u32)?;
+    let sky = unsafe { GlSkyProgram::new(mapper_api.program)? };
+    let mapper = unsafe { GlToneMapper::new(mapper_api)? };
+    let points = [(32, 32), (12, 45), (48, 20)];
+    let read = || {
+        points.map(|(x, y)| {
+            let mut pixel = [0u8; 4];
+            unsafe { glReadPixels(x, y, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast()) };
+            pixel
+        })
+    };
+    for camera in [
+        Camera::default(),
+        Camera {
+            yaw: 1.3,
+            pitch: 0.4,
+            roll: 0.25,
+            ..Camera::default()
+        },
+    ] {
+        let runtime_camera = camera.render_camera([SIZE as u32; 2])?;
+        let (_, _, forward) = camera.basis();
+        for exposure in [-3., 0., 2.] {
+            for cloud_coverage in [0., 0.7] {
+                let light = SceneLighting {
+                    direction: forward.array(),
+                    exposure,
+                    cloud_coverage,
+                    ..SceneLighting::default()
+                };
+                unsafe {
+                    glViewport(0, 0, SIZE, SIZE);
+                    glDisable(0x0c11);
+                    glDisable(0x0be2);
+                    glDisable(0x8db9);
+                }
+                if !draw(camera, SIZE, SIZE, light, false) {
+                    return Err("Editor sky shader unavailable".into());
+                }
+                let editor = read();
+                target.begin()?;
+                unsafe {
+                    glDisable(0x0b71);
+                    glDepthMask(0);
+                    sky.bind(runtime_camera, light, true);
+                    glBegin(0x0007);
+                    for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                        glVertex3f(x, y, 0.);
+                    }
+                    glEnd();
+                    sky.unbind();
+                    glDepthMask(1);
+                    glEnable(0x0b71);
+                }
+                target.end([SIZE as u32; 2])?;
+                // Sky exposure is already applied in the linear sky shader.
+                mapper.composite(&target, ToneMapper::default(), true)?;
+                let runtime = read();
+                for (a, b) in editor.iter().zip(runtime.iter()) {
+                    if a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 3) {
+                        return Err(format!("Editor and runtime sky differ at exposure {exposure}: {a:?} versus {b:?}"));
+                    }
+                }
+            }
+        }
+    }
+    println!("Editor and runtime sky agree within 3 levels across 36 samples");
+    Ok(())
+}
 /// Synchronous diagnostic only. This includes driver submission and GPU completion.
 pub fn measure(camera: Camera, width: i32, height: i32, light: SceneLighting) -> Option<[f64; 3]> {
     if width < 1 || height < 1 {

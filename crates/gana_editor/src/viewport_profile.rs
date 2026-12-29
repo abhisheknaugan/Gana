@@ -59,6 +59,7 @@ pub fn run_terrain(
     use std::time::Instant;
 
     crate::sky::tone_mapping_smoke()?;
+    crate::sky::runtime_parity_smoke()?;
     render::texture_update_smoke()?;
     let mut field = HeightField::flat(257, 257, 1., 0.)?;
     for (layer, color) in [[90, 112, 65, 255], [132, 108, 75, 255]]

@@ -15,5 +15,11 @@ passed all 18 comparisons within three 8-bit channel levels. The same run
 completed the terrain profile and reported GL error 0. Run the check with
 `gana_editor.exe --terrain-profile` on Windows with a working GL context.
 
-This covers sky fallback versus editor compositing. It does not qualify full
-editor and player image parity, bloom, display calibration or other GPUs.
+The profile also compares the editor's direct sky against the runtime sky
+program and runtime HDR compositor. Two camera orientations, including roll,
+three exposures and two cloud settings produced 36 matching pixel samples
+within the same tolerance on the device above. Runtime sky exposure is applied
+before compositing, so the comparison uses zero additional compositor exposure.
+
+This covers sky rendering only. It does not qualify full editor and player
+image parity, bloom, display calibration or other GPUs.
