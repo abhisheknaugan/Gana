@@ -1,15 +1,118 @@
 use gana_core::{CellCoord, PartitionBounds, WorldCellCatalog, WorldOrigin, WorldPartition};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn distance_to_observers(bounds: PartitionBounds, observers: &[[f64; 2]]) -> f64 {
-    observers
-        .iter()
-        .map(|p| {
-            let dx = (bounds.min[0] - p[0]).max(0.).max(p[0] - bounds.max[0]);
-            let dz = (bounds.min[1] - p[1]).max(0.).max(p[1] - bounds.max[1]);
-            dx.hypot(dz)
+fn bounds_distance(a: PartitionBounds, min: [f64; 2], max: [f64; 2]) -> f64 {
+    let dx = (a.min[0] - max[0]).max(0.).max(min[0] - a.max[0]);
+    let dz = (a.min[1] - max[1]).max(0.).max(min[1] - a.max[1]);
+    dx.hypot(dz)
+}
+
+struct ObserverNode {
+    point: [f64; 2],
+    min: [f64; 2],
+    max: [f64; 2],
+    children: [Option<usize>; 2],
+}
+
+/// Shared nearest-observer index for budget selection and stream planning.
+pub(crate) struct ObserverIndex {
+    points: Vec<[f64; 2]>,
+    nodes: Vec<ObserverNode>,
+    root: Option<usize>,
+}
+
+impl ObserverIndex {
+    pub(crate) fn new(observers: &[[f64; 2]]) -> Result<Self, String> {
+        if observers.is_empty() || observers.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("Invalid world observers".into());
+        }
+        let mut points = observers.to_vec();
+        points.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        points.dedup();
+        let mut nodes = Vec::new();
+        // Small observer sets are faster to scan directly.
+        let root = if points.len() > 8 {
+            let mut scratch = points.clone();
+            Some(Self::build(&mut scratch, 0, &mut nodes))
+        } else {
+            None
+        };
+        Ok(Self {
+            points,
+            nodes,
+            root,
         })
-        .fold(f64::INFINITY, f64::min)
+    }
+
+    fn build(points: &mut [[f64; 2]], axis: usize, nodes: &mut Vec<ObserverNode>) -> usize {
+        let mid = points.len() / 2;
+        points.select_nth_unstable_by(mid, |a, b| a[axis].total_cmp(&b[axis]));
+        let (left, rest) = points.split_at_mut(mid);
+        let (point, right) = rest.split_first_mut().unwrap();
+        let point = *point;
+        let mut min = point;
+        let mut max = point;
+        let children = [left, right].map(|slice| {
+            if slice.is_empty() {
+                return None;
+            }
+            let child = Self::build(slice, 1 - axis, nodes);
+            for i in 0..2 {
+                min[i] = min[i].min(nodes[child].min[i]);
+                max[i] = max[i].max(nodes[child].max[i]);
+            }
+            Some(child)
+        });
+        let index = nodes.len();
+        nodes.push(ObserverNode {
+            point,
+            min,
+            max,
+            children,
+        });
+        index
+    }
+
+    pub(crate) fn points(&self) -> &[[f64; 2]] {
+        &self.points
+    }
+
+    pub(crate) fn distance(&self, bounds: PartitionBounds) -> f64 {
+        if let Some(root) = self.root {
+            let mut best = f64::INFINITY;
+            self.visit(root, bounds, &mut best);
+            best
+        } else {
+            self.points
+                .iter()
+                .map(|&p| bounds_distance(bounds, p, p))
+                .fold(f64::INFINITY, f64::min)
+        }
+    }
+
+    fn visit(&self, index: usize, bounds: PartitionBounds, best: &mut f64) {
+        let node = &self.nodes[index];
+        if bounds_distance(bounds, node.min, node.max) >= *best {
+            return;
+        }
+        *best = best.min(bounds_distance(bounds, node.point, node.point));
+        let mut children = node.children.map(|child| {
+            child.map(|i| {
+                (
+                    bounds_distance(bounds, self.nodes[i].min, self.nodes[i].max),
+                    i,
+                )
+            })
+        });
+        if children[0].map_or(f64::INFINITY, |c| c.0) > children[1].map_or(f64::INFINITY, |c| c.0) {
+            children.swap(0, 1);
+        }
+        for (distance, child) in children.into_iter().flatten() {
+            if distance < *best {
+                self.visit(child, bounds, best);
+            }
+        }
+    }
 }
 
 /// Convert local XZ observers through one immutable origin frame before planning.
@@ -17,7 +120,7 @@ pub(crate) fn world_observers(
     origin: &WorldOrigin,
     observers: &[[f32; 3]],
 ) -> Result<Vec<[f64; 2]>, String> {
-    if observers.is_empty() || observers.len() > 64 {
+    if observers.is_empty() {
         return Err("Invalid world observers".into());
     }
     observers
@@ -45,7 +148,6 @@ impl StreamConfig {
             || self.unload_distance < self.load_distance
             || self.max_resident == 0
             || self.max_in_flight == 0
-            || self.max_in_flight > 4096
         {
             return Err("Invalid world streaming limits".into());
         }
@@ -171,7 +273,7 @@ impl WorldStreamer {
         self.plan_catalog_observers_excluding(catalog, &[observer], excluded)
     }
 
-    /// Plan a shared resident set around up to 64 observers, such as local players.
+    /// Plan a shared resident set around observers such as local players.
     pub fn plan_catalog_observers(
         &mut self,
         catalog: &WorldCellCatalog,
@@ -218,11 +320,22 @@ impl WorldStreamer {
         pinned: &BTreeSet<CellCoord>,
         excluded: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
+        let observers = ObserverIndex::new(observers)?;
+        let nearby =
+            catalog.candidates_near_observers(observers.points(), self.config.unload_distance)?;
+        self.plan_catalog_indexed(catalog, &observers, &nearby, pinned, excluded)
+    }
+
+    pub(crate) fn plan_catalog_indexed(
+        &mut self,
+        catalog: &WorldCellCatalog,
+        observers: &ObserverIndex,
+        nearby: &BTreeSet<CellCoord>,
+        pinned: &BTreeSet<CellCoord>,
+        excluded: &BTreeSet<CellCoord>,
+    ) -> Result<StreamPlan, String> {
         if self.cell_size != catalog.cell_size() {
             return Err("Partition cell size changed".into());
-        }
-        if observers.is_empty() || observers.len() > 64 {
-            return Err("Invalid world observers".into());
         }
         if pinned.len() > self.config.max_resident
             || pinned
@@ -232,12 +345,10 @@ impl WorldStreamer {
             return Err("Invalid or unavailable pinned world cells".into());
         }
         let mut cells = BTreeMap::new();
-        for &observer in observers {
-            for cell in catalog.near(observer, self.config.unload_distance)? {
-                if !excluded.contains(&cell) {
-                    if let Some(bounds) = catalog.coverage(cell) {
-                        cells.insert(cell, bounds);
-                    }
+        for &cell in nearby {
+            if !excluded.contains(&cell) {
+                if let Some(bounds) = catalog.coverage(cell) {
+                    cells.insert(cell, bounds);
                 }
             }
         }
@@ -259,7 +370,8 @@ impl WorldStreamer {
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
         let mut next = self.clone();
-        let result = next.plan_inner(cells, &[observer], &BTreeSet::new())?;
+        let observers = ObserverIndex::new(&[observer])?;
+        let result = next.plan_inner(cells, &observers, &BTreeSet::new())?;
         *self = next;
         Ok(result)
     }
@@ -267,12 +379,12 @@ impl WorldStreamer {
     fn plan_inner(
         &mut self,
         cells: Vec<(CellCoord, PartitionBounds)>,
-        observers: &[[f64; 2]],
+        observers: &ObserverIndex,
         pinned: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
         let mut candidates = Vec::new();
         for (cell, bounds) in cells {
-            let distance = distance_to_observers(bounds, observers);
+            let distance = observers.distance(bounds);
             let retained = self.retains(cell);
             let limit = if retained {
                 self.config.unload_distance
@@ -319,6 +431,11 @@ impl WorldStreamer {
             plan.requests
                 .push(self.request(cell, StreamAction::Unload)?);
         }
+        let mut loading = self
+            .pending
+            .values()
+            .filter(|r| r.action == StreamAction::Load)
+            .count();
         for (_, cell) in candidates {
             if self.pending.len() >= self.config.max_in_flight {
                 break;
@@ -329,15 +446,11 @@ impl WorldStreamer {
             {
                 continue;
             }
-            let loading = self
-                .pending
-                .values()
-                .filter(|r| r.action == StreamAction::Load)
-                .count();
-            if self.resident.len() + loading >= self.config.max_resident {
+            if self.resident.len().saturating_add(loading) >= self.config.max_resident {
                 break;
             }
             plan.requests.push(self.request(cell, StreamAction::Load)?);
+            loading += 1;
         }
         Ok(plan)
     }
@@ -366,6 +479,99 @@ impl WorldStreamer {
 mod tests {
     use super::*;
     use gana_core::PartitionBounds;
+
+    #[test]
+    fn indexed_distances_match_linear_for_large_observer_sets() {
+        let points: Vec<_> = (0..1500)
+            .map(|i| {
+                [
+                    ((i * 71) % 997) as f64 - 500.,
+                    ((i * 137) % 991) as f64 - 500.,
+                ]
+            })
+            .collect();
+        let index = ObserverIndex::new(&points).unwrap();
+        for i in 0..300 {
+            let x = f64::from(i * 13 % 1100) - 550.;
+            let z = f64::from(i * 37 % 1100) - 550.;
+            let bounds = PartitionBounds::new([x, z], [x + 3., z + 7.]).unwrap();
+            let expected = points
+                .iter()
+                .map(|&p| bounds_distance(bounds, p, p))
+                .fold(f64::INFINITY, f64::min);
+            assert_eq!(index.distance(bounds), expected);
+        }
+        assert!(ObserverIndex::new(&[[0., 0.], [f64::INFINITY, 0.]]).is_err());
+    }
+
+    #[test]
+    #[ignore = "release-mode synthetic observer distance benchmark"]
+    fn observer_index_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let points: Vec<_> = (0..4000)
+            .map(|i| [((i * 71) % 10007) as f64, ((i * 137) % 10009) as f64])
+            .collect();
+        let bounds: Vec<_> = (0..2000)
+            .map(|i| {
+                let x = f64::from(i * 13 % 10000);
+                let z = f64::from(i * 37 % 10000);
+                PartitionBounds::new([x, z], [x + 2., z + 2.]).unwrap()
+            })
+            .collect();
+        let start = Instant::now();
+        let index = ObserverIndex::new(&points).unwrap();
+        let build = start.elapsed();
+        let start = Instant::now();
+        let indexed: Vec<_> = bounds
+            .iter()
+            .map(|&b| black_box(index.distance(b)))
+            .collect();
+        let indexed_time = start.elapsed();
+        let start = Instant::now();
+        let linear: Vec<_> = bounds
+            .iter()
+            .map(|&b| {
+                black_box(
+                    points
+                        .iter()
+                        .map(|&p| bounds_distance(b, p, p))
+                        .fold(f64::INFINITY, f64::min),
+                )
+            })
+            .collect();
+        let linear_time = start.elapsed();
+        assert_eq!(indexed, linear);
+        eprintln!("4000 observers, 2000 bounds: build {build:?}, indexed {indexed_time:?}, linear {linear_time:?}");
+    }
+
+    #[test]
+    fn many_observers_and_large_in_flight_budgets_are_supported() {
+        let cell = CellCoord { x: 0, z: 0 };
+        let catalog = WorldCellCatalog::new(
+            10.,
+            [(cell, PartitionBounds::new([0., 0.], [2., 2.]).unwrap())].into(),
+        )
+        .unwrap();
+        let mut stream = WorldStreamer::for_catalog(
+            &catalog,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 1,
+                max_in_flight: 5000,
+            },
+        )
+        .unwrap();
+        let observers: Vec<_> = (0..150).map(|i| [f64::from(i) / 100., 1.]).collect();
+        let plan = stream.plan_catalog_observers(&catalog, &observers).unwrap();
+        assert_eq!(plan.requests.len(), 1);
+        assert_eq!(plan.requests[0].cell, cell);
+        assert!(stream.complete(plan.requests[0], true));
+        assert!(stream
+            .plan_catalog_observers(&catalog, &[[f64::NAN, 0.]])
+            .is_err());
+        assert_eq!(stream.resident().count(), 1);
+    }
 
     #[test]
     fn local_observers_keep_global_cells_across_origin_changes() {

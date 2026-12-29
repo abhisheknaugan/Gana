@@ -42,7 +42,8 @@ pub struct VegetationInstance {
     pub scale: f64,
 }
 
-const MAX_CANDIDATES: i64 = 1_000_000;
+/// Maximum sites in one scatter operation. Larger worlds can use more regions.
+pub const MAX_VEGETATION_CANDIDATES: i64 = 1_000_000;
 
 fn mix(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -153,7 +154,12 @@ pub fn scatter_vegetation(
     }
     let width = i64::from(region.max[0]) - i64::from(region.min[0]);
     let depth = i64::from(region.max[1]) - i64::from(region.min[1]);
-    if width < 0 || depth < 0 || width.checked_mul(depth).is_none_or(|n| n > MAX_CANDIDATES) {
+    if width < 0
+        || depth < 0
+        || width
+            .checked_mul(depth)
+            .is_none_or(|n| n > MAX_VEGETATION_CANDIDATES)
+    {
         return Err("Invalid or excessive vegetation region".into());
     }
     if width == 0 || depth == 0 {
@@ -294,7 +300,6 @@ impl VegetationLod {
     /// Return the stable retention probability for the closest observer.
     pub fn density_at(&self, position: [f64; 2], observers: &[[f64; 2]]) -> Result<f64, String> {
         if observers.is_empty()
-            || observers.len() > 64
             || !position
                 .iter()
                 .chain(observers.iter().flatten())
@@ -310,6 +315,10 @@ impl VegetationLod {
             .iter()
             .map(|p| (p[0] - position[0]).hypot(p[1] - position[1]))
             .fold(f64::INFINITY, f64::min);
+        self.density_for_distance(distance)
+    }
+
+    fn density_for_distance(&self, distance: f64) -> f64 {
         let smooth = |t: f64| {
             let t = t.clamp(0., 1.);
             t * t * (3. - 2. * t)
@@ -346,6 +355,21 @@ impl VegetationLod {
         observers: &[[f64; 2]],
     ) -> Result<Vec<VegetationInstance>, String> {
         self.density_at([0., 0.], observers)?;
+        self.filter_by_distance(instances, |position| {
+            observers
+                .iter()
+                .map(|p| (p[0] - position[0]).hypot(p[1] - position[1]))
+                .fold(f64::INFINITY, f64::min)
+        })
+    }
+
+    /// Filter using a caller's spatial index. The callback returns distance
+    /// to the closest observer in world units.
+    pub fn filter_by_distance<'a>(
+        &self,
+        instances: impl IntoIterator<Item = &'a VegetationInstance>,
+        mut distance: impl FnMut([f64; 2]) -> f64,
+    ) -> Result<Vec<VegetationInstance>, String> {
         let mut result = Vec::new();
         for instance in instances {
             let position = [instance.position[0], instance.position[2]];
@@ -358,7 +382,11 @@ impl VegetationLod {
                 i64::from(instance.site[1]),
                 8,
             ));
-            if threshold < self.density_unchecked(position, observers) {
+            let distance = distance(position);
+            if distance.is_nan() || distance < 0. {
+                return Err("Invalid vegetation observer distance".into());
+            }
+            if threshold < self.density_for_distance(distance) {
                 result.push(*instance);
             }
         }

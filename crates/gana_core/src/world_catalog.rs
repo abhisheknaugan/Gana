@@ -1,5 +1,5 @@
 use crate::{CellCoord, PartitionBounds, WorldPartition};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Cursor, Write};
 
 /// Maps each owning cell to its actual content bounds, including hierarchy overhangs.
@@ -65,6 +65,37 @@ impl WorldCellCatalog {
             .into_iter()
             .map(|id| self.owners[id as usize - 1])
             .collect())
+    }
+
+    /// Conservative candidates around multiple observers. Observers in the
+    /// same world cell share one bounds query. Callers can refine the result
+    /// against individual observer distances.
+    pub fn candidates_near_observers(
+        &self,
+        observers: &[[f64; 2]],
+        distance: f64,
+    ) -> Result<BTreeSet<CellCoord>, String> {
+        if observers.is_empty() || !distance.is_finite() || distance < 0. {
+            return Err("Invalid world catalog search".into());
+        }
+        let mut groups = BTreeMap::<CellCoord, ([f64; 2], [f64; 2])>::new();
+        for &point in observers {
+            let cell = self.index.cell_at(point)?;
+            let (min, max) = groups.entry(cell).or_insert((point, point));
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        let mut owners = BTreeSet::new();
+        for (min, max) in groups.into_values() {
+            let bounds =
+                PartitionBounds::new(min.map(|v| v - distance), max.map(|v| v + distance))?;
+            for id in self.index.query(bounds)? {
+                owners.insert(self.owners[id as usize - 1]);
+            }
+        }
+        Ok(owners)
     }
 
     pub fn encode(&self) -> Result<String, String> {
@@ -175,6 +206,35 @@ mod tests {
         let text = catalog.encode().unwrap();
         assert_eq!(WorldCellCatalog::decode(&text).unwrap(), catalog);
         assert!(WorldCellCatalog::decode(&(text + "cell -3 0 0 0 1 1\n")).is_err());
+    }
+
+    #[test]
+    fn grouped_observers_include_every_individual_search() {
+        let catalog = WorldCellCatalog::new(
+            10.,
+            (-5..=5)
+                .map(|x| {
+                    let p = f64::from(x) * 10.;
+                    (
+                        CellCoord { x, z: 0 },
+                        PartitionBounds::new([p, -1.], [p + 4., 2.]).unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let observers = [[-11., 1.], [-10.5, 1.5], [1., 1.], [8., 1.], [31., 0.]];
+        let candidates = catalog.candidates_near_observers(&observers, 3.).unwrap();
+        for observer in observers {
+            for cell in catalog.near(observer, 3.).unwrap() {
+                assert!(candidates.contains(&cell));
+            }
+        }
+        assert!(catalog.candidates_near_observers(&[], 1.).is_err());
+        assert!(catalog
+            .candidates_near_observers(&[[f64::NAN, 0.]], 1.)
+            .is_err());
+        assert!(catalog.candidates_near_observers(&[[0., 0.]], -1.).is_err());
     }
 
     #[test]

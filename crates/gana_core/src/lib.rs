@@ -99,7 +99,7 @@ pub use texture::{
 };
 pub use vegetation::{
     scatter_vegetation, VegetationInstance, VegetationLod, VegetationRegion, VegetationSettings,
-    VegetationSpecies, VegetationSurface,
+    VegetationSpecies, VegetationSurface, MAX_VEGETATION_CANDIDATES,
 };
 pub use vegetation_density::{
     VegetationDensityEdit, VegetationDensityHistory, VegetationDensityMap,

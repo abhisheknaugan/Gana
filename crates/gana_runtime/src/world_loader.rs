@@ -35,7 +35,7 @@ struct Job {
 
 /// A bounded background worker for loading cell payloads. The caller installs results.
 pub struct WorldLoader<T> {
-    sender: Option<mpsc::SyncSender<Job>>,
+    sender: Option<mpsc::Sender<Job>>,
     results: mpsc::Receiver<LoadResult<T>>,
     pending: BTreeMap<u64, Arc<AtomicBool>>,
     stop: Arc<AtomicBool>,
@@ -67,10 +67,12 @@ impl<T: Send + 'static> WorldLoader<T> {
         capacity: usize,
         mut load: impl FnMut(StreamRequest, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
     ) -> Result<Self, String> {
-        if !(1..=4096).contains(&capacity) {
+        if capacity == 0 {
             return Err("Invalid world loader capacity".into());
         }
-        let (sender, jobs) = mpsc::sync_channel::<Job>(capacity);
+        // The pending map enforces capacity without allocating a fixed queue
+        // proportional to the configured maximum.
+        let (sender, jobs) = mpsc::channel::<Job>();
         let (completed, results) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
@@ -139,7 +141,7 @@ impl<T: Send + 'static> WorldLoader<T> {
         self.sender
             .as_ref()
             .ok_or("World loader is closed")?
-            .try_send(Job {
+            .send(Job {
                 request,
                 cancelled: Arc::clone(&cancelled),
                 submitted: Instant::now(),
@@ -204,6 +206,23 @@ mod tests {
             ticket,
             action: StreamAction::Load,
         }
+    }
+
+    #[test]
+    fn large_capacity_does_not_preallocate_a_fixed_queue() {
+        let mut loader = WorldLoader::new(usize::MAX, |r| Ok(r.ticket)).unwrap();
+        loader.submit(request(1)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(result) = loader.poll() {
+                assert_eq!(result.outcome, LoadOutcome::Loaded(1));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        loader.shutdown().unwrap();
+        assert!(WorldLoader::<u64>::new(0, |r| Ok(r.ticket)).is_err());
     }
 
     #[test]

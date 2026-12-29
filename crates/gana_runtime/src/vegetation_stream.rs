@@ -1,9 +1,9 @@
 use gana_core::{
-    scatter_vegetation, VegetationInstance, VegetationLod, VegetationProfile, VegetationRegion,
-    VegetationSettings, VegetationSpecies, VegetationSurface,
+    scatter_vegetation, PartitionBounds, VegetationInstance, VegetationLod, VegetationProfile,
+    VegetationRegion, VegetationSettings, VegetationSpecies, VegetationSurface,
 };
 use std::{
-    cmp::Ordering,
+    cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet, BinaryHeap},
 };
 
@@ -97,10 +97,7 @@ impl VegetationStream {
         sites_per_chunk: i32,
         max_chunks: usize,
     ) -> Result<Self, String> {
-        if !(1..=256).contains(&sites_per_chunk)
-            || !(1..=4096).contains(&max_chunks)
-            || (sites_per_chunk as usize).pow(2).saturating_mul(max_chunks) > 4_000_000
-        {
+        if sites_per_chunk <= 0 || max_chunks == 0 {
             return Err("Invalid vegetation residency limits".into());
         }
         scatter_vegetation(
@@ -189,6 +186,33 @@ impl VegetationStream {
         Ok(VegetationRegion { min, max })
     }
 
+    fn scatter_chunk(
+        &self,
+        region: VegetationRegion,
+        surface: &mut impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
+    ) -> Result<Vec<VegetationInstance>, String> {
+        let side = gana_core::MAX_VEGETATION_CANDIDATES.isqrt() as usize;
+        let mut instances = Vec::new();
+        for z in (i64::from(region.min[1])..i64::from(region.max[1])).step_by(side) {
+            for x in (i64::from(region.min[0])..i64::from(region.max[0])).step_by(side) {
+                let tile = VegetationRegion {
+                    min: [x as i32, z as i32],
+                    max: [
+                        (x + side as i64).min(i64::from(region.max[0])) as i32,
+                        (z + side as i64).min(i64::from(region.max[1])) as i32,
+                    ],
+                };
+                let mut generated =
+                    scatter_vegetation(self.settings, tile, &self.species, &mut *surface)?;
+                instances
+                    .try_reserve(generated.len())
+                    .map_err(|_| "Vegetation allocation failed")?;
+                instances.append(&mut generated);
+            }
+        }
+        Ok(instances)
+    }
+
     /// Generate all missing chunks. Sampling errors leave the cache intact.
     pub fn update(
         &mut self,
@@ -206,13 +230,10 @@ impl VegetationStream {
         max_loads: usize,
         mut surface: impl FnMut(f64, f64) -> Result<Option<VegetationSurface>, String>,
     ) -> Result<VegetationUpdate, String> {
-        if max_loads == 0 || max_loads > 4096 {
+        if max_loads == 0 {
             return Err("Invalid vegetation generation budget".into());
         }
-        if observers.is_empty()
-            || observers.len() > 64
-            || !observers.iter().flatten().all(|v| v.is_finite())
-        {
+        if observers.is_empty() || !observers.iter().flatten().all(|v| v.is_finite()) {
             return Err("Invalid vegetation observers".into());
         }
         if self
@@ -235,7 +256,7 @@ impl VegetationStream {
             .take(max_loads)
         {
             let region = self.region(*chunk)?;
-            let instances = scatter_vegetation(self.settings, region, &self.species, &mut surface)?;
+            let instances = self.scatter_chunk(region, &mut surface)?;
             staged.insert(*chunk, instances);
         }
         let unloaded: Vec<_> = self
@@ -267,76 +288,67 @@ impl VegetationStream {
     }
 
     fn select_chunks(&self, observers: &[[f64; 2]]) -> Result<VegetationSelection, String> {
+        let index = crate::world_stream::ObserverIndex::new(observers)?;
         let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
         let radius = self.lod.max_distance();
-        let mut candidates = BTreeMap::<[i32; 2], f64>::new();
-        let mut nearest = BinaryHeap::<RankedChunk>::new();
-        for observer in observers {
-            let mut lo = [0; 2];
-            let mut hi = [0; 2];
+        let mut queue = BinaryHeap::<Reverse<RankedChunk>>::new();
+        let mut visited = BTreeSet::new();
+        let enqueue = |chunk: [i32; 2],
+                       visited: &mut BTreeSet<[i32; 2]>,
+                       queue: &mut BinaryHeap<Reverse<RankedChunk>>| {
+            if !visited.insert(chunk) {
+                return;
+            }
+            let bounds = PartitionBounds {
+                min: chunk.map(|v| f64::from(v) * size),
+                max: chunk.map(|v| (f64::from(v) + 1.) * size),
+            };
+            let distance = index.distance(bounds);
+            if distance <= radius {
+                queue.push(Reverse(RankedChunk { chunk, distance }));
+            }
+        };
+        for observer in index.points() {
+            let mut chunk = [0; 2];
             for axis in 0..2 {
-                let a = ((observer[axis] - radius) / size).floor();
-                let b = ((observer[axis] + radius) / size).floor();
-                if !a.is_finite()
-                    || !b.is_finite()
-                    || a < f64::from(i32::MIN)
-                    || b > f64::from(i32::MAX)
+                let coord = (observer[axis] / size).floor();
+                if !coord.is_finite() || coord < f64::from(i32::MIN) || coord > f64::from(i32::MAX)
                 {
                     return Err("Vegetation coordinate overflow".into());
                 }
-                lo[axis] = a as i32;
-                hi[axis] = b as i32;
+                chunk[axis] = coord as i32;
             }
-            let width = i64::from(hi[0]) - i64::from(lo[0]) + 1;
-            let depth = i64::from(hi[1]) - i64::from(lo[1]) + 1;
-            if width.checked_mul(depth).is_none_or(|n| n > 65_536) {
-                return Err("Vegetation search area is too large".into());
+            enqueue(chunk, &mut visited, &mut queue);
+        }
+        // Expand from every observer in distance order. The nearest retained
+        // chunks bound the search even when the authored radius is large.
+        let mut nearest = BinaryHeap::<RankedChunk>::new();
+        while let Some(Reverse(candidate)) = queue.pop() {
+            if nearest.len() >= self.max_chunks
+                && nearest
+                    .peek()
+                    .is_some_and(|worst| candidate.distance > worst.distance)
+            {
+                break;
             }
-            for z in lo[1]..=hi[1] {
-                for x in lo[0]..=hi[0] {
-                    let dx = (f64::from(x) * size - observer[0])
-                        .max(0.)
-                        .max(observer[0] - (f64::from(x) + 1.) * size);
-                    let dz = (f64::from(z) * size - observer[1])
-                        .max(0.)
-                        .max(observer[1] - (f64::from(z) + 1.) * size);
-                    let distance = dx.hypot(dz);
-                    if distance <= radius {
-                        if observers.len() == 1 {
-                            let candidate = RankedChunk {
-                                chunk: [x, z],
-                                distance,
-                            };
-                            if nearest.len() < self.max_chunks {
-                                nearest.push(candidate);
-                            } else if nearest.peek().is_some_and(|worst| candidate < *worst) {
-                                *nearest.peek_mut().expect("nonempty nearest heap") = candidate;
-                            }
-                        } else {
-                            candidates
-                                .entry([x, z])
-                                .and_modify(|d| *d = d.min(distance))
-                                .or_insert(distance);
-                        }
-                    }
+            if nearest.len() < self.max_chunks {
+                nearest.push(candidate);
+            } else if nearest.peek().is_some_and(|worst| candidate < *worst) {
+                *nearest.peek_mut().expect("nonempty nearest heap") = candidate;
+            }
+            for (axis, delta) in [(0, -1), (0, 1), (1, -1), (1, 1)] {
+                if let Some(value) = candidate.chunk[axis].checked_add(delta) {
+                    let mut neighbor = candidate.chunk;
+                    neighbor[axis] = value;
+                    enqueue(neighbor, &mut visited, &mut queue);
                 }
             }
-            if candidates.len() > 65_536 {
-                return Err("Vegetation search area is too large".into());
-            }
         }
-        let ranked: Vec<_> = if observers.len() == 1 {
-            nearest
-                .into_sorted_vec()
-                .into_iter()
-                .map(|entry| entry.chunk)
-                .collect()
-        } else {
-            let mut ranked: Vec<_> = candidates.into_iter().collect();
-            ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-            ranked.truncate(self.max_chunks);
-            ranked.into_iter().map(|(chunk, _)| chunk).collect()
-        };
+        let ranked: Vec<_> = nearest
+            .into_sorted_vec()
+            .into_iter()
+            .map(|entry| entry.chunk)
+            .collect();
         let desired = ranked.iter().copied().collect();
         Ok(VegetationSelection {
             observers: observers.to_vec(),
@@ -573,7 +585,8 @@ impl VegetationStream {
         &self,
         observers: &[[f64; 2]],
     ) -> Result<(Vec<VegetationInstance>, VegetationVisibilityStats), String> {
-        self.lod.density_at([0., 0.], observers)?;
+        let observers = crate::world_stream::ObserverIndex::new(observers)
+            .map_err(|_| "Invalid vegetation observers".to_string())?;
         let mut stats = VegetationVisibilityStats::default();
         let size = f64::from(self.sites_per_chunk) * self.settings.spacing;
         let radius = self.lod.max_distance();
@@ -586,25 +599,16 @@ impl VegetationStream {
                 stats.tested_chunks += 1;
                 let min = chunk.map(|axis| f64::from(axis) * size);
                 let max = chunk.map(|axis| (f64::from(axis) + 1.) * size);
-                let overlaps = observers.iter().any(|observer| {
-                    let distance = (0..2)
-                        .map(|axis| {
-                            (min[axis] - observer[axis])
-                                .max(0.)
-                                .max(observer[axis] - max[axis])
-                        })
-                        .fold(0f64, f64::hypot);
-                    // Allow for rounding in the independently computed site positions.
-                    let tolerance = min
-                        .iter()
-                        .chain(&max)
-                        .chain(observer)
-                        .map(|v| v.abs())
-                        .fold(1f64, f64::max)
-                        * f64::EPSILON
-                        * 8.;
-                    distance <= radius + tolerance
-                });
+                let distance = observers.distance(PartitionBounds { min, max });
+                // Allow for rounding in the independently computed site positions.
+                let tolerance = min
+                    .iter()
+                    .chain(&max)
+                    .map(|v| v.abs())
+                    .fold(radius.max(1.), f64::max)
+                    * f64::EPSILON
+                    * 8.;
+                let overlaps = distance <= radius + tolerance;
                 if overlaps {
                     stats.tested_instances += instances.len();
                 } else {
@@ -613,7 +617,12 @@ impl VegetationStream {
                 overlaps
             })
             .flat_map(|(_, instances)| instances.iter());
-        let visible = self.lod.filter(candidates, observers)?;
+        let visible = self.lod.filter_by_distance(candidates, |point| {
+            observers.distance(PartitionBounds {
+                min: point,
+                max: point,
+            })
+        })?;
         stats.visible_instances = visible.len();
         Ok((visible, stats))
     }
@@ -622,6 +631,72 @@ impl VegetationStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_chunks_are_accepted_and_scatter_tiles_preserve_sites() {
+        let base = stream();
+        let large =
+            VegetationStream::new(base.settings, base.species.clone(), base.lod, 1001, 1).unwrap();
+        let region = VegetationRegion {
+            min: [-1, -1],
+            max: [1002, 2],
+        };
+        let mut tiled = large.scatter_chunk(region, &mut flat).unwrap();
+        let mut reference =
+            scatter_vegetation(large.settings, region, &large.species, flat).unwrap();
+        tiled.sort_by_key(|instance| instance.site);
+        reference.sort_by_key(|instance| instance.site);
+        assert_eq!(tiled, reference);
+    }
+
+    #[test]
+    fn indexed_selection_matches_brute_force_with_many_observers() {
+        let mut stream = stream();
+        stream.lod = VegetationLod::new(10., 100., 1_000_000., 0.4, 3).unwrap();
+        let observers: Vec<_> = (0..100)
+            .map(|i| [f64::from(i % 10) * 1.3 - 6., f64::from(i / 10) * 1.1 - 5.])
+            .collect();
+        let selected = stream.select_chunks(&observers).unwrap();
+        let size = f64::from(stream.sites_per_chunk) * stream.settings.spacing;
+        let mut brute = Vec::new();
+        for x in -4..=4 {
+            for z in -4..=4 {
+                let min = [f64::from(x) * size, f64::from(z) * size];
+                let max = [(f64::from(x) + 1.) * size, (f64::from(z) + 1.) * size];
+                let distance = observers
+                    .iter()
+                    .map(|p| {
+                        let dx = (min[0] - p[0]).max(0.).max(p[0] - max[0]);
+                        let dz = (min[1] - p[1]).max(0.).max(p[1] - max[1]);
+                        dx.hypot(dz)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                brute.push(RankedChunk {
+                    chunk: [x, z],
+                    distance,
+                });
+            }
+        }
+        brute.sort();
+        let expected: Vec<_> = brute
+            .into_iter()
+            .take(stream.max_chunks)
+            .map(|r| r.chunk)
+            .collect();
+        assert_eq!(selected.ranked, expected);
+        stream.update(&observers, flat).unwrap();
+        assert!(stream
+            .update(&observers, |_, _| panic!("cached selection"))
+            .unwrap()
+            .loaded
+            .is_empty());
+        let instances: Vec<_> = stream.chunks.values().flatten().collect();
+        assert_eq!(
+            stream.visible(&observers).unwrap(),
+            stream.lod.filter(instances, &observers).unwrap()
+        );
+        assert!(stream.update(&[[f64::NAN, 0.]], flat).is_err());
+    }
 
     #[test]
     fn nearest_heap_matches_multi_observer_ranking() {

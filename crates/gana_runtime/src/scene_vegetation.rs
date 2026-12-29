@@ -100,7 +100,7 @@ impl SceneVegetation {
         scene: &Scene,
         config: SceneVegetationConfig,
     ) -> Result<Option<Self>, String> {
-        if !(1..=4096).contains(&config.loads_per_update) || config.instances_per_batch == 0 {
+        if config.loads_per_update == 0 || config.instances_per_batch == 0 {
             return Err("Invalid scene vegetation budget".into());
         }
         scene.validate_vegetation_bindings()?;

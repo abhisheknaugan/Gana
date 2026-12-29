@@ -3858,3 +3858,13 @@ and viewport dimensions to determine allocation eligibility. Failed allocations
 fall back to direct rendering and retry after a short cooldown. This allows
 recovery from transient resource pressure without repeatedly allocating every
 frame. See the [viewport target evidence](engineering-evidence/viewport-targets.md).
+
+World and vegetation streaming share a runtime spatial index over observer
+positions. It uses direct distance checks for small sets and a balanced bounds
+hierarchy for larger sets. World catalog lookups coalesce observers by cell and
+filter candidates by exact distance. The loader enforces the configured number
+of outstanding requests without a fixed global queue ceiling. Vegetation ranks
+nearby chunks incrementally and scatters large regions in bounded tiles using
+stable global coordinates. These choices reduce repeated work while retaining
+configurable residency budgets. Prediction and pressure qualification remain
+open. See the [streaming evidence](engineering-evidence/observer-streaming.md).

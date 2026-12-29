@@ -671,34 +671,24 @@ impl StreamedWorld {
 
     fn select_budget(
         &mut self,
-        observers: &[[f64; 2]],
+        observers: &crate::world_stream::ObserverIndex,
+        nearby: &BTreeSet<CellCoord>,
         pinned: &BTreeSet<CellCoord>,
     ) -> Result<(), String> {
-        if observers.is_empty()
-            || observers.len() > 64
-            || observers.iter().flatten().any(|v| !v.is_finite())
-        {
-            return Err("Invalid world observers".into());
-        }
         if self.byte_budget.is_none() && self.memory_budget.is_none() {
             self.budget_excluded.clear();
             self.budget_details.clear();
             return Ok(());
         }
         let mut candidates = Vec::new();
-        let mut nearby = BTreeSet::new();
-        for &observer in observers {
-            nearby.extend(self.catalog.near(observer, self.config.unload_distance)?);
-        }
-        nearby.extend(pinned.iter().copied());
         // Publish diagnostics only after the entire selection succeeds.
         let mut excluded = BTreeSet::new();
         let mut details = BTreeMap::new();
-        for cell in nearby {
+        for &cell in nearby.union(pinned) {
             let Some(bounds) = self.catalog.coverage(cell) else {
                 continue;
             };
-            let distance = crate::world_stream::distance_to_observers(bounds, observers);
+            let distance = observers.distance(bounds);
             let limit = if self.streamer.retains(cell) {
                 self.config.unload_distance
             } else {
@@ -815,16 +805,21 @@ impl StreamedWorld {
         {
             return Err("Invalid or unavailable pinned world cells".into());
         }
-        self.select_budget(observers, pinned)?;
+        let observers = crate::world_stream::ObserverIndex::new(observers)?;
+        let nearby = self
+            .catalog
+            .candidates_near_observers(observers.points(), self.config.unload_distance)?;
+        self.select_budget(&observers, &nearby, pinned)?;
         let excluded = self
             .failed
             .keys()
             .chain(&self.budget_excluded)
             .copied()
             .collect();
-        let plan = self.streamer.plan_catalog_observers_pinned_excluding(
+        let plan = self.streamer.plan_catalog_indexed(
             &self.catalog,
-            observers,
+            &observers,
+            &nearby,
             pinned,
             &excluded,
         )?;
@@ -1534,9 +1529,17 @@ mod tests {
             std::thread::yield_now();
         }
         shared.set_budgets(None, None).unwrap();
+        let observers: Vec<_> = (0..100)
+            .flat_map(|i| {
+                [
+                    [1. + f64::from(i) * 0.001, 1.],
+                    [21. + f64::from(i) * 0.001, 1.],
+                ]
+            })
+            .collect();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            shared.update_observers(&[[1., 1.], [21., 1.]]).unwrap();
+            shared.update_observers(&observers).unwrap();
             if shared.cells().len() == 2 {
                 break;
             }
