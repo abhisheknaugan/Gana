@@ -1,6 +1,6 @@
 # Hanalei Bay showcase
 
-The sourced variant uses a 2 km square of USGS 3DEP bare-earth elevation near Hanalei Bay, Kauai. Coordinates are UTM zone 4N, EPSG:32604. The bounds are 446420,2454050 to 448420,2456050. The download is a 257 by 257 float GeoTIFF. The Rust reader accepts uncompressed and Deflate-compressed single-band elevation TIFFs. The source is described in [USGS 3DEP products](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services).
+The sourced variant uses a 2 km square of USGS 3DEP bare-earth elevation near Hanalei Bay, Kauai. Coordinates are UTM zone 4N, EPSG:32604. The bounds are 446420,2454050 to 448420,2456050. The download is a 257 by 257 float GeoTIFF. The Rust reader accepts uncompressed, LZW-compressed and Deflate-compressed single-band elevation TIFFs. The source is described in [USGS 3DEP products](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services).
 
 The terrain is real elevation data. Vegetation, rocks, water and lighting are authored separately in Gana. Poly Haven assets are [CC0](https://polyhaven.com/license). The grass surface uses [ambientCG Grass 001](https://ambientcg.com/view?id=Grass001), also CC0. Blender preparation includes mesh simplification and vegetation and rock repairs. The original downloads remain unchanged.
 

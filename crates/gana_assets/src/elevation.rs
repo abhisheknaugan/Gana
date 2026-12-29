@@ -1,6 +1,85 @@
 //! Projected GeoTIFF elevation import for terrain authoring.
 use std::{borrow::Cow, collections::HashMap, path::Path};
 
+// TIFF LZW uses MSB-first codes and increases code width one entry early.
+fn decode_lzw(source: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    let invalid = || "Invalid TIFF LZW block".to_owned();
+    let mut output = Vec::new();
+    output.try_reserve_exact(expected).map_err(|_| invalid())?;
+    let mut prefix = [0u16; 4096];
+    let mut suffix = [0u8; 4096];
+    let mut stack = [0u8; 4096];
+    let mut next = 258usize;
+    let mut width = 9u32;
+    let mut previous = None;
+    let (mut input, mut bits, mut available) = (0usize, 0u32, 0u32);
+    loop {
+        while available < width {
+            bits = (bits << 8) | u32::from(*source.get(input).ok_or_else(invalid)?);
+            input += 1;
+            available += 8;
+        }
+        available -= width;
+        let code = ((bits >> available) & ((1 << width) - 1)) as usize;
+        bits &= (1 << available) - 1;
+        if code == 256 {
+            next = 258;
+            width = 9;
+            previous = None;
+            continue;
+        }
+        if code == 257 {
+            return if output.len() == expected {
+                Ok(output)
+            } else {
+                Err(invalid())
+            };
+        }
+        let special = code == next && previous.is_some();
+        let mut current = if special {
+            previous.ok_or_else(invalid)?
+        } else {
+            code
+        };
+        if current >= next || current == 256 || current == 257 {
+            return Err(invalid());
+        }
+        let mut length = 0;
+        while current >= 258 {
+            if current >= next || length >= stack.len() {
+                return Err(invalid());
+            }
+            stack[length] = suffix[current];
+            length += 1;
+            current = usize::from(prefix[current]);
+        }
+        if current >= 256 || length >= stack.len() {
+            return Err(invalid());
+        }
+        let first = current as u8;
+        stack[length] = first;
+        length += 1;
+        if length + usize::from(special) > expected.saturating_sub(output.len()) {
+            return Err(invalid());
+        }
+        output.extend(stack[..length].iter().rev());
+        if special {
+            output.push(first);
+        }
+        if let Some(prior) = previous {
+            if next < 4096 {
+                prefix[next] = prior as u16;
+                suffix[next] = first;
+                next += 1;
+                if next == (1 << width) - 1 && width < 12 {
+                    width += 1;
+                }
+            }
+        }
+        previous = Some(code);
+    }
+}
+
 // TIFF compression is applied independently to each strip or tile.
 fn decode_block(
     source: &[u8],
@@ -14,6 +93,9 @@ fn decode_block(
     let invalid = || "Invalid or unsupported GeoTIFF block".to_owned();
     let mut decoded = match compression {
         1 => Cow::Borrowed(source.get(..expected).ok_or_else(invalid)?),
+        5 if expected <= source.len().saturating_mul(4096) => {
+            Cow::Owned(decode_lzw(source, expected)?)
+        }
         8 | 32946 if expected <= source.len().saturating_mul(1032) => Cow::Owned(
             miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(source, expected)
                 .map_err(|_| invalid())?,
@@ -181,7 +263,7 @@ impl ElevationRaster {
         let one = |tag| integers(tag).and_then(|v| v.first().copied());
         let compression = one(259).ok_or_else(invalid)?;
         let predictor = one(317).unwrap_or(1);
-        if !matches!(compression, 1 | 8 | 32946)
+        if !matches!(compression, 1 | 5 | 8 | 32946)
             || one(277).unwrap_or(1) != 1
             || one(274).unwrap_or(1) != 1
             || one(284).unwrap_or(1) != 1
@@ -210,9 +292,11 @@ impl ElevationRaster {
         if width < 2
             || depth < 2
             || count.checked_mul(sample_size).is_none_or(|n| {
-                n > bytes
-                    .len()
-                    .saturating_mul(if compression == 1 { 1 } else { 1032 })
+                n > bytes.len().saturating_mul(match compression {
+                    1 => 1,
+                    5 => 4096,
+                    _ => 1032,
+                })
             })
         {
             return Err(invalid());
@@ -608,8 +692,40 @@ mod tests {
     }
 
     #[test]
-    fn reads_independently_encoded_deflate_predictors() {
+    fn reads_independently_encoded_compression_and_predictors() {
         let fixtures: &[(&[u8], bool)] = &[
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p2-le-strip.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p2-be-strip.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p2-le-tile.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p2-be-tile.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p3-le-strip.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p3-be-strip.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p3-le-tile.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-lzw-p3-be-tile.tif"),
+                true,
+            ),
             (
                 include_bytes!("../../../examples/assets/elevation-deflate-p2-le-strip.tif"),
                 false,
@@ -656,5 +772,17 @@ mod tests {
             }
             assert!(ElevationRaster::decode(&bytes[..bytes.len() - 5]).is_err());
         }
+    }
+
+    #[test]
+    fn lzw_dictionary_grows_and_resets() {
+        let bytes = include_bytes!("../../../examples/assets/elevation-lzw-dictionary.tif");
+        let raster = ElevationRaster::decode(bytes).unwrap();
+        assert_eq!(raster.dimensions(), (128, 128));
+        for (i, &sample) in raster.samples().iter().enumerate() {
+            let i = i as u64;
+            assert_eq!(sample, ((i * 7919 + i * i * 17) % 9000) as f32);
+        }
+        assert!(ElevationRaster::decode(&bytes[..bytes.len() - 10]).is_err());
     }
 }

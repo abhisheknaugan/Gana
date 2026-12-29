@@ -636,11 +636,11 @@ do not exercise the Rust importer or renderer.
 
 ### Projected elevation GeoTIFF
 
-The editor Import heightmap dialog and `gana_terrain_import` accept uncompressed
-and Deflate-compressed single-band classic GeoTIFF elevation rasters with square north-up pixels and
+The editor Import heightmap dialog and `gana_terrain_import` accept uncompressed,
+LZW-compressed and Deflate-compressed single-band classic GeoTIFF elevation rasters with square north-up pixels and
 projected meter coordinates. Supported samples are unsigned 8-bit, signed or
 unsigned 16-bit and 32-bit integers, and 32-bit floats. Tiled and strip storage
-are supported. Deflate supports integer horizontal prediction and floating-point
+are supported. LZW and Deflate support integer horizontal prediction and floating-point
 prediction. Other compression methods, rotation, geographic coordinates, missing
 samples and declared non-meter vertical units are rejected with an error.
 
