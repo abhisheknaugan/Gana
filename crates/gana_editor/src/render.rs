@@ -36,6 +36,7 @@ thread_local! {
     static TEXTURE_REUSES: Cell<usize> = const { Cell::new(0) };
     static TEXTURE_TRANSFERS: Cell<usize> = const { Cell::new(0) };
     static TEXTURE_BASE_UPDATES: Cell<usize> = const { Cell::new(0) };
+    static TEXTURE_LOCAL_MIPS: Cell<usize> = const { Cell::new(0) };
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
     static LOD_HISTORY: RefCell<gana_runtime::MeshLodSelector> = RefCell::new(Default::default());
@@ -99,6 +100,10 @@ pub fn texture_base_updates() -> usize {
     TEXTURE_BASE_UPDATES.get()
 }
 
+pub fn texture_local_mips() -> usize {
+    TEXTURE_LOCAL_MIPS.get()
+}
+
 /// Validate in-place texture revisions against the CPU mip chain on the GL device.
 pub fn texture_update_smoke() -> Result<(), String> {
     for (width, height) in [(16, 8), (13, 7)] {
@@ -145,6 +150,44 @@ pub fn texture_update_smoke() -> Result<(), String> {
                         ));
                     }
                 }
+                let mut pixels = after.pixels().to_vec();
+                pixels[0..4].copy_from_slice(&[230, 12, 75, 180]);
+                let second = gana_core::Texture::new(width, height, pixels)?;
+                let second_key = (second.content_id(), usage);
+                TEXTURES.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    let mut gpu = cache.remove(&new_key).unwrap();
+                    gpu.pending_update = true;
+                    cache.insert(second_key, gpu);
+                });
+                let checked = (|| {
+                    if texture_resource_id(&second, usage) != Some(id) {
+                        return Err("Second texture revision was not reused".into());
+                    }
+                    unsafe { glBindTexture(TEXTURE_2D, id) };
+                    for (level, mip) in second.mipmaps(usage).iter().enumerate() {
+                        let mut readback = vec![0u8; mip.pixels().len()];
+                        unsafe {
+                            glGetTexImage(
+                                TEXTURE_2D,
+                                level as i32,
+                                0x1908,
+                                0x1401,
+                                readback.as_mut_ptr().cast(),
+                            );
+                        }
+                        if readback != mip.pixels() {
+                            return Err(format!(
+                                "Second texture revision mismatch at mip {level} for {usage:?}"
+                            ));
+                        }
+                    }
+                    Ok(())
+                })();
+                TEXTURES.with(|cache| {
+                    cache.borrow_mut().remove(&second_key);
+                });
+                checked?;
                 if unsafe { glGetError() } != 0 {
                     return Err("Texture update OpenGL error".into());
                 }
@@ -537,6 +580,93 @@ unsafe fn virtual_texture_viewport_smoke(root: &std::path::Path) -> Result<(), S
     result
 }
 
+fn update_local_terrain_mips(
+    gpu: &mut GpuTexture,
+    texture: &gana_core::Texture,
+    usage: TextureUsage,
+    budget: &mut UploadBudget,
+) -> bool {
+    // Keep small power-of-two terrain bakes coherent throughout a stroke.
+    // Other textures retain the asynchronous preparation path.
+    if gpu.base != 0
+        || !texture.width().is_power_of_two()
+        || !texture.height().is_power_of_two()
+        || (gpu.source.width(), gpu.source.height()) != (texture.width(), texture.height())
+        || u64::from(texture.width()) * u64::from(texture.height()) > 256 * 256
+    {
+        return false;
+    }
+    let initialize = gpu
+        .levels
+        .first()
+        .is_none_or(|m| m.content_id() != gpu.source.content_id());
+    let previous = if initialize {
+        gpu.source.mipmaps(usage)
+    } else {
+        gpu.levels.clone()
+    };
+    let changed = texture_upload::changed_rect(&gpu.source, texture);
+    let (levels, rectangles) = if let Some(rect) = changed {
+        let Some(result) = texture_upload::update_mips(&previous, texture, usage, rect) else {
+            return false;
+        };
+        result
+    } else {
+        (previous, Vec::new())
+    };
+    let full = |mip: &gana_core::Texture| texture_upload::TextureRect {
+        x: 0,
+        y: 0,
+        width: mip.width(),
+        height: mip.height(),
+    };
+    let uploads: Vec<_> = levels
+        .iter()
+        .enumerate()
+        .filter_map(|(level, mip)| {
+            let rect = if initialize && level > 0 {
+                Some(full(mip))
+            } else {
+                rectangles.get(level).copied()
+            }?;
+            Some((level, rect))
+        })
+        .collect();
+    let bytes = uploads
+        .iter()
+        .map(|(_, r)| r.width as usize * r.height as usize * 4)
+        .sum();
+    if !budget.reserve(bytes) {
+        return false;
+    }
+    unsafe {
+        glBindTexture(TEXTURE_2D, gpu.id);
+        for (level, rect) in uploads {
+            let pixels = texture_upload::rect_pixels(&levels[level], rect);
+            glTexSubImage2D(
+                TEXTURE_2D,
+                level as i32,
+                rect.x as i32,
+                rect.y as i32,
+                rect.width as i32,
+                rect.height as i32,
+                0x1908,
+                0x1401,
+                pixels.as_ptr().cast(),
+            );
+        }
+        glTexParameteri(TEXTURE_2D, 0x813d, (levels.len() - 1) as i32);
+    }
+    gpu.source = texture.clone();
+    gpu.levels = levels;
+    gpu.pending_update = false;
+    gpu.last_upload = budget.frame;
+    forget_mips((texture.content_id(), usage));
+    TEXTURE_LOCAL_MIPS.set(TEXTURE_LOCAL_MIPS.get() + 1);
+    TEXTURE_REUSES.set(TEXTURE_REUSES.get() + 1);
+    true
+}
+
 fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Option<u32> {
     UPLOAD.with(|budget| {
         let mut budget = budget.borrow_mut();
@@ -547,6 +677,9 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                 gpu.last_used = budget.frame;
                 gpu.blocked = false;
                 if gpu.pending_update {
+                    if update_local_terrain_mips(gpu, texture, usage, &mut budget) {
+                        return Some(gpu.id);
+                    }
                     // Publish the new base level immediately during painting.
                     // Restrict sampling to it until the matching mips are ready.
                     if gpu.base == 0 {
@@ -573,6 +706,7 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                                     );
                                 }
                                 gpu.source = texture.clone();
+                                gpu.levels.clear();
                                 TEXTURE_BASE_UPDATES.set(TEXTURE_BASE_UPDATES.get() + 1);
                             }
                         }

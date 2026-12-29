@@ -137,6 +137,7 @@ pub fn run_terrain(
         let initial_texture_reuses = render::texture_reuses();
         let initial_texture_transfers = render::texture_transfers();
         let initial_base_updates = render::texture_base_updates();
+        let initial_local_mips = render::texture_local_mips();
         for i in 0..24 {
             let start = Instant::now();
             let result = editor.scene.paint_terrain_tiles_with_cleanup(
@@ -168,6 +169,7 @@ pub fn run_terrain(
         let submit = Distribution::from_durations(&submits).ok_or("No terrain submit samples")?;
         let frame = Distribution::from_durations(&frames).ok_or("No terrain frame samples")?;
         let live_base_updates = render::texture_base_updates() - initial_base_updates;
+        let local_mip_updates = render::texture_local_mips() - initial_local_mips;
         // Allow asynchronous mip preparation to complete after the stroke ends.
         let deadline = Instant::now() + Duration::from_secs(10);
         while crate::render::pending_texture_uploads() && Instant::now() < deadline {
@@ -181,9 +183,12 @@ pub fn run_terrain(
         println!("Terrain profile reused {surface_reuses} indexed surface buffers");
         println!("Terrain profile transferred {texture_transfers} texture allocations and updated {texture_reuses}");
         println!("Terrain profile published {live_base_updates} base updates during strokes");
+        println!(
+            "Terrain profile completed {local_mip_updates} localized mip updates during strokes"
+        );
         println!("Terrain profile: edit p50 {:.3} p95 {:.3} ms, submit p50 {:.3} p95 {:.3} ms, synchronized frame p50 {:.3} p95 {:.3} ms, {} samples", edit.median_ms, edit.p95_ms, submit.median_ms, submit.p95_ms, frame.median_ms, frame.p95_ms, frame.samples);
         println!(
-            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"surface_reuses":{surface_reuses},"texture_transfers":{texture_transfers},"texture_updates":{texture_reuses},"live_base_updates":{live_base_updates},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
+            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"surface_reuses":{surface_reuses},"texture_transfers":{texture_transfers},"texture_updates":{texture_reuses},"live_base_updates":{live_base_updates},"local_mip_updates":{local_mip_updates},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
             device_id(),
             edit.median_ms,
             edit.p95_ms,

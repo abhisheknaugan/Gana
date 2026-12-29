@@ -113,6 +113,75 @@ pub fn rect_pixels(texture: &Texture, rect: TextureRect) -> Vec<u8> {
     pixels
 }
 
+/// Update a power-of-two mip chain using the same filter as full mip generation.
+/// Each returned rectangle covers every texel affected at that level.
+/// The caller supplies a rectangle containing all differences from the previous base.
+pub fn update_mips(
+    previous: &[Texture],
+    after: &Texture,
+    usage: TextureUsage,
+    changed: TextureRect,
+) -> Option<(Vec<Texture>, Vec<TextureRect>)> {
+    let first = previous.first()?;
+    let (width, height) = (after.width(), after.height());
+    if !width.is_power_of_two()
+        || !height.is_power_of_two()
+        || (first.width(), first.height()) != (width, height)
+        || !previous
+            .iter()
+            .map(|m| (m.width(), m.height()))
+            .eq(mip_dimensions(width, height))
+        || changed.width == 0
+        || changed.height == 0
+        || changed.x.checked_add(changed.width)? > width
+        || changed.y.checked_add(changed.height)? > height
+    {
+        return None;
+    }
+    let mut levels = vec![after.clone()];
+    let mut rectangles = vec![changed];
+    for old in &previous[1..] {
+        let parent = *rectangles.last()?;
+        let x = parent.x / 2;
+        let y = parent.y / 2;
+        let end_x = (parent.x + parent.width).div_ceil(2).min(old.width());
+        let end_y = (parent.y + parent.height).div_ceil(2).min(old.height());
+        let rect = TextureRect {
+            x,
+            y,
+            width: end_x - x,
+            height: end_y - y,
+        };
+        let source = levels.last()?;
+        let source_rect = TextureRect {
+            x: x * 2,
+            y: y * 2,
+            width: (rect.width * 2).min(source.width() - x * 2),
+            height: (rect.height * 2).min(source.height() - y * 2),
+        };
+        let patch = Texture::new(
+            source_rect.width,
+            source_rect.height,
+            rect_pixels(source, source_rect),
+        )
+        .ok()?
+        .next_mip(usage);
+        if (patch.width(), patch.height()) != (rect.width, rect.height) {
+            return None;
+        }
+        let mut pixels = old.pixels().to_vec();
+        for row in 0..rect.height as usize {
+            let dest = ((rect.y as usize + row) * old.width() as usize + rect.x as usize) * 4;
+            let start = row * rect.width as usize * 4;
+            let len = rect.width as usize * 4;
+            pixels[dest..dest + len].copy_from_slice(&patch.pixels()[start..start + len]);
+        }
+        levels.push(Texture::new(old.width(), old.height(), pixels).ok()?);
+        rectangles.push(rect);
+    }
+    Some((levels, rectangles))
+}
+
 type Key = (u64, TextureUsage);
 
 /// Choose old, unused entries to free before allocating a texture.
@@ -233,6 +302,9 @@ impl MipWorker {
 
     pub fn forget(&mut self, key: Key) {
         self.ready.remove(&key);
+        if let Some(cancelled) = self.pending.remove(&key) {
+            cancelled.store(true, Ordering::Release);
+        }
     }
 
     pub fn retain(&mut self, active: &HashSet<u64>) {
@@ -261,6 +333,50 @@ impl Drop for MipWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn localized_mips_match_full_filter_for_all_texture_usages() {
+        for (width, height) in [(32u32, 16u32), (1, 32), (16, 1), (1, 1)] {
+            let pixels: Vec<_> = (0..width * height * 4)
+                .map(|i| (i.wrapping_mul(73) % 251) as u8)
+                .collect();
+            let before = Texture::new(width, height, pixels.clone()).unwrap();
+            for (x, y) in [(0, 0), (width / 2, height / 2), (width - 1, height - 1)] {
+                let mut edited = pixels.clone();
+                let offset = ((y * width + x) * 4) as usize;
+                edited[offset..offset + 4].copy_from_slice(&[15, 215, 80, 230]);
+                let after = Texture::new(width, height, edited).unwrap();
+                let rect = changed_rect(&before, &after).unwrap();
+                for usage in [
+                    TextureUsage::Color,
+                    TextureUsage::Data,
+                    TextureUsage::Normal,
+                ] {
+                    let previous = before.mipmaps(usage);
+                    let (updated, rects) = update_mips(&previous, &after, usage, rect).unwrap();
+                    assert_eq!(
+                        updated,
+                        after.mipmaps(usage),
+                        "{width}x{height} {x},{y} {usage:?}"
+                    );
+                    assert_eq!(updated.len(), rects.len());
+                }
+            }
+        }
+        let odd = Texture::new(3, 2, vec![0; 24]).unwrap();
+        assert!(update_mips(
+            &odd.mipmaps(TextureUsage::Data),
+            &odd,
+            TextureUsage::Data,
+            TextureRect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1
+            }
+        )
+        .is_none());
+    }
 
     #[test]
     fn mip_dimensions_match_texture_mipmaps() {

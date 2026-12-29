@@ -4158,3 +4158,14 @@ The synthetic four-tile RTX 4070 profile published 24 base updates during 24
 strokes in both brush modes. Median synchronized frames measured 5.19 ms with the
 brush active and 24.25 ms inactive. The profile also verifies base and mip readback.
 Representative painting latency, large textures and other hardware remain open.
+
+Small power-of-two terrain textures now retain a CPU mip chain and update only
+affected rectangles at each level. The editor uploads those rectangles together
+and preserves full mip sampling during strokes. Initializing a chain may require
+a full mip build and upload. Other dimensions and larger textures retain the
+background preparation path. The 256 by 256 eligibility threshold is internal.
+
+Tests compare localized output with full color, data and normal mip generation.
+GL readback checks successive revisions. The synthetic RTX 4070 profile completed
+24 localized updates across 24 strokes in each brush mode. Median synchronized
+frames measured 4.92 ms active and 24.22 ms inactive. Other hardware remains open.

@@ -1547,3 +1547,8 @@ Continuous painting latency and representative hardware qualification remain ope
 T04 now publishes edited terrain base texels while matching mips are prepared.
 The synthetic profile recorded 24 live base updates across 24 strokes. Temporary
 base-only sampling and representative hardware latency still need qualification.
+
+T04 preserves mip sampling during painting for small power-of-two terrain bakes
+using localized CPU filtering and GPU uploads. Full-filter comparisons and GL
+revision readback pass. Larger and non-power-of-two textures retain background
+preparation. Representative hardware qualification remains open.
