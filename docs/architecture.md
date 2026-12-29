@@ -431,6 +431,12 @@ World-space terrain rays use the heightfield triangle intersection and transform
 
 ## Terrain chunk geometry
 
+The Windows terrain viewport discovers touching aligned instances and caches
+shared border normals using the core seam baker. Height snapshot changes
+invalidate neighboring instances. Visible instances receive priority within
+the per-frame preview work budget. During active sculpting the selected
+terrain uses its source mesh. See the [boundary evidence](engineering-evidence/terrain-boundary-tessellation.md).
+
 The core partitions a heightfield into power-of-two cell tiles and generates local geometry at multiple sampling levels. Every tile perimeter retains the original heightfield samples, including at mixed detail levels. Boundary cells use triangle fans to connect those samples to the coarser interior. This removes overlapping vertical skirts and their shadow geometry. Edit bounds include a one-sample margin for neighboring normals. Distance selection has a 10% hysteresis band. The Windows viewport and runtime submit cached tiles. See the [boundary evidence](engineering-evidence/terrain-boundary-tessellation.md).
 
 The CPU tile cache retains nearby chunks, rebuilds changed LODs and invalidates neighboring tiles after edits. The cache uses local XZ distance and a 10% retention band. It does not yet submit tiles to the viewport or stream them from disk.

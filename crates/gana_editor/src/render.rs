@@ -3269,7 +3269,7 @@ pub fn draw(e: &Editor, w: i32, h: i32, base: u32) {
                 &transforms,
                 visible.iter().map(|(index, _)| *index),
                 e.camera.position.array(),
-                if e.play.is_none() && !e.player_mode {
+                if e.play.is_none() && !e.player_mode && e.terrain_brush.is_some() {
                     e.selected
                 } else {
                     None

@@ -1,15 +1,17 @@
-use gana_core::{Affine, HeightField, MeshAsset, Scene, TerrainRenderCache};
-use std::collections::{BTreeMap, HashMap};
+use gana_core::{Affine, HeightField, MeshAsset, Scene, TerrainEdgeNormalSet, TerrainRenderCache};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 struct Entry {
     mesh: u64,
     field: HeightField,
     cache: TerrainRenderCache,
+    normals: Option<TerrainEdgeNormalSet>,
 }
 
 #[derive(Default)]
 pub struct TerrainViewport {
     entries: HashMap<u64, Entry>,
+    seams: crate::terrain_seam_preview::TerrainSeamPreview,
 }
 
 impl TerrainViewport {
@@ -22,6 +24,12 @@ impl TerrainViewport {
         camera: [f32; 3],
         editing: Option<usize>,
     ) -> BTreeMap<usize, Vec<MeshAsset>> {
+        let visible: Vec<_> = visible.into_iter().collect();
+        let visible_ids: BTreeSet<_> = visible
+            .iter()
+            .filter_map(|&i| scene.objects.get(i).map(|o| o.id))
+            .collect();
+        self.seams.update(scene, &visible_ids);
         let current: HashMap<_, _> = scene.objects.iter().map(|o| (o.id, o.mesh)).collect();
         self.entries
             .retain(|id, entry| current.get(id) == Some(&Some(entry.mesh)));
@@ -54,6 +62,7 @@ impl TerrainViewport {
                         mesh,
                         field: field.clone(),
                         cache,
+                        normals: None,
                     },
                 );
             }
@@ -61,6 +70,23 @@ impl TerrainViewport {
                 .entries
                 .get_mut(&object.id)
                 .expect("terrain cache exists");
+            let normals = self.seams.normals(object.id);
+            let unchanged = match (&entry.normals, normals) {
+                (Some(a), Some(b)) => a.shares_storage(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !unchanged {
+                let (w, d, _) = field.dimensions();
+                let set = normals
+                    .cloned()
+                    .or_else(|| TerrainEdgeNormalSet::new(w, d, Default::default()).ok());
+                if let Some(set) = set {
+                    if entry.cache.set_shared_edge_normals(set).is_ok() {
+                        entry.normals = normals.cloned();
+                    }
+                }
+            }
             let local = inverse.point(camera);
             let (width, depth, spacing) = field.dimensions();
             let half_x = (width - 1) as f32 * spacing * 0.5;
@@ -87,6 +113,7 @@ impl TerrainViewport {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.seams = Default::default();
     }
 }
 

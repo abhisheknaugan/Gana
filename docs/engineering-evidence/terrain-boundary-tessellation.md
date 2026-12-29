@@ -11,6 +11,18 @@ Separate heightfields still need matching borders and shared normals through the
 terrain seam tools. GPU shadow bias and material discontinuities can also produce
 visible lines. Representative editor and runtime image qualification remains open.
 
+The Windows editor now discovers touching, aligned terrain instances and shares
+border normals through the same core seam baker used by the runtime. Height
+changes invalidate the affected neighborhood. Unchanged snapshots reuse the
+published normals. The preview processes a bounded number of tiles per frame,
+prioritizing visible objects. Invalid or mismatched neighborhoods retain their
+ordinary local normals until the geometry is repaired. Rotated, scaled,
+parented and vertically offset terrain remains outside this aligned seam path.
+
+The editor test covers shared normals, cache reuse, sculpt invalidation and
+placement changes. Large individual neighborhoods can still exceed the core
+seam baker's selection limit. Visual qualification remains open.
+
 The synthetic Windows release CPU benchmark built 256 tiles four times per LOD
 from a 257 by 257 heightfield with 16 cells per tile. Measured totals for LODs 0
 through 4 were 5.04, 4.61, 2.90, 2.33 and 1.82 ms. These are one-run CPU build

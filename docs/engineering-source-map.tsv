@@ -164,6 +164,7 @@ crates/gana_editor/src/shader_cache.rs	render
 crates/gana_editor/src/shadows.rs	render
 crates/gana_editor/src/sky.rs	render
 crates/gana_editor/src/starter_scene.rs	editor
+crates/gana_editor/src/terrain_seam_preview.rs	terrain
 crates/gana_editor/src/terrain_toolbar.rs	terrain
 crates/gana_editor/src/terrain_viewport.rs	terrain
 crates/gana_editor/src/texture_upload.rs	render

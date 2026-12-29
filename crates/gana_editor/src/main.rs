@@ -79,6 +79,8 @@ mod sky;
 #[cfg(any(windows, test))]
 mod starter_scene;
 #[cfg(any(windows, test))]
+mod terrain_seam_preview;
+#[cfg(any(windows, test))]
 mod terrain_toolbar;
 #[cfg(any(windows, test))]
 mod terrain_viewport;
