@@ -2109,7 +2109,8 @@ mod tests {
         // Each 3 by 3 group has 20 touching edge or corner pairs.
         assert_eq!(pairs, 40);
         assert_eq!(finalized, 40);
-        assert_eq!(aligned, 36);
+        // Two alignment passes and one touching-pair query per tile.
+        assert_eq!(aligned, 54);
         assert_eq!(captured, 18);
         assert_eq!(published, 18);
         assert_eq!(terrain.pending_seam_objects(), 0);

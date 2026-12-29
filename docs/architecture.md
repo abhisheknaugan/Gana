@@ -3908,6 +3908,8 @@ the frame unchanged. Shadow cache keys include the transported axes.
 
 The editor terrain seam preview advances capture, alignment, pair validation,
 finalization, normal samples and publication under shared per-frame budgets.
+Alignment includes budgeted touching-pair queries after building a shared bounds
+tree. Tree construction and each individual tile query remain indivisible.
 Height edits cancel affected jobs and retain the last published border normals
 until replacement data is ready. Placement changes clear the preview cache.
 Invalid seams discard the affected published result. The aligned terrain path keeps its existing transform and selection constraints.

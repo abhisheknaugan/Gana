@@ -530,6 +530,7 @@
 <p>The Windows player now orders opaque and transparent world geometry in all regular, HLOD and virtual-texture paths. Water uses view-dependent opacity. Depth-aware refraction, shoreline interaction and representative GPU timing remain open under R06.</p>
 <p>The Windows player now captures opaque color and depth for water refraction, absorption, approximate shore foam and screen-space reflections. The reflection path has a configurable trace budget and environment fallback. Representative GPU qualification and moving-camera visual review remain open under R06.</p>
 <p>Editor terrain seam previews now process normal generation in bounded steps. The T01 and T03 goals still require representative large-world visual and performance qualification.</p>
+<p>Terrain seam alignment also budgets touching-pair queries across updates in the editor and runtime. Bounds-tree construction remains synchronous.</p>
 <p>Editor terrain neighbor discovery now uses a bounds hierarchy for placement changes. The T01 large-world qualification remains open.</p>
 <p>Large editor terrain placement changes now use cancellable background neighbor discovery. Scene scanning and representative T01 qualification remain open.</p>
 <p>Idle editor terrain frames reuse input bindings and avoid rebuilding scene lookup maps. Large-scene viewport qualification remains open under T01.</p>

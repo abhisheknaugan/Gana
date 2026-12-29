@@ -99,6 +99,8 @@ pub struct TerrainSeamSetup {
     remaining: usize,
     finalizer: Option<SeamFinalizer>,
     alignment: Option<alignment::AlignmentWork>,
+    pair_search: Option<super::TouchingPairsWork>,
+    pair_tiles: usize,
 }
 
 struct SeamFinalizer {
@@ -134,6 +136,8 @@ impl TerrainSeamSetup {
             remaining: 0,
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::with_count(count)),
+            pair_search: None,
+            pair_tiles: count,
         })
     }
 
@@ -170,28 +174,42 @@ impl TerrainSeamSetup {
             remaining: 0,
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::new(selected)),
+            pair_search: None,
+            pair_tiles: selected.len(),
         })
     }
 
     pub fn remaining_alignment_tiles(&self) -> usize {
-        self.alignment.as_ref().map_or(0, |work| work.remaining())
+        self.alignment.as_ref().map_or(0, |work| work.remaining()) + self.pair_tiles
     }
 
-    /// Validate placements and align tiles in at most `budget` tile operations.
+    /// Validate placements, align tiles and query touching pairs in at most
+    /// `budget` tile operations. Building the bounds tree is a separate cost.
     pub fn alignment_step(&mut self, budget: usize) -> Result<bool, String> {
-        let Some(work) = &mut self.alignment else {
-            return Ok(true);
-        };
-        if work.step(budget)? {
+        let mut budget = budget;
+        if let Some(work) = &mut self.alignment {
+            let before = work.remaining();
+            let done = work.step(budget)?;
+            budget -= before - work.remaining();
+            if !done {
+                return Ok(false);
+            }
             let (tiles, bounds) = self.alignment.take().unwrap().finish();
             self.tiles = tiles;
             self.bounds = bounds;
-            self.pairs = super::touching_pairs(&self.bounds);
-            self.remaining = self.pairs.len();
-            Ok(true)
-        } else {
-            Ok(false)
+            self.pair_search = Some(super::TouchingPairsWork::new(&self.bounds));
         }
+        if let Some(search) = &mut self.pair_search {
+            let before = search.remaining(&self.bounds);
+            let done = search.step(&self.bounds, budget, &mut self.pairs);
+            self.pair_tiles -= before - search.remaining(&self.bounds);
+            if !done {
+                return Ok(false);
+            }
+            self.pair_search = None;
+            self.remaining = self.pairs.len();
+        }
+        Ok(true)
     }
 
     /// Validate bindings, transforms and alignment, then snapshot height data.
@@ -210,6 +228,8 @@ impl TerrainSeamSetup {
             remaining,
             finalizer: None,
             alignment: None,
+            pair_search: None,
+            pair_tiles: 0,
         })
     }
 
@@ -219,7 +239,7 @@ impl TerrainSeamSetup {
 
     /// Check at most `max_pairs` tile pairs. Invalid overlaps fail the setup.
     pub fn step(&mut self, max_pairs: usize) -> Result<bool, String> {
-        if self.alignment.is_some() {
+        if self.alignment.is_some() || self.pair_search.is_some() {
             return Err("Terrain seam alignment is incomplete".into());
         }
         for _ in 0..max_pairs.min(self.remaining) {
@@ -240,7 +260,7 @@ impl TerrainSeamSetup {
 
     /// Construct at most `max_pairs` shared-border segments after validation.
     pub fn finalize_step(&mut self, max_pairs: usize) -> Result<bool, String> {
-        if self.alignment.is_some() || self.remaining != 0 {
+        if self.alignment.is_some() || self.pair_search.is_some() || self.remaining != 0 {
             return Err("Terrain seam setup is incomplete".into());
         }
         let finalizer = self.finalizer.get_or_insert_with(|| {
@@ -254,7 +274,7 @@ impl TerrainSeamSetup {
     }
 
     pub fn finish(self) -> Result<TerrainSeamBake, String> {
-        if self.alignment.is_some() || self.remaining != 0 {
+        if self.alignment.is_some() || self.pair_search.is_some() || self.remaining != 0 {
             return Err("Terrain seam setup is incomplete".into());
         }
         if let Some(finalizer) = self.finalizer {
@@ -759,7 +779,7 @@ mod tests {
             .collect();
         for budget in [1, 5, usize::MAX] {
             let mut setup = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
-            assert_eq!(setup.remaining_alignment_tiles(), ids.len() * 2);
+            assert_eq!(setup.remaining_alignment_tiles(), ids.len() * 3);
             assert!(!setup.alignment_step(0).unwrap());
             assert!(setup.step(1).is_err());
             while setup.remaining_alignment_tiles() != 0 {
@@ -779,6 +799,12 @@ mod tests {
             .unwrap()
             .finish()
             .is_err());
+        let mut pending_pairs = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
+        assert!(!pending_pairs.alignment_step(ids.len() * 2).unwrap());
+        assert_eq!(pending_pairs.remaining_alignment_tiles(), ids.len());
+        assert!(pending_pairs.step(1).is_err());
+        assert!(pending_pairs.finalize_step(1).is_err());
+        assert!(pending_pairs.finish().is_err());
         let mut invalid = selected[0].0.clone();
         invalid.transform.position[0] += 0.25;
         let mut misaligned = selected.clone();

@@ -142,13 +142,14 @@ impl BoundsNode {
             i128::from(extent.1[1]) - i128::from(extent.0[1])
                 > i128::from(extent.1[0]) - i128::from(extent.0[0]),
         );
-        indices.sort_unstable_by_key(|&i| {
+        let midpoint = indices.len() / 2;
+        indices.select_nth_unstable_by_key(midpoint, |&i| {
             (
                 i128::from(bounds[i].0[axis]) + i128::from(bounds[i].1[axis]),
                 i,
             )
         });
-        let (left, right) = indices.split_at_mut(indices.len() / 2);
+        let (left, right) = indices.split_at_mut(midpoint);
         Self {
             bounds: extent,
             children: Some(Box::new([
@@ -175,17 +176,45 @@ impl BoundsNode {
 
 /// Find touching tiles, including shared edges and corners, in stable order.
 fn touching_pairs(bounds: &[TileBounds]) -> Vec<[usize; 2]> {
-    if bounds.is_empty() {
-        return Vec::new();
-    }
-    let mut indices: Vec<_> = (0..bounds.len()).collect();
-    let tree = BoundsNode::build(bounds, &mut indices);
     let mut pairs = Vec::new();
-    for (index, &tile) in bounds.iter().enumerate() {
-        tree.query(tile, index, &mut pairs);
-    }
-    pairs.sort_unstable();
+    TouchingPairsWork::new(bounds).step(bounds, usize::MAX, &mut pairs);
     pairs
+}
+
+/// Query one tile at a time against a shared bounds tree. Each tile's output
+/// is sorted before appending the next tile, preserving lexicographic order.
+struct TouchingPairsWork {
+    tree: Option<BoundsNode>,
+    next: usize,
+}
+
+impl TouchingPairsWork {
+    fn new(bounds: &[TileBounds]) -> Self {
+        let tree = if bounds.is_empty() {
+            None
+        } else {
+            let mut indices: Vec<_> = (0..bounds.len()).collect();
+            Some(BoundsNode::build(bounds, &mut indices))
+        };
+        Self { tree, next: 0 }
+    }
+
+    fn remaining(&self, bounds: &[TileBounds]) -> usize {
+        bounds.len() - self.next
+    }
+
+    fn step(&mut self, bounds: &[TileBounds], budget: usize, pairs: &mut Vec<[usize; 2]>) -> bool {
+        let end = self.next + budget.min(self.remaining(bounds));
+        if let Some(tree) = &self.tree {
+            for (index, &tile) in bounds.iter().enumerate().take(end).skip(self.next) {
+                let start = pairs.len();
+                tree.query(tile, index, pairs);
+                pairs[start..].sort_unstable();
+            }
+        }
+        self.next = end;
+        self.remaining(bounds) == 0
+    }
 }
 
 fn layout_with_pairs<'a>(
@@ -613,6 +642,60 @@ mod tests {
         }
         let edges = [([0, 0], [2, 2]), ([2, 0], [4, 2]), ([2, 2], [4, 4])];
         assert_eq!(touching_pairs(&edges), reference_touching_pairs(&edges));
+    }
+
+    #[test]
+    fn budgeted_pair_search_preserves_order_and_respects_tile_budget() {
+        let bounds: Vec<_> = (0..17)
+            .map(|i| {
+                let x = (i * 7) % 11;
+                let z = (i * 3) % 7;
+                ([x, z], [x + 3, z + 3])
+            })
+            .collect();
+        for budget in [1, 4, usize::MAX] {
+            let mut search = TouchingPairsWork::new(&bounds);
+            let mut pairs = Vec::new();
+            assert!(!search.step(&bounds, 0, &mut pairs));
+            loop {
+                let before = search.remaining(&bounds);
+                let done = search.step(&bounds, budget, &mut pairs);
+                assert!(before - search.remaining(&bounds) <= budget);
+                if done {
+                    break;
+                }
+            }
+            assert_eq!(pairs, reference_touching_pairs(&bounds));
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain pair scheduling benchmark"]
+    fn benchmark_budgeted_pair_search() {
+        use std::time::Instant;
+        let bounds: Vec<_> = (0..64)
+            .flat_map(|z| (0..64).map(move |x| ([x * 16, z * 16], [x * 16 + 16, z * 16 + 16])))
+            .collect();
+        let start = Instant::now();
+        let mut search = TouchingPairsWork::new(&bounds);
+        let build = start.elapsed();
+        let mut pairs = Vec::new();
+        let mut steps = Vec::new();
+        loop {
+            let start = Instant::now();
+            let done = search.step(&bounds, 64, &mut pairs);
+            steps.push(start.elapsed());
+            if done {
+                break;
+            }
+        }
+        assert_eq!(pairs, touching_pairs(&bounds));
+        steps.sort_unstable();
+        eprintln!(
+            "4096 tiles, 64 queries per step, tree={build:?}, p95={:?}, peak={:?}",
+            steps[steps.len() * 95 / 100],
+            steps.last().unwrap()
+        );
     }
 
     #[test]

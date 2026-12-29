@@ -66,6 +66,17 @@ The editor test covers shared normals, cache reuse, sculpt invalidation and
 placement changes. Large connected neighborhoods still require bake budgets
 and memory qualification. Visual qualification remains open.
 
+Incremental alignment now also budgets touching-pair queries by source tile.
+Both editor and runtime use this path. Pair order matches the synchronous
+reference, including overlapping bounds. The bounds tree is still built in
+one operation and a single dense tile query can exceed the intended time budget.
+The tree uses median partitioning instead of sorting every subtree.
+
+On Windows debug, a synthetic 4,096-tile grid with 64 queries per step measured
+5.206 ms for tree construction, 158.1 us p95 per query step and 192.2 us peak.
+This measures CPU search only. Reproduce with
+`cargo test -p gana_core benchmark_budgeted_pair_search --lib -- --ignored --nocapture`.
+
 The synthetic Windows release CPU benchmark built 256 tiles four times per LOD
 from a 257 by 257 heightfield with 16 cells per tile. Measured totals for LODs 0
 through 4 were 5.04, 4.61, 2.90, 2.33 and 1.82 ms. These are one-run CPU build
