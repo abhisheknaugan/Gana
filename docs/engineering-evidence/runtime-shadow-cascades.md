@@ -21,6 +21,11 @@ and far tiles. A shared caster snapshot invalidates all tiles when scene
 geometry, visibility or relevant resources change. Each cascade has its own
 terrain preparation cache and uses its own projection and radius.
 
+The editor also rounds its fitted depth bounds outward to a grid of sixteen
+light-space texels. This retains offscreen caster coverage while reducing
+projection changes during small movements along the light axis. The depth
+range can still change when a bound crosses a grid boundary.
+
 The player clears only dirty tiles using the scissor rectangle. The full
 atlas clear remains available for callers that redraw every tile. Framebuffer,
 viewport, depth and scissor state are restored after submission, including
@@ -58,6 +63,8 @@ artifact-free rendering follows from the smoke tests.
 
 Run `cargo test -p gana_runtime --lib` and
 `cargo test -p gana_player` for projection and cache tests.
+Run `cargo test -p gana_editor depth_grid_` for conservative depth bounds
+and projection reuse across 1,000 camera positions per cascade.
 Run `cargo run -p gana_runtime --example gl_draw_smoke` on Windows with
 OpenGL 3.3 or newer for atlas tile selection and the existing material
 readback checks. The exported player package smoke test also exercises the

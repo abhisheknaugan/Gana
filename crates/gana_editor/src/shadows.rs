@@ -245,6 +245,16 @@ struct CascadeView {
     aspect: f32,
 }
 
+/// Expand the depth interval to a stable light-space grid. Camera motion
+/// along the light axis can otherwise change the projection every frame
+/// even when the XY texel anchor and all casters remain unchanged.
+fn snapped_depth_bounds(lo: f32, hi: f32, step: f32) -> [f32; 2] {
+    if !lo.is_finite() || !hi.is_finite() || !step.is_finite() || step <= 0. {
+        return [lo, hi];
+    }
+    [(lo / step).floor() * step, (hi / step).ceil() * step]
+}
+
 fn cascade_clip_with_axes(
     scene: &Scene,
     transforms: &[Affine],
@@ -302,6 +312,7 @@ fn cascade_clip_with_axes(
         zlo = zlo.min(lo[2]);
         zhi = zhi.max(hi[2]);
     }
+    let [zlo, zhi] = snapped_depth_bounds(zlo, zhi, texel * 16.);
     let zscale = 2. / ((zhi - zlo).max(0.1) * 1.05);
     let rows = [
         [
@@ -740,6 +751,95 @@ mod tests {
         assert!((depth_per_texel(clip, 2048) - bias * 0.5).abs() < 0.000001);
         clip[10] *= 0.5;
         assert!((depth_per_texel(clip, 1024) - bias * 0.5).abs() < 0.000001);
+    }
+
+    #[test]
+    fn depth_grid_contains_casters_and_reuses_nearby_projections() {
+        for (lo, hi, step) in [
+            (-17.31, 24.71, 0.25),
+            (0.0, 0.01, 0.125),
+            (-1000.3, -200.1, 4.0),
+        ] {
+            let [a, b] = snapped_depth_bounds(lo, hi, step);
+            assert!(a <= lo && b >= hi);
+            assert!(lo - a <= step && b - hi <= step);
+        }
+        assert_eq!(
+            snapped_depth_bounds(-1.21, 3.12, 0.5),
+            snapped_depth_bounds(-1.22, 3.13, 0.5)
+        );
+        assert_ne!(
+            snapped_depth_bounds(-1.21, 3.12, 0.5),
+            snapped_depth_bounds(-1.51, 3.12, 0.5)
+        );
+        assert_eq!(snapped_depth_bounds(-1., 2., 0.), [-1., 2.]);
+
+        let scene = Scene::default();
+        let axes = [V3(1., 0., 0.), V3(0., 1., 0.), V3(0., 0., 1.)];
+        let mut camera = Camera::default();
+        let midpoint = (Frustum::NEAR + 12.) * 0.5;
+        camera.position = camera.forward() * -midpoint + V3(0., 0., 0.003);
+        let view = |camera| CascadeView {
+            camera,
+            aspect: 1.6,
+        };
+        let a = cascade_clip_with_axes(
+            &scene,
+            &[],
+            &[],
+            view(camera),
+            [Frustum::NEAR, 12.],
+            1024,
+            axes,
+        )
+        .unwrap();
+        camera.position = camera.position + V3(0., 0., 0.0001);
+        let b = cascade_clip_with_axes(
+            &scene,
+            &[],
+            &[],
+            view(camera),
+            [Frustum::NEAR, 12.],
+            1024,
+            axes,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn depth_grid_reuses_cascades_during_slow_light_axis_motion() {
+        let scene = Scene::default();
+        let axes = [V3(1., 0., 0.), V3(0., 1., 0.), V3(0., 0., 1.)];
+        for range in [(Frustum::NEAR, 12.), (10.8, 45.), (40.5, 180.)] {
+            let mut camera = Camera::default();
+            let mut previous = None;
+            let mut reused = 0;
+            for frame in 0..1000 {
+                camera.position.2 = 9. + frame as f32 * 0.0001;
+                let clip = cascade_clip_with_axes(
+                    &scene,
+                    &[],
+                    &[],
+                    CascadeView {
+                        camera,
+                        aspect: 1.6,
+                    },
+                    [range.0, range.1],
+                    1024,
+                    axes,
+                )
+                .unwrap();
+                if previous == Some(clip) {
+                    reused += 1;
+                }
+                previous = Some(clip);
+            }
+            assert!(
+                reused >= 990,
+                "range {range:?}: {reused} reused projections"
+            );
+        }
     }
 
     #[test]

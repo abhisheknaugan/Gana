@@ -1,5 +1,9 @@
 # Development roadmap
 
+Editor cascade depth bounds now snap outward to reduce shadow map rebuilds
+during small camera movements along the light axis. Projection reuse is covered
+by the [shadow evidence](engineering-evidence/runtime-shadow-cascades.md).
+
 Editor and runtime shadows now share nine-tap filtering and radial cascade
 selection. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md)
 includes GPU comparisons on sloped receivers. Motion qualification remains open.
