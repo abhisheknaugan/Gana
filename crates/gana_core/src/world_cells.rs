@@ -435,6 +435,7 @@ impl WorldSceneCells {
                 .cloned()
                 .collect(),
             vegetation_profile: scene.vegetation_profile.clone(),
+            vegetation_density: scene.vegetation_density.clone(),
             vegetation_mesh_bindings: scene.vegetation_mesh_bindings.clone(),
             lighting: scene.lighting,
             weather: scene.weather.clone(),
@@ -690,6 +691,9 @@ mod tests {
             species: 1,
             mesh: id,
         });
+        scene.vegetation_density = Some(std::sync::Arc::new(
+            crate::VegetationDensityMap::new([0., 0.], 10., 2, 2, vec![0, 255, 255, 0]).unwrap(),
+        ));
         scene
             .set_virtual_texture_binding(VirtualTextureBinding {
                 mesh: id,
@@ -700,6 +704,7 @@ mod tests {
             .unwrap();
         let split = WorldSceneCells::split(&scene, 10.).unwrap();
         assert!(split.cells.is_empty());
+        assert_eq!(split.global.vegetation_density, scene.vegetation_density);
         assert_eq!(
             split.global.virtual_texture_bindings,
             scene.virtual_texture_bindings

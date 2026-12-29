@@ -1,0 +1,12 @@
+[package]
+name = "gana-island-showcase"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+gana_core = { path = "../../crates/gana_core" }
+gana_runtime = { path = "../../crates/gana_runtime" }
+gana_assets = { path = "../../crates/gana_assets" }
