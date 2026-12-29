@@ -1530,3 +1530,4 @@ Sparse active morphs are applied during skinning, with dense targets retaining
 the sequential evaluation path.
 Rigid single-joint vertices now use direct CPU skinning, with weighted vertices
 retaining general evaluation.
+Single-joint animation sampling now uses a validated per-joint channel index.

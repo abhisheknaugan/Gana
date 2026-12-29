@@ -4111,3 +4111,9 @@ whose remaining weights are zero. Other vertices use the general weighted path.
 Tests cover mixed influences and nonuniform transforms. Five synthetic Windows
 release poses of 100,000 rigid vertices measured 6.23 ms versus 14.64 ms for
 general weighted evaluation. This measures CPU skinning only.
+
+Animation clips index their translation, rotation and scale channels by joint.
+Single-joint sampling visits only the selected channels. Clip construction
+validates duplicate channels and rebuilds the index after edits. A synthetic
+Windows release test of 10,000 samples on a 1,024-track clip measured 0.154 ms
+indexed versus 2.90 ms scanning. Full-pose sampling is unchanged.

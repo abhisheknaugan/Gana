@@ -1,5 +1,5 @@
 use crate::{JointPose, JointRotationOffsets, Rotation, Skeleton};
-use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackProperty {
@@ -142,6 +142,7 @@ impl AnimationTrack {
 pub struct AnimationClip {
     pub name: String,
     tracks: Vec<AnimationTrack>,
+    joint_tracks: Arc<[[u32; 3]]>,
     duration: f32,
     joint_count: usize,
     events: Vec<AnimationEvent>,
@@ -166,17 +167,28 @@ impl AnimationClip {
         {
             return Err("Invalid animation track count".into());
         }
-        let mut channels = HashSet::new();
+        let mut joint_tracks = vec![[u32::MAX; 3]; joint_count];
         let mut duration: f32 = 0.;
-        for track in &tracks {
-            if track.joint >= joint_count || !channels.insert((track.joint, track.property)) {
+        for (index, track) in tracks.iter().enumerate() {
+            if track.joint >= joint_count {
                 return Err("Invalid or duplicate animation channel".into());
             }
+            let channel = match track.property {
+                TrackProperty::Translation => 0,
+                TrackProperty::Rotation => 1,
+                TrackProperty::Scale => 2,
+            };
+            let slot = &mut joint_tracks[track.joint][channel];
+            if *slot != u32::MAX {
+                return Err("Invalid or duplicate animation channel".into());
+            }
+            *slot = index as u32;
             duration = duration.max(track.keys.last().unwrap().time);
         }
         Ok(Self {
             name,
             tracks,
+            joint_tracks: joint_tracks.into(),
             duration,
             joint_count,
             events: Vec::new(),
@@ -487,8 +499,10 @@ impl AnimationClip {
             return Err("Invalid animation time, joint or skeleton".into());
         }
         let mut pose = skeleton.joints()[joint].rest;
-        for track in self.tracks.iter().filter(|track| track.joint == joint) {
-            Self::apply_track(track, &mut pose, time)?;
+        for &index in &self.joint_tracks[joint] {
+            if index != u32::MAX {
+                Self::apply_track(&self.tracks[index as usize], &mut pose, time)?;
+            }
         }
         pose.validate()?;
         Ok(pose)
@@ -743,6 +757,51 @@ mod tests {
         assert!(clip.sample_joint(&skeleton(), 0, 0.).is_err());
     }
     #[test]
+    fn indexed_joint_channels_survive_clip_edits() {
+        let rig = Skeleton::new(vec![
+            Joint {
+                name: "root".into(),
+                parent: None,
+                rest: JointPose::default(),
+            },
+            Joint {
+                name: "child".into(),
+                parent: Some(0),
+                rest: JointPose::default(),
+            },
+        ])
+        .unwrap();
+        let track = |joint, property, value| {
+            AnimationTrack::new(
+                joint,
+                property,
+                Interpolation::Linear,
+                vec![Keyframe::new(0., value)],
+            )
+            .unwrap()
+        };
+        let tracks = vec![
+            track(1, TrackProperty::Scale, [2., 3., 4., 0.]),
+            track(0, TrackProperty::Translation, [1., 2., 3., 0.]),
+            track(1, TrackProperty::Rotation, [0., 0., 0., 1.]),
+            track(1, TrackProperty::Translation, [3., 2., 1., 0.]),
+        ];
+        let clip = AnimationClip::new("test".into(), 2, tracks.clone()).unwrap();
+        let edited = clip
+            .with_joint_rotation_interpolation(1, Interpolation::Step)
+            .unwrap();
+        for clip in [&clip, &edited] {
+            let pose = clip.sample(&rig, 0.5).unwrap();
+            for (joint, expected) in pose.iter().enumerate() {
+                assert_eq!(clip.sample_joint(&rig, joint, 0.5).unwrap(), *expected);
+            }
+        }
+        let mut duplicate = tracks;
+        duplicate.push(track(1, TrackProperty::Scale, [1., 1., 1., 0.]));
+        assert!(AnimationClip::new("duplicate".into(), 2, duplicate).is_err());
+    }
+
+    #[test]
     #[ignore = "manual release-mode benchmark"]
     fn joint_sampling_benchmark() {
         use std::{hint::black_box, time::Instant};
@@ -786,6 +845,60 @@ mod tests {
                 start.elapsed()
             );
         }
+    }
+
+    #[test]
+    #[ignore = "manual indexed joint sampling benchmark"]
+    fn benchmark_indexed_joint_sampling() {
+        use std::{hint::black_box, time::Instant};
+        let count: usize = 1024;
+        let rig = Skeleton::new(
+            (0..count)
+                .map(|i| Joint {
+                    name: format!("joint {i}"),
+                    parent: i.checked_sub(1),
+                    rest: JointPose::default(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        let tracks = (0..count)
+            .map(|i| {
+                AnimationTrack::new(
+                    i,
+                    TrackProperty::Translation,
+                    Interpolation::Linear,
+                    vec![
+                        Keyframe::new(0., [0.; 4]),
+                        Keyframe::new(2., [1., 0., 0., 0.]),
+                    ],
+                )
+                .unwrap()
+            })
+            .collect();
+        let clip = AnimationClip::new("benchmark".into(), count, tracks).unwrap();
+        let start = Instant::now();
+        for _ in 0..10_000 {
+            let mut pose = rig.joints()[count - 1].rest;
+            for track in black_box(&clip)
+                .tracks
+                .iter()
+                .filter(|t| t.joint == count - 1)
+            {
+                AnimationClip::apply_track(track, &mut pose, 1.).unwrap();
+            }
+            pose.validate().unwrap();
+            black_box(pose);
+        }
+        let scan = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..10_000 {
+            black_box(clip.sample_joint(black_box(&rig), count - 1, 1.).unwrap());
+        }
+        eprintln!(
+            "1024 tracks, 10000 joint samples: scan {scan:?}, indexed {:?}",
+            start.elapsed()
+        );
     }
     #[test]
     fn cubic_uses_time_scaled_tangents() {
