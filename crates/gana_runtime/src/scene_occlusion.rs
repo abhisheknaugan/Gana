@@ -49,21 +49,66 @@ fn project(matrix: [f32; 16], point: [f32; 3]) -> Option<[f32; 3]> {
 }
 
 fn projected_bounds(mesh: &Mesh, world: Affine, matrix: [f32; 16]) -> Option<Projected> {
-    let bounds = mesh.bounds();
+    let [lo, hi] = mesh.bounds();
+    let origin = world.point(lo);
+    let base: [f32; 4] = std::array::from_fn(|r| {
+        matrix[r] * origin[0]
+            + matrix[r + 4] * origin[1]
+            + matrix[r + 8] * origin[2]
+            + matrix[r + 12]
+    });
+    // Transform the three box edges once. Every clip-space corner is the
+    // origin plus a subset of these edges, even under shear or reflection.
+    let edges: [[f32; 4]; 3] = std::array::from_fn(|axis| {
+        let v = world.basis[axis];
+        let scale = hi[axis] - lo[axis];
+        std::array::from_fn(|r| {
+            (matrix[r] * v[0] + matrix[r + 4] * v[1] + matrix[r + 8] * v[2]) * scale
+        })
+    });
     let mut result = Projected {
         min: [f32::INFINITY; 2],
         max: [f32::NEG_INFINITY; 2],
         near: f32::INFINITY,
     };
     for i in 0..8 {
-        let p = std::array::from_fn(|axis| bounds[(i >> axis) & 1][axis]);
-        let p = project(matrix, world.point(p))?;
-        for (axis, value) in p.iter().take(2).enumerate() {
-            result.min[axis] = result.min[axis].min(*value);
-            result.max[axis] = result.max[axis].max(*value);
+        let clip: [f32; 4] = std::array::from_fn(|r| {
+            base[r]
+                + if i & 1 != 0 { edges[0][r] } else { 0. }
+                + if i & 2 != 0 { edges[1][r] } else { 0. }
+                + if i & 4 != 0 { edges[2][r] } else { 0. }
+        });
+        if !clip.iter().all(|v| v.is_finite())
+            || clip[3] <= 0.00001
+            || clip[2] <= -clip[3] + 0.00001
+            || clip[2] >= clip[3] - 0.00001
+        {
+            return None;
         }
-        result.near = result.near.min(p[2]);
+        let inv_w = 0.5 / clip[3];
+        for axis in 0..2 {
+            let value = clip[axis] * inv_w + 0.5;
+            result.min[axis] = result.min[axis].min(value);
+            result.max[axis] = result.max[axis].max(value);
+        }
+        result.near = result.near.min(clip[2] * inv_w + 0.5);
     }
+    if !result
+        .min
+        .iter()
+        .chain(&result.max)
+        .chain([&result.near])
+        .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    // Expand the query slightly to cover rounding in CPU and shader transforms.
+    for axis in 0..2 {
+        let pad = 0.00001 * (1. + result.min[axis].abs().max(result.max[axis].abs()));
+        result.min[axis] -= pad;
+        result.max[axis] += pad;
+    }
+    result.near -= 0.00001;
     Some(result)
 }
 
@@ -399,6 +444,94 @@ mod tests {
             ..Default::default()
         };
         assert!(projected_bounds(&mesh, crossing, perspective).is_none());
+    }
+
+    fn reference_bounds(mesh: &Mesh, world: Affine, matrix: [f32; 16]) -> Option<Projected> {
+        let bounds = mesh.bounds();
+        let mut result = Projected {
+            min: [f32::INFINITY; 2],
+            max: [f32::NEG_INFINITY; 2],
+            near: f32::INFINITY,
+        };
+        for i in 0..8 {
+            let p = world.point(std::array::from_fn(|axis| bounds[(i >> axis) & 1][axis]));
+            let p = project(matrix, p)?;
+            for (axis, value) in p.iter().take(2).enumerate() {
+                result.min[axis] = result.min[axis].min(*value);
+                result.max[axis] = result.max[axis].max(*value);
+            }
+            result.near = result.near.min(p[2]);
+        }
+        Some(result)
+    }
+
+    fn volume() -> Mesh {
+        Mesh::new(
+            vec![
+                [-0.9, -0.9, -0.5],
+                [0.9, -0.9, -0.5],
+                [0., 0.9, -0.5],
+                [0., 0., 0.5],
+            ],
+            vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn clip_edge_projection_encloses_reference_corners() {
+        let mesh = volume();
+        let matrix = [
+            1.2, 0., 0., 0., 0., 1.4, 0., 0., 0., 0., -1.002002, -1., 0., 0., -0.2002002, 0.,
+        ];
+        for i in 0..10_000 {
+            let t = i as f32 * 0.017;
+            let world = Affine {
+                basis: [
+                    [t.cos(), t.sin(), 0.2],
+                    [-0.3, 1. + t.sin(), 0.1],
+                    [0.1, 0., 0.5 + t.cos()],
+                ],
+                translation: [t.sin() * 3., t.cos(), -0.5 - (t * 0.3).abs()],
+            };
+            if let Some(actual) = projected_bounds(&mesh, world, matrix) {
+                let expected = reference_bounds(&mesh, world, matrix).unwrap();
+                for axis in 0..2 {
+                    assert!(actual.min[axis] <= expected.min[axis]);
+                    assert!(actual.max[axis] >= expected.max[axis]);
+                }
+                assert!(actual.near <= expected.near);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release projection benchmark"]
+    fn benchmark_projection_methods() {
+        let mesh = volume();
+        let worlds: Vec<_> = (0..100_000)
+            .map(|i| Affine {
+                translation: [(i % 100) as f32 * 0.001, 0., 0.],
+                ..Default::default()
+            })
+            .collect();
+        for (name, project_bounds) in [
+            (
+                "reference",
+                reference_bounds as fn(&Mesh, Affine, [f32; 16]) -> Option<Projected>,
+            ),
+            ("clip edges", projected_bounds),
+        ] {
+            let start = std::time::Instant::now();
+            for world in &worlds {
+                std::hint::black_box(project_bounds(
+                    &mesh,
+                    std::hint::black_box(*world),
+                    IDENTITY,
+                ));
+            }
+            eprintln!("{name}, 100000 projections {:?}", start.elapsed());
+        }
     }
 
     #[test]
