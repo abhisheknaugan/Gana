@@ -109,17 +109,82 @@ fn layout<'a>(scene: &'a crate::Scene, ids: &[u64]) -> Result<Vec<Tile<'a>>, Str
     layout_with_pairs(scene, ids).map(|(tiles, _)| tiles)
 }
 
-/// Find touching tiles once for both layout validation and seam construction.
-/// Bounds are inclusive so shared edges and corners are included.
-fn touching_pairs(bounds: &[([i64; 2], [i64; 2])]) -> Vec<[usize; 2]> {
-    let mut pairs = Vec::new();
-    for (i, a) in bounds.iter().enumerate() {
-        for (j, b) in bounds.iter().enumerate().skip(i + 1) {
-            if a.0[0] <= b.1[0] && b.0[0] <= a.1[0] && a.0[1] <= b.1[1] && b.0[1] <= a.1[1] {
-                pairs.push([i, j]);
+type TileBounds = ([i64; 2], [i64; 2]);
+
+fn intersects(a: TileBounds, b: TileBounds) -> bool {
+    (0..2).all(|axis| a.0[axis] <= b.1[axis] && b.0[axis] <= a.1[axis])
+}
+
+// A balanced bounds tree avoids comparing every pair in large terrain grids.
+struct BoundsNode {
+    bounds: TileBounds,
+    children: Option<Box<[BoundsNode; 2]>>,
+    tile: usize,
+}
+
+impl BoundsNode {
+    fn build(bounds: &[TileBounds], indices: &mut [usize]) -> Self {
+        let mut extent = bounds[indices[0]];
+        for &index in &indices[1..] {
+            for axis in 0..2 {
+                extent.0[axis] = extent.0[axis].min(bounds[index].0[axis]);
+                extent.1[axis] = extent.1[axis].max(bounds[index].1[axis]);
             }
         }
+        if indices.len() == 1 {
+            return Self {
+                bounds: extent,
+                children: None,
+                tile: indices[0],
+            };
+        }
+        let axis = usize::from(
+            i128::from(extent.1[1]) - i128::from(extent.0[1])
+                > i128::from(extent.1[0]) - i128::from(extent.0[0]),
+        );
+        indices.sort_unstable_by_key(|&i| {
+            (
+                i128::from(bounds[i].0[axis]) + i128::from(bounds[i].1[axis]),
+                i,
+            )
+        });
+        let (left, right) = indices.split_at_mut(indices.len() / 2);
+        Self {
+            bounds: extent,
+            children: Some(Box::new([
+                Self::build(bounds, left),
+                Self::build(bounds, right),
+            ])),
+            tile: usize::MAX,
+        }
     }
+
+    fn query(&self, bounds: TileBounds, index: usize, pairs: &mut Vec<[usize; 2]>) {
+        if !intersects(self.bounds, bounds) {
+            return;
+        }
+        if let Some(children) = &self.children {
+            for child in children.iter() {
+                child.query(bounds, index, pairs);
+            }
+        } else if self.tile > index {
+            pairs.push([index, self.tile]);
+        }
+    }
+}
+
+/// Find touching tiles, including shared edges and corners, in stable order.
+fn touching_pairs(bounds: &[TileBounds]) -> Vec<[usize; 2]> {
+    if bounds.is_empty() {
+        return Vec::new();
+    }
+    let mut indices: Vec<_> = (0..bounds.len()).collect();
+    let tree = BoundsNode::build(bounds, &mut indices);
+    let mut pairs = Vec::new();
+    for (index, &tile) in bounds.iter().enumerate() {
+        tree.query(tile, index, &mut pairs);
+    }
+    pairs.sort_unstable();
     pairs
 }
 
@@ -127,8 +192,8 @@ fn layout_with_pairs<'a>(
     scene: &'a crate::Scene,
     ids: &[u64],
 ) -> Result<(Vec<Tile<'a>>, Vec<[usize; 2]>), String> {
-    if ids.is_empty() || ids.len() > super::MAX_TERRAIN_OPERATION_TILES {
-        return Err("Select between 1 and 256 terrain objects".into());
+    if ids.is_empty() {
+        return Err("Select at least one terrain object".into());
     }
     // Resolve the selection in one scene scan even when the scene contains many
     // unrelated objects. Keep the first match, as with Scene::terrain.
@@ -175,8 +240,8 @@ fn layout_from_assets<'a>(
 fn aligned_tiles_from_assets<'a>(
     selected: &[(&'a crate::SceneObject, &'a crate::TerrainAsset)],
 ) -> Result<Vec<Tile<'a>>, String> {
-    if selected.is_empty() || selected.len() > super::MAX_TERRAIN_OPERATION_TILES {
-        return Err("Select between 1 and 256 terrain objects".into());
+    if selected.is_empty() {
+        return Err("Select at least one terrain object".into());
     }
     let mut unique = BTreeSet::new();
     let mut tiles = Vec::with_capacity(selected.len());
@@ -294,7 +359,12 @@ impl crate::Scene {
     /// Find connected groups of aligned terrain objects sharing an edge or corner.
     /// Isolated objects are omitted. Heights may differ and can be repaired separately.
     pub fn terrain_seam_groups(&self, objects: &[u64]) -> Result<Vec<Vec<u64>>, String> {
-        let tiles = layout(self, objects)?;
+        let (tiles, pairs) = layout_with_pairs(self, objects)?;
+        let mut neighbors = vec![Vec::new(); tiles.len()];
+        for [a, b] in pairs {
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+        }
         let mut visited = vec![false; tiles.len()];
         let mut groups = Vec::new();
         for start in 0..tiles.len() {
@@ -307,26 +377,12 @@ impl crate::Scene {
             while let Some(index) = pending.pop() {
                 let tile = &tiles[index];
                 group.push(tile.id);
-                let (width, depth, _) = tile.field.dimensions();
-                let end = [
-                    tile.grid[0] + width as i64 - 1,
-                    tile.grid[1] + depth as i64 - 1,
-                ];
-                for (other_index, other) in tiles.iter().enumerate() {
+                for &other_index in &neighbors[index] {
                     if visited[other_index] {
                         continue;
                     }
-                    let (other_width, other_depth, _) = other.field.dimensions();
-                    let other_end = [
-                        other.grid[0] + other_width as i64 - 1,
-                        other.grid[1] + other_depth as i64 - 1,
-                    ];
-                    if (0..2).all(|axis| {
-                        tile.grid[axis] <= other_end[axis] && other.grid[axis] <= end[axis]
-                    }) {
-                        visited[other_index] = true;
-                        pending.push(other_index);
-                    }
+                    visited[other_index] = true;
+                    pending.push(other_index);
                 }
             }
             if group.len() > 1 {

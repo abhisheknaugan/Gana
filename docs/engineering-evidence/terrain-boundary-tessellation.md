@@ -19,6 +19,17 @@ prioritizing visible objects. Invalid or mismatched neighborhoods retain their
 ordinary local normals until the geometry is repaired. Rotated, scaled,
 parented and vertically offset terrain remains outside this aligned seam path.
 
+Shared-border analysis and runtime seam groups no longer reject selections above
+256 tiles. A balanced bounds tree finds touching tiles, including corners, and
+group discovery walks the resulting adjacency lists. The resumable baker validates
+and processes touching pairs. Bounds-tree construction still runs when alignment
+finishes, so large selections need frame-time qualification.
+
+The core test `large_terrain_selection_discovers_only_touching_pairs` exercises
+289 tiles and compares incremental and synchronous normals. The runtime test
+`shared_normals_publish_for_more_than_256_terrain_tiles` covers discovery,
+publication and reuse. Runtime seam groups remain explicitly configured.
+
 The editor test covers shared normals, cache reuse, sculpt invalidation and
 placement changes. Large individual neighborhoods can still exceed the core
 seam baker's selection limit. Visual qualification remains open.

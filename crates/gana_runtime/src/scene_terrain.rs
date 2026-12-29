@@ -414,7 +414,7 @@ impl SceneTerrain {
     pub fn set_seam_groups(&mut self, groups: Vec<Vec<u64>>) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         for group in &groups {
-            if group.len() < 2 || group.len() > 256 || group.iter().any(|id| !seen.insert(*id)) {
+            if group.len() < 2 || group.iter().any(|id| !seen.insert(*id)) {
                 return Err("Invalid terrain seam groups".into());
             }
         }
@@ -1478,6 +1478,20 @@ mod tests {
     }
 
     #[test]
+    fn shared_normals_publish_for_more_than_256_terrain_tiles() {
+        let mut bytes = b"P5\n35 35\n255\n".to_vec();
+        bytes.extend((0..35 * 35).map(|i| ((i / 35 + i % 35) % 255) as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        assert_eq!(terrain.discover_seam_groups(&scene, &ids).unwrap(), 1);
+        assert!(terrain.refresh_seam_normals(&scene).unwrap());
+        assert_eq!(terrain.seam_normals.len(), 289);
+        assert!(!terrain.refresh_seam_normals(&scene).unwrap());
+    }
+
+    #[test]
     fn configured_seam_groups_refresh_and_can_be_removed() {
         let mut bytes = b"P5\n5 3\n255\n".to_vec();
         for z in 0..3 {
@@ -1671,7 +1685,8 @@ mod tests {
             }
             assert!(terrain.seam_normals.is_empty());
         }
-        assert_eq!(pairs, 72);
+        // Each 3 by 3 group has 20 touching edge or corner pairs.
+        assert_eq!(pairs, 40);
         assert_eq!(finalized, 40);
         assert_eq!(aligned, 36);
         assert_eq!(captured, 18);

@@ -31,8 +31,6 @@ pub use seams::{
 
 pub const MAX_TERRAIN_SIDE: usize = 257;
 pub const MAX_TERRAIN_LAYER_SIDE: u32 = 256;
-// Seam analysis currently processes at most this many selected tiles per operation.
-const MAX_TERRAIN_OPERATION_TILES: usize = 256;
 const DEFAULT_TERRAIN_WEIGHTS: [u8; 4] = [255, 0, 0, 0];
 
 /// Find a conservative interval on a monotonic grid axis. The brush's exact

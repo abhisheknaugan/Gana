@@ -25,6 +25,7 @@ crates/gana_assets/src/character.rs	assets
 crates/gana_assets/src/character_tests.rs	assets
 crates/gana_assets/src/compatibility.rs	assets
 crates/gana_assets/src/digest.rs	assets
+crates/gana_assets/src/elevation.rs	assets
 crates/gana_assets/src/jpeg.rs	assets
 crates/gana_assets/src/lib.rs	assets
 crates/gana_assets/src/mip_archive.rs	textures
@@ -489,6 +490,8 @@ tools/engine_limit_inventory.rs	infrastructure
 tools/engineering_map.rs	infrastructure
 tools/extract_benchmark.py	infrastructure
 tools/generate_character_example.py	infrastructure
+tools/generate_elevation_fixtures.py	infrastructure
+tools/generate_environment_brdf.rs	infrastructure
 tools/generate_reflection_clouds.rs	infrastructure
 tools/generate_render_fixtures.py	infrastructure
 tools/generate_terrain_corpus.py	infrastructure
@@ -498,6 +501,14 @@ tools/gpu-backend-probe/src/main.rs	infrastructure
 tools/gpu-backend-probe/src/opengl.rs	infrastructure
 tools/inspect_scene_bytes.py	infrastructure
 tools/inspect_terrain_heightmap.py	infrastructure
+tools/island_showcase/Cargo.toml	infrastructure
+tools/island_showcase/download.ps1	infrastructure
+tools/island_showcase/download_dem.ps1	infrastructure
+tools/island_showcase/download_grass.ps1	infrastructure
+tools/island_showcase/prepare.py	infrastructure
+tools/island_showcase/repair_models.py	infrastructure
+tools/island_showcase/src/dem.rs	infrastructure
+tools/island_showcase/src/main.rs	infrastructure
 tools/make_cache_benchmark.py	infrastructure
 tools/make_render_reference.py	infrastructure
 tools/measure_reference_speed.ps1	infrastructure

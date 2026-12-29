@@ -21,7 +21,6 @@ crates/gana_core/src/scene_io.rs	MAX_VISUAL_GRAPH_BYTES	64 * 1024	geometry
 crates/gana_core/src/scene_io.rs	MAX_VISUAL_UI_BYTES	4 * 1024 * 1024	geometry
 crates/gana_core/src/terrain.rs	MAX_DOCUMENT_BYTES	8 * 1024 * 1024	terrain
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_LAYER_SIDE	256	terrain
-crates/gana_core/src/terrain.rs	MAX_TERRAIN_OPERATION_TILES	256	terrain
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_SIDE	257	terrain
 crates/gana_core/src/terrain_layers.rs	MAX_SIDE	super::MAX_TERRAIN_LAYER_SIDE	terrain
 crates/gana_core/src/terrain_pgm.rs	MAX_BYTES	MAX_MAP_SIDE * MAX_MAP_SIDE * 2 + 4097	terrain

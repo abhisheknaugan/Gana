@@ -95,7 +95,7 @@ pub struct TerrainSeamSetup {
     tiles: Vec<BakeTile>,
     bounds: Vec<([i64; 2], [i64; 2])>,
     pairs: Vec<[usize; 2]>,
-    next: [usize; 2],
+    next: usize,
     remaining: usize,
     finalizer: Option<SeamFinalizer>,
     alignment: Option<alignment::AlignmentWork>,
@@ -113,15 +113,15 @@ struct SeamFinalizer {
 impl TerrainSeamSetup {
     /// Begin capturing a selection one tile at a time.
     pub fn begin_capture(count: usize) -> Result<Self, String> {
-        if count == 0 || count > super::super::MAX_TERRAIN_OPERATION_TILES {
-            return Err("Select between 1 and 256 terrain objects".into());
+        if count == 0 {
+            return Err("Select at least one terrain object".into());
         }
         Ok(Self {
             tiles: Vec::new(),
             bounds: Vec::new(),
             pairs: Vec::new(),
-            next: [0, 1],
-            remaining: count * (count - 1) / 2,
+            next: 0,
+            remaining: 0,
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::with_count(count)),
         })
@@ -149,16 +149,15 @@ impl TerrainSeamSetup {
     pub fn begin_from_assets(
         selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
     ) -> Result<Self, String> {
-        if selected.is_empty() || selected.len() > super::super::MAX_TERRAIN_OPERATION_TILES {
-            return Err("Select between 1 and 256 terrain objects".into());
+        if selected.is_empty() {
+            return Err("Select at least one terrain object".into());
         }
-        let count = selected.len();
         Ok(Self {
             tiles: Vec::new(),
             bounds: Vec::new(),
             pairs: Vec::new(),
-            next: [0, 1],
-            remaining: count * (count - 1) / 2,
+            next: 0,
+            remaining: 0,
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::new(selected)),
         })
@@ -177,6 +176,8 @@ impl TerrainSeamSetup {
             let (tiles, bounds) = self.alignment.take().unwrap().finish();
             self.tiles = tiles;
             self.bounds = bounds;
+            self.pairs = super::touching_pairs(&self.bounds);
+            self.remaining = self.pairs.len();
             Ok(true)
         } else {
             Ok(false)
@@ -188,13 +189,15 @@ impl TerrainSeamSetup {
         selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
     ) -> Result<Self, String> {
         let layout = aligned_tiles_from_assets(selected)?;
-        let count = layout.len();
+        let bounds = tile_bounds(&layout);
+        let pairs = super::touching_pairs(&bounds);
+        let remaining = pairs.len();
         Ok(Self {
             tiles: snapshot_tiles(&layout),
-            bounds: tile_bounds(&layout),
-            pairs: Vec::new(),
-            next: [0, 1],
-            remaining: count * (count - 1) / 2,
+            bounds,
+            pairs,
+            next: 0,
+            remaining,
             finalizer: None,
             alignment: None,
         })
@@ -210,20 +213,10 @@ impl TerrainSeamSetup {
             return Err("Terrain seam alignment is incomplete".into());
         }
         for _ in 0..max_pairs.min(self.remaining) {
-            let [a, b] = self.next;
+            let [a, b] = self.pairs[self.next];
             validate_pair(&self.bounds, a, b)?;
-            if (0..2).all(|axis| {
-                self.bounds[a].0[axis] <= self.bounds[b].1[axis]
-                    && self.bounds[b].0[axis] <= self.bounds[a].1[axis]
-            }) {
-                self.pairs.push([a, b]);
-            }
             self.remaining -= 1;
-            self.next = if b + 1 < self.tiles.len() {
-                [a, b + 1]
-            } else {
-                [a + 1, a + 2]
-            };
+            self.next += 1;
         }
         Ok(self.remaining == 0)
     }
@@ -633,8 +626,8 @@ mod tests {
         for budget in [1, 7, usize::MAX] {
             let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
             assert!(setup.finalize_step(budget).is_err());
-            let total = ids.len() * (ids.len() - 1) / 2;
-            assert_eq!(setup.remaining_pairs(), total);
+            // A 3 by 3 grid has 12 edge and 8 corner contacts.
+            assert_eq!(setup.remaining_pairs(), 20);
             assert!(!setup.step(0).unwrap());
             while !setup.step(budget).unwrap() {}
             assert_eq!(setup.remaining_pairs(), 0);
@@ -673,6 +666,40 @@ mod tests {
         let mut setup = TerrainSeamSetup::from_assets(&selected).unwrap();
         assert!(setup.step(usize::MAX).is_err());
         assert!(TerrainSeamBake::from_assets(&selected).is_err());
+    }
+
+    #[test]
+    fn large_terrain_selection_discovers_only_touching_pairs() {
+        let mut bytes = b"P5\n35 35\n255\n".to_vec();
+        bytes.extend((0..35 * 35).map(|i| ((i / 35 + i % 35) % 255) as u8));
+        let map = crate::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = crate::Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        assert_eq!(ids.len(), 289);
+        assert_eq!(scene.terrain_seam_groups(&ids).unwrap(), vec![ids.clone()]);
+        let selected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let object = scene.objects.iter().find(|o| o.id == *id).unwrap();
+                let asset = scene
+                    .terrains
+                    .iter()
+                    .find(|t| Some(t.mesh) == object.mesh)
+                    .unwrap();
+                (object, asset)
+            })
+            .collect();
+        let mut setup = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
+        while !setup.alignment_step(31).unwrap() {}
+        // 272 horizontal, 272 vertical and 512 diagonal contacts.
+        assert_eq!(setup.remaining_pairs(), 1056);
+        while !setup.step(37).unwrap() {}
+        while !setup.finalize_step(29).unwrap() {}
+        let mut bake = setup.finish().unwrap();
+        while !bake.step(41).unwrap() {}
+        let normals = bake.finish().unwrap();
+        assert_eq!(normals.len(), ids.len());
+        assert_eq!(normals, scene.terrain_seam_normals(&ids).unwrap());
     }
 
     #[test]
