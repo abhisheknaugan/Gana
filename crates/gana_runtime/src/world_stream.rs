@@ -115,6 +115,98 @@ impl ObserverIndex {
     }
 }
 
+/// World-space horizontal position and velocity in units per second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldObserverMotion {
+    pub position: [f64; 2],
+    pub velocity: [f64; 2],
+}
+
+/// Discrete look-ahead samples along each observer's constant-velocity path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldPrediction {
+    pub horizon_seconds: f64,
+    pub samples: u16,
+}
+
+pub(crate) struct StreamInterest {
+    current: ObserverIndex,
+    predicted: Option<ObserverIndex>,
+}
+
+impl StreamInterest {
+    pub(crate) fn current(points: &[[f64; 2]]) -> Result<Self, String> {
+        Ok(Self {
+            current: ObserverIndex::new(points)?,
+            predicted: None,
+        })
+    }
+
+    pub(crate) fn predicted(
+        motions: &[WorldObserverMotion],
+        prediction: WorldPrediction,
+    ) -> Result<Self, String> {
+        if !prediction.horizon_seconds.is_finite()
+            || prediction.horizon_seconds <= 0.
+            || prediction.samples == 0
+            || motions
+                .iter()
+                .any(|m| !m.velocity.iter().all(|v| v.is_finite()))
+        {
+            return Err("Invalid world prediction".into());
+        }
+        let positions: Vec<_> = motions.iter().map(|m| m.position).collect();
+        let current = ObserverIndex::new(&positions)?;
+        let count = motions
+            .len()
+            .checked_mul(usize::from(prediction.samples))
+            .ok_or("World prediction size overflow")?;
+        let mut points = Vec::new();
+        points
+            .try_reserve(count)
+            .map_err(|_| "World prediction allocation failed")?;
+        for motion in motions {
+            for sample in 1..=prediction.samples {
+                let time = prediction.horizon_seconds
+                    * (f64::from(sample) / f64::from(prediction.samples));
+                points.push(std::array::from_fn(|axis| {
+                    motion.position[axis] + motion.velocity[axis] * time
+                }));
+            }
+        }
+        Ok(Self {
+            current,
+            predicted: Some(ObserverIndex::new(&points)?),
+        })
+    }
+
+    pub(crate) fn nearby(
+        &self,
+        catalog: &WorldCellCatalog,
+        radius: f64,
+    ) -> Result<BTreeSet<CellCoord>, String> {
+        let mut cells = catalog.candidates_near_observers(self.current.points(), radius)?;
+        if let Some(predicted) = &self.predicted {
+            cells.extend(catalog.candidates_near_observers(predicted.points(), radius)?);
+        }
+        Ok(cells)
+    }
+
+    /// Current demand always precedes speculative demand within the same pin tier.
+    pub(crate) fn rank(&self, bounds: PartitionBounds, limit: f64) -> Option<(u8, f64)> {
+        let current = self.current.distance(bounds);
+        if current <= limit {
+            return Some((0, current));
+        }
+        let predicted = self.predicted.as_ref()?.distance(bounds);
+        (predicted <= limit).then_some((1, predicted))
+    }
+
+    pub(crate) fn current_distance(&self, bounds: PartitionBounds) -> f64 {
+        self.current.distance(bounds)
+    }
+}
+
 /// Convert local XZ observers through one immutable origin frame before planning.
 pub(crate) fn world_observers(
     origin: &WorldOrigin,
@@ -320,16 +412,15 @@ impl WorldStreamer {
         pinned: &BTreeSet<CellCoord>,
         excluded: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
-        let observers = ObserverIndex::new(observers)?;
-        let nearby =
-            catalog.candidates_near_observers(observers.points(), self.config.unload_distance)?;
+        let observers = StreamInterest::current(observers)?;
+        let nearby = observers.nearby(catalog, self.config.unload_distance)?;
         self.plan_catalog_indexed(catalog, &observers, &nearby, pinned, excluded)
     }
 
     pub(crate) fn plan_catalog_indexed(
         &mut self,
         catalog: &WorldCellCatalog,
-        observers: &ObserverIndex,
+        observers: &StreamInterest,
         nearby: &BTreeSet<CellCoord>,
         pinned: &BTreeSet<CellCoord>,
         excluded: &BTreeSet<CellCoord>,
@@ -370,7 +461,7 @@ impl WorldStreamer {
         observer: [f64; 2],
     ) -> Result<StreamPlan, String> {
         let mut next = self.clone();
-        let observers = ObserverIndex::new(&[observer])?;
+        let observers = StreamInterest::current(&[observer])?;
         let result = next.plan_inner(cells, &observers, &BTreeSet::new())?;
         *self = next;
         Ok(result)
@@ -379,33 +470,38 @@ impl WorldStreamer {
     fn plan_inner(
         &mut self,
         cells: Vec<(CellCoord, PartitionBounds)>,
-        observers: &ObserverIndex,
+        observers: &StreamInterest,
         pinned: &BTreeSet<CellCoord>,
     ) -> Result<StreamPlan, String> {
         let mut candidates = Vec::new();
         for (cell, bounds) in cells {
-            let distance = observers.distance(bounds);
             let retained = self.retains(cell);
             let limit = if retained {
                 self.config.unload_distance
             } else {
                 self.config.load_distance
             };
-            if pinned.contains(&cell) || distance <= limit {
-                candidates.push((distance, cell));
+            let rank = observers.rank(bounds, limit).or_else(|| {
+                pinned
+                    .contains(&cell)
+                    .then(|| (0, observers.current_distance(bounds)))
+            });
+            if let Some((tier, distance)) = rank {
+                candidates.push((tier, distance, cell));
             }
         }
         candidates.sort_by(|a, b| {
             pinned
-                .contains(&b.1)
-                .cmp(&pinned.contains(&a.1))
-                .then(a.0.total_cmp(&b.0))
-                .then(a.1.cmp(&b.1))
+                .contains(&b.2)
+                .cmp(&pinned.contains(&a.2))
+                .then(a.0.cmp(&b.0))
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.cmp(&b.2))
         });
         let desired: BTreeSet<_> = candidates
             .iter()
             .take(self.config.max_resident)
-            .map(|c| c.1)
+            .map(|c| c.2)
             .collect();
         let mut plan = StreamPlan::default();
         self.pending.retain(|cell, request| {
@@ -436,7 +532,7 @@ impl WorldStreamer {
             .values()
             .filter(|r| r.action == StreamAction::Load)
             .count();
-        for (_, cell) in candidates {
+        for (_, _, cell) in candidates {
             if self.pending.len() >= self.config.max_in_flight {
                 break;
             }
@@ -479,6 +575,102 @@ impl WorldStreamer {
 mod tests {
     use super::*;
     use gana_core::PartitionBounds;
+
+    #[test]
+    fn prediction_prioritizes_current_demand_and_validates_motion() {
+        let motion = WorldObserverMotion {
+            position: [1., 1.],
+            velocity: [10., 0.],
+        };
+        let prediction = WorldPrediction {
+            horizon_seconds: 2.,
+            samples: 2,
+        };
+        let interest = StreamInterest::predicted(&[motion], prediction).unwrap();
+        let bounds = |x| PartitionBounds::new([x, 0.], [x + 2., 2.]).unwrap();
+        assert_eq!(interest.rank(bounds(0.), 2.), Some((0, 0.)));
+        assert_eq!(interest.rank(bounds(20.), 2.), Some((1, 0.)));
+        assert_eq!(interest.rank(bounds(-20.), 2.), None);
+        assert!(StreamInterest::predicted(
+            &[motion],
+            WorldPrediction {
+                samples: 0,
+                ..prediction
+            }
+        )
+        .is_err());
+        assert!(StreamInterest::predicted(
+            &[WorldObserverMotion {
+                velocity: [f64::NAN, 0.],
+                ..motion
+            }],
+            prediction
+        )
+        .is_err());
+        assert!(StreamInterest::predicted(
+            &[WorldObserverMotion {
+                velocity: [f64::MAX, 0.],
+                ..motion
+            }],
+            prediction
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn forecast_cannot_displace_current_demand_or_pins() {
+        let current = CellCoord { x: 0, z: 0 };
+        let future = CellCoord { x: 2, z: 0 };
+        let catalog = WorldCellCatalog::new(
+            10.,
+            [
+                (current, PartitionBounds::new([0., 0.], [2., 2.]).unwrap()),
+                (future, PartitionBounds::new([20., 0.], [22., 2.]).unwrap()),
+            ]
+            .into(),
+        )
+        .unwrap();
+        let interest = StreamInterest::predicted(
+            &[WorldObserverMotion {
+                position: [1., 1.],
+                velocity: [10., 0.],
+            }],
+            WorldPrediction {
+                horizon_seconds: 2.,
+                samples: 2,
+            },
+        )
+        .unwrap();
+        let nearby = interest.nearby(&catalog, 4.).unwrap();
+        let config = StreamConfig {
+            load_distance: 2.,
+            unload_distance: 4.,
+            max_resident: 1,
+            max_in_flight: 1,
+        };
+        let mut stream = WorldStreamer::for_catalog(&catalog, config).unwrap();
+        let plan = stream
+            .plan_catalog_indexed(
+                &catalog,
+                &interest,
+                &nearby,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            )
+            .unwrap();
+        assert_eq!(plan.requests[0].cell, current);
+        let plan = stream
+            .plan_catalog_indexed(
+                &catalog,
+                &interest,
+                &nearby,
+                &[future].into(),
+                &BTreeSet::new(),
+            )
+            .unwrap();
+        assert_eq!(plan.cancelled[0].cell, current);
+        assert_eq!(plan.requests[0].cell, future);
+    }
 
     #[test]
     fn indexed_distances_match_linear_for_large_observer_sets() {

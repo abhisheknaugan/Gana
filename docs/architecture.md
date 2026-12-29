@@ -3866,5 +3866,12 @@ filter candidates by exact distance. The loader enforces the configured number
 of outstanding requests without a fixed global queue ceiling. Vegetation ranks
 nearby chunks incrementally and scatters large regions in bounded tiles using
 stable global coordinates. These choices reduce repeated work while retaining
-configurable residency budgets. Prediction and pressure qualification remain
-open. See the [streaming evidence](engineering-evidence/observer-streaming.md).
+configurable residency budgets. See the [streaming evidence](engineering-evidence/observer-streaming.md).
+
+Opt-in motion forecasts rank current demand and pins ahead of speculative
+cells. Discrete samples follow constant velocity over a configurable horizon.
+Forecast loads share normal budgets and cancellation. Uncached loading can use
+multiple workers with shared request capacity. Cache-enabled worlds retain a
+single worker to preserve their shared cache budget. Worker changes require
+drained requests. The same validation applies to both loading paths. Sustained
+pressure qualification remains open.

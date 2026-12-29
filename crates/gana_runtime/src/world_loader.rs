@@ -2,7 +2,7 @@ use crate::{StreamAction, StreamRequest};
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ pub struct WorldLoader<T> {
     results: mpsc::Receiver<LoadResult<T>>,
     pending: BTreeMap<u64, Arc<AtomicBool>>,
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
     capacity: usize,
 }
 
@@ -65,63 +65,101 @@ impl<T: Send + 'static> WorldLoader<T> {
     /// operation already in progress is allowed to finish before cancellation.
     pub fn new_cancellable(
         capacity: usize,
-        mut load: impl FnMut(StreamRequest, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+        load: impl FnMut(StreamRequest, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
     ) -> Result<Self, String> {
-        if capacity == 0 {
-            return Err("Invalid world loader capacity".into());
+        let mut load = Some(load);
+        Self::with_worker_factory(capacity, 1, |_| load.take().unwrap())
+    }
+
+    /// Run independent loads concurrently. Each worker owns its factory-created
+    /// state, so mutable caches can be isolated when appropriate.
+    pub fn with_worker_factory<F>(
+        capacity: usize,
+        workers: usize,
+        mut factory: impl FnMut(usize) -> F,
+    ) -> Result<Self, String>
+    where
+        F: FnMut(StreamRequest, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+    {
+        if capacity == 0 || workers == 0 || workers > capacity {
+            return Err("Invalid world loader capacity or worker count".into());
         }
         // The pending map enforces capacity without allocating a fixed queue
         // proportional to the configured maximum.
         let (sender, jobs) = mpsc::channel::<Job>();
+        let jobs = Arc::new(Mutex::new(jobs));
         let (completed, results) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
-        let worker = thread::Builder::new()
-            .name("gana-world-loader".into())
-            .spawn(move || {
-                while let Ok(job) = jobs.recv() {
-                    let cancelled =
-                        || stopped.load(Ordering::Acquire) || job.cancelled.load(Ordering::Acquire);
-                    let mut timing = None;
-                    let outcome = if cancelled() {
-                        LoadOutcome::Cancelled
-                    } else {
-                        let start = Instant::now();
-                        let result =
-                            catch_unwind(AssertUnwindSafe(|| load(job.request, &cancelled)));
-                        timing = Some(LoadTiming {
-                            queue: start.duration_since(job.submitted),
-                            work: start.elapsed(),
-                        });
-                        if cancelled() {
+        let mut handles = Vec::new();
+        for index in 0..workers {
+            let stopped = Arc::clone(&stop);
+            let jobs = Arc::clone(&jobs);
+            let completed = completed.clone();
+            let mut load = factory(index);
+            let worker = thread::Builder::new()
+                .name(format!("gana-world-loader-{index}"))
+                .spawn(move || {
+                    loop {
+                        // Release the receiver lock before performing IO or decoding.
+                        let job = match jobs.lock() {
+                            Ok(receiver) => receiver.recv(),
+                            Err(_) => break,
+                        };
+                        let Ok(job) = job else { break };
+                        let cancelled = || {
+                            stopped.load(Ordering::Acquire) || job.cancelled.load(Ordering::Acquire)
+                        };
+                        let mut timing = None;
+                        let outcome = if cancelled() {
                             LoadOutcome::Cancelled
                         } else {
-                            match result {
-                                Ok(Ok(payload)) => LoadOutcome::Loaded(payload),
-                                Ok(Err(error)) => LoadOutcome::Failed(error),
-                                Err(_) => LoadOutcome::Failed("World loader panicked".into()),
+                            let start = Instant::now();
+                            let result =
+                                catch_unwind(AssertUnwindSafe(|| load(job.request, &cancelled)));
+                            timing = Some(LoadTiming {
+                                queue: start.duration_since(job.submitted),
+                                work: start.elapsed(),
+                            });
+                            if cancelled() {
+                                LoadOutcome::Cancelled
+                            } else {
+                                match result {
+                                    Ok(Ok(payload)) => LoadOutcome::Loaded(payload),
+                                    Ok(Err(error)) => LoadOutcome::Failed(error),
+                                    Err(_) => LoadOutcome::Failed("World loader panicked".into()),
+                                }
                             }
+                        };
+                        if completed
+                            .send(LoadResult {
+                                request: job.request,
+                                outcome,
+                                timing,
+                            })
+                            .is_err()
+                        {
+                            break;
                         }
-                    };
-                    if completed
-                        .send(LoadResult {
-                            request: job.request,
-                            outcome,
-                            timing,
-                        })
-                        .is_err()
-                    {
-                        break;
                     }
+                });
+            match worker {
+                Ok(worker) => handles.push(worker),
+                Err(error) => {
+                    stop.store(true, Ordering::Release);
+                    drop(sender);
+                    for worker in handles {
+                        let _ = worker.join();
+                    }
+                    return Err(error.to_string());
                 }
-            })
-            .map_err(|e| e.to_string())?;
+            }
+        }
         Ok(Self {
             sender: Some(sender),
             results,
             pending: BTreeMap::new(),
             stop,
-            worker: Some(worker),
+            workers: handles,
             capacity,
         })
     }
@@ -175,11 +213,15 @@ impl<T: Send + 'static> WorldLoader<T> {
     pub fn shutdown(mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::Release);
         self.sender.take();
-        self.worker.take().map_or(Ok(()), |worker| {
-            worker
-                .join()
-                .map_err(|_| "World worker stopped unexpectedly".into())
-        })
+        let mut failed = false;
+        for worker in self.workers.drain(..) {
+            failed |= worker.join().is_err();
+        }
+        if failed {
+            Err("World worker stopped unexpectedly".into())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -223,6 +265,47 @@ mod tests {
         }
         loader.shutdown().unwrap();
         assert!(WorldLoader::<u64>::new(0, |r| Ok(r.ticket)).is_err());
+    }
+
+    #[test]
+    fn workers_load_concurrently_and_preserve_cancellation() {
+        let (started, wait_start) = mpsc::channel();
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let mut loader = WorldLoader::with_worker_factory(3, 2, |_| {
+            let started = started.clone();
+            let gate = Arc::clone(&gate);
+            move |request: StreamRequest, _: &dyn Fn() -> bool| {
+                started.send(request.ticket).unwrap();
+                let (lock, signal) = &*gate;
+                let _guard = signal
+                    .wait_while(lock.lock().unwrap(), |open| !*open)
+                    .unwrap();
+                Ok(request.ticket)
+            }
+        })
+        .unwrap();
+        loader.submit(request(1)).unwrap();
+        loader.submit(request(2)).unwrap();
+        let first = wait_start.recv_timeout(Duration::from_secs(2));
+        let second = wait_start.recv_timeout(Duration::from_secs(2));
+        loader.cancel(1);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        assert!(first.is_ok() && second.is_ok());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut results = BTreeMap::new();
+        while results.len() < 2 {
+            if let Some(result) = loader.poll() {
+                results.insert(result.request.ticket, result.outcome);
+            } else {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+        }
+        assert_eq!(results[&1], LoadOutcome::Cancelled);
+        assert_eq!(results[&2], LoadOutcome::Loaded(2));
+        loader.shutdown().unwrap();
+        assert!(WorldLoader::<u64>::with_worker_factory(1, 2, |_| |r, _| Ok(r.ticket)).is_err());
     }
 
     #[test]

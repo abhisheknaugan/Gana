@@ -9,6 +9,18 @@ storage with demand. Vegetation selects nearby chunks in distance order and
 reuses selections while observers remain unchanged. Large scatter regions are
 split into bounded tiles with stable global candidate coordinates.
 
+`StreamedWorld::update_predicted` accepts world-space positions and velocities,
+with a configurable time horizon and sample count. Current demand and explicit
+pins outrank forecast cells. Forecast cells share normal residency and byte
+budgets, and stale loads are cancelled on direction changes. The forecast uses
+discrete constant-velocity samples, so fast motion between samples may miss
+cells. Existing update methods retain their non-predictive behavior.
+
+`set_load_workers` enables concurrent uncached cell IO and decoding. Worker
+count cannot exceed the in-flight budget, and changes require drained requests.
+Cache-enabled worlds retain their shared single-worker caches. All workers use
+the same cell coverage validation, persistent changes and cancellation checks.
+
 ## Evidence
 
 Focused tests compare indexed distances and chunk selection against linear
@@ -17,11 +29,14 @@ compare tiled scatter against a single region. A synthetic Windows release
 benchmark with 4,000 observers and 2,000 bounds measured 0.446 ms to build the
 index, 0.527 ms for indexed queries and 23.142 ms for linear queries. Results
 matched. These are CPU timings for the synthetic workload, with no GPU or IO.
+Integration tests exercise forward and reverse prediction under a cell budget,
+pin priority, invalid motion, and concurrent worker cancellation.
 
 ## Remaining work
 
-Prediction, rapid reversal tests under sustained memory pressure and adaptive
-residency budgets remain open under W04. The loader still uses one worker.
+Rapid reversal tests under sustained memory pressure, adaptive residency
+budgets and shared-cache parallelism remain open under W04. Parallel IO and
+decoding have not been qualified on representative storage hardware.
 Overlapping spatial bounds can degrade index traversal, and resident chunks,
 instances and pending requests consume real memory. Large vegetation chunks can
 still take substantial time to generate in one update. Coordinates retain their

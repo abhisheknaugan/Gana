@@ -432,7 +432,10 @@ pub use world_runtime::{
 pub use world_store::{
     WorldBundle, WorldCellStore, WorldExportCellPlan, WorldExportPlan, WorldGraphObjects,
 };
-pub use world_stream::{StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldStreamer};
+pub use world_stream::{
+    StreamAction, StreamConfig, StreamPlan, StreamRequest, WorldObserverMotion, WorldPrediction,
+    WorldStreamer,
+};
 pub use world_stream_metrics::WorldStreamMetrics;
 pub use world_terrain_cache::{WorldTerrainCache, WorldTerrainCacheStats};
 pub use world_traversal::{

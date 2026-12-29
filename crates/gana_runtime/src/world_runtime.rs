@@ -78,6 +78,34 @@ fn validate_shared_resources(
     )
 }
 
+fn finish_cell_load(
+    result: Result<(Scene, u64), String>,
+    catalog: &WorldCellCatalog,
+    changes: Option<&crate::WorldChanges>,
+    request: crate::StreamRequest,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Scene, u64), String> {
+    let (mut scene, size) = result?;
+    if cancelled() {
+        return Err("World cell load cancelled".into());
+    }
+    let coverage = catalog.coverage(request.cell).ok_or("Unknown world cell")?;
+    if let Some(bounds) =
+        gana_core::WorldSceneCells::coverage_in_cell(&scene, catalog.cell_size(), request.cell)?
+    {
+        if (0..2).any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i]) {
+            return Err("World cell exceeds catalog coverage".into());
+        }
+    }
+    if cancelled() {
+        return Err("World cell load cancelled".into());
+    }
+    if let Some(changes) = changes {
+        changes.apply_to_cell(catalog, request.cell, &mut scene)?;
+    }
+    Ok((scene, size))
+}
+
 #[derive(Debug, Default)]
 pub struct WorldUpdate {
     pub loaded: Vec<CellCoord>,
@@ -443,31 +471,37 @@ impl StreamedWorld {
                     *snapshot = cache.stats();
                 }
             }
-            let (mut scene, size) = result?;
-            if cancelled() {
-                return Err("World cell load cancelled".into());
-            }
-            let coverage = catalog.coverage(request.cell).ok_or("Unknown world cell")?;
-            if let Some(bounds) = gana_core::WorldSceneCells::coverage_in_cell(
-                &scene,
-                catalog.cell_size(),
-                request.cell,
-            )? {
-                if (0..2)
-                    .any(|i| bounds.min[i] < coverage.min[i] || bounds.max[i] > coverage.max[i])
-                {
-                    return Err("World cell exceeds catalog coverage".into());
-                }
-            }
-            if cancelled() {
-                return Err("World cell load cancelled".into());
-            }
-            if let Some(changes) = &changes {
-                changes.apply_to_cell(&catalog, request.cell, &mut scene)?;
-            }
-            Ok((scene, size))
+            finish_cell_load(result, &catalog, changes.as_deref(), request, cancelled)
         })?;
         Ok((loader, stats, mesh_stats))
+    }
+
+    /// Configure concurrent cell IO and decoding. Cache-enabled worlds retain
+    /// their shared single-worker caches. Outstanding work must be drained first.
+    pub fn set_load_workers(&mut self, workers: usize) -> Result<(), String> {
+        if workers == 0 || workers > self.config.max_in_flight {
+            return Err("Invalid world load worker count".into());
+        }
+        if self.terrain_cache_budget.is_some() || self.mesh_cache_budget.is_some() {
+            return Err("Parallel loading requires world caches to be disabled".into());
+        }
+        if self.loader.pending_count() != 0 || !self.submitted.is_empty() {
+            return Err("World loads must finish before changing worker count".into());
+        }
+        let store = self.store.clone();
+        let catalog = Arc::new(self.catalog.clone());
+        let changes = self.changes.clone();
+        let loader = WorldLoader::with_worker_factory(self.config.max_in_flight, workers, |_| {
+            let store = store.clone();
+            let catalog = catalog.clone();
+            let changes = changes.clone();
+            move |request: crate::StreamRequest, cancelled: &dyn Fn() -> bool| {
+                let result = store.load_with_size_cancellable(request.cell, cancelled);
+                finish_cell_load(result, &catalog, changes.as_deref(), request, cancelled)
+            }
+        })?;
+        self.loader = loader;
+        Ok(())
     }
 
     /// Latest verified mesh cache counters, when enabled.
@@ -671,7 +705,7 @@ impl StreamedWorld {
 
     fn select_budget(
         &mut self,
-        observers: &crate::world_stream::ObserverIndex,
+        observers: &crate::world_stream::StreamInterest,
         nearby: &BTreeSet<CellCoord>,
         pinned: &BTreeSet<CellCoord>,
     ) -> Result<(), String> {
@@ -688,27 +722,32 @@ impl StreamedWorld {
             let Some(bounds) = self.catalog.coverage(cell) else {
                 continue;
             };
-            let distance = observers.distance(bounds);
             let limit = if self.streamer.retains(cell) {
                 self.config.unload_distance
             } else {
                 self.config.load_distance
             };
-            if (pinned.contains(&cell) || distance <= limit) && !self.failed.contains_key(&cell) {
-                candidates.push((distance, cell));
+            let rank = observers.rank(bounds, limit).or_else(|| {
+                pinned
+                    .contains(&cell)
+                    .then(|| (0, observers.current_distance(bounds)))
+            });
+            if let Some((tier, distance)) = rank.filter(|_| !self.failed.contains_key(&cell)) {
+                candidates.push((tier, distance, cell));
             }
         }
         candidates.sort_by(|a, b| {
             pinned
-                .contains(&b.1)
-                .cmp(&pinned.contains(&a.1))
-                .then(a.0.total_cmp(&b.0))
-                .then(a.1.cmp(&b.1))
+                .contains(&b.2)
+                .cmp(&pinned.contains(&a.2))
+                .then(a.0.cmp(&b.0))
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.cmp(&b.2))
         });
         let mut available = self.byte_budget.unwrap_or(u64::MAX);
         let mut memory_available = self.memory_budget.unwrap_or(u64::MAX);
         let mut selected = 0usize;
-        for (_, cell) in candidates {
+        for (_, _, cell) in candidates {
             if selected == self.config.max_resident {
                 break;
             }
@@ -798,6 +837,27 @@ impl StreamedWorld {
         observers: &[[f64; 2]],
         pinned: &BTreeSet<CellCoord>,
     ) -> Result<WorldUpdate, String> {
+        let interest = crate::world_stream::StreamInterest::current(observers)?;
+        self.update_interest(&interest, pinned)
+    }
+
+    /// Prefetch along motion paths. Current demand and explicit pins take priority
+    /// over forecast cells. Samples are expressed in the same world frame.
+    pub fn update_predicted(
+        &mut self,
+        motions: &[crate::WorldObserverMotion],
+        prediction: crate::WorldPrediction,
+        pinned: &BTreeSet<CellCoord>,
+    ) -> Result<WorldUpdate, String> {
+        let interest = crate::world_stream::StreamInterest::predicted(motions, prediction)?;
+        self.update_interest(&interest, pinned)
+    }
+
+    fn update_interest(
+        &mut self,
+        observers: &crate::world_stream::StreamInterest,
+        pinned: &BTreeSet<CellCoord>,
+    ) -> Result<WorldUpdate, String> {
         if pinned.len() > self.config.max_resident
             || pinned.iter().any(|cell| {
                 self.catalog.coverage(*cell).is_none() || self.failed.contains_key(cell)
@@ -805,11 +865,8 @@ impl StreamedWorld {
         {
             return Err("Invalid or unavailable pinned world cells".into());
         }
-        let observers = crate::world_stream::ObserverIndex::new(observers)?;
-        let nearby = self
-            .catalog
-            .candidates_near_observers(observers.points(), self.config.unload_distance)?;
-        self.select_budget(&observers, &nearby, pinned)?;
+        let nearby = observers.nearby(&self.catalog, self.config.unload_distance)?;
+        self.select_budget(observers, &nearby, pinned)?;
         let excluded = self
             .failed
             .keys()
@@ -818,7 +875,7 @@ impl StreamedWorld {
             .collect();
         let plan = self.streamer.plan_catalog_indexed(
             &self.catalog,
-            &observers,
+            observers,
             &nearby,
             pinned,
             &excluded,
@@ -951,6 +1008,98 @@ mod tests {
     use super::*;
     use gana_core::{SceneObject, Transform};
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn predictive_world_prefetches_and_reverses_under_cell_budget() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-prediction-{nonce}"));
+        let scene = Scene {
+            objects: [-19., 1., 21.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| SceneObject {
+                    id: i as u64 + 1,
+                    parent: None,
+                    mesh: None,
+                    material: None,
+                    name: "Cell".into(),
+                    transform: Transform {
+                        position: [x, 0., 1.],
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let bundle = WorldBundle::export_new(&root, &scene, 10.).unwrap();
+        let mut world = StreamedWorld::with_byte_budget(
+            bundle,
+            StreamConfig {
+                load_distance: 2.,
+                unload_distance: 4.,
+                max_resident: 2,
+                max_in_flight: 2,
+            },
+            1_000_000,
+        )
+        .unwrap();
+        assert!(world.set_load_workers(0).is_err());
+        world.set_load_workers(2).unwrap();
+        let prediction = crate::WorldPrediction {
+            horizon_seconds: 2.,
+            samples: 2,
+        };
+        world
+            .update_predicted(
+                &[crate::WorldObserverMotion {
+                    position: [1., 1.],
+                    velocity: [10., 0.],
+                }],
+                prediction,
+                &BTreeSet::new(),
+            )
+            .unwrap();
+        assert!(world.set_load_workers(1).is_err());
+        let current = CellCoord { x: 0, z: 0 };
+        let forward = CellCoord { x: 2, z: 0 };
+        let backward = CellCoord { x: -2, z: 0 };
+        let wait = |world: &mut StreamedWorld, velocity, wanted, unwanted| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = world
+                    .update_predicted(
+                        &[crate::WorldObserverMotion {
+                            position: [1., 1.],
+                            velocity: [velocity, 0.],
+                        }],
+                        prediction,
+                        &BTreeSet::new(),
+                    )
+                    .unwrap();
+                assert!(update.failed.is_empty());
+                if world.cells().contains_key(&current)
+                    && world.cells().contains_key(&wanted)
+                    && !world.cells().contains_key(&unwanted)
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        };
+        wait(&mut world, 10., forward, backward);
+        wait(&mut world, -10., backward, forward);
+        let before = world.diagnostics();
+        assert!(world
+            .update_predicted(&[], prediction, &BTreeSet::new())
+            .is_err());
+        assert_eq!(world.diagnostics(), before);
+        world.shutdown().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn pinned_source_keeps_moving_physics_and_destination_collision_resident() {
