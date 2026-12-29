@@ -1501,3 +1501,5 @@ representative qualification under T01 and T04.
 
 Terrain paint edits reuse verified grid geometry when heights are unchanged.
 Layer baking and asset hashing remain part of the edit path under T04.
+Terrain meshes now reuse their geometry hash during asset identification.
+Surface hashing and representative edit qualification remain open under T04.

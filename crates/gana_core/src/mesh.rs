@@ -10,6 +10,7 @@ pub const MAX_TRIANGLES: usize = 300_000;
 pub struct Mesh {
     vertices: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
+    geometry_hash: u64,
     bounds: [[f32; 3]; 2],
     shades: Vec<f32>,
     face_normals: Vec<[f32; 3]>,
@@ -31,6 +32,7 @@ impl Mesh {
         Self {
             vertices: self.vertices.clone(),
             triangles: self.triangles.clone(),
+            geometry_hash: self.geometry_hash,
             bounds: self.bounds,
             shades: self.shades.clone(),
             face_normals: self.face_normals.clone(),
@@ -190,6 +192,7 @@ impl Mesh {
             shades.push(shade);
         }
         let mesh = Self {
+            geometry_hash: Self::hash_geometry(&vertices, &triangles),
             vertices,
             triangles,
             bounds,
@@ -482,32 +485,44 @@ impl Mesh {
         }
         best.is_finite().then_some(best)
     }
-    /// Content hash used for scene-local asset references. Collisions are checked on insertion.
-    pub fn content_id(&self) -> u64 {
+    fn hash_geometry(vertices: &[[f32; 3]], triangles: &[[u32; 3]]) -> u64 {
         let mut hash = 0xcbf29ce484222325u64;
         let mut byte = |b: u8| {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         };
-        for count in [self.vertices.len() as u64, self.triangles.len() as u64] {
+        for count in [vertices.len() as u64, triangles.len() as u64] {
             for b in count.to_le_bytes() {
                 byte(b);
             }
         }
-        for v in &self.vertices {
+        for v in vertices {
             for x in v {
                 for b in x.to_bits().to_le_bytes() {
                     byte(b);
                 }
             }
         }
-        for t in &self.triangles {
+        for t in triangles {
             for x in t {
                 for b in x.to_le_bytes() {
                     byte(b);
                 }
             }
         }
+        hash
+    }
+
+    /// Content hash used for scene-local asset references. Collisions are checked on insertion.
+    pub fn content_id(&self) -> u64 {
+        self.content_id_from_geometry(self.geometry_hash)
+    }
+
+    fn content_id_from_geometry(&self, mut hash: u64) -> u64 {
+        let mut byte = |b: u8| {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        };
         if !self.materials.is_empty() {
             byte(0xff);
             for b in (self.materials.len() as u64).to_le_bytes() {
@@ -779,6 +794,54 @@ mod tests {
             Mesh::new_with_vertex_normals(vertices.clone(), triangles.clone(), vec![]).is_err()
         );
         assert!(Mesh::new_with_vertex_normals(vertices, triangles, vec![[2., 0., 0.]; 3]).is_err());
+    }
+
+    #[test]
+    fn geometry_hash_preserves_existing_asset_ids() {
+        let mesh = Mesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap();
+        assert_eq!(mesh.content_id(), 0xa37e0cccee0a7884);
+        let surfaced = mesh
+            .clone()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        assert_eq!(
+            surfaced.content_id(),
+            surfaced.content_id_from_geometry(Mesh::hash_geometry(
+                surfaced.vertices(),
+                surfaced.triangles()
+            ))
+        );
+        assert_eq!(surfaced.geometry_only().content_id(), mesh.content_id());
+    }
+
+    #[test]
+    #[ignore = "manual mesh content hash timing"]
+    fn benchmark_cached_geometry_hash() {
+        use std::{hint::black_box, time::Instant};
+        let field = crate::HeightField::flat(257, 257, 1., 0.).unwrap();
+        let mesh = field.to_mesh().unwrap();
+        let start = Instant::now();
+        for _ in 0..10 {
+            black_box(
+                mesh.content_id_from_geometry(Mesh::hash_geometry(
+                    mesh.vertices(),
+                    mesh.triangles(),
+                )),
+            );
+        }
+        let full = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..10 {
+            black_box(black_box(&mesh).content_id());
+        }
+        eprintln!(
+            "257 by 257 terrain, 10 debug IDs: full {full:?}, cached {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

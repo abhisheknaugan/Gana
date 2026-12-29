@@ -3979,3 +3979,12 @@ changes use the full build. Surface baking and asset hashing still run.
 A synthetic Windows debug test on a flat 257 by 257 field measured 55.2 ms
 for a full mesh build and 34.8 ms for verified surface refresh. The test excludes
 scene updates, asset hashing and GPU upload. Timings vary with layer content.
+
+Meshes retain the content hash of their immutable geometry prefix. Surface
+changes reuse that prefix while hashing material, texture and normal data in
+the existing order. Geometry construction computes the prefix once. Asset IDs
+remain compatible with existing documents.
+
+A synthetic Windows debug test on a 257 by 257 terrain measured 263.4 ms for
+ten IDs with a repeated geometry scan and 66.1 ms with the cached prefix.
+This excludes initial construction and does not measure full edit latency.
