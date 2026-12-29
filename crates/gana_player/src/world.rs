@@ -634,13 +634,17 @@ impl StreamedGame {
         layer_history: Option<&mut gana_runtime::WorldLayerHistory>,
         effects: Option<CheckpointEffects<'_>>,
     ) -> Result<gana_runtime::LoadedGameSession, String> {
-        let (loaded, decoded_layers) = store.load_layered_checkpoint(
-            slot,
-            recovery,
-            |reader| self.preview.world.decode_world_layers_reader(reader),
-            |_, _| Err("Checkpoint migration is unavailable".into()),
-        )?;
         let catalog = self.preview.world.catalog().clone();
+        let (loaded, decoded_layers) =
+            gana_runtime::PlaySession::read_layered_checkpoint_with_origin(
+                store,
+                slot,
+                world_id,
+                recovery,
+                &catalog,
+                |reader| self.preview.world.decode_world_layers_reader(reader),
+                |_, _| Err("Checkpoint migration is unavailable".into()),
+            )?;
         let world = &mut self.preview.world;
         let mut next_layers = None;
         let install = |changes: &gana_runtime::WorldChanges, position| {
@@ -661,13 +665,12 @@ impl StreamedGame {
                     audio: effects.audio,
                     listener_motion: effects.listener_motion,
                 };
-                session.restore_streamed_checkpoint_with_origin(
-                    loaded, world_id, &catalog, frame, install,
+                session.restore_prepared_streamed_checkpoint_with_origin(
+                    loaded, &catalog, frame, install,
                 )?
             }
-            None => session.restore_headless_checkpoint_with_origin(
+            None => session.restore_prepared_headless_checkpoint_with_origin(
                 loaded,
-                world_id,
                 &catalog,
                 &mut self.origin,
                 install,

@@ -476,6 +476,39 @@ mod tests {
         assert!(bytes.len() > 16 * 1024 * 1024);
         let decoded = WorldChanges::decode_reader(std::io::Cursor::new(bytes)).unwrap();
         assert!(decoded == changes);
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Origin".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let payload = crate::save_game::GamePayload::new(42, &changes, &catalog, None).unwrap();
+        let mut encoded = Vec::new();
+        payload.write_to(&mut encoded).unwrap();
+        assert_eq!(payload.len(), encoded.len() as u64);
+        let mut reader = std::io::BufReader::with_capacity(31, encoded.as_slice());
+        let (restored, behavior) =
+            crate::save_game::read_game_payload(&mut reader, 42, &catalog).unwrap();
+        assert!(restored == changes);
+        assert!(behavior.is_none());
+        assert!(
+            crate::save_game::read_game_payload(&mut encoded.as_slice(), 43, &catalog).is_err()
+        );
+        assert!(crate::save_game::read_game_payload(
+            &mut &encoded[..encoded.len() - 1],
+            42,
+            &catalog
+        )
+        .is_err());
         let malformed = format!("{HEADER}\n{}\n", "x".repeat(4097));
         assert!(WorldChanges::decode(&malformed).is_err());
     }
@@ -510,6 +543,76 @@ mod tests {
             materialized,
             start.elapsed()
         );
+    }
+
+    #[test]
+    #[ignore = "synthetic checkpoint IO benchmark, run in release mode"]
+    fn game_payload_streaming_read_benchmark() {
+        use std::{hint::black_box, io::Write as _, time::Instant};
+        let scene = Scene {
+            objects: vec![SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Origin".into(),
+                transform: Transform::default(),
+            }],
+            ..Default::default()
+        };
+        let catalog = WorldSceneCells::split(&scene, 10.)
+            .unwrap()
+            .catalog()
+            .unwrap();
+        let mut changes = WorldChanges::default();
+        let cell = changes
+            .transforms
+            .entry(CellCoord { x: 0, z: 0 })
+            .or_default();
+        for id in 1..=100_000 {
+            cell.insert(
+                id,
+                TransformOverride {
+                    value: Transform::default(),
+                    source: Some(Transform::default()),
+                },
+            );
+        }
+        let path =
+            std::env::temp_dir().join(format!("gana-game-read-bench-{}.tmp", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let mut writer = std::io::BufWriter::new(&mut file);
+        crate::save_game::GamePayload::new(42, &changes, &catalog, None)
+            .unwrap()
+            .write_to(&mut writer)
+            .unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+        drop(file);
+        for streamed in [false, true] {
+            let start = Instant::now();
+            let decoded = if streamed {
+                let mut reader = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+                crate::save_game::read_game_payload(&mut reader, 42, &catalog)
+                    .unwrap()
+                    .0
+            } else {
+                let text = std::fs::read_to_string(&path).unwrap();
+                crate::save_game::read_game_payload(&mut text.as_bytes(), 42, &catalog)
+                    .unwrap()
+                    .0
+            };
+            assert!(black_box(&decoded) == &changes);
+            println!(
+                "streamed={streamed}: 100,000 records in {:?}",
+                start.elapsed()
+            );
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

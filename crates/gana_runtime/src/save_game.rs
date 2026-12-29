@@ -395,6 +395,72 @@ pub(crate) fn session_section<'a>(rest: &mut &'a str, label: &str) -> Result<&'a
     Ok(data)
 }
 
+pub(crate) fn checkpoint_line(reader: &mut dyn BufRead) -> Result<String, String> {
+    let mut line = String::new();
+    reader
+        .take(257)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    if line.len() > 256 || !line.ends_with('\n') {
+        return Err("Invalid checkpoint header".into());
+    }
+    Ok(line)
+}
+
+pub(crate) fn checkpoint_section<T>(
+    reader: &mut dyn BufRead,
+    label: &str,
+    decode: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
+) -> Result<T, String> {
+    let line = checkpoint_line(reader)?;
+    let length: u64 = line
+        .strip_prefix(label)
+        .and_then(|s| s.strip_prefix(' '))
+        .and_then(|s| s.strip_suffix('\n'))
+        .ok_or("Invalid checkpoint section")?
+        .parse()
+        .map_err(|_| "Invalid checkpoint length")?;
+    let mut section = reader.take(length);
+    let result = decode(&mut section)?;
+    if section.limit() != 0 {
+        return Err("Truncated checkpoint section".into());
+    }
+    Ok(result)
+}
+
+pub(crate) fn read_game_payload(
+    reader: &mut dyn BufRead,
+    world_id: u128,
+    catalog: &gana_core::WorldCellCatalog,
+) -> Result<(crate::WorldChanges, Option<String>), String> {
+    if world_id == 0 || checkpoint_line(reader)? != "gana-game-session 1\n" {
+        return Err("Invalid game session".into());
+    }
+    validate_world_identity(checkpoint_line(reader)?.trim_end_matches('\n'), world_id)?;
+    let changes = checkpoint_section(reader, "world-changes", |section| {
+        crate::WorldChanges::decode_reader(section)
+    })?;
+    let behavior = checkpoint_section(reader, "behavior", |section| {
+        let mut text = String::new();
+        section
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Ok(text)
+    })?;
+    if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        return Err("Unexpected game session data".into());
+    }
+    changes.validate_catalog(catalog)?;
+    Ok((changes, (!behavior.is_empty()).then_some(behavior)))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SaveInfo {
+    pub source: SaveSource,
+    pub original_version: u32,
+    pub version: u32,
+}
+
 #[derive(Default)]
 pub(crate) struct ByteCount(pub u64);
 
@@ -460,33 +526,6 @@ impl<'a> GamePayload<'a> {
             + format!("behavior {}\n", self.behavior.len()).len() as u64
             + self.behavior.len() as u64
     }
-}
-
-pub(crate) fn decode_game_payload<'a>(
-    text: &'a str,
-    world_id: u128,
-    catalog: &gana_core::WorldCellCatalog,
-) -> Result<(crate::WorldChanges, Option<&'a str>), String> {
-    if world_id == 0 {
-        return Err("Invalid world identity".into());
-    }
-    let body = text
-        .strip_prefix("gana-game-session 1\nworld ")
-        .ok_or("Invalid game session")?;
-    let (identity, mut rest) = body.split_once('\n').ok_or("Invalid world identity")?;
-    if identity.len() != 32
-        || !identity.bytes().all(|b| b.is_ascii_hexdigit())
-        || u128::from_str_radix(identity, 16).map_err(|_| "Invalid world identity")? != world_id
-    {
-        return Err("Game session belongs to a different world".into());
-    }
-    let changes = crate::WorldChanges::decode(session_section(&mut rest, "world-changes")?)?;
-    let checkpoint = session_section(&mut rest, "behavior")?;
-    if !rest.is_empty() {
-        return Err("Unexpected game session data".into());
-    }
-    changes.validate_catalog(catalog)?;
-    Ok((changes, (!checkpoint.is_empty()).then_some(checkpoint)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -764,6 +803,49 @@ impl SaveStore {
         Ok((source, file, version, size))
     }
 
+    /// Decode a verified slot through a bounded reader. Older versions are
+    /// migrated in memory before decoding. The decoder must consume the payload.
+    pub(crate) fn read_verified<T>(
+        &self,
+        slot: &str,
+        recovery: SaveRecovery,
+        decode: impl FnOnce(&mut dyn BufRead, SaveInfo) -> Result<T, String>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<T, String> {
+        {
+            let _lock = self.lock(slot)?;
+            let (source, mut file, version, size) = self.validated_record(slot, recovery)?;
+            if version == self.version {
+                Self::payload_header(&mut file).map_err(|e| e.to_string())?;
+                let mut reader = io::BufReader::new(file.take(size as u64));
+                let result = decode(
+                    &mut reader,
+                    SaveInfo {
+                        source,
+                        original_version: version,
+                        version,
+                    },
+                )?;
+                if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+                    return Err("Unread checkpoint data".into());
+                }
+                return Ok(result);
+            }
+        }
+        let loaded = self.load_migrated(slot, recovery, migrate)?;
+        let info = SaveInfo {
+            source: loaded.source,
+            original_version: loaded.original_version,
+            version: loaded.version,
+        };
+        let mut reader = io::Cursor::new(loaded.data);
+        let result = decode(&mut reader, info)?;
+        if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+            return Err("Unread checkpoint data".into());
+        }
+        Ok(result)
+    }
+
     fn payload_header(file: &mut File) -> io::Result<(usize, u32)> {
         file.seek(SeekFrom::Start(0))?;
         let mut magic = [0; 4];
@@ -955,15 +1037,21 @@ impl SaveStore {
         if world_id == 0 {
             return Err("World identity must be nonzero".into());
         }
-        let loaded = self.load_migrated(slot, recovery, migrate)?;
-        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
-        let (changes, checkpoint) = decode_game_payload(text, world_id, catalog)?;
+        let (info, changes, checkpoint) = self.read_verified(
+            slot,
+            recovery,
+            |reader, info| {
+                let (changes, checkpoint) = read_game_payload(reader, world_id, catalog)?;
+                Ok((info, changes, checkpoint))
+            },
+            migrate,
+        )?;
         let checkpoint = checkpoint.ok_or("Game session has no behavior checkpoint")?;
-        behavior.restore_checkpoint(checkpoint)?;
+        behavior.restore_checkpoint(&checkpoint)?;
         Ok(LoadedGameSession {
-            source: loaded.source,
-            original_version: loaded.original_version,
-            version: loaded.version,
+            source: info.source,
+            original_version: info.original_version,
+            version: info.version,
             changes,
         })
     }

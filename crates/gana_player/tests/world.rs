@@ -1083,6 +1083,24 @@ fn streamed_layers_restore_collision_and_keep_history_atomic() {
     assert_eq!(session.character(), &before);
     assert_eq!(game.origin(), origin);
     assert_eq!(transforms.depths(), depths);
+    let mut trailing = saves.load("enabled").unwrap().1;
+    trailing.extend_from_slice(b"unexpected");
+    saves.save("trailing", &trailing).unwrap();
+    assert!(game
+        .load_headless_checkpoint_with_layers(
+            &mut session,
+            &saves,
+            "trailing",
+            42,
+            gana_runtime::SaveRecovery::PrimaryOnly,
+            &mut transforms,
+            &mut checkpoint_layers,
+            Some(&mut history),
+        )
+        .is_err());
+    assert_eq!(session.character(), &before);
+    assert_eq!(game.origin(), origin);
+    assert_eq!(transforms.depths(), depths);
     game.edit_world_layers(
         &mut layers,
         &mut history,

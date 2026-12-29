@@ -27,12 +27,14 @@ into the atomic slot. The player decodes layers directly from the verified slot
 and checks their resolved overrides against the play checkpoint before installation.
 Play saves stream world overrides into the checkpoint without building a complete
 game or play document. Origin-aware and layered saves use the same writer.
-Restoration borrows the play section instead of copying it again. Other state
-sections are still encoded individually in memory. Tests cover byte compatibility,
-section lengths, 300 layers, small read buffers, legacy unlayered payloads and
-truncated sections. Decoded overrides and the play payload remain resident on
-load, and older-version migrations still materialize documents. Large-scale IO
-and crash-recovery qualification remain open.
+Current-version play restoration decodes world overrides directly from bounded
+slot sections. The player prepares layers and play state before installing either.
+Other play sections are still materialized individually, and decoded overrides
+remain resident. Tests cover byte compatibility, section lengths, 300 layers,
+100,001 world changes, small read buffers, unlayered payloads, truncated sections
+and trailing data. Older-version migrations and the compatibility API that returns
+raw play bytes still materialize documents. Large-scale IO and crash-recovery
+qualification remain open.
 
 The release-mode synthetic patch benchmark on an AMD Ryzen 9 7900X with
 Rust 1.100.1 serialized 100,000 records to 3,788,970 bytes. One run measured
@@ -41,4 +43,13 @@ measures serialization only and does not establish disk throughput or peak RAM.
 
 ```powershell
 cargo test --release -p gana_runtime world_patch_streaming_benchmark --lib -- --ignored --nocapture
+```
+
+On the same CPU and compiler, a single release-mode run decoded 100,000 game
+records in 54.7 ms after reading the file into a string and 48.9 ms through a
+buffered file reader. The fixture was just written and may be cached. This
+measures game-section decoding, excluding slot checksum verification and peak RAM.
+
+```powershell
+cargo test --release -p gana_runtime game_payload_streaming_read_benchmark --lib -- --ignored --nocapture
 ```

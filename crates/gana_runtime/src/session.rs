@@ -7,6 +7,7 @@ use crate::{Graph, GraphEvent, GraphState, Program};
 use gana_core::Scene;
 use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
+use std::io::Read as _;
 use std::sync::Arc;
 
 const MAX_PENDING_TRIGGERS: usize = 65_536;
@@ -16,6 +17,103 @@ struct PlayCheckpoint<'a> {
     header: String,
     game: crate::save_game::GamePayload<'a>,
     sections: Vec<(&'static str, Cow<'a, str>)>,
+}
+
+struct DecodedPlay {
+    prefix: String,
+    sections: String,
+    changes: crate::WorldChanges,
+    behavior: Option<String>,
+}
+
+/// A verified origin checkpoint with world changes decoded from the slot stream.
+pub struct PreparedOriginCheckpoint {
+    info: crate::save_game::SaveInfo,
+    origin: gana_core::WorldOrigin,
+    play: DecodedPlay,
+}
+
+fn read_play_checkpoint(
+    reader: &mut dyn std::io::BufRead,
+    world_id: u128,
+    catalog: &gana_core::WorldCellCatalog,
+) -> Result<DecodedPlay, String> {
+    use crate::save_game::{checkpoint_line, checkpoint_section, read_game_payload};
+    let mut prefix = checkpoint_line(reader)?;
+    if !matches!(
+        prefix.as_str(),
+        "gana-play-checkpoint 1\n"
+            | "gana-play-checkpoint 2\n"
+            | "gana-play-checkpoint 3\n"
+            | "gana-play-checkpoint 4\n"
+    ) {
+        return Err("Invalid play checkpoint".into());
+    }
+    prefix.push_str(&checkpoint_line(reader)?);
+    let (changes, behavior) = checkpoint_section(reader, "game", |section| {
+        read_game_payload(section, world_id, catalog)
+    })?;
+    let mut sections = String::new();
+    reader
+        .read_to_string(&mut sections)
+        .map_err(|e| e.to_string())?;
+    Ok(DecodedPlay {
+        prefix,
+        sections,
+        changes,
+        behavior,
+    })
+}
+
+fn read_origin_checkpoint(
+    reader: &mut dyn std::io::BufRead,
+    world_id: u128,
+    catalog: &gana_core::WorldCellCatalog,
+) -> Result<(gana_core::WorldOrigin, DecodedPlay), String> {
+    use crate::save_game::{checkpoint_line, checkpoint_section};
+    if checkpoint_line(reader)? != "gana-origin-play 1\n" {
+        return Err("Invalid origin play checkpoint".into());
+    }
+    let origin = checkpoint_section(reader, "origin", |section| {
+        let mut text = String::new();
+        section
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        gana_core::WorldOrigin::decode_checkpoint(&text)
+    })?;
+    let play = checkpoint_section(reader, "play", |section| {
+        read_play_checkpoint(section, world_id, catalog)
+    })?;
+    if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        return Err("Unexpected origin play checkpoint data".into());
+    }
+    Ok((origin, play))
+}
+
+fn read_origin_slot(
+    store: &crate::SaveStore,
+    slot: &str,
+    recovery: crate::SaveRecovery,
+    world_id: u128,
+    catalog: &gana_core::WorldCellCatalog,
+    migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+) -> Result<
+    (
+        crate::save_game::SaveInfo,
+        gana_core::WorldOrigin,
+        DecodedPlay,
+    ),
+    String,
+> {
+    store.read_verified(
+        slot,
+        recovery,
+        |reader, info| {
+            let (origin, play) = read_origin_checkpoint(reader, world_id, catalog)?;
+            Ok((info, origin, play))
+        },
+        migrate,
+    )
 }
 
 impl PlayCheckpoint<'_> {
@@ -220,6 +318,86 @@ pub struct PlaySession {
 }
 
 impl PlaySession {
+    /// Read layers and play state without buffering the world-change document.
+    pub fn read_layered_checkpoint_with_origin<T>(
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        recovery: crate::SaveRecovery,
+        catalog: &gana_core::WorldCellCatalog,
+        decode_layers: impl FnOnce(&mut dyn std::io::BufRead) -> Result<T, String>,
+        migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<(PreparedOriginCheckpoint, Option<T>), String> {
+        use crate::save_game::{checkpoint_line, checkpoint_section};
+        store.read_verified(
+            slot,
+            recovery,
+            |reader, info| {
+                let first = checkpoint_line(reader)?;
+                let (origin, play, layers) = if first == "gana-layered-play 1\n" {
+                    let layers = checkpoint_section(reader, "layers", decode_layers)?;
+                    let (origin, play) = checkpoint_section(reader, "play", |section| {
+                        read_origin_checkpoint(section, world_id, catalog)
+                    })?;
+                    if !reader.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+                        return Err("Unexpected layered checkpoint data".into());
+                    }
+                    (origin, play, Some(layers))
+                } else {
+                    let mut chained = std::io::BufReader::new(first.as_bytes().chain(reader));
+                    let (origin, play) = read_origin_checkpoint(&mut chained, world_id, catalog)?;
+                    (origin, play, None)
+                };
+                Ok((PreparedOriginCheckpoint { info, origin, play }, layers))
+            },
+            migrate,
+        )
+    }
+
+    /// Install a prepared checkpoint while coordinating live spatial effects.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_prepared_streamed_checkpoint_with_origin(
+        &mut self,
+        prepared: PreparedOriginCheckpoint,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Checkpoint requires a streamed session".into());
+        }
+        self.restore_origin_decoded(
+            prepared.info,
+            prepared.origin,
+            prepared.play,
+            catalog,
+            frame,
+            install,
+            false,
+        )
+    }
+
+    /// Install a prepared checkpoint in a headless streamed host.
+    pub fn restore_prepared_headless_checkpoint_with_origin(
+        &mut self,
+        prepared: PreparedOriginCheckpoint,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: &mut gana_core::WorldOrigin,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+    ) -> Result<crate::LoadedGameSession, String> {
+        if self.streamed_bodies.is_none() {
+            return Err("Checkpoint requires a streamed session".into());
+        }
+        self.restore_origin_decoded(
+            prepared.info,
+            prepared.origin,
+            prepared.play,
+            catalog,
+            CheckpointFrame::new(origin),
+            install,
+            true,
+        )
+    }
     /// Rebase a streamed session after the host has arranged to localize every
     /// subsequent world snapshot with the resulting origin. Cell IDs stay global.
     /// Hold the audio device lock while coordinating external effects.
@@ -384,14 +562,9 @@ impl PlaySession {
         frame: CheckpointFrame<'_>,
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
     ) -> Result<crate::LoadedGameSession, String> {
-        self.load_origin_checkpoint_inner(
-            store.load_migrated(slot, recovery, migrate)?,
-            world_id,
-            catalog,
-            frame,
-            |_, _| Ok(()),
-            false,
-        )
+        let (info, origin, play) =
+            read_origin_slot(store, slot, recovery, world_id, catalog, migrate)?;
+        self.restore_origin_decoded(info, origin, play, catalog, frame, |_, _| Ok(()), false)
     }
 
     /// Restore a headless session after the host installs the validated world
@@ -408,9 +581,12 @@ impl PlaySession {
         migrate: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
         install: impl FnOnce(&crate::WorldChanges) -> Result<(), String>,
     ) -> Result<crate::LoadedGameSession, String> {
-        self.load_origin_checkpoint_inner(
-            store.load_migrated(slot, recovery, migrate)?,
-            world_id,
+        let (info, target, play) =
+            read_origin_slot(store, slot, recovery, world_id, catalog, migrate)?;
+        self.restore_origin_decoded(
+            info,
+            target,
+            play,
             catalog,
             CheckpointFrame::new(origin),
             |changes, _| install(changes),
@@ -435,14 +611,9 @@ impl PlaySession {
         if self.streamed_bodies.is_none() {
             return Err("Checkpoint requires a streamed session".into());
         }
-        self.load_origin_checkpoint_inner(
-            store.load_migrated(slot, recovery, migrate)?,
-            world_id,
-            catalog,
-            frame,
-            install,
-            false,
-        )
+        let (info, origin, play) =
+            read_origin_slot(store, slot, recovery, world_id, catalog, migrate)?;
+        self.restore_origin_decoded(info, origin, play, catalog, frame, install, false)
     }
 
     /// Restore an already loaded checkpoint after a host has unpacked its envelope.
@@ -493,17 +664,28 @@ impl PlaySession {
         install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
         headless: bool,
     ) -> Result<crate::LoadedGameSession, String> {
-        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
-        let mut rest = text
-            .strip_prefix("gana-origin-play 1\n")
-            .ok_or("Invalid origin play checkpoint")?;
-        let target = gana_core::WorldOrigin::decode_checkpoint(crate::save_game::session_section(
-            &mut rest, "origin",
-        )?)?;
-        let play = crate::save_game::session_section(&mut rest, "play")?;
-        if !rest.is_empty() {
-            return Err("Unexpected origin play checkpoint data".into());
-        }
+        let (target, play) =
+            read_origin_checkpoint(&mut loaded.data.as_slice(), world_id, catalog)?;
+        let info = crate::save_game::SaveInfo {
+            source: loaded.source,
+            original_version: loaded.original_version,
+            version: loaded.version,
+        };
+        self.restore_origin_decoded(info, target, play, catalog, frame, install, headless)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn restore_origin_decoded(
+        &mut self,
+        info: crate::save_game::SaveInfo,
+        target: gana_core::WorldOrigin,
+        play: DecodedPlay,
+        catalog: &gana_core::WorldCellCatalog,
+        frame: CheckpointFrame<'_>,
+        install: impl FnOnce(&crate::WorldChanges, [f64; 3]) -> Result<(), String>,
+        headless: bool,
+    ) -> Result<crate::LoadedGameSession, String> {
+        play.changes.validate_catalog(catalog)?;
         let delta = frame.origin.delta_to(target)?;
         if self.streamed_bodies.is_some() && frame.origin.position() != self.streamed_origin {
             return Err("Checkpoint origin does not match the streamed session".into());
@@ -537,8 +719,7 @@ impl PlaySession {
                 self.streamed_bodies.as_ref().map(|_| target.position()),
             )?;
         }
-        let result =
-            candidate.restore_game_checkpoint_data(&loaded, play.as_bytes(), world_id, catalog)?;
+        let result = candidate.restore_decoded_play(info, play, catalog)?;
         let world_position = target.to_world(candidate.character.position)?;
         install(&result.changes, world_position)?;
         if shifted {
@@ -790,10 +971,16 @@ impl PlaySession {
         if self.streamed_origin != [0.; 3] {
             return Err("Use an origin checkpoint for a rebased streamed session".into());
         }
-        let loaded = store.load_migrated(slot, recovery, migrate)?;
-        self.restore_game_checkpoint(loaded, world_id, catalog)
+        let (info, decoded) = store.read_verified(
+            slot,
+            recovery,
+            |reader, info| Ok((info, read_play_checkpoint(reader, world_id, catalog)?)),
+            migrate,
+        )?;
+        self.restore_decoded_play(info, decoded, catalog)
     }
 
+    #[cfg(test)]
     fn restore_game_checkpoint(
         &mut self,
         loaded: crate::LoadedSave,
@@ -803,6 +990,7 @@ impl PlaySession {
         self.restore_game_checkpoint_data(&loaded, &loaded.data, world_id, catalog)
     }
 
+    #[cfg(test)]
     fn restore_game_checkpoint_data(
         &mut self,
         loaded: &crate::LoadedSave,
@@ -810,7 +998,31 @@ impl PlaySession {
         world_id: u128,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<crate::LoadedGameSession, String> {
-        let text = std::str::from_utf8(data).map_err(|e| e.to_string())?;
+        let decoded = read_play_checkpoint(&mut &data[..], world_id, catalog)?;
+        self.restore_decoded_play(
+            crate::save_game::SaveInfo {
+                source: loaded.source,
+                original_version: loaded.original_version,
+                version: loaded.version,
+            },
+            decoded,
+            catalog,
+        )
+    }
+
+    fn restore_decoded_play(
+        &mut self,
+        loaded: crate::save_game::SaveInfo,
+        decoded: DecodedPlay,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<crate::LoadedGameSession, String> {
+        let DecodedPlay {
+            prefix: text,
+            sections,
+            changes,
+            behavior: checkpoint,
+        } = decoded;
+        let text = text.as_str();
         let (body, version) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 4\n") {
             if self.streamed_bodies.is_none() {
                 return Err("Streamed checkpoint requires a streamed session".into());
@@ -830,9 +1042,10 @@ impl PlaySession {
                 1,
             )
         };
-        let (player, mut rest) = body
+        let (player, _) = body
             .split_once('\n')
             .ok_or("Incomplete player checkpoint")?;
+        let mut rest = sections.as_str();
         let fields: Vec<_> = player.split_whitespace().collect();
         let ["player", x, y, z, velocity, grounded, yaw, pitch, sun, tick, water] =
             fields.as_slice()
@@ -869,7 +1082,6 @@ impl PlaySession {
         lighting.validate()?;
         let tick = tick.parse::<u64>().map_err(|_| "Invalid clock tick")?;
         let water = water.parse::<u64>().map_err(|_| "Invalid water tick")?;
-        let game = crate::save_game::session_section(&mut rest, "game")?;
         let definition = crate::save_game::session_section(&mut rest, "graph-definition")?;
         let graph = crate::save_game::session_section(&mut rest, "graph-state")?;
         let locale = crate::save_game::session_section(&mut rest, "locale")?;
@@ -1031,9 +1243,8 @@ impl PlaySession {
         if let (Some(ui), Some(catalog), Some(locale)) = (&mut ui, &self.localization, &locale) {
             ui.localize(catalog, locale)?;
         }
-        let (changes, checkpoint) = crate::save_game::decode_game_payload(game, world_id, catalog)?;
         let mut behaviors = self.behaviors.clone();
-        match (&mut behaviors, checkpoint) {
+        match (&mut behaviors, checkpoint.as_deref()) {
             (Some(runtime), Some(checkpoint)) => runtime.restore_checkpoint(checkpoint)?,
             (None, None) => {}
             _ => return Err("Play checkpoint behavior configuration differs".into()),
