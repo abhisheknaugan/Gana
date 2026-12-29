@@ -5,6 +5,56 @@ use std::{marker::PhantomData, rc::Rc};
 pub type GlCopyTextureSubImage = unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, i32, i32);
 pub type GlGetInteger = unsafe extern "system" fn(u32, *mut i32);
 
+/// Screen-space reflection quality for captured water. Distances use world units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterReflectionSettings {
+    strength: f32,
+    distance: f32,
+    thickness: f32,
+    steps: u8,
+}
+
+impl Default for WaterReflectionSettings {
+    fn default() -> Self {
+        Self {
+            strength: 0.8,
+            distance: 35.,
+            thickness: 0.35,
+            steps: 16,
+        }
+    }
+}
+
+impl WaterReflectionSettings {
+    /// Zero strength disables tracing. More steps improve coverage at higher GPU cost.
+    pub fn new(strength: f32, distance: f32, thickness: f32, steps: u8) -> Result<Self, String> {
+        if !(0. ..=1.).contains(&strength)
+            || !distance.is_finite()
+            || distance <= 0.
+            || !thickness.is_finite()
+            || thickness <= 0.
+            || !(4..=24).contains(&steps)
+        {
+            return Err("Invalid water reflection settings".into());
+        }
+        Ok(Self {
+            strength,
+            distance,
+            thickness,
+            steps,
+        })
+    }
+
+    pub(crate) fn uniforms(self) -> [f32; 4] {
+        [
+            self.strength,
+            self.distance,
+            self.thickness,
+            f32::from(self.steps),
+        ]
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct WaterSceneView {
     pub color: u32,
@@ -146,6 +196,22 @@ impl Drop for GlWaterCapture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reflection_settings_validate_cost_and_numeric_inputs() {
+        assert!(WaterReflectionSettings::new(0., 20., 0.2, 4).is_ok());
+        assert!(WaterReflectionSettings::new(1., 50., 1., 24).is_ok());
+        for (strength, distance, thickness, steps) in [
+            (f32::NAN, 1., 1., 8),
+            (1.1, 1., 1., 8),
+            (1., 0., 1., 8),
+            (1., 1., f32::INFINITY, 8),
+            (1., 1., 1., 3),
+            (1., 1., 1., 25),
+        ] {
+            assert!(WaterReflectionSettings::new(strength, distance, thickness, steps).is_err());
+        }
+    }
 
     #[test]
     fn perspective_depth_reconstructs_translated_camera_distances() {

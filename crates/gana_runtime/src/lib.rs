@@ -250,7 +250,7 @@ pub use gl_texture_device::{
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_transfer::{GlTransferCapture, GlTransferKind, GlTransferStats};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
-pub use gl_water_capture::{GlCopyTextureSubImage, GlGetInteger};
+pub use gl_water_capture::{GlCopyTextureSubImage, GlGetInteger, WaterReflectionSettings};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphDebugChange, GraphDebugProbe,
     GraphDebugSession, GraphDebugStep, GraphDebugStop, GraphDebugValue, GraphEvent, GraphNode,

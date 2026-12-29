@@ -3841,3 +3841,8 @@ pass boundary only when water is visible. The capture reuses textures across
 frames and exposes its estimated payload. Perspective depth drives absorption
 and shallow intersection shading. Shadow and reflection renderers do not
 capture water. See the [water evidence](engineering-evidence/sky-water-rendering.md).
+
+The material program also traces water reflections against the same opaque
+capture. `WaterReflectionSettings` controls trace cost and strength. The shader
+uses confidence-weighted environment fallback for misses and screen edges.
+Transparent and off-screen geometry remain outside this screen-space path.

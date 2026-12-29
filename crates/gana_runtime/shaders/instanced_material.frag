@@ -44,6 +44,7 @@ uniform sampler2D water_scene_color;
 uniform sampler2D water_scene_depth;
 uniform vec4 water_viewport;
 uniform vec4 water_projection;
+uniform vec4 water_reflections;
 uniform mat4 view_projection;
 uniform int water_wave_count;
 uniform vec4 water_waves[16];
@@ -80,6 +81,69 @@ uniform mat4 shadow_clip2;
 uniform vec3 shadow_splits;
 uniform int shadow_cascade_count;
 const float PI = 3.14159265359;
+vec3 safe_normal(vec3 value, vec3 fallback);
+
+float water_view_distance(float depth) {
+    return water_projection.y / min(2.0 * depth - 1.0 + water_projection.x, -0.000001);
+}
+
+float water_ray_delta(vec2 uv, float inverse_w) {
+    float depth = texture(water_scene_depth, uv).r;
+    if (depth >= 0.999999) return -1000000.0;
+    return 1.0 / max(inverse_w, 0.000001) - water_view_distance(depth);
+}
+
+// Trace only opaque, on-screen geometry. Return confidence in alpha so the
+// environment remains available at screen edges and on missed rays.
+vec4 water_trace_reflection(vec3 direction, float roughness) {
+    vec3 origin = world_position + direction * 0.05 + safe_normal(world_normal, vec3(0, 1, 0)) * 0.025;
+    vec4 start = view_projection * vec4(origin, 1.0);
+    vec4 end = view_projection * vec4(origin + direction * water_reflections.y, 1.0);
+    if (start.w <= 0.01) return vec4(0);
+    if (end.w < 0.1) {
+        float fraction = clamp((start.w - 0.1) / max(start.w - end.w, 0.0001), 0.0, 1.0);
+        end = mix(start, end, fraction);
+    }
+    vec2 a = start.xy / start.w * 0.5 + 0.5;
+    vec2 b = end.xy / end.w * 0.5 + 0.5;
+    float pixels = length((b - a) * water_viewport.zw);
+    if (pixels < 2.0) return vec4(0);
+    int count = max(4, int(min(pixels * 0.5, water_reflections.w)));
+    float previous = 0.0;
+    for (int i = 1; i <= 24; ++i) {
+        if (i > count) break;
+        float t = float(i) / float(count);
+        vec2 uv = mix(a, b, t);
+        if (any(lessThanEqual(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) break;
+        float inverse_w = mix(1.0 / start.w, 1.0 / end.w, t);
+        float delta = water_ray_delta(uv, inverse_w);
+        if (delta >= 0.0) {
+            float lo = previous, hi = t;
+            for (int j = 0; j < 4; ++j) {
+                float mid = (lo + hi) * 0.5;
+                vec2 p = mix(a, b, mid);
+                float w = mix(1.0 / start.w, 1.0 / end.w, mid);
+                if (water_ray_delta(p, w) >= 0.0) hi = mid; else lo = mid;
+            }
+            vec2 hit = mix(a, b, hi);
+            float hit_inverse_w = mix(1.0 / start.w, 1.0 / end.w, hi);
+            float hit_delta = water_ray_delta(hit, hit_inverse_w);
+            float tolerance = water_reflections.z + 0.002 / max(hit_inverse_w, 0.000001);
+            if (hit_delta >= 0.0 && hit_delta <= tolerance && hi > 0.001) {
+                float edge = min(min(hit.x, hit.y), min(1.0 - hit.x, 1.0 - hit.y));
+                float confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(0.7, 1.0, hi));
+                vec2 border = 0.5 / water_viewport.zw;
+                vec2 radius = vec2(roughness * 2.5) / water_viewport.zw;
+                vec3 sample_color = texture(water_scene_color, hit).rgb * 0.5;
+                sample_color += texture(water_scene_color, clamp(hit + radius, border, 1.0 - border)).rgb * 0.25;
+                sample_color += texture(water_scene_color, clamp(hit - radius, border, 1.0 - border)).rgb * 0.25;
+                return vec4(sample_color, confidence);
+            }
+        }
+        previous = t;
+    }
+    return vec4(0);
+}
 // Resolve each bilinear tap independently so filtering crosses page boundaries.
 vec4 virtual_texel(ivec2 p, int mip, sampler2D atlas, sampler2D table, vec3 info, vec3 settings) {
     int scale = 1 << mip;
@@ -461,6 +525,14 @@ void main() {
         vec3 refracted = behind * transmission + base.rgb * (1.0 - transmission) * 0.6;
         float reflection_weight = clamp(fresnel.r + 0.12 * (1.0 - exp(-thickness)), 0.0, 1.0);
         vec3 water = mix(refracted, lit, reflection_weight);
+        if (water_reflections.x > 0.0 && environment_reflection > 0.0 && fresnel.r > 0.025 && r < 0.65) {
+            vec4 reflection = water_trace_reflection(reflected, r);
+            // Replace the environment contribution only where the trace hit.
+            vec3 correction = (reflection.rgb - environment * environment_reflection)
+                * fresnel * ao * reflection_weight;
+            float gloss = 1.0 - smoothstep(0.25, 0.65, r);
+            water = max(water + correction * reflection.a * water_reflections.x * gloss, vec3(0));
+        }
         float shore = (1.0 - smoothstep(0.02, 0.25, thickness)) * clamp(length(slope) * 2.0 + 0.15, 0.0, 1.0);
         water = mix(water, vec3(0.72, 0.80, 0.76), shore * 0.35);
         color = vec4(water, base.a);

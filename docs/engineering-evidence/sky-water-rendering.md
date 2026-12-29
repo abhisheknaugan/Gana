@@ -68,8 +68,8 @@ The GPU smoke compares captured and uncaptured water, viewport resizing, shallow
 water and zero-alpha overrides. It also checks the capture payload estimate.
 CPU tests reconstruct depth at translated camera positions. Screen-space
 sampling cannot recover off-screen geometry or transparent objects behind water.
-The player has no screen-space water reflection tracing yet. Representative
-GPU timing and moving-camera visual qualification remain open under R06.
+Representative GPU timing and moving-camera visual qualification remain open
+under R06.
 
 Set `GANA_WATER_CAPTURE_BENCH=1` when running the `gl_draw_smoke` example to
 measure synchronized wall time. On the local RTX 4070, the debug build at
@@ -77,3 +77,24 @@ measure synchronized wall time. On the local RTX 4070, the debug build at
 capture frame over 64 frames after eight warm-up frames. The capture used
 196,608 bytes of estimated payload. This small synthetic test includes CPU
 submission and GPU completion and does not qualify production scene cost.
+
+## Screen-space water reflections
+
+Captured water traces the reflected direction against opaque scene depth and
+samples the corresponding scene color. A short binary refinement improves hit
+placement. Screen edges, distant hits, rough surfaces and missed rays fade to
+the existing environment reflection. Off-screen and transparent geometry cannot
+be recovered by this path. Orthographic views retain the surface path.
+
+`WaterReflectionSettings` configures strength, world-space distance, thickness
+and step budget on `GlMaterialProgram`. Zero strength disables the trace. The
+default is 0.8 strength, 35 units, 0.35 thickness and 16 steps. The validated
+step range is 4 to 24. Capture textures are shared with refraction.
+
+The Windows GPU smoke renders an emissive wall reflected in water, compares
+enabled and disabled pixels, and checks the missed-ray fallback. With the
+optional benchmark enabled, a local 128 by 128 debug run measured 0.205 ms
+for surface rendering, 0.242 ms for capture and 0.250 ms for reflection per
+frame over 64 synchronized frames after warm-up. These synthetic wall times
+include submission and GPU completion. They do not establish large-scene or
+cross-device performance.

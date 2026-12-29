@@ -370,6 +370,112 @@ mod windows {
                 "Water capture or resize readback failed: {samples:?}"
             ));
         }
+        // A green wall above the far shore should appear in the water only
+        // when screen-space reflection tracing is enabled.
+        scene.objects[0].transform.position[1] = 0.;
+        scene.objects[1].material = None;
+        let wall = Mesh::new(
+            vec![
+                [-6., 0.5, -4.],
+                [6., 0.5, -4.],
+                [-6., 5., -4.],
+                [6., 5., -4.],
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )?
+        .with_materials(
+            vec![Material {
+                base_color: [0., 0., 0., 1.],
+                emissive: [0., 1., 0.],
+                ..Default::default()
+            }],
+            vec![0, 0],
+        )?;
+        let wall = scene.add_asset(MeshAsset::new("Reflection wall".into(), wall)?)?;
+        scene.objects.push(SceneObject {
+            id: 3,
+            parent: None,
+            mesh: Some(wall),
+            material: None,
+            name: "Reflection wall".into(),
+            transform: Transform::default(),
+        });
+        program.set_water_state(0., &gana_core::WaterWaves::new(vec![])?)?;
+        let camera = RenderCamera::from_pose(
+            CameraPose {
+                position: [0., 3., 4.],
+                forward: [0., -0.6, -0.8],
+            },
+            1.,
+            [128, 128],
+            [0.1, 100.],
+        )?;
+        let frame = camera.material_frame(scene.lighting)?;
+        let view = camera.terrain_view(100., 1., 16, 4096)?;
+        let mut images = vec![vec![0u8; 128 * 128 * 4]; 4];
+        for (index, (strength, wall_visible)) in [(0., true), (1., true), (0., false), (1., false)]
+            .into_iter()
+            .enumerate()
+        {
+            program.set_water_reflections(gana_runtime::WaterReflectionSettings::new(
+                strength, 35., 0.5, 24,
+            )?);
+            unsafe {
+                glViewport(0, 0, 128, 128);
+                glDepthMask(1);
+                glClear(0x4000 | 0x0100);
+            }
+            renderer.render_world_presented(
+                &scene,
+                &mut terrain,
+                GlVirtualWorldView {
+                    terrain: view,
+                    material: &frame,
+                    selection: None,
+                    viewport: None,
+                },
+                None,
+                &mut textures,
+                &program,
+                camera.forward(),
+                |id| id != 3 || wall_visible,
+                pass_state,
+            )?;
+            unsafe {
+                glReadPixels(
+                    0,
+                    0,
+                    128,
+                    128,
+                    0x1908,
+                    0x1401,
+                    images[index].as_mut_ptr().cast(),
+                );
+            }
+        }
+        let reflected_pixels = images[0]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(images[1].as_chunks::<4>().0.iter())
+            .filter(|(a, b)| b[1] >= a[1].saturating_add(3))
+            .count();
+        if reflected_pixels < 10 {
+            return Err(format!(
+                "Water screen-space reflection did not appear: {reflected_pixels} pixels"
+            ));
+        }
+        let miss_difference = images[2]
+            .iter()
+            .zip(&images[3])
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        if miss_difference > 2 {
+            return Err(format!(
+                "Water reflection miss changed the environment fallback: {miss_difference}"
+            ));
+        }
         if std::env::var_os("GANA_WATER_CAPTURE_BENCH").is_some() {
             scene.objects[0].transform.position[1] = 0.;
             scene.objects[1].material = None;
@@ -386,7 +492,14 @@ mod windows {
             let frame = camera.material_frame(scene.lighting)?;
             let view = camera.terrain_view(100., 1., 16, 4096)?;
             unsafe { glViewport(0, 0, 128, 128) };
-            for (name, shader) in [("surface", &plain), ("capture", &program)] {
+            for (name, shader, strength) in [
+                ("surface", &plain, 0.),
+                ("capture", &program, 0.),
+                ("reflection", &program, 0.8),
+            ] {
+                shader.set_water_reflections(gana_runtime::WaterReflectionSettings::new(
+                    strength, 35., 0.35, 16,
+                )?);
                 let mut elapsed = std::time::Duration::ZERO;
                 for iteration in 0..72 {
                     if iteration == 8 {
@@ -424,6 +537,8 @@ mod windows {
                     elapsed.as_secs_f64() * 1000. / 64., shader.water_capture_bytes());
             }
         }
+        scene.objects.pop();
+        program.set_water_reflections(Default::default());
         renderer.release()?;
         Ok(())
     }

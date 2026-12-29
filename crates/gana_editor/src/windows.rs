@@ -443,8 +443,7 @@ fn character_morph_dialog(
             use std::io::Read;
             let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
             let mut text = String::new();
-            file.read_to_string(&mut text)
-                .map_err(|e| e.to_string())?;
+            file.read_to_string(&mut text).map_err(|e| e.to_string())?;
             preview.load_morph_animation_document(&text)
         }
     })();

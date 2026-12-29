@@ -1472,5 +1472,6 @@ Depth-aware refraction, shoreline interaction and representative GPU timing
 remain open under R06.
 
 The Windows player now captures opaque color and depth for water refraction,
-absorption and approximate shore foam. Screen-space reflections and
-representative GPU qualification remain open under R06.
+absorption, approximate shore foam and screen-space reflections. The reflection
+path has a configurable trace budget and environment fallback. Representative
+GPU qualification and moving-camera visual review remain open under R06.

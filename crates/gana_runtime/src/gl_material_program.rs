@@ -137,6 +137,7 @@ pub struct GlMaterialProgram {
     water_uploaded_time: std::cell::Cell<Option<f64>>,
     water_capture: std::cell::RefCell<Option<crate::gl_water_capture::GlWaterCapture>>,
     water_view: std::cell::Cell<Option<crate::gl_water_capture::WaterSceneView>>,
+    water_reflections: std::cell::Cell<crate::WaterReflectionSettings>,
     virtual_mask: std::cell::Cell<i32>,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
@@ -168,7 +169,8 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 82] = [
+const UNIFORMS: [&str; 83] = [
+    "water_reflections",
     "water_scene_enabled",
     "water_scene_color",
     "water_scene_depth",
@@ -254,6 +256,11 @@ const UNIFORMS: [&str; 82] = [
 ];
 
 impl GlMaterialProgram {
+    /// Set the cost and strength of screen-space water reflections.
+    pub fn set_water_reflections(&self, settings: crate::WaterReflectionSettings) {
+        self.water_reflections.set(settings);
+    }
+
     /// Estimated resident color and depth capture payload, excluding driver overhead.
     pub fn water_capture_bytes(&self) -> usize {
         self.water_capture
@@ -358,6 +365,7 @@ impl GlMaterialProgram {
             water_uploaded_time: std::cell::Cell::new(None),
             water_capture: std::cell::RefCell::new(None),
             water_view: std::cell::Cell::new(None),
+            water_reflections: std::cell::Cell::new(crate::WaterReflectionSettings::default()),
             virtual_mask: std::cell::Cell::new(0),
             uniforms,
             frame_ready: std::cell::Cell::new(false),
@@ -750,6 +758,11 @@ impl GlMaterialProgram {
                     view.projection.as_ptr(),
                 );
                 (self.api.uniform_1i)(self.location("water_scene_enabled"), 1);
+                (self.api.uniform_4fv)(
+                    self.location("water_reflections"),
+                    1,
+                    self.water_reflections.get().uniforms().as_ptr(),
+                );
             }
             (self.api.uniform_1f)(self.location("cloud_coverage"), cloud_coverage);
             if changed {
