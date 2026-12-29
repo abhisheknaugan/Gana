@@ -3941,3 +3941,11 @@ sets and scene lookup maps. A synthetic Windows debug comparison with 4096
 terrain objects and 16384 other objects measured 24.1 to 24.4 ms for 20 idle
 comparisons and 47.7 to 48.4 ms for 20 snapshot captures. Scene traversal remains
 linear when terrain is present. These timings exclude viewport rendering.
+
+Terrain sculpting can replace content-addressed mesh bindings while leaving
+object placement and grid dimensions unchanged. The editor compares those
+placements before rebuilding the neighbor index. Matching grids reuse the
+index and invalidate only changed height snapshots and their neighbors.
+A synthetic Windows debug test alternating one edited mesh among 4096 terrain
+objects measured 42.0 to 42.9 ms for ten rebinds, compared with 62.2 to 64.4 ms
+for full input refreshes. The measurement excludes sculpt generation and drawing.

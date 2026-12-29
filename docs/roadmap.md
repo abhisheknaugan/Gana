@@ -1488,3 +1488,6 @@ discovery. Scene scanning and representative T01 qualification remain open.
 
 Idle editor terrain frames reuse input bindings and avoid rebuilding scene
 lookup maps. Large-scene viewport qualification remains open under T01.
+
+Editor sculpt previews reuse terrain neighbor indices when mesh replacements
+preserve the grid. T01 qualification remains open.

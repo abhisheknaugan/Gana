@@ -78,7 +78,16 @@ impl TerrainInputs {
         }
     }
 
-    fn matches(&self, scene: &Scene) -> bool {
+    fn matches_heights(&self, scene: &Scene) -> bool {
+        self.fields.len() == scene.terrains.len()
+            && self
+                .fields
+                .iter()
+                .zip(&scene.terrains)
+                .all(|((_, heights), field)| heights.matches_field(&field.field))
+    }
+
+    fn matches_layout(&self, scene: &Scene) -> bool {
         if self.meshes.is_empty() && scene.terrains.is_empty() {
             return true;
         }
@@ -87,8 +96,8 @@ impl TerrainInputs {
                 .fields
                 .iter()
                 .zip(&scene.terrains)
-                .all(|((id, heights), field)| {
-                    *id == field.mesh && heights.matches_field(&field.field)
+                .all(|((id, snapshot), field)| {
+                    *id == field.mesh && snapshot.dimensions() == field.field.dimensions()
                 })
             && self.objects.iter().copied().eq(scene
                 .objects
@@ -98,9 +107,27 @@ impl TerrainInputs {
                 .map(ObjectInput::from_object))
     }
 
+    #[cfg(test)]
+    fn matches(&self, scene: &Scene) -> bool {
+        self.matches_layout(scene) && self.matches_heights(scene)
+    }
+
     fn tile<'a>(&self, scene: &'a Scene, id: u64) -> Option<(&'a SceneObject, &'a TerrainAsset)> {
         let &(object, field) = self.bindings.get(&id)?;
         Some((scene.objects.get(object)?, scene.terrains.get(field)?))
+    }
+
+    /// Sculpting can replace mesh IDs while preserving the terrain grid.
+    fn same_placements(&self, other: &Self) -> bool {
+        self.objects.len() == other.objects.len()
+            && self.objects.iter().zip(&other.objects).all(|(a, b)| {
+                a.index == b.index
+                    && a.id == b.id
+                    && a.parent == b.parent
+                    && a.transform == b.transform
+                    && self.fields[self.bindings[&a.id].1].1.dimensions()
+                        == other.fields[other.bindings[&b.id].1].1.dimensions()
+            })
     }
 }
 
@@ -480,14 +507,83 @@ impl TerrainSeamPreview {
     }
 
     fn prepare(&mut self, scene: &Scene) {
-        if !self
-            .inputs
-            .as_ref()
-            .is_some_and(|inputs| inputs.matches(scene))
-        {
-            self.refresh_inputs(scene);
+        match &self.inputs {
+            Some(inputs) if inputs.matches_layout(scene) => {
+                if !inputs.matches_heights(scene) {
+                    self.refresh_heights(scene);
+                }
+            }
+            Some(_) => {
+                let next = TerrainInputs::capture(scene);
+                if self.inputs.as_ref().unwrap().same_placements(&next) {
+                    self.rebind_inputs(scene, next);
+                } else {
+                    self.refresh_inputs(scene);
+                }
+            }
+            None => self.refresh_inputs(scene),
         }
         self.poll_discovery();
+    }
+
+    fn rebind_inputs(&mut self, scene: &Scene, next: TerrainInputs) {
+        let inputs = self.inputs.as_mut().unwrap();
+        let changed: Vec<_> = next
+            .bindings
+            .iter()
+            .filter_map(|(&id, &(_, field))| {
+                let (_, previous) = inputs.bindings[&id];
+                (self.placements.contains_key(&id)
+                    && !inputs.fields[previous]
+                        .1
+                        .matches_field(&scene.terrains[field].field))
+                .then(|| (id, next.fields[field].1.clone()))
+            })
+            .collect();
+        inputs.objects.copy_from_slice(&next.objects);
+        inputs.fields = next.fields;
+        inputs.meshes = next.meshes;
+        inputs.bindings = next.bindings;
+        for (id, snapshot) in changed {
+            self.invalidate_height(id, snapshot);
+        }
+    }
+
+    fn refresh_heights(&mut self, scene: &Scene) {
+        let inputs = self.inputs.as_mut().unwrap();
+        let mut changed = vec![false; inputs.fields.len()];
+        for (index, ((_, snapshot), field)) in
+            inputs.fields.iter_mut().zip(&scene.terrains).enumerate()
+        {
+            if !snapshot.matches_field(&field.field) {
+                *snapshot = field.field.height_snapshot();
+                changed[index] = true;
+            }
+        }
+        let affected: Vec<_> = inputs
+            .bindings
+            .iter()
+            .filter_map(|(&id, &(_, field))| {
+                (changed[field] && self.placements.contains_key(&id))
+                    .then_some((id, inputs.fields[field].1.clone()))
+            })
+            .collect();
+        for (id, snapshot) in affected {
+            self.invalidate_height(id, snapshot);
+        }
+    }
+
+    fn invalidate_height(&mut self, id: u64, snapshot: TerrainHeightSnapshot) {
+        self.heights.insert(id, snapshot);
+        for affected in
+            std::iter::once(id).chain(self.neighbors.get(&id).into_iter().flatten().copied())
+        {
+            // Keep the last published border while a replacement is baked.
+            self.jobs.remove(&affected);
+            if self.neighbors.contains_key(&affected) {
+                self.pending.insert(affected);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -620,18 +716,7 @@ impl TerrainSeamPreview {
             })
             .collect();
         for id in changed {
-            self.heights
-                .insert(id, tiles[&id].1.field.height_snapshot());
-            for affected in
-                std::iter::once(id).chain(self.neighbors.get(&id).into_iter().flatten().copied())
-            {
-                // Keep the last published border while a new height snapshot is baked.
-                // Placement changes clear all published sets above.
-                self.jobs.remove(&affected);
-                if self.neighbors.contains_key(&affected) {
-                    self.pending.insert(affected);
-                }
-            }
+            self.invalidate_height(id, tiles[&id].1.field.height_snapshot());
         }
         self.inputs = Some(TerrainInputs::capture(scene));
     }
@@ -657,6 +742,101 @@ impl TerrainSeamPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual terrain sculpt rebinding timing"]
+    fn benchmark_sculpt_rebinding() {
+        use std::{hint::black_box, time::Instant};
+        let map = gana_core::TiledHeightmap::decode(b"P5\n3 3\n255\n\0\0\0\0\0\0\0\0\0").unwrap();
+        let mut original = Scene::default();
+        original.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let template = original.objects[0].clone();
+        original.objects = (0..4096)
+            .map(|i| {
+                let mut object = template.clone();
+                object.id = i + 1;
+                object.transform.position[0] = i as f32 * 4.;
+                object
+            })
+            .collect();
+        let mut edited = original.clone();
+        edited
+            .sculpt_terrain_tiles(
+                &[1],
+                [0., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 0.5,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        let mut full = TerrainSeamPreview::default();
+        let mut reuse = TerrainSeamPreview::default();
+        full.refresh_inputs(&original);
+        reuse.refresh_inputs(&original);
+        // Drain initial discovery before measuring input updates.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        full.poll_discovery();
+        reuse.poll_discovery();
+        let start = Instant::now();
+        for i in 0_u32..10 {
+            full.refresh_inputs(black_box(if i.is_multiple_of(2) {
+                &edited
+            } else {
+                &original
+            }));
+        }
+        let full_time = start.elapsed();
+        let start = Instant::now();
+        for i in 0_u32..10 {
+            reuse.prepare(black_box(if i.is_multiple_of(2) {
+                &edited
+            } else {
+                &original
+            }));
+        }
+        eprintln!(
+            "10 mesh rebindings: full {full_time:?}, reuse {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn height_edits_keep_layout_bindings_and_rebuild_only_neighbors() {
+        let map = gana_core::TiledHeightmap::decode(
+            b"P5\n7 3\n255\n\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let visible = ids.iter().copied().collect();
+        let mut preview = TerrainSeamPreview::default();
+        preview.update(&scene, &visible);
+        let bindings = preview.inputs.as_ref().unwrap().objects.as_ptr();
+        let placements = preview.placements.clone();
+        let untouched = preview.normals(ids[2]).unwrap().clone();
+        scene
+            .sculpt_terrain_tiles(
+                &[ids[0]],
+                [-2., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 0.5,
+                    strength: 1.,
+                },
+            )
+            .unwrap();
+        preview.update(&scene, &visible);
+        assert_eq!(bindings, preview.inputs.as_ref().unwrap().objects.as_ptr());
+        assert!(Arc::ptr_eq(&placements, &preview.placements));
+        assert!(untouched.shares_storage(preview.normals(ids[2]).unwrap()));
+        let mut fresh = TerrainSeamPreview::default();
+        fresh.update(&scene, &visible);
+        for id in ids {
+            assert_eq!(preview.normals(id), fresh.normals(id));
+        }
+    }
 
     #[test]
     fn terrain_inputs_detect_height_binding_and_index_changes() {
