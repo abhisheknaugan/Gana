@@ -243,6 +243,31 @@ impl VirtualTextureCache {
         self.frame = self.frame.saturating_add(1);
     }
 
+    // Protect resident pages and ancestors in the visible working set even
+    // when the per-frame upload request limit excludes their leaf pages.
+    fn touch_resident(&mut self, mut page: TexturePage) {
+        let Some(info) = self.textures.get(&page.texture).copied() else {
+            return;
+        };
+        if !info.contains(page) {
+            return;
+        }
+        loop {
+            if let Some(resident) = self.resident.get_mut(&page) {
+                resident.used = self.frame;
+            }
+            if page.mip == info.root() {
+                break;
+            }
+            page = TexturePage {
+                mip: page.mip + 1,
+                x: page.x / 2,
+                y: page.y / 2,
+                ..page
+            };
+        }
+    }
+
     /// Changes when page-table mappings change. Requests alone leave it stable.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -910,6 +935,39 @@ mod tests {
         assert_eq!(cache.install(b).unwrap().evicted, Some(a));
         assert_eq!(cache.resolve(a), Some((root, 0)));
         assert_eq!(cache.unregister(1).len(), 2);
+    }
+
+    #[test]
+    fn visible_pages_are_protected_without_consuming_request_slots() {
+        let mut cache = VirtualTextureCache::new(3).unwrap();
+        assert!(cache.register(
+            1,
+            VirtualTextureInfo {
+                width: 128,
+                height: 64,
+                tile: 32
+            }
+        ));
+        let root = TexturePage {
+            texture: 1,
+            mip: 2,
+            x: 0,
+            y: 0,
+        };
+        let a = TexturePage { mip: 0, ..root };
+        let b = TexturePage { x: 1, ..a };
+        let c = TexturePage { x: 2, ..a };
+        assert!(cache.install(root).is_some());
+        cache.request(a);
+        cache.install(a).unwrap();
+        cache.request(b);
+        cache.install(b).unwrap();
+        cache.begin_frame();
+        cache.touch_resident(a);
+        cache.request(c);
+        assert!(!cache.requested.contains(&a));
+        assert_eq!(cache.install(c).unwrap().evicted, Some(b));
+        assert_eq!(cache.resolve(a).unwrap().0, a);
     }
 
     #[test]

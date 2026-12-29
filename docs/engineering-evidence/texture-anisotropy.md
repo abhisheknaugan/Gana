@@ -49,4 +49,23 @@ The release planning benchmark measured a median of 473 microseconds and a
 95th percentile of 542 microseconds for 32 textures and 1024 single-triangle
 instances over 100 frames on the local machine. Run the ignored
 `projected_virtual_requests_scale_benchmark` test in release mode to repeat it.
-Complex meshes and moving GPU workloads require separate measurements.
+Complex meshes and representative production scenes require separate measurements.
+
+## Moving GPU traversal
+
+The ignored player tests `moving_virtual_texture_profile_gpu` and
+`grazing_virtual_texture_profile_gpu` traverse 64 panels for 180 frames each.
+The grazing case uses horizontal panels and sheared UVs. Run the tests serially
+in release mode on an interactive Windows OpenGL session.
+
+On the local RTX 4070, the grazing run recorded 180 GPU samples, 85 uploads,
+25 evictions, 0.199 ms preparation p95, 3.13 ms GPU p95 and 4.78 ms wall p95.
+The upright run recorded 62 uploads, 2 evictions, 0.146 ms preparation p95
+and 1.63 ms GPU p95. Both reached a global mip bias of 3 under pressure.
+Timings and upload counts vary with scheduling and driver behavior.
+
+The scene planner replaces pending requests each frame and protects the
+resident visible working set. Obsolete queued reads are skipped, and results
+from reads already in progress are discarded. Source reads already executing
+cannot be interrupted. The synthetic traversal does not establish quality
+or performance for production terrain.

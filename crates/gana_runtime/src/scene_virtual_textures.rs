@@ -190,6 +190,15 @@ impl SceneVirtualTextures {
         self.stream.request(page, priority)
     }
 
+    /// Reconcile the pending queue with the current camera's visible pages.
+    pub(crate) fn replace_requests(
+        &mut self,
+        requests: &[(TexturePage, f32)],
+        visible: &[TexturePage],
+    ) {
+        self.stream.replace_requests(requests, visible);
+    }
+
     pub fn schedule(&mut self, limit: usize) -> Result<usize, String> {
         self.stream.schedule(limit)
     }

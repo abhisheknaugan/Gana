@@ -10,12 +10,14 @@ struct ReadJob {
     usage: TextureUsage,
     source: Arc<dyn VirtualTextureSource>,
     cancelled: Arc<AtomicBool>,
+    obsolete: Arc<AtomicBool>,
 }
 
 struct ReadResult {
     page: TexturePage,
     usage: TextureUsage,
     cancelled: Arc<AtomicBool>,
+    obsolete: Arc<AtomicBool>,
     image: Result<Texture, String>,
 }
 
@@ -24,7 +26,7 @@ struct ReadResult {
 pub struct AsyncVirtualTextureStreamer {
     stream: VirtualTextureStreamer,
     registrations: BTreeMap<u64, Arc<AtomicBool>>,
-    in_flight: BTreeSet<TexturePage>,
+    in_flight: BTreeMap<TexturePage, Arc<AtomicBool>>,
     ready: BTreeMap<TexturePage, (TextureUsage, Texture)>,
     max_in_flight: usize,
     jobs: Option<SyncSender<ReadJob>>,
@@ -66,14 +68,16 @@ impl AsyncVirtualTextureStreamer {
             .name("gana-virtual-pages".into())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
-                    if job.cancelled.load(Ordering::Acquire) {
+                    if job.cancelled.load(Ordering::Acquire) || job.obsolete.load(Ordering::Acquire)
+                    {
                         continue;
                     }
                     let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         read_checked_page(job.source.as_ref(), job.page, job.tile)
                     }))
                     .unwrap_or_else(|_| Err("Virtual page source panicked".into()));
-                    if job.cancelled.load(Ordering::Acquire) {
+                    if job.cancelled.load(Ordering::Acquire) || job.obsolete.load(Ordering::Acquire)
+                    {
                         continue;
                     }
                     if result_tx
@@ -81,6 +85,7 @@ impl AsyncVirtualTextureStreamer {
                             page: job.page,
                             usage: job.usage,
                             cancelled: job.cancelled,
+                            obsolete: job.obsolete,
                             image,
                         })
                         .is_err()
@@ -93,7 +98,7 @@ impl AsyncVirtualTextureStreamer {
         Ok(Self {
             stream,
             registrations: BTreeMap::new(),
-            in_flight: BTreeSet::new(),
+            in_flight: BTreeMap::new(),
             ready: BTreeMap::new(),
             max_in_flight,
             jobs: Some(job_tx),
@@ -119,6 +124,39 @@ impl AsyncVirtualTextureStreamer {
         self.stream.request(page, priority)
     }
 
+    /// Replace the camera's pending requests while retaining reusable reads.
+    /// Resident pages are touched by requesting their ancestors as usual.
+    pub(crate) fn replace_requests(
+        &mut self,
+        requests: &[(TexturePage, f32)],
+        visible: &[TexturePage],
+    ) {
+        self.stream.cache.requested.clear();
+        self.stream.cache.priorities.clear();
+        for &(page, priority) in requests {
+            self.stream.request(page, priority);
+        }
+        for &page in visible {
+            self.stream.cache.touch_resident(page);
+        }
+        // Completed reads outside the new view no longer occupy queue slots.
+        let requested = &self.stream.cache.requested;
+        self.ready.retain(|page, _| {
+            let keep = requested.contains(page);
+            if !keep {
+                self.in_flight.remove(page);
+            }
+            keep
+        });
+        self.in_flight.retain(|page, token| {
+            let keep = requested.contains(page);
+            if !keep {
+                token.store(true, Ordering::Release);
+            }
+            keep
+        });
+    }
+
     /// Queue up to `limit` reads in current priority order. A full queue returns
     /// immediately. Call `poll` each frame to release completed read capacity.
     pub fn schedule(&mut self, limit: usize) -> Result<usize, String> {
@@ -131,20 +169,22 @@ impl AsyncVirtualTextureStreamer {
             {
                 break;
             }
-            if self.in_flight.contains(&page) || self.stream.errors.contains_key(&page) {
+            if self.in_flight.contains_key(&page) || self.stream.errors.contains_key(&page) {
                 continue;
             }
             let source = &self.stream.sources[&page.texture];
+            let obsolete = Arc::new(AtomicBool::new(false));
             let job = ReadJob {
                 page,
                 tile: self.stream.cache.textures[&page.texture].tile,
                 usage: source.usage(),
                 source: Arc::clone(source),
                 cancelled: Arc::clone(&self.registrations[&page.texture]),
+                obsolete: Arc::clone(&obsolete),
             };
             match jobs.try_send(job) {
                 Ok(()) => {
-                    self.in_flight.insert(page);
+                    self.in_flight.insert(page, obsolete);
                     count += 1;
                 }
                 Err(TrySendError::Full(_)) => break,
@@ -163,7 +203,13 @@ impl AsyncVirtualTextureStreamer {
             loop {
                 match results.try_recv() {
                     Ok(result) => {
-                        if result.cancelled.load(Ordering::Acquire) {
+                        if result.cancelled.load(Ordering::Acquire)
+                            || result.obsolete.load(Ordering::Acquire)
+                        {
+                            continue;
+                        }
+                        if !self.stream.cache.requested.contains(&result.page) {
+                            self.in_flight.remove(&result.page);
                             continue;
                         }
                         match result.image {
@@ -180,14 +226,14 @@ impl AsyncVirtualTextureStreamer {
                     Err(TryRecvError::Disconnected) => {
                         for page in self
                             .in_flight
-                            .iter()
+                            .keys()
                             .filter(|p| !self.ready.contains_key(p))
                         {
                             self.stream
                                 .errors
                                 .insert(*page, "Virtual page worker stopped".into());
                         }
-                        self.in_flight.retain(|p| self.ready.contains_key(p));
+                        self.in_flight.retain(|p, _| self.ready.contains_key(p));
                         break;
                     }
                 }
@@ -253,7 +299,14 @@ impl AsyncVirtualTextureStreamer {
         if let Some(token) = self.registrations.remove(&id) {
             token.store(true, Ordering::Release);
         }
-        self.in_flight.retain(|p| p.texture != id);
+        self.in_flight.retain(|p, token| {
+            if p.texture == id {
+                token.store(true, Ordering::Release);
+                false
+            } else {
+                true
+            }
+        });
         self.ready.retain(|p, _| p.texture != id);
         self.stream.unregister(id)
     }
@@ -445,6 +498,93 @@ mod tests {
         assert!(AsyncVirtualTextureStreamer::new(0, 1).is_err());
         assert!(AsyncVirtualTextureStreamer::new(1, 0).is_err());
         assert!(AsyncVirtualTextureStreamer::new(1, 65537).is_err());
+    }
+
+    #[test]
+    fn camera_change_discards_stale_reads_without_losing_queue_capacity() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let source = Source {
+            gate: Some((started_tx, Mutex::new(release_rx))),
+            ..source(42, false)
+        };
+        let mut stream = AsyncVirtualTextureStreamer::new(4, 1).unwrap();
+        assert!(stream.register(1, Arc::new(source)));
+        stream.begin_frame();
+        assert_eq!(stream.schedule(1).unwrap(), 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        wait_until(|| !stream.poll(1).is_empty());
+        let old = TexturePage {
+            texture: 1,
+            mip: 0,
+            x: 0,
+            y: 0,
+        };
+        let new = TexturePage { x: 1, y: 1, ..old };
+        stream.replace_requests(&[(old, 1.)], &[old]);
+        assert_eq!(stream.schedule(1).unwrap(), 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.begin_frame();
+        stream.replace_requests(&[(new, 2.)], &[new]);
+        release_tx.send(()).unwrap();
+        wait_until(|| {
+            assert!(stream.poll(1).is_empty());
+            stream.in_flight.is_empty()
+        });
+        assert_ne!(stream.resolve(old).unwrap().0, old);
+        assert_eq!(stream.schedule(1).unwrap(), 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        let mut uploads = Vec::new();
+        wait_until(|| {
+            uploads.extend(stream.poll(1));
+            !uploads.is_empty()
+        });
+        assert_eq!(uploads[0].page, new);
+        stream.shutdown().unwrap();
+    }
+
+    #[test]
+    fn camera_change_skips_obsolete_queued_reads() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let source = Arc::new(Source {
+            gate: Some((started_tx, Mutex::new(release_rx))),
+            ..source(42, false)
+        });
+        let mut stream = AsyncVirtualTextureStreamer::new(5, 2).unwrap();
+        assert!(stream.register(1, source.clone()));
+        stream.begin_frame();
+        assert_eq!(stream.schedule(1).unwrap(), 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        wait_until(|| !stream.poll(1).is_empty());
+        let a = TexturePage {
+            texture: 1,
+            mip: 0,
+            x: 0,
+            y: 0,
+        };
+        let b = TexturePage { x: 1, ..a };
+        let c = TexturePage { y: 1, ..b };
+        stream.replace_requests(&[(a, 2.), (b, 1.)], &[a, b]);
+        assert_eq!(stream.schedule(2).unwrap(), 2);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        stream.begin_frame();
+        stream.replace_requests(&[(c, 1.)], &[c]);
+        release_tx.send(()).unwrap();
+        wait_until(|| stream.schedule(1).unwrap() == 1);
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_tx.send(()).unwrap();
+        let mut uploads = Vec::new();
+        wait_until(|| {
+            uploads.extend(stream.poll(1));
+            !uploads.is_empty()
+        });
+        assert_eq!(uploads[0].page, c);
+        assert_eq!(source.reads.load(Ordering::SeqCst), 3);
+        stream.shutdown().unwrap();
     }
 
     #[test]

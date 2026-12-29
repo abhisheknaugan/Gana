@@ -390,11 +390,15 @@ pub(crate) struct RequestView<'a> {
 pub(crate) struct RequestPlanner {
     projection: TextureProjection,
     bounds: BTreeMap<u64, [[f32; 2]; 2]>,
+    visible: Vec<TexturePage>,
     coarsened_textures: usize,
     max_mip_bias: u8,
 }
 
 impl RequestPlanner {
+    pub fn visible_pages(&self) -> &[TexturePage] {
+        &self.visible
+    }
     pub fn quality_pressure(&self) -> (usize, u8) {
         (self.coarsened_textures, self.max_mip_bias)
     }
@@ -416,6 +420,7 @@ impl RequestPlanner {
         } = view;
         self.coarsened_textures = 0;
         self.max_mip_bias = 0;
+        self.visible.clear();
         let mut by_mesh = BTreeMap::<u64, BTreeSet<u64>>::new();
         for binding in &scene.virtual_texture_bindings {
             if let Some(id) = registry.texture(binding.mesh, binding.material, binding.channel) {
@@ -483,6 +488,7 @@ impl RequestPlanner {
             self.coarsened_textures += usize::from(bias > 0);
             self.max_mip_bias = self.max_mip_bias.max(bias);
             for (page, priority) in pages {
+                self.visible.push(page);
                 candidates.insert(page, !registry.is_resident(page), priority);
             }
         }

@@ -1,5 +1,9 @@
 # Development roadmap
 
+Virtual texture streaming now drops obsolete camera requests and protects
+visible resident pages from eviction. The [moving GPU tests](engineering-evidence/texture-anisotropy.md)
+cover upright and grazing panels with upload and timing measurements.
+
 Virtual texture requests now use perspective-correct triangle UV gradients,
 including rotated and sheared mappings, within a bounded projection budget.
 Incomplete estimates request full detail before residency coarsening.

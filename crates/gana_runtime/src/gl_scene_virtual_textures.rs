@@ -411,9 +411,8 @@ impl GlSceneVirtualTextures {
             ..Default::default()
         };
         (stats.coarsened_textures, stats.max_mip_bias) = self.planner.quality_pressure();
-        for (page, priority) in requests {
-            self.registry.request(page, priority);
-        }
+        self.registry
+            .replace_requests(&requests, self.planner.visible_pages());
         stats.scheduled = self.registry.schedule(self.config.in_flight)?;
         let uploads = self.registry.poll(self.config.uploads_per_frame);
         for upload in &uploads {

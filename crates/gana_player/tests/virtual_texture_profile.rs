@@ -37,6 +37,16 @@ impl Drop for Scratch {
 #[test]
 #[ignore = "Requires an interactive Windows OpenGL session and writes temporary texture products"]
 fn moving_virtual_texture_profile_gpu() {
+    run_moving_virtual_texture_profile(false);
+}
+
+#[test]
+#[ignore = "Requires an interactive Windows OpenGL session and writes temporary texture products"]
+fn grazing_virtual_texture_profile_gpu() {
+    run_moving_virtual_texture_profile(true);
+}
+
+fn run_moving_virtual_texture_profile(grazing: bool) {
     let scratch = Scratch::new();
     let pixels: Vec<u8> = (0..1024 * 1024u32)
         .flat_map(|i| {
@@ -72,12 +82,22 @@ fn moving_virtual_texture_profile_gpu() {
         .with_materials(vec![Material::default()], vec![0, 0])
         .unwrap()
         .with_textures(
-            vec![
-                [u, v + 0.125],
-                [u + 0.125, v + 0.125],
-                [u + 0.125, v],
-                [u, v],
-            ],
+            if grazing {
+                // Sheared UVs exercise the anisotropic footprint on a ground plane.
+                vec![
+                    [u, v + 0.125],
+                    [u + 0.125, v + 0.1875],
+                    [u + 0.1875, v + 0.0625],
+                    [u + 0.0625, v],
+                ]
+            } else {
+                vec![
+                    [u, v + 0.125],
+                    [u + 0.125, v + 0.125],
+                    [u + 0.125, v],
+                    [u, v],
+                ]
+            },
             vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
             vec![None],
         )
@@ -105,7 +125,12 @@ fn moving_virtual_texture_profile_gpu() {
                 material: None,
                 name: format!("Panel {id}"),
                 transform: Transform {
-                    position: [x as f32 * 5., 3.6, 5. + z as f32 * 8.],
+                    position: [
+                        x as f32 * 5.,
+                        if grazing { 0. } else { 3.6 },
+                        5. + z as f32 * 8.,
+                    ],
+                    rotation: [if grazing { -90. } else { 0. }, 0., 0.],
                     ..Default::default()
                 },
             });
@@ -130,6 +155,8 @@ fn moving_virtual_texture_profile_gpu() {
     let fields: Vec<_> = header.split(',').collect();
     let index = |name: &str| fields.iter().position(|field| *field == name).unwrap();
     let mut cpu = Vec::new();
+    let mut gpu_times = Vec::new();
+    let mut wall_times = Vec::new();
     let mut gpu = 0;
     let mut uploaded = 0u64;
     let mut evicted = 0u64;
@@ -144,6 +171,10 @@ fn moving_virtual_texture_profile_gpu() {
         let number = |name: &str| values[index(name)].parse::<u64>().unwrap();
         assert_eq!(number("frame"), frames);
         cpu.push(number("virtual_prepare_ns"));
+        wall_times.push(number("wall_ns"));
+        if !values[index("gpu_render_ns")].is_empty() {
+            gpu_times.push(number("gpu_render_ns"));
+        }
         gpu += usize::from(!values[index("gpu_render_ns")].is_empty());
         uploaded += number("virtual_uploaded");
         evicted += number("virtual_evicted");
@@ -167,5 +198,8 @@ fn moving_virtual_texture_profile_gpu() {
     assert_eq!(page_bytes, uploaded * 64 * 64 * 4);
     assert_eq!(table_bytes % 4, 0);
     cpu.sort_unstable();
-    println!("Virtual texture traversal: GPU samples {gpu}, uploads {uploaded}, evictions {evicted}, page bytes {page_bytes}, table bytes {table_bytes}, max global mip bias {max_bias}, CPU p95 {} ns\n{stderr}", cpu[(cpu.len() * 95).div_ceil(100) - 1]);
+    gpu_times.sort_unstable();
+    wall_times.sort_unstable();
+    let p95 = |times: &[u64]| times[(times.len() * 95).div_ceil(100) - 1];
+    println!("Virtual texture traversal (grazing={grazing}): GPU samples {gpu}, uploads {uploaded}, evictions {evicted}, page bytes {page_bytes}, table bytes {table_bytes}, max global mip bias {max_bias}, prepare p95 {} ns, GPU p95 {} ns, wall p95 {} ns\n{stderr}", p95(&cpu), p95(&gpu_times), p95(&wall_times));
 }
