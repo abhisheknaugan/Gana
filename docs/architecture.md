@@ -706,7 +706,7 @@ Spherical zones blend reverb settings by listener distance. The strongest overla
 
 ## Wave audio import
 
-The WAV importer supports mono and stereo PCM at 8, 16, 24 and 32 bits and 32-bit float. It validates RIFF chunks and sample layout.
+The WAV importer supports PCM at 8, 16, 24 and 32 bits and 32-bit float in RIFF and RF64 containers. Explicitly mapped surround channels are folded to stereo during decoding. The streaming reader validates chunk boundaries and sample layout without loading the entire file.
 
 ## Particle simulation
 

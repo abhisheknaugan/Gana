@@ -273,7 +273,7 @@
 <h2 id="audio-zones">Audio zones</h2>
 <p>Spherical zones blend reverb settings by listener distance. The strongest overlapping zone wins.</p>
 <h2 id="wave-audio-import">Wave audio import</h2>
-<p>The WAV importer supports mono and stereo PCM at 8, 16, 24 and 32 bits and 32-bit float. It validates RIFF chunks and sample layout.</p>
+<p>The WAV importer supports PCM at 8, 16, 24 and 32 bits and 32-bit float in RIFF and RF64 containers. Explicitly mapped surround channels are folded to stereo during decoding. The streaming reader validates chunk boundaries and sample layout without loading the entire file.</p>
 <h2 id="particle-simulation">Particle simulation</h2>
 <p>Particle emitters use a fixed timestep, seeded randomness and a bounded pool. They expose position, size and color instances for rendering, with gravity, drag, cone emission and lifetime interpolation.</p>
 <h2 id="projected-decals">Projected decals</h2>
