@@ -435,6 +435,7 @@ crates/gana_runtime/src/world_layer_validation.rs	world
 crates/gana_runtime/src/world_loader.rs	world
 crates/gana_runtime/src/world_mesh_cache.rs	world
 crates/gana_runtime/src/world_patch_validation.rs	world
+crates/gana_runtime/src/world_residency.rs	world
 crates/gana_runtime/src/world_runtime.rs	world
 crates/gana_runtime/src/world_store.rs	world
 crates/gana_runtime/src/world_stream.rs	world

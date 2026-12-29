@@ -3875,3 +3875,9 @@ multiple workers with shared request capacity. Cache-enabled worlds retain a
 single worker to preserve their shared cache budget. Worker changes require
 drained requests. The same validation applies to both loading paths. Sustained
 pressure qualification remains open.
+
+An optional memory governor adjusts the decoded cell budget from caller-supplied
+available memory and a reserved headroom. It reduces budgets immediately and
+recovers in delayed steps. Resident byte ledgers update on installation, edits
+and eviction, keeping budget reads constant time. The governor does not account
+for GPU or transient allocations. See the [streaming evidence](engineering-evidence/observer-streaming.md).

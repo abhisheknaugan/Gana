@@ -151,6 +151,7 @@ mod world_layer_validation;
 mod world_loader;
 mod world_mesh_cache;
 mod world_patch_validation;
+mod world_residency;
 mod world_runtime;
 mod world_store;
 mod world_stream;
@@ -425,6 +426,7 @@ pub use world_layer_validation::{PreparedWorldLayers, WorldLayerValidation};
 pub use world_loader::{LoadOutcome, LoadResult, LoadTiming, WorldLoader};
 pub use world_mesh_cache::{WorldMeshCache, WorldMeshCacheBudget, WorldMeshCacheStats};
 pub use world_patch_validation::{PreparedWorldPatch, WorldPatchValidation};
+pub use world_residency::{WorldMemoryDecision, WorldMemoryGovernor, WorldMemoryPolicy};
 pub use world_runtime::{
     StreamedWorld, WorldBudgetExclusion, WorldCellDiagnostics, WorldCellState, WorldDiagnostics,
     WorldStreamOptions, WorldUpdate,

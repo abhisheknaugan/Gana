@@ -184,8 +184,8 @@ pub struct StreamedWorld {
     mesh_cache_budget: Option<crate::WorldMeshCacheBudget>,
     file_sizes: BTreeMap<CellCoord, u64>,
     memory_sizes: BTreeMap<CellCoord, u64>,
-    resident_sizes: BTreeMap<CellCoord, u64>,
-    resident_memory: BTreeMap<CellCoord, u64>,
+    resident_sizes: crate::world_residency::CellByteLedger,
+    resident_memory: crate::world_residency::CellByteLedger,
     budget_excluded: BTreeSet<CellCoord>,
     budget_details: BTreeMap<CellCoord, WorldBudgetExclusion>,
     cells: BTreeMap<CellCoord, Scene>,
@@ -387,8 +387,8 @@ impl StreamedWorld {
             mesh_cache_budget: mesh_budget,
             file_sizes: BTreeMap::new(),
             memory_sizes: BTreeMap::new(),
-            resident_sizes: BTreeMap::new(),
-            resident_memory: BTreeMap::new(),
+            resident_sizes: Default::default(),
+            resident_memory: Default::default(),
             budget_excluded: BTreeSet::new(),
             budget_details: BTreeMap::new(),
             cells: BTreeMap::new(),
@@ -573,14 +573,11 @@ impl StreamedWorld {
     }
 
     pub fn resident_serialized_bytes(&self) -> u64 {
-        self.resident_sizes.values().sum()
+        self.resident_sizes.total()
     }
 
     pub fn resident_estimated_bytes(&self) -> u64 {
-        self.resident_memory
-            .values()
-            .copied()
-            .fold(0, u64::saturating_add)
+        self.resident_memory.total()
     }
 
     pub fn diagnostics(&self) -> WorldDiagnostics {
@@ -656,6 +653,22 @@ impl StreamedWorld {
         self.budget_excluded.clear();
         self.budget_details.clear();
         Ok(())
+    }
+
+    /// Apply a system-memory sample to the decoded cell budget. The next
+    /// streaming update reconsiders residency. Other budgets remain unchanged.
+    pub fn apply_memory_pressure(
+        &mut self,
+        governor: &mut crate::WorldMemoryGovernor,
+        available_bytes: u64,
+    ) -> crate::WorldMemoryDecision {
+        let decision = governor.sample(self.resident_estimated_bytes(), available_bytes);
+        if self.memory_budget != Some(decision.budget_bytes) {
+            self.memory_budget = Some(decision.budget_bytes);
+            self.budget_excluded.clear();
+            self.budget_details.clear();
+        }
+        decision
     }
 
     /// Assemble a scene for consumers that need a single snapshot, such as the editor preview.
@@ -1092,6 +1105,58 @@ mod tests {
         };
         wait(&mut world, 10., forward, backward);
         wait(&mut world, -10., backward, forward);
+        let mut governor = crate::WorldMemoryGovernor::new(crate::WorldMemoryPolicy {
+            min_bytes: *world.resident_memory.get(&current).unwrap(),
+            max_bytes: 1_000_000,
+            reserve_bytes: 1_000_000,
+            recovery_step_bytes: 1_000_000,
+            recovery_samples: 2,
+        })
+        .unwrap();
+        for cycle in 0..6 {
+            let decision = world.apply_memory_pressure(&mut governor, 0);
+            assert!(decision.below_reserve);
+            let velocity = if cycle % 2 == 0 { 10. } else { -10. };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let update = world
+                    .update_predicted(
+                        &[crate::WorldObserverMotion {
+                            position: [1., 1.],
+                            velocity: [velocity, 0.],
+                        }],
+                        prediction,
+                        &BTreeSet::new(),
+                    )
+                    .unwrap();
+                assert!(update.failed.is_empty());
+                if world.cells().len() == 1
+                    && world.cells().contains_key(&current)
+                    && world.diagnostics().pending_loads == 0
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                world
+                    .apply_memory_pressure(&mut governor, 2_000_000)
+                    .budget_bytes,
+                decision.budget_bytes
+            );
+            assert_eq!(
+                world
+                    .apply_memory_pressure(&mut governor, 2_000_000)
+                    .budget_bytes,
+                1_000_000
+            );
+            if velocity > 0. {
+                wait(&mut world, velocity, forward, backward);
+            } else {
+                wait(&mut world, velocity, backward, forward);
+            }
+        }
         let before = world.diagnostics();
         assert!(world
             .update_predicted(&[], prediction, &BTreeSet::new())
