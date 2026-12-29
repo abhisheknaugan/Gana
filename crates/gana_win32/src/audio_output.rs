@@ -1,6 +1,6 @@
 //! Windows audio output for editor previews and player sound.
 use gana_core::AudioClip;
-use gana_runtime::{AudioMixer, Listener, SceneAudio, VoiceSettings};
+use gana_runtime::{AudioMixer, AudioStream, Listener, SceneAudio, VoiceHandle, VoiceSettings};
 use std::{
     ffi::c_void,
     sync::{
@@ -86,6 +86,10 @@ enum Source {
         mixer: AudioMixer,
         frames: usize,
     },
+    StreamPreview {
+        mixer: AudioMixer,
+        voice: VoiceHandle,
+    },
     Scene {
         audio: Arc<Mutex<SceneAudio>>,
         paused: Arc<AtomicBool>,
@@ -96,6 +100,12 @@ impl Source {
     fn render(&mut self, output: &mut [f32]) -> Result<(), String> {
         match self {
             Self::Preview { mixer, .. } => mixer.render(output),
+            Self::StreamPreview { mixer, voice } => {
+                if let Some(error) = mixer.stream_status(*voice).and_then(|s| s.error) {
+                    return Err(error);
+                }
+                mixer.render(output)
+            }
             Self::Scene { audio, paused } => {
                 if paused.load(Ordering::Acquire) {
                     output.fill(0.);
@@ -131,9 +141,9 @@ fn output(
         let _ = ready.send(Err(error.clone()));
         return Err(error);
     }
-    let total = match &source {
+    let mut total = match &source {
         Source::Preview { frames, .. } => *frames,
-        Source::Scene { .. } => usize::MAX,
+        Source::Scene { .. } | Source::StreamPreview { .. } => usize::MAX,
     };
     let mut buffers: Vec<_> = (0..3).map(|_| Buffer::new()).collect();
     let mut mix = vec![0.; FRAMES * 2];
@@ -160,8 +170,8 @@ fn output(
             if pending[i] || submitted >= total {
                 continue;
             }
-            if source.render(&mut mix).is_err() {
-                failed = Some("Audio mix failed".into());
+            if let Err(error) = source.render(&mut mix) {
+                failed = Some(error);
                 break;
             }
             for (dst, src) in b.samples.iter_mut().zip(&mix) {
@@ -174,6 +184,11 @@ fn output(
             }
             pending[i] = true;
             submitted = submitted.saturating_add(FRAMES);
+            if let Source::StreamPreview { mixer, voice } = &source {
+                if !mixer.is_playing(*voice) {
+                    total = submitted;
+                }
+            }
         }
         if submitted >= total && pending.iter().all(|v| !*v) {
             break;
@@ -200,6 +215,20 @@ pub struct AudioPreview {
 impl AudioPreview {
     pub fn play(clip: AudioClip) -> Result<Self, String> {
         Self::play_with_settings(clip, VoiceSettings::default())
+    }
+
+    /// Audition a seekable stream until its voice finishes or the preview stops.
+    pub fn play_stream(stream: AudioStream, settings: VoiceSettings) -> Result<Self, String> {
+        let mut mixer = AudioMixer::new(48_000, 8)?;
+        let voice = mixer.play_stream(
+            stream,
+            VoiceSettings {
+                looping: false,
+                spatial: None,
+                ..settings
+            },
+        )?;
+        Self::start(Source::StreamPreview { mixer, voice })
     }
 
     /// Audition one pass using the authored gain and pitch.

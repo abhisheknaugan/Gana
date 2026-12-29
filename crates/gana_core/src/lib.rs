@@ -54,7 +54,7 @@ pub use animation::{
 };
 pub use animation_events::AnimationEventDocument;
 pub use audio::{
-    AudioClip, AudioEmitter, AudioStart, SceneAudioBus, SceneAudioClip, SceneAudioZone,
+    AudioClip, AudioEmitter, AudioStart, PcmSource, SceneAudioBus, SceneAudioClip, SceneAudioZone,
 };
 pub use builtin_cube::builtin_cube_asset;
 pub use character_take::{CharacterTake, CharacterTakePose};

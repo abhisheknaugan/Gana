@@ -45,7 +45,7 @@ M01	network	Authoritative multiplayer	Run server and clients under latency loss 
 M02	network	Interest management and replication	Measure bandwidth and CPU across expanding populations and world cells	planned	-	-	-
 M03	network	Prediction and reconciliation	Replay input under network disruption and verify bounded divergence	planned	-	-	-
 S01	audio	Spatial audio and mixing	Validate positional playback attenuation buses and live mix controls	planned	-	-	-
-S02	audio	Streaming audio library	Play and seek long multichannel sources with bounded resident memory	planned	-	-	-
+S02	audio	Streaming audio library	Play and seek long multichannel sources with bounded resident memory	building	docs/engineering-evidence/streamed-audio.md	docs/engineering-evidence/streamed-audio.md	-
 S03	audio	Environmental acoustics	Compare occlusion transitions and reverberation across authored spaces	planned	-	-	-
 F01	effects	Scalable GPU effects	Measure particles overdraw and frame cost across varied effect workloads	planned	-	-	-
 F02	effects	Decals and environmental effects	Author place and persist decals and weather effects across surfaces	planned	-	-	-

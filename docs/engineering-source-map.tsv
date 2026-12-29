@@ -260,6 +260,7 @@ crates/gana_runtime/src/animation.rs	animation
 crates/gana_runtime/src/animation_lod.rs	animation
 crates/gana_runtime/src/animation_machine.rs	animation
 crates/gana_runtime/src/audio.rs	audio
+crates/gana_runtime/src/audio_stream.rs	audio
 crates/gana_runtime/src/behavior.rs	behavior
 crates/gana_runtime/src/behavior_debug.rs	behavior
 crates/gana_runtime/src/behavior_document.rs	behavior

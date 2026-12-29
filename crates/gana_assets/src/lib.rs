@@ -191,7 +191,7 @@ pub use virtual_texture::{
     resolve_virtual_texture_bindings, save_bundle_with_virtual_textures,
     update_bundle_with_virtual_textures, FileVirtualTexture, ResolvedVirtualTextureBinding,
 };
-pub use wav::{decode_wav, import_wav};
+pub use wav::{decode_wav, import_wav, WavStream};
 #[cfg(test)]
 mod tests;
 use gana_core::{

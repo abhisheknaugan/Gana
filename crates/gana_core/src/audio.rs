@@ -1,5 +1,14 @@
 use std::sync::Arc;
 
+/// Seekable interleaved PCM source. Reads occur on a background worker.
+pub trait PcmSource: Send + 'static {
+    fn sample_rate(&self) -> u32;
+    fn channels(&self) -> usize;
+    fn frames(&self) -> u64;
+    /// Read complete frames starting at `frame` into an interleaved buffer.
+    fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String>;
+}
+
 /// Interleaved mono or stereo PCM in the range [-1, 1].
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioClip {

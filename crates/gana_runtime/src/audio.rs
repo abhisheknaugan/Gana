@@ -167,11 +167,24 @@ pub struct AudioZone {
     pub feedback: f32,
 }
 struct Voice {
-    clip: AudioClip,
+    source: VoiceSource,
     settings: VoiceSettings,
     cursor: f64,
     gain: f32,
     ramp_remaining: u32,
+}
+enum VoiceSource {
+    Clip(AudioClip),
+    Stream(crate::AudioStream),
+}
+
+impl VoiceSource {
+    fn metadata(&self) -> (u32, usize, u64) {
+        match self {
+            Self::Clip(clip) => (clip.sample_rate(), clip.channels(), clip.frames() as u64),
+            Self::Stream(stream) => stream.metadata(),
+        }
+    }
 }
 struct Slot {
     generation: u32,
@@ -357,6 +370,24 @@ impl AudioMixer {
         clip: AudioClip,
         settings: VoiceSettings,
     ) -> Result<VoiceHandle, String> {
+        self.play_source(VoiceSource::Clip(clip), settings)
+    }
+
+    /// Play a background-buffered source. Underruns produce silence and hold
+    /// the cursor until the requested samples become available.
+    pub fn play_stream(
+        &mut self,
+        stream: crate::AudioStream,
+        settings: VoiceSettings,
+    ) -> Result<VoiceHandle, String> {
+        self.play_source(VoiceSource::Stream(stream), settings)
+    }
+
+    fn play_source(
+        &mut self,
+        source: VoiceSource,
+        settings: VoiceSettings,
+    ) -> Result<VoiceHandle, String> {
         if !settings.validate() {
             return Err("Invalid voice settings".into());
         }
@@ -368,7 +399,7 @@ impl AudioMixer {
             .ok_or("Audio voice limit reached")?;
         slot.generation = slot.generation.wrapping_add(1).max(1);
         slot.voice = Some(Voice {
-            clip,
+            source,
             settings,
             cursor: 0.,
             gain: settings.gain,
@@ -379,6 +410,38 @@ impl AudioMixer {
             generation: slot.generation,
         })
     }
+
+    /// Seek a voice to a source frame. Stream buffers are refilled in the background.
+    pub fn seek(&mut self, handle: VoiceHandle, frame: u64) -> Result<(), String> {
+        let voice = self
+            .slots
+            .get_mut(handle.slot)
+            .filter(|slot| slot.generation == handle.generation)
+            .and_then(|slot| slot.voice.as_mut())
+            .ok_or("Invalid audio voice")?;
+        if frame >= voice.source.metadata().2 {
+            return Err("Invalid audio seek frame".into());
+        }
+        if let VoiceSource::Stream(stream) = &voice.source {
+            stream.seek(frame);
+        }
+        voice.cursor = frame as f64;
+        Ok(())
+    }
+
+    /// Inspect a streaming voice without performing source IO.
+    pub fn stream_status(&self, handle: VoiceHandle) -> Option<crate::AudioStreamStatus> {
+        let voice = self
+            .slots
+            .get(handle.slot)
+            .filter(|s| s.generation == handle.generation)?
+            .voice
+            .as_ref()?;
+        match &voice.source {
+            VoiceSource::Stream(stream) => Some(stream.status()),
+            VoiceSource::Clip(_) => None,
+        }
+    }
     pub fn stop(&mut self, handle: VoiceHandle) -> bool {
         let Some(slot) = self.slots.get_mut(handle.slot) else {
             return false;
@@ -387,6 +450,11 @@ impl AudioMixer {
             return false;
         }
         slot.voice.take().is_some()
+    }
+    pub fn is_playing(&self, handle: VoiceHandle) -> bool {
+        self.slots
+            .get(handle.slot)
+            .is_some_and(|slot| slot.generation == handle.generation && slot.voice.is_some())
     }
     pub fn update(&mut self, handle: VoiceHandle, settings: VoiceSettings) -> Result<(), String> {
         if !settings.validate() {
@@ -455,11 +523,24 @@ impl AudioMixer {
             }
             let angle = (pan + 1.) * std::f32::consts::FRAC_PI_4;
             let (right, left) = angle.sin_cos();
-            let step = f64::from(voice.clip.sample_rate()) / f64::from(self.rate)
-                * f64::from(settings.pitch * doppler);
-            let frames = voice.clip.frames();
-            let channels = voice.clip.channels();
-            let samples = voice.clip.samples();
+            let (rate, channels, frames) = voice.source.metadata();
+            let step = f64::from(rate) / f64::from(self.rate) * f64::from(settings.pitch * doppler);
+            let stream = match &voice.source {
+                VoiceSource::Stream(stream) => Some(stream),
+                VoiceSource::Clip(_) => None,
+            };
+            let mut buffer = if let Some(stream) = stream {
+                let Some(buffer) = stream.try_buffer() else {
+                    continue;
+                };
+                Some(buffer)
+            } else {
+                None
+            };
+            let samples = match &voice.source {
+                VoiceSource::Clip(clip) => Some(clip.samples()),
+                VoiceSource::Stream(_) => None,
+            };
             for frame in output.as_chunks_mut::<2>().0 {
                 if voice.cursor >= frames as f64 {
                     if settings.looping {
@@ -468,18 +549,41 @@ impl AudioMixer {
                         break;
                     }
                 }
-                let i = voice.cursor as usize;
+                let i = voice.cursor as u64;
                 let j = if i + 1 < frames {
                     i + 1
-                } else if settings.looping {
+                } else if settings.looping
+                    && (stream.is_none()
+                        || buffer.as_ref().is_some_and(|b| b.sample(0, 0).is_some()))
+                {
                     0
                 } else {
                     i
                 };
                 let t = (voice.cursor - i as f64) as f32;
-                let read = |channel: usize| {
-                    samples[i * channels + channel] * (1. - t) + samples[j * channels + channel] * t
+                let sample = |index: u64, channel: usize| {
+                    if let Some(samples) = samples {
+                        samples.get(index as usize * channels + channel).copied()
+                    } else {
+                        buffer.as_ref()?.sample(index, channel)
+                    }
                 };
+                // The next frame may belong to a block still being read.
+                let mut values = [0.; 2];
+                let mut ready = true;
+                for (channel, value) in values.iter_mut().take(channels).enumerate() {
+                    match (sample(i, channel), sample(j, channel)) {
+                        (Some(a), Some(b)) => *value = a * (1. - t) + b * t,
+                        _ => {
+                            ready = false;
+                            break;
+                        }
+                    }
+                }
+                if !ready {
+                    break;
+                }
+                let read = |channel: usize| values[channel];
                 if voice.ramp_remaining > 0 {
                     voice.gain += (settings.gain - voice.gain) / voice.ramp_remaining as f32;
                     voice.ramp_remaining -= 1;
@@ -499,6 +603,15 @@ impl AudioMixer {
                 }
                 voice.cursor += step;
             }
+            if let (Some(stream), Some(buffer)) = (stream, buffer.as_mut()) {
+                let cursor = if settings.looping {
+                    voice.cursor % frames as f64
+                } else {
+                    voice.cursor.min(frames as f64)
+                };
+                stream.request(buffer, cursor as u64);
+            }
+            drop(buffer);
             if !settings.looping && voice.cursor >= frames as f64 {
                 slot.voice = None;
             }

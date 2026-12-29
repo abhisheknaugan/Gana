@@ -4193,3 +4193,7 @@ Terrain preparation admits fields by distance to their local horizontal
 footprints and shares chunk work in that order. See
 [terrain streaming admission](engineering-evidence/terrain-admission.md) for
 the transform policy and remaining world-streaming work.
+
+Long-form PCM playback can use a background-buffered source through the runtime
+mixer and Windows preview output. See [buffered audio streaming](engineering-evidence/streamed-audio.md)
+for the supported formats and remaining authoring work.

@@ -22,6 +22,19 @@ use gana_win32::audio_output;
 mod detached;
 use gana_win32::mouse_look;
 
+fn preview_audio(path: &std::path::Path) -> Result<audio_output::AudioPreview, String> {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    {
+        let source = gana_assets::WavStream::open(path)?;
+        let stream = gana_runtime::AudioStream::new(source, 4096, 4)?;
+        audio_output::AudioPreview::play_stream(stream, Default::default())
+    } else {
+        gana_assets::import_audio(path).and_then(audio_output::AudioPreview::play)
+    }
+}
+
 const PANEL_SYNC: u32 = 0x8002;
 const PANEL_CLOSE: u32 = 0x8003;
 const PAINT: u32 = 0x000f;
@@ -3636,8 +3649,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 "wav",
             );
             if let Some(path) = path {
-                let result =
-                    gana_assets::import_audio(&path).and_then(audio_output::AudioPreview::play);
+                let result = preview_audio(&path);
                 match result {
                     Ok(preview) => {
                         // The command dispatcher owns the editor. The window stores the output worker.
@@ -4378,15 +4390,13 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                 });
                 let result = if let Some(path) = path {
                     match action {
-                        Action::PreviewContentAudio => gana_assets::import_audio(&path)
-                            .and_then(audio_output::AudioPreview::play)
-                            .map(|preview| {
-                                AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
-                                unsafe {
-                                    SetTimer(hwnd, 7, 100, 0);
-                                }
-                                e.status = format!("Playing {}", path.display());
-                            }),
+                        Action::PreviewContentAudio => preview_audio(&path).map(|preview| {
+                            AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
+                            unsafe {
+                                SetTimer(hwnd, 7, 100, 0);
+                            }
+                            e.status = format!("Playing {}", path.display());
+                        }),
                         Action::AttachContentAudio => {
                             gana_assets::import_audio(&path).and_then(|clip| e.attach_audio(clip))
                         }
@@ -9481,7 +9491,30 @@ pub fn run() -> Result<(), String> {
             return Err("Configured audio preview timed out".into());
         }
         preview.finish()?;
-        println!("Audio output and configured preview smoke test passed");
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36u32 + 9600).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(48_000u32.to_le_bytes());
+        wav.extend(96_000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(9600u32.to_le_bytes());
+        wav.resize(wav.len() + 9600, 0);
+        let source = gana_assets::WavStream::new(std::io::Cursor::new(wav))?;
+        let stream = gana_runtime::AudioStream::new(source, 1024, 4)?;
+        let preview = audio_output::AudioPreview::play_stream(stream, Default::default())?;
+        while !preview.finished() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !preview.finished() {
+            return Err("Streaming audio preview timed out".into());
+        }
+        preview.finish()?;
+        println!("Audio output, configured preview and streaming smoke test passed");
         return Ok(());
     }
 

@@ -4,6 +4,7 @@ mod animation;
 mod animation_lod;
 mod animation_machine;
 mod audio;
+mod audio_stream;
 mod behavior;
 mod behavior_debug;
 mod behavior_document;
@@ -174,6 +175,7 @@ pub use audio::{
     AudioBus, AudioMixer, AudioZone, Listener, ListenerMotion, SpatialSource, VoiceHandle,
     VoiceSettings,
 };
+pub use audio_stream::{AudioStream, AudioStreamStatus};
 pub use behavior::{
     BehaviorCheckpoint, BehaviorContext, BehaviorNode, BehaviorNodeDebug, BehaviorNodeInfo,
     BehaviorStatus, BehaviorTree,

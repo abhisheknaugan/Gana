@@ -193,6 +193,7 @@ crates/gana_runtime/src/animation.rs	Animation / Character
 crates/gana_runtime/src/animation_lod.rs	Animation / Character
 crates/gana_runtime/src/animation_machine.rs	Animation / Character
 crates/gana_runtime/src/audio.rs	Audio / Sources
+crates/gana_runtime/src/audio_stream.rs	Audio / Sources
 crates/gana_runtime/src/behavior.rs	Gameplay / Behavior
 crates/gana_runtime/src/behavior_debug.rs	Gameplay / Behavior
 crates/gana_runtime/src/behavior_document.rs	Gameplay / Behavior
