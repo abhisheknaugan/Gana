@@ -4136,3 +4136,14 @@ On the same synthetic terrain profile, active-brush median synchronized frame
 time fell from 8.5 ms to 4.8 ms. The profile recorded 23 buffer reuses across
 24 strokes. Inactive-brush median remained about 23 ms. GPU upload of changed
 textures and representative hardware qualification remain open under T04.
+
+The Windows editor can transfer a terrain texture allocation to a revised surface
+when the previous texture is no longer referenced and dimensions match. It uploads
+the changed base rectangle and refreshes resident mip levels. The previous surface
+remains visible while mip preparation or upload is pending. Obsolete background
+mip jobs are cancelled between levels. A GL readback smoke test compares color,
+data and normal mip contents for both power-of-two and odd dimensions.
+
+The synthetic terrain profile reports texture transfers and completed updates.
+Continuous edits can outrun mip preparation. Representative latency and texture
+upload qualification remain open under T04.

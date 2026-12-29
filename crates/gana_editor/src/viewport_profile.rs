@@ -58,6 +58,7 @@ pub fn run_terrain(
     use gana_core::{HeightField, MeshAsset, Scene, SceneObject, TerrainAsset, Texture, Transform};
     use std::time::Instant;
 
+    render::texture_update_smoke()?;
     let mut field = HeightField::flat(257, 257, 1., 0.)?;
     for (layer, color) in [[90, 112, 65, 255], [132, 108, 75, 255]]
         .into_iter()
@@ -108,6 +109,10 @@ pub fn run_terrain(
     editor.camera.pitch = direction.1.asin();
     for active in [false, true] {
         editor.scene = initial_scene.clone();
+        // Give the edited tile its own resident surface before timing revisions.
+        editor
+            .scene
+            .paint_terrain_tiles_with_cleanup(&[1], [-128., -128.], 6., 0.25, 1, &[])?;
         editor.selected = active.then_some(0);
         editor.terrain_brush = None;
         editor.terrain_paint = None;
@@ -119,10 +124,18 @@ pub fn run_terrain(
             render::draw(editor, width, height, font);
             unsafe { glFinish() };
         }
+        let warmup_deadline = Instant::now() + Duration::from_secs(10);
+        while render::pending_texture_uploads() && Instant::now() < warmup_deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            render::draw(editor, width, height, font);
+            unsafe { glFinish() };
+        }
         let mut edits = Vec::new();
         let mut submits = Vec::new();
         let mut frames = Vec::new();
         let initial_reuses = crate::mesh_buffer::surface_reuses();
+        let initial_texture_reuses = render::texture_reuses();
+        let initial_texture_transfers = render::texture_transfers();
         for i in 0..24 {
             let start = Instant::now();
             let result = editor.scene.paint_terrain_tiles_with_cleanup(
@@ -153,11 +166,21 @@ pub fn run_terrain(
         let edit = Distribution::from_durations(&edits).ok_or("No terrain edit samples")?;
         let submit = Distribution::from_durations(&submits).ok_or("No terrain submit samples")?;
         let frame = Distribution::from_durations(&frames).ok_or("No terrain frame samples")?;
+        // Allow asynchronous mip preparation to complete after the stroke ends.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while crate::render::pending_texture_uploads() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            render::draw(editor, width, height, font);
+            unsafe { glFinish() };
+        }
         let surface_reuses = crate::mesh_buffer::surface_reuses() - initial_reuses;
+        let texture_reuses = render::texture_reuses() - initial_texture_reuses;
+        let texture_transfers = render::texture_transfers() - initial_texture_transfers;
         println!("Terrain profile reused {surface_reuses} indexed surface buffers");
+        println!("Terrain profile transferred {texture_transfers} texture allocations and updated {texture_reuses}");
         println!("Terrain profile: edit p50 {:.3} p95 {:.3} ms, submit p50 {:.3} p95 {:.3} ms, synchronized frame p50 {:.3} p95 {:.3} ms, {} samples", edit.median_ms, edit.p95_ms, submit.median_ms, submit.p95_ms, frame.median_ms, frame.p95_ms, frame.samples);
         println!(
-            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"surface_reuses":{surface_reuses},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
+            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"surface_reuses":{surface_reuses},"texture_transfers":{texture_transfers},"texture_updates":{texture_reuses},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
             device_id(),
             edit.median_ms,
             edit.p95_ms,

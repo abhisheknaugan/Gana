@@ -46,6 +46,57 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Find the smallest changed rectangle in equally sized RGBA images.
+pub fn changed_rect(before: &Texture, after: &Texture) -> Option<TextureRect> {
+    if (before.width(), before.height()) != (after.width(), after.height()) {
+        return None;
+    }
+    let width = before.width() as usize;
+    let mut lo = [width, before.height() as usize];
+    let mut hi = [0, 0];
+    let mut found = false;
+    for (i, (a, b)) in before
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.pixels().as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        if a != b {
+            let (x, y) = (i % width, i / width);
+            lo[0] = lo[0].min(x);
+            lo[1] = lo[1].min(y);
+            hi[0] = hi[0].max(x + 1);
+            hi[1] = hi[1].max(y + 1);
+            found = true;
+        }
+    }
+    found.then_some(TextureRect {
+        x: lo[0] as u32,
+        y: lo[1] as u32,
+        width: hi[0].saturating_sub(lo[0]) as u32,
+        height: hi[1].saturating_sub(lo[1]) as u32,
+    })
+}
+
+pub fn rect_pixels(texture: &Texture, rect: TextureRect) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(rect.width as usize * rect.height as usize * 4);
+    for y in rect.y..rect.y + rect.height {
+        let start = (y as usize * texture.width() as usize + rect.x as usize) * 4;
+        pixels.extend_from_slice(&texture.pixels()[start..start + rect.width as usize * 4]);
+    }
+    pixels
+}
+
 type Key = (u64, TextureUsage);
 
 /// Choose old, unused entries to free before allocating a texture.
@@ -79,9 +130,9 @@ pub fn eviction_plan<K: Copy + Ord>(
 
 /// Generates mip chains away from the viewport thread.
 pub struct MipWorker {
-    jobs: Option<mpsc::SyncSender<(Key, Texture)>>,
-    results: mpsc::Receiver<(Key, Vec<Texture>)>,
-    pending: HashSet<Key>,
+    jobs: Option<mpsc::SyncSender<(Key, Texture, Arc<AtomicBool>)>>,
+    results: mpsc::Receiver<(Key, Vec<Texture>, Arc<AtomicBool>)>,
+    pending: HashMap<Key, Arc<AtomicBool>>,
     ready: HashMap<Key, Vec<Texture>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -89,18 +140,32 @@ pub struct MipWorker {
 
 impl MipWorker {
     pub fn new() -> Result<Self, String> {
-        let (jobs, incoming) = mpsc::sync_channel::<(Key, Texture)>(32);
+        let (jobs, incoming) = mpsc::sync_channel::<(Key, Texture, Arc<AtomicBool>)>(32);
         let (completed, results) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("gana-texture-mips".into())
             .spawn(move || {
-                while let Ok((key, texture)) = incoming.recv() {
+                while let Ok((key, texture, cancelled)) = incoming.recv() {
                     if stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    if completed.send((key, texture.mipmaps(key.1))).is_err() {
+                    if cancelled.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let mut levels = vec![texture];
+                    while levels
+                        .last()
+                        .is_some_and(|m| m.width() > 1 || m.height() > 1)
+                        && !cancelled.load(Ordering::Acquire)
+                    {
+                        levels.push(levels.last().unwrap().next_mip(key.1));
+                    }
+                    if cancelled.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if completed.send((key, levels, cancelled)).is_err() {
                         break;
                     }
                 }
@@ -109,7 +174,7 @@ impl MipWorker {
         Ok(Self {
             jobs: Some(jobs),
             results,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             ready: HashMap::new(),
             stop,
             thread: Some(thread),
@@ -117,9 +182,17 @@ impl MipWorker {
     }
 
     pub fn poll(&mut self) {
-        while let Ok((key, levels)) = self.results.try_recv() {
-            self.pending.remove(&key);
-            self.ready.insert(key, levels);
+        while let Ok((key, levels, cancelled)) = self.results.try_recv() {
+            if self
+                .pending
+                .get(&key)
+                .is_some_and(|token| Arc::ptr_eq(token, &cancelled))
+            {
+                self.pending.remove(&key);
+                if !cancelled.load(Ordering::Acquire) {
+                    self.ready.insert(key, levels);
+                }
+            }
         }
     }
 
@@ -128,10 +201,14 @@ impl MipWorker {
         if let Some(levels) = self.ready.get(&key) {
             return Some(levels.clone());
         }
-        if !self.pending.contains(&key) && self.pending.len() < 64 {
+        if !self.pending.contains_key(&key) && self.pending.len() < 64 {
             if let Some(jobs) = &self.jobs {
-                if jobs.try_send((key, texture.clone())).is_ok() {
-                    self.pending.insert(key);
+                let cancelled = Arc::new(AtomicBool::new(false));
+                if jobs
+                    .try_send((key, texture.clone(), cancelled.clone()))
+                    .is_ok()
+                {
+                    self.pending.insert(key, cancelled);
                 }
             }
         }
@@ -144,6 +221,14 @@ impl MipWorker {
 
     pub fn retain(&mut self, active: &HashSet<u64>) {
         self.ready.retain(|(id, _), _| active.contains(id));
+        self.pending.retain(|(id, _), cancelled| {
+            if active.contains(id) {
+                true
+            } else {
+                cancelled.store(true, Ordering::Release);
+                false
+            }
+        });
     }
 }
 
@@ -160,6 +245,34 @@ impl Drop for MipWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_rect_covers_only_changed_texels_and_packs_rows() {
+        let before = Texture::new(5, 4, vec![0; 80]).unwrap();
+        let mut pixels = vec![0; 80];
+        pixels[7 * 4] = 9;
+        pixels[(3 * 5 + 4) * 4 + 3] = 8;
+        let after = Texture::new(5, 4, pixels).unwrap();
+        let rect = changed_rect(&before, &after).unwrap();
+        assert_eq!(
+            rect,
+            TextureRect {
+                x: 2,
+                y: 1,
+                width: 3,
+                height: 3
+            }
+        );
+        let packed = rect_pixels(&after, rect);
+        assert_eq!(packed.len(), 36);
+        assert_eq!(packed[0], 9);
+        assert_eq!(packed[35], 8);
+        assert_eq!(changed_rect(&after, &after), None);
+        assert_eq!(
+            changed_rect(&before, &Texture::new(1, 1, vec![0; 4]).unwrap()),
+            None
+        );
+    }
 
     #[test]
     fn eviction_keeps_current_frame_textures_and_is_deterministic() {
@@ -185,6 +298,28 @@ mod tests {
         assert_eq!(levels.last().unwrap().width(), 1);
         worker.forget((texture.content_id(), TextureUsage::Color));
         assert!(worker.ready.is_empty());
+    }
+
+    #[test]
+    fn obsolete_mip_jobs_cannot_replace_a_new_request() {
+        let texture = Texture::new(128, 128, vec![93; 128 * 128 * 4]).unwrap();
+        let key = (texture.content_id(), TextureUsage::Data);
+        let mut worker = MipWorker::new().unwrap();
+        assert!(worker.request(&texture, TextureUsage::Data).is_none());
+        let cancelled = worker.pending[&key].clone();
+        worker.retain(&HashSet::new());
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(worker.request(&texture, TextureUsage::Data).is_none());
+        assert!(!Arc::ptr_eq(&cancelled, &worker.pending[&key]));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            worker.poll();
+            if worker.request(&texture, TextureUsage::Data).is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
     }
 
     #[test]

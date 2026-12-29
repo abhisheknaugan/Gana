@@ -1539,3 +1539,7 @@ Representative scene and hardware qualification remains open.
 The editor reuses indexed GPU buffers across surface revisions with shared
 vertex inputs. The terrain profile reports reuse counts. T04 remains open for
 changed texture uploads and representative scene and hardware qualification.
+
+T04 now includes terrain texture allocation reuse, changed base rectangle uploads
+and cancellation of obsolete mip jobs. GL readback covers mip correctness.
+Continuous painting latency and representative hardware qualification remain open.
