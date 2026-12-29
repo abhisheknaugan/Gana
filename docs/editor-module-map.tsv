@@ -327,6 +327,7 @@ crates/gana_runtime/src/scene_behavior_graph_document.rs	Gameplay / Behavior
 crates/gana_runtime/src/scene_behavior_mailbox.rs	Gameplay / Behavior
 crates/gana_runtime/src/scene_behavior_runtime.rs	Gameplay / Behavior
 crates/gana_runtime/src/scene_mesh_cache.rs	Rendering / Geometry
+crates/gana_runtime/src/scene_occlusion.rs	Rendering / Viewport
 crates/gana_runtime/src/scene_particles.rs	Effects / Particles
 crates/gana_runtime/src/scene_rigid_boxes.rs	Physics / Collision
 crates/gana_runtime/src/scene_simulation.rs	Physics / Collision

@@ -4184,3 +4184,7 @@ Tests compare localized output with full color, data and normal mip generation.
 GL readback checks successive revisions. The synthetic RTX 4070 profile completed
 24 localized updates across 24 strokes in each brush mode. Median synchronized
 frames measured 4.92 ms active and 24.22 ms inactive. Other hardware remains open.
+
+Presented world rendering now runs a conservative CPU visibility stage before
+texture streaming and draw planning. Its coverage rules, costs and qualification
+limits are recorded in [presented world visibility](engineering-evidence/scene-occlusion.md).

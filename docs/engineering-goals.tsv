@@ -1,5 +1,5 @@
 id	domain	goal	acceptance	status	build_evidence	integration_evidence	qualification_evidence
-R01	render	GPU-driven visibility and indirect submission	Compare CPU and GPU frame time on dense scenes with identical visible output	planned	-	-	-
+R01	render	GPU-driven visibility and indirect submission	Compare CPU and GPU frame time on dense scenes with identical visible output	building	docs/engineering-evidence/scene-occlusion.md	docs/engineering-evidence/scene-occlusion.md	-
 R02	render	Physically based lighting and material response	Compare calibrated materials under multiple measured lighting conditions	integrating	docs/engineering-evidence/material-ggx.md	docs/engineering-evidence/material-ggx.md	-
 R03	render	Scalable shadows and indirect lighting	Record motion captures and GPU cost across indoor and outdoor transitions	integrating	docs/engineering-evidence/runtime-shadow-cascades.md	docs/engineering-evidence/local-reflection-probes.md	-
 R04	render	Temporal reconstruction and frame stability	Measure ghosting disocclusion shimmer and frame time on repeatable camera paths	planned	-	-	-

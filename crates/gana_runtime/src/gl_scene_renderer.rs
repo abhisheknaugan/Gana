@@ -327,6 +327,8 @@ pub struct GlSceneRenderer {
     instance_budget: usize,
     batcher: RenderBatcher,
     mesh_retention: GlSceneMeshRetention,
+    occlusion_enabled: bool,
+    occlusion_stats: crate::SceneOcclusionStats,
 }
 
 impl GlSceneRenderer {
@@ -379,17 +381,25 @@ impl GlSceneRenderer {
             .filter(|object| object.mesh.is_some_and(|id| scene.terrain(id).is_some()))
             .map(|object| object.id)
             .collect();
-        let mut visible_terrain_instances = 0;
         for batch in &mut prepared.batches {
-            batch.instances.retain(|instance| {
-                let keep = visible(instance.object);
-                if keep && terrain_objects.contains(&instance.object) {
-                    visible_terrain_instances += 1;
-                }
-                keep
-            });
+            batch.instances.retain(|instance| visible(instance.object));
         }
         prepared.batches.retain(|batch| !batch.instances.is_empty());
+        self.occlusion_stats = if self.occlusion_enabled && !program.is_depth() {
+            crate::scene_occlusion::filter(
+                &prepared.scene,
+                &mut prepared.batches,
+                view.material.view_projection,
+            )
+        } else {
+            Default::default()
+        };
+        let visible_terrain_instances = prepared
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .filter(|instance| terrain_objects.contains(&instance.object))
+            .count();
         let stats = crate::WorldTerrainStats {
             loaded_chunks: prepared.loaded_chunks,
             rebuilt_chunks: prepared.rebuilt_chunks,
@@ -501,11 +511,23 @@ impl GlSceneRenderer {
             instance_budget,
             batcher: RenderBatcher::default(),
             mesh_retention: GlSceneMeshRetention::default(),
+            occlusion_enabled: true,
+            occlusion_stats: Default::default(),
         })
     }
 
     pub fn set_mesh_retention(&mut self, retention: GlSceneMeshRetention) {
         self.mesh_retention = retention;
+    }
+
+    /// Enable conservative CPU occlusion for presented color frames.
+    pub fn set_occlusion_enabled(&mut self, enabled: bool) {
+        self.occlusion_enabled = enabled;
+    }
+
+    /// Visibility counters from the last presented frame.
+    pub fn occlusion_stats(&self) -> crate::SceneOcclusionStats {
+        self.occlusion_stats
     }
 
     /// Change the GPU mesh payload budget. Retain the desired meshes first if
