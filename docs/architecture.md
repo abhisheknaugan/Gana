@@ -3846,3 +3846,15 @@ The material program also traces water reflections against the same opaque
 capture. `WaterReflectionSettings` controls trace cost and strength. The shader
 uses confidence-weighted environment fallback for misses and screen edges.
 Transparent and off-screen geometry remain outside this screen-space path.
+
+The Windows editor injects the shared water trace functions into its
+compatibility material shader. It supplies view-space projection data and
+reuses its opaque capture for refraction, absorption and shore shading.
+Capture dimensions are checked against the device texture limit. The editor
+and runtime still have separate surface shading and wave preview paths.
+
+The Windows editor post-processing targets use device texture, renderbuffer
+and viewport dimensions to determine allocation eligibility. Failed allocations
+fall back to direct rendering and retry after a short cooldown. This allows
+recovery from transient resource pressure without repeatedly allocating every
+frame. See the [viewport target evidence](engineering-evidence/viewport-targets.md).

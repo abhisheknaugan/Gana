@@ -112,6 +112,16 @@ fn with_virtual_sampling(fragment: &str, depth: bool) -> String {
     );
     source = source.replace("srgb_to_linear(((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]) : texture2D(emissive_map, uv)).rgb)", "((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear(texture2D(emissive_map, uv).rgb))");
     if !depth {
+        // Both viewport and player trace the same captured depth representation.
+        let runtime = gana_runtime::INSTANCED_MATERIAL_FRAGMENT;
+        let start = runtime
+            .find("// Water reflection tracing begin")
+            .expect("water trace start");
+        let end = runtime[start..]
+            .find("// Water reflection tracing end")
+            .expect("water trace end")
+            + start;
+        source = source.replace("// Water reflection shared functions", &runtime[start..end]);
         // Keep the atlas projection and filtering identical to the runtime.
         let runtime = include_str!("../../gana_runtime/shaders/instanced_material.frag");
         let start = runtime
@@ -152,8 +162,7 @@ uniform int water_refraction;
 uniform int water_depth_debug;
 uniform vec4 water_viewport;
 uniform float water_distortion;
-uniform float water_reflection_strength;
-uniform int water_reflection_steps;
+uniform vec4 water_reflections;
 uniform float roughness;
 uniform float metallic;
 uniform float normal_scale;
@@ -278,35 +287,25 @@ vec3 direct_brdf(vec3 n, vec3 view, vec3 light, vec3 color, vec3 f0, float r, fl
     vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
     return (lambert + specular) * nl * PI;
 }
-vec3 water_reflection(vec3 color, vec3 normal) {
-    if (water_reflection_strength <= 0.0) return color;
+// Water reflection shared functions
+vec3 water_reflection(vec3 color, vec3 normal, float roughness_value) {
+    if (water_reflections.x <= 0.0 || roughness_value >= 0.65 ||
+        abs(gl_ProjectionMatrix[3][3]) > 0.01) return color;
     vec3 ray = reflect(normalize(eye_pos), normal);
     float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(normal, normalize(-eye_pos)), 0.0, 1.0), 5.0);
-    for (int i = 1; i <= 16; ++i) {
-        if (i > water_reflection_steps) break;
-        float step_index = float(i);
-        float progress = step_index / max(float(water_reflection_steps), 1.0);
-        float distance = 0.12 + progress * progress * 19.2;
-        vec3 point = eye_pos + ray * distance;
-        vec4 clip = gl_ProjectionMatrix * vec4(point, 1.0);
-        if (clip.w <= 0.0) break;
-        vec2 p = clip.xy / clip.w * 0.5 + 0.5;
-        if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0) break;
-        float depth = texture2D(water_depth, p).r;
-        if (depth >= 0.999999) continue;
-        float scene_z = -gl_ProjectionMatrix[3][2] / (depth * 2.0 - 1.0 + gl_ProjectionMatrix[2][2]);
-        float delta = scene_z - point.z;
-        if (delta >= 0.0 && delta < 0.15 + distance * 0.035) {
-            float edge = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
-            float confidence = smoothstep(0.0, 0.05, edge) * (1.0 - distance / 20.0);
-            vec3 reflected = texture2D(water_background, p).rgb;
-            return mix(color, reflected, clamp(fresnel * confidence * water_reflection_strength, 0.0, 1.0));
-        }
-    }
-    return color;
+    if (fresnel <= 0.025) return color;
+    vec3 origin = eye_pos + ray * 0.05 + normal * 0.025;
+    vec4 hit = water_trace_reflection(
+        gl_ProjectionMatrix * vec4(origin, 1.0),
+        gl_ProjectionMatrix * vec4(origin + ray * water_reflections.y, 1.0),
+        water_viewport.zw, vec2(gl_ProjectionMatrix[2][2], gl_ProjectionMatrix[3][2]),
+        water_reflections, water_depth, water_background, roughness_value);
+    float gloss = 1.0 - smoothstep(0.25, 0.65, roughness_value);
+    return mix(color, hit.rgb, clamp(fresnel * hit.a * water_reflections.x * gloss, 0.0, 1.0));
 }
-vec4 water_composite(vec3 color, float alpha, vec3 normal) {
-    if (water_surface == 0 || water_refraction == 0 || alpha <= 0.0 || alpha >= 1.0)
+vec4 water_composite(vec3 color, float alpha, vec3 normal, float roughness_value) {
+    if (water_surface == 0 || water_refraction == 0 || alpha <= 0.0 || alpha >= 1.0 ||
+        abs(gl_ProjectionMatrix[3][3]) > 0.01)
         return vec4(color, alpha);
     vec2 size = water_viewport.zw;
     vec2 uv = (gl_FragCoord.xy - water_viewport.xy) / size;
@@ -320,8 +319,19 @@ vec4 water_composite(vec3 color, float alpha, vec3 normal) {
     if (rejected)
         displaced = clamp(uv, border, 1.0 - border);
     vec3 background = texture2D(water_background, displaced).rgb;
-    color = water_reflection(color, normal);
-    return vec4(mix(background, color, alpha), 1.0);
+    vec2 projection = vec2(gl_ProjectionMatrix[2][2], gl_ProjectionMatrix[3][2]);
+    float depth = texture2D(water_depth, clamp(uv, border, 1.0 - border)).r;
+    float surface_distance = 1.0 / max(gl_FragCoord.w, 0.000001);
+    float thickness = max(water_view_distance(depth, projection) - surface_distance, 0.0);
+    vec3 tint = linear_output != 0 ? base_color.rgb : linear_to_srgb(base_color.rgb);
+    vec3 transmission = exp(-vec3(0.18, 0.07, 0.035) * min(thickness, 1000.0));
+    background = background * transmission + tint * (1.0 - transmission) * 0.6;
+    color = water_reflection(color, normal, roughness_value);
+    vec3 water = mix(background, color, alpha);
+    float slope = length(normal - normalize(eye_normal));
+    float shore = (1.0 - smoothstep(0.02, 0.25, thickness)) * clamp(slope * 2.0 + 0.15, 0.0, 1.0);
+    vec3 foam = linear_output != 0 ? vec3(0.72, 0.80, 0.76) : linear_to_srgb(vec3(0.72, 0.80, 0.76));
+    return vec4(mix(water, foam, shore * 0.35), 1.0);
 }
 void main() {
     vec3 n = normalize(eye_normal);
@@ -440,7 +450,7 @@ void main() {
         hdr = mix(fog_color * exp2(exposure), hdr, exp(-min(optical, 80.0)));
     }
     if (linear_output != 0) {
-        gl_FragColor = water_composite(hdr, alpha, n);
+        gl_FragColor = water_composite(hdr, alpha, n, r);
         return;
     }
     // Compress highlights above the knee while preserving their color ratios.
@@ -449,7 +459,7 @@ void main() {
         float mapped = 0.8 + 0.2 * (1.0 - exp(-(peak - 0.8) / 0.2));
         hdr *= mapped / peak;
     }
-    gl_FragColor = water_composite(linear_to_srgb(clamp(hdr, 0.0, 1.0)), alpha, n);
+    gl_FragColor = water_composite(linear_to_srgb(clamp(hdr, 0.0, 1.0)), alpha, n, r);
 }
 "#;
 
@@ -508,8 +518,7 @@ struct Api {
     water_depth_debug: i32,
     water_viewport: i32,
     water_distortion: i32,
-    water_reflection_strength: i32,
-    water_reflection_steps: i32,
+    water_reflections: i32,
     roughness: i32,
     metallic: i32,
     normal_scale: i32,
@@ -725,8 +734,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         water_depth_debug: loc("water_depth_debug"),
         water_viewport: loc("water_viewport"),
         water_distortion: loc("water_distortion"),
-        water_reflection_strength: loc("water_reflection_strength"),
-        water_reflection_steps: loc("water_reflection_steps"),
+        water_reflections: loc("water_reflections"),
         roughness: loc("roughness"),
         metallic: loc("metallic"),
         normal_scale: loc("normal_scale"),
@@ -1237,8 +1245,14 @@ pub fn set_water_surface(capture: Option<crate::water_refraction::Capture>) {
                     let [x, y, w, h] = capture.viewport;
                     (api.uniform4f)(api.water_viewport, x, y, w, h);
                     (api.uniform1f)(api.water_distortion, capture.distortion_pixels);
-                    (api.uniform1f)(api.water_reflection_strength, capture.reflection_strength);
-                    (api.uniform1i)(api.water_reflection_steps, capture.reflection_steps);
+                    let reflection = capture.reflection;
+                    (api.uniform4f)(
+                        api.water_reflections,
+                        reflection.strength(),
+                        reflection.distance(),
+                        reflection.thickness(),
+                        f32::from(reflection.steps()),
+                    );
                     (api.uniform1i)(api.water_depth_debug, i32::from(capture.depth_debug));
                 }
             }
@@ -1351,5 +1365,21 @@ mod virtual_shader_tests {
         let depth = with_virtual_sampling(DEPTH_FRAGMENT, true);
         assert!(depth.contains("virtual_sample(uv, base_map, virtual_tables[0]"));
         assert!(!depth.contains("virtual_sample(uv, normal_map"));
+    }
+
+    #[test]
+    fn water_trace_uses_the_runtime_implementation() {
+        let runtime = gana_runtime::INSTANCED_MATERIAL_FRAGMENT;
+        let shared = runtime
+            .split_once("// Water reflection tracing begin")
+            .unwrap()
+            .1
+            .split_once("// Water reflection tracing end")
+            .unwrap()
+            .0;
+        let editor = with_virtual_sampling(FRAGMENT, false);
+        assert!(editor.contains(shared));
+        assert!(editor.contains("water_view_distance(depth, projection)"));
+        assert!(!with_virtual_sampling(DEPTH_FRAGMENT, true).contains(shared));
     }
 }

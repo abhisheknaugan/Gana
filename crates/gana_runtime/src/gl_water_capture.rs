@@ -26,6 +26,23 @@ impl Default for WaterReflectionSettings {
 }
 
 impl WaterReflectionSettings {
+    /// Reflection strength, from zero to one.
+    pub fn strength(self) -> f32 {
+        self.strength
+    }
+    /// Maximum trace distance in world units.
+    pub fn distance(self) -> f32 {
+        self.distance
+    }
+    /// Accepted depth thickness in world units.
+    pub fn thickness(self) -> f32 {
+        self.thickness
+    }
+    /// Maximum number of screen-space steps.
+    pub fn steps(self) -> u8 {
+        self.steps
+    }
+
     /// Zero strength disables tracing. More steps improve coverage at higher GPU cost.
     pub fn new(strength: f32, distance: f32, thickness: f32, steps: u8) -> Result<Self, String> {
         if !(0. ..=1.).contains(&strength)

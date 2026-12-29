@@ -1,4 +1,5 @@
 use crate::native::*;
+use gana_runtime::WaterReflectionSettings;
 use std::cell::Cell;
 
 #[derive(Clone, Copy)]
@@ -9,15 +10,14 @@ pub struct Capture {
     pub viewport: [f32; 4],
     pub distortion_pixels: f32,
     pub depth_debug: bool,
-    pub reflection_strength: f32,
-    pub reflection_steps: i32,
+    pub reflection: WaterReflectionSettings,
 }
 
 thread_local! {
     static TARGET: Cell<([u32; 2], i32, i32)> = const { Cell::new(([0; 2], 0, 0)) };
     static DISTORTION: Cell<f32> = const { Cell::new(8.) };
     static DEPTH_DEBUG: Cell<bool> = const { Cell::new(false) };
-    static REFLECTION: Cell<f32> = const { Cell::new(1.) };
+    static REFLECTION: Cell<f32> = const { Cell::new(0.8) };
 }
 
 pub fn set_reflection_strength(strength: f32) {
@@ -37,7 +37,7 @@ pub fn set_distortion_pixels(pixels: f32) {
 }
 
 /// Copy the opaque viewport before drawing transparent water.
-fn reflection_steps(post: gana_core::PostProcessing) -> i32 {
+fn reflection_steps(post: gana_core::PostProcessing) -> u8 {
     if post.render_scale.is_finite() && post.render_scale <= 0.8 {
         8
     } else if post.antialiasing == gana_core::Antialiasing::FxaaLow {
@@ -47,22 +47,36 @@ fn reflection_steps(post: gana_core::PostProcessing) -> i32 {
     }
 }
 
+fn capture_fits(width: i32, height: i32, max_texture_size: i32, texture_units: i32) -> bool {
+    width >= 2
+        && height >= 2
+        && width <= max_texture_size
+        && height <= max_texture_size
+        && texture_units >= 10
+}
+
 pub fn capture(post: gana_core::PostProcessing) -> Option<Capture> {
     unsafe {
         let mut viewport = [0; 4];
         let mut units = 0;
+        let mut max_texture_size = 0;
+        let mut previous_binding = 0;
         glGetIntegerv(0x0ba2, viewport.as_mut_ptr());
         glGetIntegerv(0x8872, &mut units);
+        glGetIntegerv(0x0d33, &mut max_texture_size);
+        glGetIntegerv(0x8069, &mut previous_binding);
         let [x, y, width, height] = viewport;
-        if units < 10
-            || x < 0
-            || y < 0
-            || width < 2
-            || height < 2
-            || i64::from(width) * i64::from(height) > 16_777_216
-        {
+        if x < 0 || y < 0 || !capture_fits(width, height, max_texture_size, units) {
             return None;
         }
+        let defaults = WaterReflectionSettings::default();
+        let reflection = WaterReflectionSettings::new(
+            REFLECTION.get(),
+            defaults.distance(),
+            defaults.thickness(),
+            reflection_steps(post),
+        )
+        .ok()?;
         TARGET.with(|target| {
             let (mut textures, old_width, old_height) = target.get();
             if textures == [0; 2] {
@@ -111,7 +125,7 @@ pub fn capture(post: gana_core::PostProcessing) -> Option<Capture> {
             }
             glCopyTexSubImage2D(0x0de1, 0, 0, 0, x, y, width, height);
             let ok = glGetError() == 0;
-            glBindTexture(0x0de1, 0);
+            glBindTexture(0x0de1, previous_binding as u32);
             if !ok {
                 glDeleteTextures(2, textures.as_ptr());
                 target.set(([0; 2], 0, 0));
@@ -124,8 +138,7 @@ pub fn capture(post: gana_core::PostProcessing) -> Option<Capture> {
                 viewport: viewport.map(|v| v as f32),
                 distortion_pixels: DISTORTION.get(),
                 depth_debug: DEPTH_DEBUG.get(),
-                reflection_strength: REFLECTION.get(),
-                reflection_steps: reflection_steps(post),
+                reflection,
             })
         })
     }
@@ -144,6 +157,14 @@ pub fn clear() {
 mod tests {
     use super::*;
     use gana_core::{PostProcessing, RenderQuality};
+
+    #[test]
+    fn capture_size_follows_device_dimensions() {
+        assert!(capture_fits(8192, 8192, 8192, 16));
+        assert!(!capture_fits(8193, 2, 8192, 16));
+        assert!(!capture_fits(2, 2, 8192, 9));
+        assert!(!capture_fits(0, 2, 8192, 16));
+    }
 
     #[test]
     fn reflection_budget_follows_viewport_quality() {

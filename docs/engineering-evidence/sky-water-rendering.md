@@ -98,3 +98,19 @@ for surface rendering, 0.242 ms for capture and 0.250 ms for reflection per
 frame over 64 synchronized frames after warm-up. These synthetic wall times
 include submission and GPU completion. They do not establish large-scene or
 cross-device performance.
+
+## Editor water integration
+
+The Windows viewport uses the same depth trace, refinement, thickness
+acceptance and edge confidence functions as the player. Its view-space
+projection supplies the same depth reconstruction parameters. The viewport
+also applies depth absorption and approximate shore foam. Its capture
+allocation follows the device texture dimensions and available texture units
+instead of a fixed pixel count. Allocation failure leaves the surface path
+available.
+
+The viewport reflection, depth rejection and refraction GPU smoke tests passed
+on the local NVIDIA OpenGL 4.6 context. Reflection was exercised at all three
+quality settings. The tests use a synthetic scene and do not establish
+moving-camera quality or production GPU cost. The viewport and player retain
+different surface shading and wave preview paths.

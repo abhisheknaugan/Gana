@@ -421,6 +421,7 @@ impl Targets {
             }
             complete &= (t.api.check)(FRAMEBUFFER) == 0x8cd5;
         }
+        complete &= glGetError() == 0;
         (t.api.bind_fb)(FRAMEBUFFER, 0);
         (t.api.bind_rb)(RENDERBUFFER, 0);
         glBindTexture(TEXTURE, 0);
@@ -449,10 +450,27 @@ impl Targets {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FailedTarget {
+    key: (i32, i32, bool, bool),
+    time: std::time::Instant,
+}
+
 thread_local! {
     static TARGETS: RefCell<Option<Targets>> = const { RefCell::new(None) };
-    static FAILED: Cell<Option<(i32,i32,bool,bool)>> = const { Cell::new(None) };
+    static FAILED: Cell<Option<FailedTarget>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn target_fits(w: i32, h: i32, texture_limit: i32, depth_limit: i32, viewport: [i32; 2]) -> bool {
+    w >= 2
+        && h >= 2
+        && w <= texture_limit
+        && h <= texture_limit
+        && w <= depth_limit
+        && h <= depth_limit
+        && w <= viewport[0]
+        && h <= viewport[1]
 }
 
 pub fn linear_output() -> bool {
@@ -466,8 +484,10 @@ pub fn available() -> bool {
 pub fn begin(w: i32, h: i32, bloom: bool, contact: bool) -> bool {
     if w < 2
         || h < 2
-        || i64::from(w) * i64::from(h) > 16_777_216
-        || FAILED.get() == Some((w, h, bloom, contact))
+        || FAILED.get().is_some_and(|failure| {
+            failure.key == (w, h, bloom, contact)
+                && failure.time.elapsed() < std::time::Duration::from_secs(2)
+        })
     {
         return false;
     }
@@ -480,11 +500,24 @@ pub fn begin(w: i32, h: i32, bloom: bool, contact: bool) -> bool {
             target.take().unwrap().destroy();
         }
         if target.is_none() {
-            *target = Targets::new(w, h, bloom, contact);
-            if target.is_none() {
-                FAILED.set(Some((w, h, bloom, contact)));
+            let mut texture_limit = 0;
+            let mut depth_limit = 0;
+            let mut viewport = [0; 2];
+            glGetIntegerv(0x0d33, &mut texture_limit);
+            glGetIntegerv(if contact { 0x0d33 } else { 0x84e8 }, &mut depth_limit);
+            glGetIntegerv(0x0d3a, viewport.as_mut_ptr());
+            if !target_fits(w, h, texture_limit, depth_limit, viewport) {
                 return false;
             }
+            *target = Targets::new(w, h, bloom, contact);
+            if target.is_none() {
+                FAILED.set(Some(FailedTarget {
+                    key: (w, h, bloom, contact),
+                    time: std::time::Instant::now(),
+                }));
+                return false;
+            }
+            FAILED.set(None);
         }
         let t = target.as_ref().unwrap();
         (t.api.bind_fb)(FRAMEBUFFER, t.fb[0]);
@@ -582,4 +615,18 @@ pub fn shutdown() {
             t.destroy();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target_fits;
+
+    #[test]
+    fn render_targets_follow_device_dimensions() {
+        assert!(target_fits(8192, 8192, 8192, 8192, [8192, 8192]));
+        assert!(!target_fits(8193, 2, 8192, 8192, [16384, 16384]));
+        assert!(!target_fits(4096, 2, 8192, 2048, [8192, 8192]));
+        assert!(!target_fits(2, 4096, 8192, 8192, [8192, 2048]));
+        assert!(!target_fits(0, 2, 8192, 8192, [8192, 8192]));
+    }
 }

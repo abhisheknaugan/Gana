@@ -73,6 +73,9 @@ Edit environment lighting opens a separate inspector page for sky and ground col
 
 The Windows viewport previews HDR bloom and tone mapping. Toggle viewport bloom and Edit post processing are available in command search. The post-processing inspector exposes bloom, FXAA, render scale and quality presets with scene undo. The world is composited before editor UI so the controls remain at native resolution. The effect stays behind the editor panels and scene UI.
 
+Viewport post-processing targets follow device dimensions. If allocation fails,
+the viewport uses direct rendering and retries after a short cooldown.
+
 Toggle viewport diagnostics enables a compact overlay with CPU submission timings, delayed GPU world and post-processing timings where available, internal resolution and estimated target memory. It stays outside scene data and is hidden during exported player rendering.
 
 Toggle viewport contact shading enables a session-only preview of depth-based contact darkening. It is off by default and excluded from play and player rendering. Edit post processing exposes the contact toggle, radius from 0.1 to 2 world units and strength from 0 to 2. These settings stay in the editor session and do not change the scene.
