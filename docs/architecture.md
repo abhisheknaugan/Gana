@@ -3995,3 +3995,10 @@ still use the same linear to sRGB conversion. A synthetic Windows debug test
 with repeated weights on a 257 by 257 field measured 21.4 ms for direct color
 conversion and 2.9 ms for the cached conversion. This excludes texture hashing,
 weight baking and mesh updates. Textured layer baking uses its existing path.
+
+Textured terrain color baking converts linear channels through a quantization
+table derived from the existing sRGB conversion. The table is initialized once
+per process and preserves the conversion thresholds. Tests compare every
+output transition and 100,000 sampled float bit patterns. A synthetic Windows
+release test of 196,608 channels measured 1.58 ms for direct conversion and
+0.40 ms for lookup after initialization. This excludes sampling and blending.

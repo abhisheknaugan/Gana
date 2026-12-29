@@ -64,13 +64,54 @@ pub(super) fn decode<'a>(parts: &mut impl Iterator<Item = &'a str>) -> Result<La
     Ok(layers)
 }
 
-fn srgb(linear: f32) -> u8 {
+fn srgb_reference(linear: f32) -> u8 {
     let value = if linear <= 0.0031308 {
         linear * 12.92
     } else {
         1.055 * linear.powf(1. / 2.4) - 0.055
     };
     (value.clamp(0., 1.) * 255.).round() as u8
+}
+
+fn srgb(linear: f32) -> u8 {
+    // Find the first representable input for each quantized output. This keeps
+    // the existing conversion's rounding while avoiding powf for each texel.
+    struct Table {
+        thresholds: [u32; 255],
+        bins: [u8; 4096],
+    }
+    static TABLE: std::sync::OnceLock<Table> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let thresholds = std::array::from_fn(|i| {
+            let target = (i + 1) as u8;
+            let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if srgb_reference(f32::from_bits(mid)) < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo
+        });
+        let bins = std::array::from_fn(|i| {
+            let bits = (i as f32 / 4096.).to_bits();
+            thresholds.partition_point(|&threshold| threshold <= bits) as u8
+        });
+        Table { thresholds, bins }
+    });
+    if linear.is_nan() || linear <= 0. {
+        return 0;
+    }
+    if linear >= 1. {
+        return 255;
+    }
+    let mut value = usize::from(table.bins[(linear * 4096.) as usize]);
+    while value < 255 && table.thresholds[value] <= linear.to_bits() {
+        value += 1;
+    }
+    value as u8
 }
 
 /// Append selected rows of a preview with repeating source images.
@@ -143,5 +184,56 @@ pub(super) fn bake_rows(
             pixels.extend(color.map(srgb));
             pixels.push(255);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantized_srgb_matches_reference_at_every_transition() {
+        for target in 1..=255u8 {
+            let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if srgb_reference(f32::from_bits(mid)) < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            for bits in lo.saturating_sub(3)..=lo + 3 {
+                let value = f32::from_bits(bits);
+                assert_eq!(srgb(value), srgb_reference(value), "{value}");
+            }
+        }
+        let mut bits = 42u32;
+        for _ in 0..100_000 {
+            bits = bits.wrapping_mul(1664525).wrapping_add(1013904223);
+            let value = f32::from_bits(bits);
+            assert_eq!(srgb(value), srgb_reference(value));
+        }
+    }
+
+    #[test]
+    #[ignore = "manual terrain color quantization timing"]
+    fn benchmark_srgb_quantization() {
+        use std::{hint::black_box, time::Instant};
+        let values: Vec<_> = (0..256 * 256 * 3)
+            .map(|i| ((i * 7919 % 65521) as f32) / 65520.)
+            .collect();
+        black_box(srgb(0.5));
+        let start = Instant::now();
+        let reference: Vec<_> = values.iter().copied().map(srgb_reference).collect();
+        let direct = start.elapsed();
+        let start = Instant::now();
+        let cached: Vec<_> = values.iter().copied().map(srgb).collect();
+        let elapsed = start.elapsed();
+        assert_eq!(reference, cached);
+        eprintln!(
+            "196608 terrain color channels, debug assertions {}: direct {direct:?}, threshold lookup {elapsed:?}",
+            cfg!(debug_assertions)
+        );
     }
 }
