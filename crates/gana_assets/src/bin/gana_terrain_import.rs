@@ -1,4 +1,4 @@
-//! Import a binary PGM or grayscale PNG into a new scene bundle.
+//! Import a binary PGM, grayscale PNG or projected elevation GeoTIFF into a scene bundle.
 use gana_core::{scene_io, Scene, TiledHeightmap};
 use std::path::Path;
 
@@ -7,7 +7,7 @@ fn read_scene(path: &Path) -> Result<Scene, String> {
 }
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "Usage: gana_terrain_import INPUT.pgm|INPUT.png NEW_BUNDLE [--tile-side 2..257] [--spacing N] [--height-range MIN MAX] [--scene SCENE_OR_BUNDLE] [--dry-run]";
+    const USAGE: &str = "Usage: gana_terrain_import INPUT.pgm|INPUT.png|INPUT.tif|INPUT.tiff NEW_BUNDLE [--tile-side 2..257] [--spacing N] [--height-range MIN MAX] [--scene SCENE_OR_BUNDLE] [--dry-run]";
     let mut args = std::env::args_os().skip(1);
     let input = args.next().ok_or(USAGE)?;
     let output = args.next().ok_or(USAGE)?;
@@ -47,10 +47,22 @@ fn run() -> Result<(), String> {
     let pgm = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pgm"));
-    if !png && !pgm {
+    let tiff = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff"));
+    if !png && !pgm && !tiff {
         return Err(USAGE.into());
     }
-    let bytes = gana_assets::read_heightmap_source(path, png)?;
+    let raster = if tiff {
+        Some(gana_assets::ElevationRaster::open(path)?)
+    } else {
+        None
+    };
+    let bytes = if tiff {
+        Vec::new()
+    } else {
+        gana_assets::read_heightmap_source(path, png)?
+    };
     let converted;
     let source = if png {
         converted = gana_assets::png_heightmap_pgm(&bytes)?;
@@ -58,13 +70,24 @@ fn run() -> Result<(), String> {
     } else {
         bytes.as_slice()
     };
-    let map = TiledHeightmap::decode(source)?.with_sampling(spacing, range)?;
+    let map = match &raster {
+        Some(raster) => raster.heightmap()?,
+        None => TiledHeightmap::decode(source)?,
+    }
+    .with_sampling(spacing, range)?;
     let [nx, nz] = map.tile_grid(side)?;
     let (width, depth, spacing) = map.dimensions();
     println!(
         "{width}x{depth} samples, spacing {spacing}, range {:?}, {nx}x{nz} tiles",
         map.height_range()
     );
+    if let Some(raster) = &raster {
+        println!(
+            "Source EPSG:{}, first sample {:?}",
+            raster.epsg(),
+            raster.first_sample()
+        );
+    }
     if dry_run {
         return Ok(());
     }

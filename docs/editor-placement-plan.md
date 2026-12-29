@@ -80,8 +80,8 @@ The following trees describe intended navigation. **Existing** means an entry or
   - The default Add Terrain action creates a 33 × 33 heightfield.
   - A single HeightField currently accepts at most 257 samples per side. This limit is enforced in core.
   - The checked-in layer-map bake uses 256 × 256 output. Texture resolution and heightfield samples are different quantities.
-  - Tiled heightmap APIs and the terrain import CLI can split larger inputs into fields. The editor's single-heightmap import uses the single-field path.
-  - A 512 × 512 heightfield cannot be created as one current field. A future UI should offer a validated tiled import or creation workflow and show tile count and cost. It must not advertise an unsupported single-field preset.
+  - Tiled heightmap APIs and the terrain import CLI can split larger inputs into fields. The editor's heightmap import also supports tiled PGM and projected GeoTIFF inputs.
+  - A 512 × 512 heightfield cannot be created as one current field. Use the tiled import workflow for larger sources and show the workload before applying. It must not advertise an unsupported single-field preset.
 
 ### Animation and characters
 

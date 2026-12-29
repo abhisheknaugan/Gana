@@ -118,7 +118,7 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
 
     if dem.is_some() {
         let mut maps = Vec::new();
-        for name in ["coast_sand_01", "leafy_grass", "rock_boulder_dry"] {
+        for name in ["coast_sand_01", "ambientcg_grass001", "rock_boulder_dry"] {
             let mut channels = Vec::new();
             for (channel, usage) in [
                 ("Diffuse", TextureUsage::Color),
@@ -126,10 +126,14 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
                 ("Rough", TextureUsage::Data),
             ] {
                 channels.push(gana_assets::import_terrain_texture_fitted(
-                    &source
-                        .join("textures")
-                        .join(name)
-                        .join(format!("{channel}.png")),
+                    &source.join("textures").join(name).join(format!(
+                        "{channel}.{}",
+                        if name == "ambientcg_grass001" {
+                            "jpg"
+                        } else {
+                            "png"
+                        }
+                    )),
                     usage,
                 )?);
             }
@@ -169,7 +173,7 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
                     field.set_normal_layer(slot, Some(channels[1].clone()))?;
                     field.set_roughness_layer(slot, Some(channels[2].clone()))?;
                 }
-                field.set_layer_tiles(8)?;
+                field.set_layer_tiles(16)?;
                 let mesh = field.to_mesh()?.content_id();
                 let name = format!("Hanalei terrain {tx}, {tz}");
                 scene.add_terrain_asset(name.clone(), TerrainAsset { mesh, field })?;
@@ -374,9 +378,14 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
         let mesh = scene.add_asset(load(name)?)?;
         if kind == 5 {
             // Cluster the geometric grass near the opening shoreline.
-            for patch in 0..180 {
-                let px = cx + (hash(patch, 71, seed) * 2. - 1.) * 48.;
-                let pz = cz + (hash(patch, 72, seed) * 2. - 1.) * 48.;
+            for patch in 0..if dem.is_some() { 600 } else { 180 } {
+                let px =
+                    cx + (hash(patch, 71, seed) * 2. - 1.) * if dem.is_some() { 45. } else { 48. };
+                let pz = if dem.is_some() {
+                    cz + 5. + hash(patch, 72, seed) * 75.
+                } else {
+                    cz + (hash(patch, 72, seed) * 2. - 1.) * 48.
+                };
                 for tuft in 0..4 {
                     let x = px + (hash(patch, 80 + tuft, seed) - 0.5) * 2.5;
                     let z = pz + (hash(patch, 90 + tuft, seed) - 0.5) * 2.5;
@@ -431,17 +440,26 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
         }
     }
     // Place a few named shoreline trees to frame the opening view.
-    for (i, (x, z)) in [
-        (450., 214.),
-        (445., 225.),
-        (437., 238.),
-        (522., 216.),
-        (533., 231.),
-        (544., 241.),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let shore_trees: Vec<(f32, f32)> = if dem.is_some() {
+        (0..16)
+            .map(|i| {
+                let side = if i % 2 == 0 { -1. } else { 1. };
+                let x = cx + side * (22. + (i / 2) as f32 * 8.);
+                let z = cz + 25. + hash(i, 33, seed) * 100.;
+                (x, z)
+            })
+            .collect()
+    } else {
+        vec![
+            (450., 214.),
+            (445., 225.),
+            (437., 238.),
+            (522., 216.),
+            (533., 231.),
+            (544., 241.),
+        ]
+    };
+    for (i, (x, z)) in shore_trees.into_iter().enumerate() {
         let h = terrain_height(&scene, x, z);
         if h > 1. {
             add_object(
@@ -463,19 +481,19 @@ fn build(source: &Path, models: &Path, seed: u64, dem: Option<&dem::Dem>) -> Res
     let ground = terrain_height(&scene, cx, cz);
     let cy = ground + if dem.is_some() { 2.5 } else { 14. };
     let target = if dem.is_some() {
-        [size * 0.20, cz - 350.]
+        [size * 0.52, size * 0.95]
     } else {
         [465., 630.]
     };
     scene.scene_camera = Some(SceneCamera {
         position: [cx, cy, cz],
         yaw: (target[0] - cx).atan2(target[1] - cz),
-        pitch: if dem.is_some() { 0.015 } else { -0.045 },
+        pitch: if dem.is_some() { 0.07 } else { -0.045 },
     });
     scene.player_start = Some(PlayerStart {
         position: [cx, ground + 1.7, cz],
         yaw: (target[0] - cx).atan2(target[1] - cz),
-        pitch: if dem.is_some() { 0.015 } else { -0.045 },
+        pitch: if dem.is_some() { 0.07 } else { -0.045 },
     });
     scene.player_hud.crosshair = false;
     scene.player_hud.interaction_prompt = false;

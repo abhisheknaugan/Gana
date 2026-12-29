@@ -7,6 +7,8 @@ mod cache_product;
 mod character;
 mod compatibility;
 mod digest;
+mod elevation;
+pub use elevation::ElevationRaster;
 mod jpeg;
 mod mip_archive;
 mod mip_cache;

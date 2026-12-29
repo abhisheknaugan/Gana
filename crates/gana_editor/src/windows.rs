@@ -768,7 +768,7 @@ fn import_heightmap(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_dialog(
         hwnd,
         false,
-        wide("Heightmap (*.pgm;*.png)\0*.pgm;*.png\0All files (*.*)\0*.*\0"),
+        wide("Heightmap (*.pgm;*.png;*.tif;*.tiff)\0*.pgm;*.png;*.tif;*.tiff\0All files (*.*)\0*.*\0"),
         wide("Import heightmap"),
         "pgm",
     ) else {

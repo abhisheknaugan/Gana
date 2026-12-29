@@ -431,8 +431,7 @@ terrain tiles per scene. PNG supports grayscale without transparency up to
 their precision. PNG values are treated as data without gamma conversion.
 Tile borders share heights and positions. Independently generated normals may
 differ along borders. The command creates ordinary terrain objects and does
-not create a world partition or preserve geographic coordinates. The editor's
-existing single-field heightmap dialog remains unchanged.
+not create a world partition or preserve geographic coordinates. The editor heightmap dialog supports tiled imports as one undoable edit.
 
 To combine terrain objects back into one 16-bit PGM, provide their scene object
 IDs and a new output path:
@@ -634,3 +633,24 @@ boundaries. It does not predict a seam mismatch because adjacent samples can
 legitimately differ. Corpus verification checks hashes and metadata, with
 `--recompute` additionally checking deterministic generation. These checks
 do not exercise the Rust importer or renderer.
+
+### Projected elevation GeoTIFF
+
+The editor Import heightmap dialog and `gana_terrain_import` accept uncompressed,
+single-band classic GeoTIFF elevation rasters with square north-up pixels and
+projected meter coordinates. Supported samples are unsigned 8-bit, signed or
+unsigned 16-bit and 32-bit integers, and 32-bit floats. Tiled and strip storage
+are supported. Compression, rotation, geographic coordinates, missing samples
+and declared non-meter vertical units are rejected with an error.
+
+Pixel spacing and elevation values initialize the import options. Floating
+samples retain their precision. The import centers the resulting terrain in the
+scene. The CLI reports the source EPSG code and first sample coordinates when
+available. Geographic placement and reprojection are not applied to the scene.
+Use a GIS tool to reproject or fill missing values before importing unsupported
+rasters.
+
+~~~text
+gana_terrain_import hanalei-bay.tif NEW_BUNDLE --dry-run
+gana_terrain_import hanalei-bay.tif NEW_BUNDLE
+~~~

@@ -18,10 +18,12 @@ crates/gana_assets/src/character.rs	Content / Import
 crates/gana_assets/src/character_tests.rs	Content / Import
 crates/gana_assets/src/compatibility.rs	Content / Import
 crates/gana_assets/src/digest.rs	Content / Import
+crates/gana_assets/src/elevation.rs	Content / Import
 crates/gana_assets/src/jpeg.rs	Content / Import
 crates/gana_assets/src/lib.rs	Content / Import
 crates/gana_assets/src/mip_archive.rs	Content / Pipeline
 crates/gana_assets/src/mip_cache.rs	Content / Pipeline
+crates/gana_assets/src/model_importer.rs	Content / Import
 crates/gana_assets/src/model_reimport.rs	Content / Import
 crates/gana_assets/src/obj.rs	Content / Import
 crates/gana_assets/src/ogg.rs	Content / Import
@@ -43,6 +45,7 @@ crates/gana_core/src/animation.rs	Animation / Character
 crates/gana_core/src/animation_document.rs	Animation / Character
 crates/gana_core/src/animation_events.rs	Animation / Character
 crates/gana_core/src/audio.rs	Audio / Sources
+crates/gana_core/src/builtin_cube.rs	Rendering / Geometry
 crates/gana_core/src/character_take.rs	Animation / Character
 crates/gana_core/src/collider.rs	Physics / Collision
 crates/gana_core/src/decal.rs	Rendering / Materials
@@ -52,6 +55,7 @@ crates/gana_core/src/facial_expression.rs	Animation / Character
 crates/gana_core/src/hierarchy.rs	Rendering / Geometry
 crates/gana_core/src/joint_offsets.rs	Animation / Character
 crates/gana_core/src/lib.rs	Engine / Foundation
+crates/gana_core/src/light_basis.rs	Rendering / Lighting
 crates/gana_core/src/light_probes.rs	Rendering / Lighting
 crates/gana_core/src/lighting.rs	Rendering / Lighting
 crates/gana_core/src/lod_chain.rs	Rendering / Geometry
@@ -68,6 +72,7 @@ crates/gana_core/src/scene_audio_io.rs	Audio / Sources
 crates/gana_core/src/scene_io.rs	Scene / Data
 crates/gana_core/src/scene_organization.rs	Scene / Organization
 crates/gana_core/src/scene_particle_io.rs	Effects / Particles
+crates/gana_core/src/scene_reflection_probe.rs	Rendering / Lighting
 crates/gana_core/src/skeleton.rs	Animation / Character
 crates/gana_core/src/sources.rs	Scene / Data
 crates/gana_core/src/surface_motion.rs	Rendering / Materials
@@ -107,6 +112,8 @@ crates/gana_editor/src/details.rs	Editor / Interface
 crates/gana_editor/src/dock.rs	Editor / Interface
 crates/gana_editor/src/editor.rs	Editor / Scene
 crates/gana_editor/src/editor_chrome.rs	Editor / Interface
+crates/gana_editor/src/gizmo_paint.rs	Editor / Interface
+crates/gana_editor/src/gl_api.rs	Editor / Rendering
 crates/gana_editor/src/gpu_timing.rs	Editor / Rendering
 crates/gana_editor/src/graph_editor.rs	Editor / Graphs
 crates/gana_editor/src/heightmap_import.rs	Editor / Terrain
@@ -125,6 +132,7 @@ crates/gana_editor/src/particle_fields.rs	Editor / Rendering
 crates/gana_editor/src/particle_view.rs	Editor / Rendering
 crates/gana_editor/src/player_export.rs	Editor / Content
 crates/gana_editor/src/project_registry.rs	Editor / Content
+crates/gana_editor/src/reflection_preview.rs	Editor / Rendering
 crates/gana_editor/src/render.rs	Editor / Rendering
 crates/gana_editor/src/scene_outline.rs	Editor / Scene
 crates/gana_editor/src/scene_reimport.rs	Editor / Content
@@ -133,6 +141,7 @@ crates/gana_editor/src/shader_cache.rs	Editor / Rendering
 crates/gana_editor/src/shadows.rs	Editor / Rendering
 crates/gana_editor/src/sky.rs	Editor / Rendering
 crates/gana_editor/src/starter_scene.rs	Editor / Scene
+crates/gana_editor/src/terrain_seam_preview.rs	Editor / Terrain
 crates/gana_editor/src/terrain_toolbar.rs	Editor / Terrain
 crates/gana_editor/src/terrain_viewport.rs	Editor / Terrain
 crates/gana_editor/src/texture_upload.rs	Editor / Rendering
@@ -168,6 +177,8 @@ crates/gana_player/src/main.rs	Runtime / Standalone player
 crates/gana_player/src/overlay.rs	Runtime / Standalone player
 crates/gana_player/src/particles.rs	Runtime / Standalone player
 crates/gana_player/src/pass_timer.rs	Runtime / Standalone player
+crates/gana_player/src/reflection_probe.rs	Rendering / Lighting
+crates/gana_player/src/scene_passes.rs	Rendering / Viewport
 crates/gana_player/src/shadows.rs	Runtime / Standalone player
 crates/gana_player/src/streamed_hlod.rs	Runtime / Standalone player
 crates/gana_player/src/streamed_virtual_textures.rs	Runtime / Standalone player
@@ -225,6 +236,7 @@ crates/gana_runtime/src/facial.rs	Animation / Character
 crates/gana_runtime/src/foot_lock.rs	Animation / Character
 crates/gana_runtime/src/foot_plant.rs	Animation / Character
 crates/gana_runtime/src/fragments.rs	Networking / Multiplayer
+crates/gana_runtime/src/gl_anisotropy.rs	Rendering / Materials
 crates/gana_runtime/src/gl_camera_clusters.rs	Rendering / Lighting
 crates/gana_runtime/src/gl_clustered_lights.rs	Rendering / Lighting
 crates/gana_runtime/src/gl_directional_shadow.rs	Rendering / Viewport
@@ -235,6 +247,7 @@ crates/gana_runtime/src/gl_instanced_draw.rs	Rendering / Geometry
 crates/gana_runtime/src/gl_material_program.rs	Rendering / Materials
 crates/gana_runtime/src/gl_mesh_device.rs	Rendering / Geometry
 crates/gana_runtime/src/gl_mip_texture_device.rs	Rendering / Materials
+crates/gana_runtime/src/gl_reflection_probe.rs	Rendering / Lighting
 crates/gana_runtime/src/gl_scene_renderer.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_scene_state.rs	Rendering / Viewport
 crates/gana_runtime/src/gl_scene_virtual_textures.rs	Rendering / Materials
@@ -246,6 +259,7 @@ crates/gana_runtime/src/gl_transfer.rs	Rendering / Materials
 crates/gana_runtime/src/gl_vegetation_renderer.rs	World / Vegetation
 crates/gana_runtime/src/gl_virtual_atlas.rs	Rendering / Materials
 crates/gana_runtime/src/gl_virtual_page_device.rs	Rendering / Materials
+crates/gana_runtime/src/gl_water_capture.rs	World / Water
 crates/gana_runtime/src/graph.rs	Gameplay / Behavior
 crates/gana_runtime/src/graph_debug.rs	Gameplay / Behavior
 crates/gana_runtime/src/graph_io.rs	Gameplay / Behavior
@@ -289,6 +303,7 @@ crates/gana_runtime/src/player_authority.rs	Networking / Multiplayer
 crates/gana_runtime/src/prediction.rs	Networking / Multiplayer
 crates/gana_runtime/src/quality.rs	Rendering / Viewport
 crates/gana_runtime/src/reference_world.rs	World / Streaming
+crates/gana_runtime/src/reflection_clouds.rs	Rendering / Lighting
 crates/gana_runtime/src/remote_players.rs	Networking / Multiplayer
 crates/gana_runtime/src/render_batches.rs	Rendering / Geometry
 crates/gana_runtime/src/render_camera.rs	Rendering / Viewport
@@ -359,6 +374,7 @@ crates/gana_runtime/src/world_layer_validation.rs	World / Streaming
 crates/gana_runtime/src/world_loader.rs	World / Streaming
 crates/gana_runtime/src/world_mesh_cache.rs	Rendering / Geometry
 crates/gana_runtime/src/world_patch_validation.rs	World / Streaming
+crates/gana_runtime/src/world_residency.rs	World / Streaming
 crates/gana_runtime/src/world_runtime.rs	World / Streaming
 crates/gana_runtime/src/world_store.rs	World / Streaming
 crates/gana_runtime/src/world_stream.rs	World / Streaming

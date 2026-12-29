@@ -1228,22 +1228,42 @@ impl StreamedGame {
     ) -> Result<bool, String> {
         self.preview.poll_residency_pinned(observers, pinned)?;
         let diagnostics = self.preview.diagnostics();
-        if diagnostics.excluded_cells != 0 {
-            return Err("Streamed gameplay exceeded the world residency budget".into());
-        }
+        // Distant candidates may be excluded by the streaming budget. Gameplay
+        // only requires collision near each observer and explicitly pinned cells.
         if diagnostics.pending_loads != 0 {
             return Ok(false);
         }
+        let mut required = BTreeSet::new();
         for &position in observers {
-            if !self.preview.missing_near(position)?.is_empty() {
-                return Err("Required nearby cells exceed the residency limit".into());
-            }
+            required.extend(self.preview.missing_near(position)?);
         }
-        if pinned
-            .iter()
-            .any(|cell| !self.preview.world.cells().contains_key(cell))
-        {
-            return Ok(false);
+        required.extend(
+            pinned
+                .iter()
+                .copied()
+                .filter(|cell| !self.preview.world.cells().contains_key(cell)),
+        );
+        if !required.is_empty() {
+            let excluded: Vec<_> = required
+                .iter()
+                .filter_map(|&cell| {
+                    self.preview
+                        .world
+                        .cell_diagnostics(cell)
+                        .and_then(|diagnostic| diagnostic.exclusion)
+                        .map(|detail| (cell, detail))
+                })
+                .collect();
+            if !excluded.is_empty() {
+                return Err(format!(
+                    "Required world cells exceed the residency budget: {excluded:?}"
+                ));
+            }
+            let states: Vec<_> = required
+                .iter()
+                .map(|&cell| (cell, self.preview.world.cell_diagnostics(cell)))
+                .collect();
+            return Err(format!("Required world cells failed to load: {states:?}"));
         }
         if self.preview.dirty {
             for (&cell, scene) in self.preview.world.cells() {

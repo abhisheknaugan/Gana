@@ -12,6 +12,8 @@ pub struct TiledHeightmap<'a> {
     max: u32,
     stride: usize,
     pixels: &'a [u8],
+    float_samples: Option<&'a [f32]>,
+    source_range: [f32; 2],
 }
 
 /// One centered local field and its placement in the centered source map.
@@ -117,12 +119,62 @@ impl<'a> TiledHeightmap<'a> {
             max,
             stride,
             pixels,
+            float_samples: None,
+            source_range: range,
         };
         map.validate_samples()?;
         Ok(map)
     }
 
+    /// Borrow elevations in meters without quantizing them to integer pixels.
+    /// The range controls subsequent height remapping through `with_sampling`.
+    pub fn from_samples(
+        width: usize,
+        depth: usize,
+        spacing: f32,
+        samples: &'a [f32],
+    ) -> Result<Self, String> {
+        if width < 2
+            || depth < 2
+            || width.checked_mul(depth) != Some(samples.len())
+            || !(0.01..=1000.).contains(&spacing)
+            || samples.iter().any(|v| !v.is_finite() || v.abs() > 10000.)
+        {
+            return Err("Invalid floating-point heightmap".into());
+        }
+        let min = samples.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = samples.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let range = if min == max {
+            if min >= 9999. {
+                [min - 1., min]
+            } else {
+                [min, min + 1.]
+            }
+        } else {
+            [min, max]
+        };
+        Ok(Self {
+            width,
+            depth,
+            spacing,
+            range,
+            source_range: range,
+            max: 1,
+            stride: 1,
+            pixels: &[],
+            float_samples: Some(samples),
+        })
+    }
     fn validate_samples(&self) -> Result<(), String> {
+        if self.float_samples.is_some() {
+            if (0..self.width * self.depth).any(|i| {
+                let h = self.sample(i);
+                !h.is_finite() || h.abs() > 10000.
+            }) {
+                return Err("Invalid heightmap sample".into());
+            }
+            return Ok(());
+        }
         for index in 0..self.width * self.depth {
             let value = self.sample(index);
             if !value.is_finite() || value.abs() > 10000.0 || self.raw(index) > self.max {
@@ -170,6 +222,14 @@ impl<'a> TiledHeightmap<'a> {
     }
 
     fn sample(&self, index: usize) -> f32 {
+        if let Some(samples) = self.float_samples {
+            let value = samples[index];
+            if self.range == self.source_range {
+                return value;
+            }
+            let t = (value - self.source_range[0]) / (self.source_range[1] - self.source_range[0]);
+            return self.range[0] + (self.range[1] - self.range[0]) * t;
+        }
         self.range[0] + (self.range[1] - self.range[0]) * (self.raw(index) as f32 / self.max as f32)
     }
 
@@ -463,6 +523,20 @@ impl crate::Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn floating_samples_preserve_precision_and_remap_explicitly() {
+        let samples = [-3.125, 0., 1.25, 80.125, 2., 3.];
+        let map = TiledHeightmap::from_samples(3, 2, 2.5, &samples).unwrap();
+        let tiles = map.tiles(2).unwrap();
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].field.heights(), &[-3.125, 0., 80.125, 2.]);
+        assert_eq!(tiles[0].field.heights()[1], tiles[1].field.heights()[0]);
+        let remapped = map.with_sampling(Some(5.), Some([0., 83.25])).unwrap();
+        assert_eq!(remapped.dimensions(), (3, 2, 5.));
+        assert_eq!(remapped.tiles(3).unwrap()[0].field.heights()[0], 0.);
+        assert!(TiledHeightmap::from_samples(2, 2, 1., &[0., 1., f32::NAN, 2.]).is_err());
+        assert!(TiledHeightmap::from_samples(2, 2, 1., &[0., 1.]).is_err());
+    }
     use super::*;
 
     #[test]

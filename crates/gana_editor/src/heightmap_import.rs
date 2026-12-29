@@ -7,6 +7,7 @@ use std::{
 
 pub struct Import {
     source: Arc<[u8]>,
+    elevation: Option<Arc<gana_assets::ElevationRaster>>,
     pub name: String,
     pub dimensions: (usize, usize),
     pub options: [String; 4],
@@ -38,16 +39,30 @@ impl Import {
         let pgm = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pgm"));
-        if !png && !pgm {
-            return Err("Choose a binary PGM or grayscale PNG heightmap".into());
-        }
-        let mut bytes = gana_assets::read_heightmap_source(path, png)?;
-        if png {
-            bytes = gana_assets::png_heightmap_pgm(&bytes)?;
-        }
-        let map = TiledHeightmap::decode(&bytes)?;
-        let (width, depth, spacing) = map.dimensions();
-        let [min, max] = map.height_range();
+        let tiff = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("tif") || e.eq_ignore_ascii_case("tiff"));
+        let (bytes, elevation, width, depth, spacing, [min, max]) = if tiff {
+            let raster = Arc::new(gana_assets::ElevationRaster::open(path)?);
+            let map = raster.heightmap()?;
+            let (width, depth, spacing) = map.dimensions();
+            let range = map.height_range();
+            (Vec::new(), Some(raster), width, depth, spacing, range)
+        } else {
+            if !png && !pgm {
+                return Err(
+                    "Choose a binary PGM, grayscale PNG or projected elevation GeoTIFF".into(),
+                );
+            }
+            let mut bytes = gana_assets::read_heightmap_source(path, png)?;
+            if png {
+                bytes = gana_assets::png_heightmap_pgm(&bytes)?;
+            }
+            let map = TiledHeightmap::decode(&bytes)?;
+            let (width, depth, spacing) = map.dimensions();
+            let range = map.height_range();
+            (bytes, None, width, depth, spacing, range)
+        };
         let name: String = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -58,6 +73,7 @@ impl Import {
             .collect();
         Ok(Self {
             source: bytes.into(),
+            elevation,
             name: if name.trim().is_empty() {
                 "Terrain".into()
             } else {
@@ -131,6 +147,7 @@ impl Import {
         }
         let plan = self.plan()?;
         let source = Arc::clone(&self.source);
+        let elevation = self.elevation.clone();
         let name = self.name.clone();
         let original = scene.clone();
         let (tx, rx) = mpsc::channel();
@@ -138,8 +155,11 @@ impl Import {
             .name("terrain-import".into())
             .spawn(move || {
                 let result = (|| {
-                    let map = TiledHeightmap::decode(&source)?
-                        .with_sampling(Some(plan.spacing), Some(plan.range))?;
+                    let map = match &elevation {
+                        Some(raster) => raster.heightmap()?,
+                        None => TiledHeightmap::decode(&source)?,
+                    }
+                    .with_sampling(Some(plan.spacing), Some(plan.range))?;
                     let mut next = original.clone();
                     let ids = next.append_tiled_heightmap(&name, &map, plan.side)?;
                     Ok(Prepared {
@@ -187,6 +207,7 @@ mod tests {
         bytes.extend(0..12);
         Import {
             source: bytes.into(),
+            elevation: None,
             name: "Ground".into(),
             dimensions: (4, 3),
             options: ["3".into(), "2".into(), "-10".into(), "10".into()],
@@ -214,6 +235,20 @@ mod tests {
         assert!(scene.terrains.is_empty());
     }
 
+    #[test]
+    fn projected_geotiff_import_preserves_elevations() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets/elevation-test.tif");
+        let mut import = Import::open(&path).unwrap();
+        assert_eq!(import.dimensions, (2, 2));
+        assert_eq!(import.plan().unwrap().spacing, 2.5);
+        import.start(&Scene::default()).unwrap();
+        let prepared = import.task.take().unwrap().recv().unwrap().unwrap();
+        assert_eq!(
+            prepared.scene.terrains[0].field.heights(),
+            &[-3., 0., 1.25, 80.125]
+        );
+    }
     #[test]
     fn invalid_options_do_not_start_import() {
         let mut import = fixture();

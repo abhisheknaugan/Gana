@@ -43,7 +43,7 @@ Read this with the [placement plan](editor-placement-plan.md), [source inventory
 
 The [heightfield implementation](../crates/gana_core/src/terrain.rs) limits each field to 257 samples per side. The [editor creation action](../crates/gana_editor/src/editor.rs) creates a 33 × 33 field. The [layer bake](../crates/gana_core/src/terrain_maps.rs) uses 256 × 256 output in this baseline. These are independent dimensions.
 
-The [tiled heightmap implementation](../crates/gana_core/src/terrain_pgm.rs) and [terrain import command line](../crates/gana_assets/src/bin/gana_terrain_import.rs) support splitting larger heightmaps subject to tile and input limits. The editor's [heightmap import](../crates/gana_editor/src/windows.rs) uses the single-field decoder. A 512 × 512 source is therefore a candidate for tiled import, not a supported single-field creation preset. A proposed form must validate the input and show the tile grid, spacing and resulting workload before applying.
+The [tiled heightmap implementation](../crates/gana_core/src/terrain_pgm.rs) and [terrain import command line](../crates/gana_assets/src/bin/gana_terrain_import.rs) support splitting larger heightmaps subject to tile and input limits. The editor's [heightmap import](../crates/gana_editor/src/heightmap_import.rs) also supports tiled imports, including supported projected GeoTIFF rasters. A 512 � 512 source can be imported as tiles. The import form previews the tile layout and spacing before applying.
 
 For example, a 512 × 512 source with a maximum tile side of 257 needs a 2 × 2 grid. The shared border samples leave the final tile on each axis with 256 samples. The UI should preview this layout before import.
 
