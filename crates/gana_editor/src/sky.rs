@@ -170,6 +170,67 @@ pub fn shutdown() {
         }
     });
 }
+
+/// Compare the fallback display path with the HDR compositor on the active GL device.
+pub fn tone_mapping_smoke() -> Result<(), String> {
+    const SIZE: i32 = 64;
+    let camera = Camera::default();
+    let (_, _, forward) = camera.basis();
+    let points = [(32, 32), (12, 45), (48, 20)];
+    let read = || {
+        points.map(|(x, y)| {
+            let mut pixel = [0u8; 4];
+            unsafe { glReadPixels(x, y, 1, 1, 0x1908, 0x1401, pixel.as_mut_ptr().cast()) };
+            pixel
+        })
+    };
+    for exposure in [-3., 0., 2.] {
+        for cloud_coverage in [0., 0.7] {
+            let light = SceneLighting {
+                direction: forward.array(),
+                exposure,
+                cloud_coverage,
+                ..SceneLighting::default()
+            };
+            unsafe {
+                glViewport(0, 0, SIZE, SIZE);
+                glDisable(0x0c11);
+                glDisable(0x0be2);
+            }
+            if !draw(camera, SIZE, SIZE, light, false) {
+                return Err("Sky shader unavailable".into());
+            }
+            let direct = read();
+            if !crate::bloom::begin(SIZE, SIZE, false, false) {
+                return Err("HDR target unavailable for sky comparison".into());
+            }
+            if !draw(camera, SIZE, SIZE, light, true) {
+                return Err("Linear sky shader unavailable".into());
+            }
+            crate::bloom::finish(
+                0,
+                0,
+                SIZE,
+                SIZE,
+                gana_core::PostProcessing {
+                    bloom: false,
+                    ..Default::default()
+                },
+                [0.; 2],
+            );
+            let hdr = read();
+            for (a, b) in direct.iter().zip(hdr.iter()) {
+                if a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 3) {
+                    return Err(format!(
+                        "Sky tone mapping mismatch at exposure {exposure}: {a:?} versus {b:?}"
+                    ));
+                }
+            }
+        }
+    }
+    println!("Sky direct and HDR tone mapping agree within 3 levels across 18 samples");
+    Ok(())
+}
 /// Synchronous diagnostic only. This includes driver submission and GPU completion.
 pub fn measure(camera: Camera, width: i32, height: i32, light: SceneLighting) -> Option<[f64; 3]> {
     if width < 1 || height < 1 {

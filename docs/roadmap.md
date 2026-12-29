@@ -1,5 +1,9 @@
 # Development roadmap
 
+Direct and HDR sky rendering now share the same highlight compression.
+The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers exposure
+and cloud settings. Full image parity remains open under R05.
+
 Water wave rendering now follows simulation time in the Windows player. Depth, shoreline interaction and representative qualification remain open. See the [water evidence](engineering-evidence/sky-water-rendering.md).
 
 Runtime directional shadows use three distance cascades with independent tile refresh. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) tracks GPU cost and visual qualification still required.

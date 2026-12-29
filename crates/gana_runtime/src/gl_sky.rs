@@ -61,7 +61,14 @@ void main() {
     float disk=1.0-smoothstep(0.008,0.010,angle);
     color+=vec3(1.0,0.83,0.57)*(disk*2.5+0.30*exp(-angle*40.0));
     color*=exposure;
-    if(linearOutput<0.5) color=encode(clamp(color,0.0,1.0));
+    if(linearOutput<0.5) {
+        float peak=max(color.r,max(color.g,color.b));
+        if(peak>0.8) {
+            float mapped=0.8+0.2*(1.0-exp(-(peak-0.8)/0.2));
+            color*=mapped/peak;
+        }
+        color=encode(clamp(color,0.0,1.0));
+    }
     gl_FragColor=vec4(color,1.0);
 }"#;
 
