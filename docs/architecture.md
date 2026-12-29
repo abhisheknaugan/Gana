@@ -3961,3 +3961,12 @@ distance scans with 200 bounded no-op sculpt calls. The scans took 401 to
 406 ms and the bounded calls took 0.25 to 0.27 ms across three runs. This
 isolates traversal and does not measure mesh generation, copying on edits or
 seam validation.
+
+Terrain and deformed meshes can be constructed with vertex normals directly.
+When every vertex has a normal, construction skips the temporary face-normal
+array. Face shading remains available and meshes with missing normals retain
+the face-normal fallback. A synthetic Windows debug test on a flat 512 by 512
+grid measured 127.5 ms for the previous construction path and 108.7 ms for
+direct construction. The previous path temporarily allocated 6,266,904 bytes
+for face normals. This measures mesh construction only, excluding terrain
+sampling, surface baking, asset hashing and GPU upload.

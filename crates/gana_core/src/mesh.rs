@@ -88,8 +88,7 @@ impl Mesh {
         if positions.len() != self.vertices.len() || normals.len() != positions.len() {
             return Err("Deformed mesh vertex count mismatch".into());
         }
-        let mut result =
-            Self::new(positions, self.triangles.clone())?.with_vertex_normals(normals)?;
+        let mut result = Self::new_with_vertex_normals(positions, self.triangles.clone(), normals)?;
         result.materials = self.materials.clone();
         result.triangle_materials = self.triangle_materials.clone();
         result.used_material_slots = self.used_material_slots.clone();
@@ -103,6 +102,24 @@ impl Mesh {
     }
 
     pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
+        Self::build(vertices, triangles, None)
+    }
+
+    /// Construct a mesh with supplied vertex normals without allocating face normals
+    /// when every vertex has a normal. Zero entries retain the face-normal fallback.
+    pub fn new_with_vertex_normals(
+        vertices: Vec<[f32; 3]>,
+        triangles: Vec<[u32; 3]>,
+        normals: Vec<[f32; 3]>,
+    ) -> Result<Self, String> {
+        Self::build(vertices, triangles, Some(normals))
+    }
+
+    fn build(
+        vertices: Vec<[f32; 3]>,
+        triangles: Vec<[u32; 3]>,
+        normals: Option<Vec<[f32; 3]>>,
+    ) -> Result<Self, String> {
         if vertices.is_empty() || triangles.is_empty() || u32::try_from(vertices.len()).is_err() {
             return Err("Mesh is empty or exceeds the 32-bit vertex index range".into());
         }
@@ -121,30 +138,37 @@ impl Mesh {
                 bounds[1][a] = bounds[1][a].max(v[a]);
             }
         }
-        let (shades, face_normals) = triangles
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.map(|i| vertices[i as usize]);
-                let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
-                let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
-                let n = [
-                    u[1] * v[2] - u[2] * v[1],
-                    u[2] * v[0] - u[0] * v[2],
-                    u[0] * v[1] - u[1] * v[0],
-                ];
-                let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
-                if length.is_finite() && length > 1e-10 {
-                    (
-                        (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length)
-                            .clamp(0.2, 0.85),
-                        n.map(|v| v / length),
-                    )
-                } else {
-                    (0.48, [0., 1., 0.])
+        let needs_faces = normals.as_ref().is_none_or(|n| n.contains(&[0.; 3]));
+        let mut shades = Vec::with_capacity(triangles.len());
+        let mut face_normals = if needs_faces {
+            Vec::with_capacity(triangles.len())
+        } else {
+            Vec::new()
+        };
+        for t in &triangles {
+            let [a, b, c] = t.map(|i| vertices[i as usize]);
+            let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
+            let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
+            let shade = if length.is_finite() && length > 1e-10 {
+                if needs_faces {
+                    face_normals.push(n.map(|v| v / length));
                 }
-            })
-            .unzip();
-        Ok(Self {
+                (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length).clamp(0.2, 0.85)
+            } else {
+                if needs_faces {
+                    face_normals.push([0., 1., 0.]);
+                }
+                0.48
+            };
+            shades.push(shade);
+        }
+        let mesh = Self {
             vertices,
             triangles,
             bounds,
@@ -160,7 +184,11 @@ impl Mesh {
             normal_textures: Vec::new(),
             metallic_roughness_textures: Vec::new(),
             surface_textures: Vec::new(),
-        })
+        };
+        match normals {
+            Some(normals) => mesh.with_vertex_normals(normals),
+            None => Ok(mesh),
+        }
     }
     pub fn with_materials(
         mut self,
@@ -706,6 +734,61 @@ mod tests {
             .with_vertex_normals(vec![[0., 0., 1.], [0.; 3], [0., 0., 1.]])
             .unwrap();
         assert_eq!(mixed.face_normals(), &[[0., 0., 1.]]);
+    }
+
+    #[test]
+    fn construction_with_normals_matches_existing_mesh_path() {
+        let vertices = vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]];
+        let triangles = vec![[0, 2, 1], [0, 0, 0]];
+        for normals in [
+            vec![[0., 1., 0.]; 3],
+            vec![[0., 1., 0.], [0.; 3], [0., 1., 0.]],
+            vec![[0.; 3]; 3],
+        ] {
+            let expected = Mesh::new(vertices.clone(), triangles.clone())
+                .unwrap()
+                .with_vertex_normals(normals.clone())
+                .unwrap();
+            let actual =
+                Mesh::new_with_vertex_normals(vertices.clone(), triangles.clone(), normals)
+                    .unwrap();
+            assert_eq!(actual, expected);
+        }
+        assert!(
+            Mesh::new_with_vertex_normals(vertices.clone(), triangles.clone(), vec![]).is_err()
+        );
+        assert!(Mesh::new_with_vertex_normals(vertices, triangles, vec![[2., 0., 0.]; 3]).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic smooth mesh construction benchmark"]
+    fn benchmark_smooth_mesh_construction() {
+        use std::{hint::black_box, time::Instant};
+        let width = 512usize;
+        let vertices: Vec<_> = (0..width * width)
+            .map(|i| [(i % width) as f32, 0., (i / width) as f32])
+            .collect();
+        let mut triangles = Vec::new();
+        for z in 0..width - 1 {
+            for x in 0..width - 1 {
+                let a = (z * width + x) as u32;
+                let c = a + width as u32;
+                triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
+            }
+        }
+        let normals = vec![[0., 1., 0.]; vertices.len()];
+        let old_inputs = (vertices.clone(), triangles.clone(), normals.clone());
+        let start = Instant::now();
+        let old = Mesh::new(old_inputs.0, old_inputs.1)
+            .unwrap()
+            .with_vertex_normals(old_inputs.2)
+            .unwrap();
+        let old_time = start.elapsed();
+        let start = Instant::now();
+        let new = Mesh::new_with_vertex_normals(vertices, triangles, normals).unwrap();
+        let new_time = start.elapsed();
+        assert_eq!(black_box(&old), black_box(&new));
+        eprintln!("512 by 512 grid, debug build: previous {old_time:?}, direct {new_time:?}; previous temporary face normals {} bytes", 2 * (width - 1) * (width - 1) * std::mem::size_of::<[f32; 3]>());
     }
     #[test]
     fn validates_and_deduplicates_meshes() {

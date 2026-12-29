@@ -930,7 +930,7 @@ impl HeightField {
                 triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
             }
         }
-        let mesh = Mesh::new(vertices, triangles)?.with_vertex_normals(normals)?;
+        let mesh = Mesh::new_with_vertex_normals(vertices, triangles, normals)?;
         let surface = TerrainSurface::new(self)?;
         if surface.materials.is_empty() {
             return Ok(mesh);

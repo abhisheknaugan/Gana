@@ -1494,3 +1494,7 @@ preserve the grid. T01 qualification remains open.
 
 Terrain brushes now restrict sample traversal to their intersecting grid
 intervals. T01 and T04 representative editing qualification remains open.
+
+Terrain mesh construction skips temporary face normals when vertex normals
+are supplied. Full terrain editing and GPU upload costs still require
+representative qualification under T01 and T04.
