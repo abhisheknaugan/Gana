@@ -20,10 +20,9 @@ ordinary local normals until the geometry is repaired. Rotated, scaled,
 parented and vertically offset terrain remains outside this aligned seam path.
 
 Shared-border analysis and runtime seam groups no longer reject selections above
-256 tiles. A balanced bounds tree finds touching tiles, including corners, and
+256 tiles. A spatial bounds tree finds touching tiles, including corners, and
 group discovery walks the resulting adjacency lists. The resumable baker validates
-and processes touching pairs. Bounds-tree construction still runs when alignment
-finishes, so large selections need frame-time qualification.
+and processes touching pairs. Large selections still need frame-time qualification.
 
 The core test `large_terrain_selection_discovers_only_touching_pairs` exercises
 289 tiles and compares incremental and synchronous normals. The runtime test
@@ -68,12 +67,14 @@ and memory qualification. Visual qualification remains open.
 
 Incremental alignment now also budgets touching-pair queries by source tile.
 Both editor and runtime use this path. Pair order matches the synchronous
-reference, including overlapping bounds. The bounds tree is still built in
-one operation and a single dense tile query can exceed the intended time budget.
-The tree uses median partitioning instead of sorting every subtree.
+reference, including overlapping bounds. Tree construction also advances one
+tile at a time using a compressed spatial radix tree. Coincident centers use
+tile indices to distinguish keys. A single dense tile query can still exceed
+the intended time budget.
 
 On Windows debug, a synthetic 4,096-tile grid with 64 queries per step measured
-5.206 ms for tree construction, 158.1 us p95 per query step and 192.2 us peak.
+3.141 ms total tree construction, 60.3 us p95 per build step and 68.1 us peak.
+Query steps measured 184.1 us p95 and 205.4 us peak.
 This measures CPU search only. Reproduce with
 `cargo test -p gana_core benchmark_budgeted_pair_search --lib -- --ignored --nocapture`.
 

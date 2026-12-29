@@ -137,7 +137,7 @@ impl TerrainSeamSetup {
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::with_count(count)),
             pair_search: None,
-            pair_tiles: count,
+            pair_tiles: count * 2,
         })
     }
 
@@ -175,7 +175,7 @@ impl TerrainSeamSetup {
             finalizer: None,
             alignment: Some(alignment::AlignmentWork::new(selected)),
             pair_search: None,
-            pair_tiles: selected.len(),
+            pair_tiles: selected.len() * 2,
         })
     }
 
@@ -183,8 +183,8 @@ impl TerrainSeamSetup {
         self.alignment.as_ref().map_or(0, |work| work.remaining()) + self.pair_tiles
     }
 
-    /// Validate placements, align tiles and query touching pairs in at most
-    /// `budget` tile operations. Building the bounds tree is a separate cost.
+    /// Validate placements, align tiles, build the bounds tree and query pairs
+    /// in at most `budget` tile operations.
     pub fn alignment_step(&mut self, budget: usize) -> Result<bool, String> {
         let mut budget = budget;
         if let Some(work) = &mut self.alignment {
@@ -779,7 +779,7 @@ mod tests {
             .collect();
         for budget in [1, 5, usize::MAX] {
             let mut setup = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
-            assert_eq!(setup.remaining_alignment_tiles(), ids.len() * 3);
+            assert_eq!(setup.remaining_alignment_tiles(), ids.len() * 4);
             assert!(!setup.alignment_step(0).unwrap());
             assert!(setup.step(1).is_err());
             while setup.remaining_alignment_tiles() != 0 {
@@ -801,7 +801,7 @@ mod tests {
             .is_err());
         let mut pending_pairs = TerrainSeamSetup::begin_from_assets(&selected).unwrap();
         assert!(!pending_pairs.alignment_step(ids.len() * 2).unwrap());
-        assert_eq!(pending_pairs.remaining_alignment_tiles(), ids.len());
+        assert_eq!(pending_pairs.remaining_alignment_tiles(), ids.len() * 2);
         assert!(pending_pairs.step(1).is_err());
         assert!(pending_pairs.finalize_step(1).is_err());
         assert!(pending_pairs.finish().is_err());

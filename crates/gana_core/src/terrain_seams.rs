@@ -115,61 +115,126 @@ fn intersects(a: TileBounds, b: TileBounds) -> bool {
     (0..2).all(|axis| a.0[axis] <= b.1[axis] && b.0[axis] <= a.1[axis])
 }
 
-// A balanced bounds tree avoids comparing every pair in large terrain grids.
-struct BoundsNode {
-    bounds: TileBounds,
-    children: Option<Box<[BoundsNode; 2]>>,
-    tile: usize,
+// A compressed spatial radix tree can be built one tile at a time. Its depth
+// is bounded by the key width, including for coincident tile centers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SpatialKey {
+    center: u128,
+    index: usize,
 }
 
-impl BoundsNode {
-    fn build(bounds: &[TileBounds], indices: &mut [usize]) -> Self {
-        let mut extent = bounds[indices[0]];
-        for &index in &indices[1..] {
-            for axis in 0..2 {
-                extent.0[axis] = extent.0[axis].min(bounds[index].0[axis]);
-                extent.1[axis] = extent.1[axis].max(bounds[index].1[axis]);
-            }
-        }
-        if indices.len() == 1 {
-            return Self {
-                bounds: extent,
-                children: None,
-                tile: indices[0],
-            };
-        }
-        let axis = usize::from(
-            i128::from(extent.1[1]) - i128::from(extent.0[1])
-                > i128::from(extent.1[0]) - i128::from(extent.0[0]),
-        );
-        let midpoint = indices.len() / 2;
-        indices.select_nth_unstable_by_key(midpoint, |&i| {
-            (
-                i128::from(bounds[i].0[axis]) + i128::from(bounds[i].1[axis]),
-                i,
-            )
+impl SpatialKey {
+    fn new(bounds: TileBounds, index: usize) -> Self {
+        let center: [u64; 2] = std::array::from_fn(|axis| {
+            let midpoint = (i128::from(bounds.0[axis]) + i128::from(bounds.1[axis])).div_euclid(2);
+            (midpoint as i64 as u64) ^ (1 << 63)
         });
-        let (left, right) = indices.split_at_mut(midpoint);
+        fn spread(value: u64) -> u128 {
+            let mut x = u128::from(value);
+            x = (x | (x << 32)) & 0x00000000ffffffff00000000ffffffff;
+            x = (x | (x << 16)) & 0x0000ffff0000ffff0000ffff0000ffff;
+            x = (x | (x << 8)) & 0x00ff00ff00ff00ff00ff00ff00ff00ff;
+            x = (x | (x << 4)) & 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f;
+            x = (x | (x << 2)) & 0x33333333333333333333333333333333;
+            (x | (x << 1)) & 0x55555555555555555555555555555555
+        }
+        let spatial = spread(center[0]) | (spread(center[1]) << 1);
         Self {
-            bounds: extent,
-            children: Some(Box::new([
-                Self::build(bounds, left),
-                Self::build(bounds, right),
-            ])),
-            tile: usize::MAX,
+            center: spatial,
+            index,
         }
     }
 
-    fn query(&self, bounds: TileBounds, index: usize, pairs: &mut Vec<[usize; 2]>) {
-        if !intersects(self.bounds, bounds) {
+    fn differing_bit(self, other: Self) -> Option<u32> {
+        let spatial = self.center ^ other.center;
+        if spatial != 0 {
+            Some(usize::BITS + 127 - spatial.leading_zeros())
+        } else {
+            let index = self.index ^ other.index;
+            (index != 0).then(|| usize::BITS - 1 - index.leading_zeros())
+        }
+    }
+
+    fn bit(self, bit: u32) -> usize {
+        if bit >= usize::BITS {
+            ((self.center >> (bit - usize::BITS)) & 1) as usize
+        } else {
+            (self.index >> bit) & 1
+        }
+    }
+}
+
+struct BoundsNode {
+    bounds: TileBounds,
+    key: SpatialKey,
+    branch: Option<(u32, [usize; 2])>,
+}
+
+struct BoundsTree {
+    nodes: Vec<BoundsNode>,
+    root: Option<usize>,
+}
+
+impl BoundsTree {
+    fn insert(&mut self, bounds: TileBounds, index: usize) {
+        let key = SpatialKey::new(bounds, index);
+        let leaf = self.nodes.len();
+        self.nodes.push(BoundsNode {
+            bounds,
+            key,
+            branch: None,
+        });
+        self.root = Some(match self.root {
+            None => leaf,
+            Some(root) => self.insert_at(root, leaf),
+        });
+    }
+
+    fn insert_at(&mut self, node: usize, leaf: usize) -> usize {
+        let key = self.nodes[leaf].key;
+        let difference = key.differing_bit(self.nodes[node].key).unwrap();
+        if let Some((bit, mut children)) = self.nodes[node].branch {
+            if difference <= bit {
+                let side = key.bit(bit);
+                children[side] = self.insert_at(children[side], leaf);
+                self.nodes[node].branch = Some((bit, children));
+                self.nodes[node].bounds = Self::union(
+                    self.nodes[children[0]].bounds,
+                    self.nodes[children[1]].bounds,
+                );
+                return node;
+            }
+        }
+        let side = key.bit(difference);
+        let mut children = [node; 2];
+        children[side] = leaf;
+        let parent = self.nodes.len();
+        self.nodes.push(BoundsNode {
+            bounds: Self::union(self.nodes[node].bounds, self.nodes[leaf].bounds),
+            key: self.nodes[node].key,
+            branch: Some((difference, children)),
+        });
+        parent
+    }
+
+    fn union(a: TileBounds, b: TileBounds) -> TileBounds {
+        (
+            std::array::from_fn(|i| a.0[i].min(b.0[i])),
+            std::array::from_fn(|i| a.1[i].max(b.1[i])),
+        )
+    }
+
+    fn query_at(&self, node: usize, bounds: TileBounds, index: usize, pairs: &mut Vec<[usize; 2]>) {
+        let node = &self.nodes[node];
+        if !intersects(node.bounds, bounds) {
             return;
         }
-        if let Some(children) = &self.children {
-            for child in children.iter() {
-                child.query(bounds, index, pairs);
+        if let Some((_, children)) = node.branch {
+            for child in children {
+                self.query_at(child, bounds, index, pairs);
             }
-        } else if self.tile > index {
-            pairs.push([index, self.tile]);
+        } else if node.key.index > index {
+            pairs.push([index, node.key.index]);
         }
     }
 }
@@ -184,31 +249,42 @@ fn touching_pairs(bounds: &[TileBounds]) -> Vec<[usize; 2]> {
 /// Query one tile at a time against a shared bounds tree. Each tile's output
 /// is sorted before appending the next tile, preserving lexicographic order.
 struct TouchingPairsWork {
-    tree: Option<BoundsNode>,
+    tree: BoundsTree,
+    built: usize,
     next: usize,
 }
 
 impl TouchingPairsWork {
     fn new(bounds: &[TileBounds]) -> Self {
-        let tree = if bounds.is_empty() {
-            None
-        } else {
-            let mut indices: Vec<_> = (0..bounds.len()).collect();
-            Some(BoundsNode::build(bounds, &mut indices))
-        };
-        Self { tree, next: 0 }
+        Self {
+            tree: BoundsTree {
+                nodes: Vec::with_capacity(bounds.len().saturating_mul(2).saturating_sub(1)),
+                root: None,
+            },
+            built: 0,
+            next: 0,
+        }
     }
 
     fn remaining(&self, bounds: &[TileBounds]) -> usize {
-        bounds.len() - self.next
+        (bounds.len() - self.built) + (bounds.len() - self.next)
     }
 
     fn step(&mut self, bounds: &[TileBounds], budget: usize, pairs: &mut Vec<[usize; 2]>) -> bool {
+        let build_end = self.built + budget.min(bounds.len() - self.built);
+        for (index, &tile) in bounds.iter().enumerate().take(build_end).skip(self.built) {
+            self.tree.insert(tile, index);
+        }
+        let budget = budget - (build_end - self.built);
+        self.built = build_end;
+        if self.built != bounds.len() {
+            return false;
+        }
         let end = self.next + budget.min(self.remaining(bounds));
-        if let Some(tree) = &self.tree {
+        if let Some(root) = self.tree.root {
             for (index, &tile) in bounds.iter().enumerate().take(end).skip(self.next) {
                 let start = pairs.len();
-                tree.query(tile, index, pairs);
+                self.tree.query_at(root, tile, index, pairs);
                 pairs[start..].sort_unstable();
             }
         }
@@ -670,6 +746,21 @@ mod tests {
     }
 
     #[test]
+    fn spatial_tree_handles_coincident_centers_and_extreme_coordinates() {
+        let mut bounds: Vec<_> = (0..64).map(|i| ([-i, -i], [i, i])).collect();
+        bounds.extend([
+            ([i64::MIN, i64::MIN], [i64::MIN + 2, i64::MIN + 2]),
+            ([i64::MAX - 2, i64::MAX - 2], [i64::MAX, i64::MAX]),
+            ([i64::MIN, -1], [i64::MAX, 1]),
+        ]);
+        bounds.reverse();
+        let mut search = TouchingPairsWork::new(&bounds);
+        let mut pairs = Vec::new();
+        while !search.step(&bounds, 3, &mut pairs) {}
+        assert_eq!(pairs, reference_touching_pairs(&bounds));
+    }
+
+    #[test]
     #[ignore = "synthetic terrain pair scheduling benchmark"]
     fn benchmark_budgeted_pair_search() {
         use std::time::Instant;
@@ -678,8 +769,14 @@ mod tests {
             .collect();
         let start = Instant::now();
         let mut search = TouchingPairsWork::new(&bounds);
-        let build = start.elapsed();
         let mut pairs = Vec::new();
+        let mut build_steps = Vec::new();
+        while search.built != bounds.len() {
+            let step = Instant::now();
+            assert!(!search.step(&bounds, 64, &mut pairs));
+            build_steps.push(step.elapsed());
+        }
+        let build = start.elapsed();
         let mut steps = Vec::new();
         loop {
             let start = Instant::now();
@@ -691,8 +788,11 @@ mod tests {
         }
         assert_eq!(pairs, touching_pairs(&bounds));
         steps.sort_unstable();
+        build_steps.sort_unstable();
         eprintln!(
-            "4096 tiles, 64 queries per step, tree={build:?}, p95={:?}, peak={:?}",
+            "4096 tiles, 64 tiles per step, build={build:?}, build p95={:?}, peak={:?}, query p95={:?}, peak={:?}",
+            build_steps[build_steps.len() * 95 / 100],
+            build_steps.last().unwrap(),
             steps[steps.len() * 95 / 100],
             steps.last().unwrap()
         );
