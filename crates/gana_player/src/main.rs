@@ -13,6 +13,8 @@ mod pass_timer;
 #[cfg(windows)]
 mod reflection_probe;
 #[cfg(windows)]
+mod scene_passes;
+#[cfg(windows)]
 mod shadows;
 #[cfg(windows)]
 mod streamed_virtual_textures;

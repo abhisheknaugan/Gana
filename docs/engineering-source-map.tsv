@@ -200,6 +200,7 @@ crates/gana_player/src/overlay.rs	interface
 crates/gana_player/src/particles.rs	effects
 crates/gana_player/src/pass_timer.rs	runtime
 crates/gana_player/src/reflection_probe.rs	runtime
+crates/gana_player/src/scene_passes.rs	runtime
 crates/gana_player/src/shadows.rs	render
 crates/gana_player/src/streamed_hlod.rs	world
 crates/gana_player/src/streamed_virtual_textures.rs	world

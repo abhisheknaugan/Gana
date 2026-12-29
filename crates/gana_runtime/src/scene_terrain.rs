@@ -851,6 +851,8 @@ impl SceneTerrain {
                     .filter(|a| needed.contains(&a.id))
                     .cloned()
                     .collect(),
+                lighting: scene.lighting,
+                water_waves: scene.water_waves.clone(),
                 ..Scene::default()
             }
         } else {
@@ -2271,6 +2273,44 @@ mod tests {
             .flat_map(|b| b.instances.iter().map(|i| i.object))
             .collect();
         assert_eq!(objects, vec![4, 3]);
+    }
+
+    #[test]
+    fn render_snapshots_keep_water_metadata_without_copying_the_binding_catalog() {
+        let mut scene = scene();
+        scene.water_waves = gana_core::WaterWaves::new(vec![gana_core::WaterWave {
+            direction: [1., 0.],
+            amplitude: 0.1,
+            wavelength: 2.,
+            speed: 1.,
+            phase: 0.,
+        }])
+        .unwrap();
+        scene
+            .virtual_texture_bindings
+            .push(gana_core::VirtualTextureBinding {
+                mesh: scene.assets[0].id,
+                material: 0,
+                channel: gana_core::MaterialTextureChannel::BaseColor,
+                manifest: "textures/ground.gvt".into(),
+            });
+        let view = WorldTerrainView {
+            camera: [0.; 3],
+            view_projection: [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            radius: 30.,
+            lod: view(),
+            max_new_chunks: 16,
+            max_instances: 8,
+        };
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let frame = terrain
+            .prepare_world_render(&mut RenderBatcher::default(), &scene, view)
+            .unwrap();
+        assert!(frame.scene.virtual_texture_bindings.is_empty());
+        assert_eq!(frame.scene.water_waves, scene.water_waves);
+        assert_eq!(frame.scene.lighting, scene.lighting);
     }
 
     #[test]

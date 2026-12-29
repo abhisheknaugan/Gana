@@ -837,7 +837,7 @@ fn run_inner(
                     worker.cancel()?;
                 }
             }
-            let mut virtual_frame = gana_runtime::GlVirtualTextureFrame::default();
+            let virtual_frame;
             if let Some(PreparedHlod {
                 scene,
                 tree,
@@ -857,38 +857,23 @@ fn run_inner(
                 if smoke && !selection.proxies.is_empty() {
                     smoke_hlod_selected = true;
                 }
-                if let Some(virtual_textures) = &mut virtual_textures {
-                    let (_, _, streaming) = renderer.render_world_virtual(
-                        scene,
-                        &mut terrain,
-                        gana_runtime::GlVirtualWorldView {
-                            terrain: view,
-                            material: &frame,
-                            selection: Some(&selection),
-                            viewport: Some([width as u32, height as u32]),
-                        },
-                        &mut gana_runtime::GlWorldVirtualBindings {
-                            textures: &mut textures,
-                            virtual_textures,
-                        },
-                        &program,
-                        |_| true,
-                    )?;
-                    virtual_pages_uploaded += streaming.uploaded;
-                    virtual_frame = streaming;
-                } else {
-                    renderer.render_world_hlod(
-                        scene,
-                        &mut terrain,
-                        gana_runtime::GlHlodWorldView {
-                            terrain: view,
-                            selection: &selection,
-                            material: &frame,
-                        },
-                        &mut textures,
-                        &program,
-                    )?;
-                }
+                virtual_frame = crate::scene_passes::present(
+                    &mut renderer,
+                    scene,
+                    &mut terrain,
+                    gana_runtime::GlVirtualWorldView {
+                        terrain: view,
+                        material: &frame,
+                        selection: Some(&selection),
+                        viewport: Some([width as u32, height as u32]),
+                    },
+                    &mut textures,
+                    virtual_textures.as_mut(),
+                    &program,
+                    camera.forward(),
+                    |_| true,
+                )?;
+                virtual_pages_uploaded += virtual_frame.uploaded;
                 if smoke && !distant_objects.is_empty() {
                     let frustum =
                         gana_runtime::ViewFrustum::from_view_projection(view.view_projection)?;
@@ -909,80 +894,41 @@ fn run_inner(
                 }
             } else if let Some(tree) = hlod.as_mut().filter(|_| session.graph_state().is_none()) {
                 let selection = tree.select(position)?;
-                if let Some(virtual_textures) = &mut virtual_textures {
-                    let (_, _, streaming) = renderer.render_world_virtual(
-                        session.scene(),
-                        &mut terrain,
-                        gana_runtime::GlVirtualWorldView {
-                            terrain: view,
-                            material: &frame,
-                            selection: Some(&selection),
-                            viewport: Some([width as u32, height as u32]),
-                        },
-                        &mut gana_runtime::GlWorldVirtualBindings {
-                            textures: &mut textures,
-                            virtual_textures,
-                        },
-                        &program,
-                        |_| true,
-                    )?;
-                    virtual_pages_uploaded += streaming.uploaded;
-                    virtual_frame = streaming;
-                } else {
-                    renderer.render_world_hlod(
-                        session.scene(),
-                        &mut terrain,
-                        gana_runtime::GlHlodWorldView {
-                            terrain: view,
-                            selection: &selection,
-                            material: &frame,
-                        },
-                        &mut textures,
-                        &program,
-                    )?;
-                }
+                virtual_frame = crate::scene_passes::present(
+                    &mut renderer,
+                    session.scene(),
+                    &mut terrain,
+                    gana_runtime::GlVirtualWorldView {
+                        terrain: view,
+                        material: &frame,
+                        selection: Some(&selection),
+                        viewport: Some([width as u32, height as u32]),
+                    },
+                    &mut textures,
+                    virtual_textures.as_mut(),
+                    &program,
+                    camera.forward(),
+                    |_| true,
+                )?;
+                virtual_pages_uploaded += virtual_frame.uploaded;
             } else {
-                if let Some(virtual_textures) = &mut virtual_textures {
-                    let (_, _, streaming) = renderer.render_world_virtual(
-                        session.scene(),
-                        &mut terrain,
-                        gana_runtime::GlVirtualWorldView {
-                            terrain: view,
-                            material: &frame,
-                            selection: None,
-                            viewport: Some([width as u32, height as u32]),
-                        },
-                        &mut gana_runtime::GlWorldVirtualBindings {
-                            textures: &mut textures,
-                            virtual_textures,
-                        },
-                        &program,
-                        |id| session.object_visible(id),
-                    )?;
-                    virtual_pages_uploaded += streaming.uploaded;
-                    virtual_frame = streaming;
-                } else if session.graph_state().is_some() {
-                    renderer.render_world_filtered(
-                        session.scene(),
-                        &mut terrain,
-                        gana_runtime::GlWorldView {
-                            terrain: view,
-                            material: &frame,
-                        },
-                        &mut textures,
-                        &program,
-                        |id| session.object_visible(id),
-                    )?;
-                } else {
-                    renderer.render_world(
-                        session.scene(),
-                        &mut terrain,
-                        view,
-                        &mut textures,
-                        &program,
-                        &frame,
-                    )?;
-                }
+                virtual_frame = crate::scene_passes::present(
+                    &mut renderer,
+                    session.scene(),
+                    &mut terrain,
+                    gana_runtime::GlVirtualWorldView {
+                        terrain: view,
+                        material: &frame,
+                        selection: None,
+                        viewport: Some([width as u32, height as u32]),
+                    },
+                    &mut textures,
+                    virtual_textures.as_mut(),
+                    &program,
+                    camera.forward(),
+                    |id| session.object_visible(id),
+                )?;
+                virtual_pages_uploaded += virtual_frame.uploaded;
             }
             if let (Some(profile), Some(textures)) = (&mut profile, &virtual_textures) {
                 profile.record_virtual_textures(virtual_frame, textures.memory());

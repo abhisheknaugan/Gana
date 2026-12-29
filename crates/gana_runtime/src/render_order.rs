@@ -296,6 +296,58 @@ mod tests {
     }
 
     #[test]
+    fn water_is_transparent_unless_explicitly_overridden() {
+        let asset = MeshAsset::new("Water".into(), gana_core::water_mesh().unwrap()).unwrap();
+        let id = asset.id;
+        assert_eq!(id, gana_core::water_mesh_id());
+        let object = SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: Some(Material::default()),
+            name: "Water".into(),
+            transform: Transform::default(),
+        };
+        assert!(!is_transparent_object(&object, Some(&asset)));
+        assert!(!transparent_range(
+            id,
+            &asset.mesh,
+            Some(0),
+            object.material
+        ));
+        let mut scene = Scene::default();
+        scene.add_asset(asset).unwrap();
+        let plan = plan_render_passes(
+            &scene,
+            vec![RenderBatch {
+                mesh: id,
+                material: object.material,
+                mirrored: false,
+                instances: vec![RenderInstance {
+                    object: 1,
+                    world: Affine::default(),
+                }],
+            }],
+            [0.; 3],
+            [0., 0., 1.],
+        )
+        .unwrap();
+        assert_eq!(plan.opaque.len(), 1);
+        assert!(plan.transparent.is_empty());
+        let object = SceneObject {
+            material: None,
+            ..object
+        };
+        assert!(is_transparent_object(&object, None));
+        assert!(transparent_range(
+            id,
+            &scene.asset(id).unwrap().mesh,
+            Some(0),
+            None
+        ));
+    }
+
+    #[test]
     fn mixed_material_mesh_participates_in_both_passes() {
         let alpha = Material {
             base_color: [1., 1., 1., 0.5],

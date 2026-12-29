@@ -13,23 +13,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+unsafe fn load_entry<T: Copy>(name: &'static [u8]) -> Result<T, String> {
+    let pointer = unsafe { gl::wglGetProcAddress(name.as_ptr()) };
+    if pointer.is_null()
+        || pointer as usize <= 3
+        || pointer as usize == usize::MAX
+        || std::mem::size_of::<T>() != std::mem::size_of::<*const c_void>()
+    {
+        return Err("Missing OpenGL framebuffer entry point".into());
+    }
+    Ok(unsafe { std::mem::transmute_copy(&pointer) })
+}
+macro_rules! entry {
+    ($name:literal, $ty:ty) => {
+        unsafe { load_entry::<$ty>(concat!($name, "\0").as_bytes())? }
+    };
+}
+
 unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
-    unsafe fn load<T: Copy>(name: &'static [u8]) -> Result<T, String> {
-        let pointer = unsafe { gl::wglGetProcAddress(name.as_ptr()) };
-        if pointer.is_null()
-            || pointer as usize <= 3
-            || pointer as usize == usize::MAX
-            || std::mem::size_of::<T>() != std::mem::size_of::<*const c_void>()
-        {
-            return Err("Missing OpenGL framebuffer entry point".into());
-        }
-        Ok(unsafe { std::mem::transmute_copy(&pointer) })
-    }
-    macro_rules! entry {
-        ($name:literal, $ty:ty) => {
-            unsafe { load::<$ty>(concat!($name, "\0").as_bytes())? }
-        };
-    }
     type Gen = unsafe extern "system" fn(i32, *mut u32);
     type Delete = unsafe extern "system" fn(i32, *const u32);
     type Bind = unsafe extern "system" fn(u32, u32);
@@ -67,7 +68,27 @@ unsafe fn target_api() -> Result<GlHdrTargetApi, String> {
 }
 
 unsafe fn filter_api(api: GlMaterialApi) -> Result<gana_runtime::GlProbeFilterApi, String> {
-    Ok(unsafe { crate::gl::hdr_apis(api)? }.1.into())
+    Ok(gana_runtime::GlProbeFilterApi {
+        program: api,
+        gen_vertex_arrays: entry!(
+            "glGenVertexArrays",
+            unsafe extern "system" fn(i32, *mut u32)
+        ),
+        delete_vertex_arrays: entry!(
+            "glDeleteVertexArrays",
+            unsafe extern "system" fn(i32, *const u32)
+        ),
+        bind_vertex_array: entry!("glBindVertexArray", unsafe extern "system" fn(u32)),
+        active_texture: entry!("glActiveTexture", unsafe extern "system" fn(u32)),
+        bind_texture: gl::glBindTexture,
+        draw_arrays: gl::glDrawArrays,
+        is_enabled: gl::glIsEnabled,
+        enable: gl::glEnable,
+        disable: gl::glDisable,
+        get_integer_v: gl::glGetIntegerv,
+        get_boolean_v: gl::glGetBooleanv,
+        color_mask: gl::glColorMask,
+    })
 }
 
 #[derive(Default)]

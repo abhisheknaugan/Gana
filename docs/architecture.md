@@ -3826,3 +3826,11 @@ Large world bounds use a lazy bounding hierarchy for spatial queries. Index and 
 World index refresh preserves unchanged entries and refits moved large bounds. The editor reuses its export index across scene edits and rebuilds when cell size changes.
 
 Editor world-index refresh retains local bounds and composed transforms. Unchanged objects reuse their world bounds and only changed entries update the index. The cache is opt-in for other callers.
+
+The player uses one world presentation path for normal and HLOD geometry.
+Visibility filtering precedes virtual texture requests and transparent sorting.
+The runtime owns draw ordering and the player owns OpenGL blend and depth-write
+state. Compact render snapshots carry lighting and water waves without copying
+the virtual texture binding catalog. Shadow and reflection passes remain separate.
+The two presentation passes retain independent instance upload histories and
+share the configured instance payload budget.

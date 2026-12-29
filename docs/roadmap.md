@@ -1465,3 +1465,8 @@ Large world bounds use a lazy bounding hierarchy for spatial queries. Index and 
 World index refresh preserves unchanged entries and refits moved large bounds. The editor reuses its export index across scene edits and rebuilds when cell size changes.
 
 Editor world-index refresh retains local bounds and composed transforms. Unchanged objects reuse their world bounds and only changed entries update the index. The cache is opt-in for other callers.
+
+The Windows player now orders opaque and transparent world geometry in all
+regular, HLOD and virtual-texture paths. Water uses view-dependent opacity.
+Depth-aware refraction, shoreline interaction and representative GPU timing
+remain open under R06.

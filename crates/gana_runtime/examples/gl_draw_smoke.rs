@@ -1722,6 +1722,21 @@ mod windows {
         {
             return Err(format!("Mixed material blending failed: {blended:?}"));
         }
+        let capture = gana_runtime::GlTransferCapture::start()?;
+        ordered.render_ordered(
+            &scene,
+            &plan,
+            &mut textures,
+            &material_program,
+            &dark_frame,
+            |_| Ok(()),
+        )?;
+        let repeated = capture.finish();
+        if repeated.bytes[gana_runtime::GlTransferKind::Instance as usize] != 0 {
+            return Err(format!(
+                "Unchanged ordered passes reuploaded instances: {repeated:?}"
+            ));
+        }
         let mut restored = false;
         let failed = ordered.render_ordered(
             &scene,
@@ -2157,6 +2172,53 @@ mod windows {
             .is_ok()
         {
             return Err("Invalid water time was accepted".into());
+        }
+        // The same water pixel must transmit part of the existing framebuffer.
+        // This checks the shader's alpha through real blending, independent of
+        // whether the window format has an alpha channel.
+        material_program.set_water_state(0., &water_waves)?;
+        material_program.bind_frame(&water_frame)?;
+        let mut transmitted = [[0u8; 4]; 2];
+        for (i, background) in [0., 1.].into_iter().enumerate() {
+            unsafe {
+                glClearColor(background, 0., 0., 1.);
+                glClear(0x4000);
+                glEnable(0x0be2);
+                glBlendFunc(0x0302, 0x0303);
+            }
+            draw.draw_batches(
+                &meshes,
+                &instances,
+                &textured_batches,
+                |_, range, material| {
+                    let surface =
+                        gana_runtime::resolve_render_surface(&textured, range.material, material);
+                    material_program
+                        .bind_surface(surface, textures.bind_surface(&textured, surface)?)?;
+                    material_program.bind_water(&empty_waves, 0.)
+                },
+            )?;
+            unsafe {
+                glReadPixels(
+                    64,
+                    64,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    transmitted[i].as_mut_ptr().cast(),
+                );
+            }
+        }
+        unsafe {
+            glDisable(0x0be2);
+            glClearColor(0., 0., 0., 1.);
+        }
+        let red_transmission = i16::from(transmitted[1][0]) - i16::from(transmitted[0][0]);
+        if !(20..=200).contains(&red_transmission) {
+            return Err(format!(
+                "Water transmission readback failed: {transmitted:?}"
+            ));
         }
         material_program.clear_water_state();
         let cutout = Mesh::new(

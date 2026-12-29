@@ -88,9 +88,7 @@ mod tests {
 
     #[test]
     fn cache_separates_usage_and_rebuilds_corruption() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("mip-cache-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gana-mip-cache-test-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let texture = Texture::new(4, 4, [20, 100, 200, 255].repeat(16)).unwrap();
         let (source, state) =

@@ -31,3 +31,25 @@ shore interaction, scene refraction and representative GPU cost remain open.
 The release phase packing benchmark measured 6.568 ms for 100,000 frames
 of 16 waves on the local Windows machine. It measures CPU phase preparation
 only, with caller-owned storage. GPU upload and rendering are excluded.
+
+## Player transparency
+
+The Windows player now draws opaque geometry before back-to-front transparent
+instances. The same path handles HLOD, visibility filtering and virtual textures.
+It restores the previous blend factors, blend enable and depth-write state.
+Compact render snapshots retain the scene's wave and lighting data without
+copying the virtual texture binding catalog.
+
+Opaque and transparent instances retain separate upload histories under a shared
+payload budget. Repeating an unchanged ordered frame does not reupload either
+pass. The GPU smoke checks this with transfer accounting.
+
+Water transmits more of the existing framebuffer at near-normal angles and
+becomes more opaque at grazing angles. An explicit opaque material override
+still uses the opaque pass. The Windows GPU smoke checks transmission with
+two background colors. Workspace tests and the packaged player smoke cover
+the integrated path.
+
+The player does not yet sample opaque depth or color for refraction, shoreline
+foam or screen-space reflections. Transparent instances are sorted by bounds
+center, so intersecting surfaces can still produce ordering artifacts.

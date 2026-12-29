@@ -303,11 +303,124 @@ pub struct GlSceneRenderer {
     meshes: SceneMeshCache<GlMeshDevice>,
     instances: InstancePresentation<GlInstanceDevice>,
     draw: GlInstancedDraw,
+    transparent: Option<(InstancePresentation<GlInstanceDevice>, GlInstancedDraw)>,
+    instance_api: GlInstanceApi,
+    draw_api: GlDrawApi,
+    instance_budget: usize,
     batcher: RenderBatcher,
     mesh_retention: GlSceneMeshRetention,
 }
 
 impl GlSceneRenderer {
+    /// Present a world with one ordering policy for regular, HLOD and virtual
+    /// textured geometry. Visibility is applied before sorting and streaming.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_world_presented(
+        &mut self,
+        scene: &Scene,
+        terrain: &mut crate::SceneTerrain,
+        view: GlVirtualWorldView<'_>,
+        mut virtual_textures: Option<&mut crate::GlSceneVirtualTextures>,
+        textures: &mut GlTextureDevice,
+        program: &crate::GlMaterialProgram,
+        forward: [f32; 3],
+        mut visible: impl FnMut(u64) -> bool,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(crate::WorldTerrainStats, crate::GlVirtualTextureFrame), String> {
+        validate_world_camera(view.terrain, view.material)?;
+        if !forward.iter().all(|v| v.is_finite()) || forward.iter().all(|v| *v == 0.) {
+            return Err("Invalid render ordering camera".into());
+        }
+        if let Some(virtual_textures) = virtual_textures.as_ref() {
+            if !virtual_textures.registry().matches_scene(scene) {
+                return Err("Rebuild virtual textures after changing scene bindings".into());
+            }
+        }
+        let mut prepared = if let Some(selection) = view.selection {
+            let proxies: Vec<_> = selection.proxies.iter().map(|p| p.mesh).collect();
+            let mut prepared = terrain.prepare_world_render_with_assets(
+                &mut self.batcher,
+                scene,
+                view.terrain,
+                &proxies,
+            )?;
+            let frustum = ViewFrustum::from_view_projection(view.terrain.view_projection)?;
+            crate::apply_hlod_selection(
+                &prepared.scene,
+                &mut prepared.batches,
+                selection,
+                &frustum,
+            )?;
+            prepared
+        } else {
+            terrain.prepare_world_render(&mut self.batcher, scene, view.terrain)?
+        };
+        let terrain_objects: std::collections::HashSet<_> = scene
+            .objects
+            .iter()
+            .filter(|object| object.mesh.is_some_and(|id| scene.terrain(id).is_some()))
+            .map(|object| object.id)
+            .collect();
+        let mut visible_terrain_instances = 0;
+        for batch in &mut prepared.batches {
+            batch.instances.retain(|instance| {
+                let keep = visible(instance.object);
+                if keep && terrain_objects.contains(&instance.object) {
+                    visible_terrain_instances += 1;
+                }
+                keep
+            });
+        }
+        prepared.batches.retain(|batch| !batch.instances.is_empty());
+        let stats = crate::WorldTerrainStats {
+            loaded_chunks: prepared.loaded_chunks,
+            rebuilt_chunks: prepared.rebuilt_chunks,
+            removed_chunks: prepared.removed_chunks,
+            visible_terrain_instances,
+        };
+        let streaming = match (virtual_textures.as_deref_mut(), view.viewport) {
+            (Some(virtual_textures), Some(viewport)) => virtual_textures.prepare_frame(
+                scene,
+                &prepared.scene,
+                &prepared.batches,
+                view.material.view_projection,
+                viewport,
+            )?,
+            _ => Default::default(),
+        };
+        let passes = crate::plan_render_passes(
+            &prepared.scene,
+            prepared.batches,
+            view.terrain.camera,
+            forward,
+        )?;
+        if let Some(virtual_textures) = virtual_textures {
+            let mut bind = |id, channel| virtual_textures.bind(id, channel);
+            self.render_ordered_virtual_prevalidated(
+                &prepared.scene,
+                &passes,
+                &mut GlVirtualSurfaceBindings {
+                    textures,
+                    scene_textures: virtual_textures.registry(),
+                    bind_atlas: &mut bind,
+                },
+                program,
+                view.material,
+                state,
+            )?;
+        } else {
+            self.render_ordered(
+                &prepared.scene,
+                &passes,
+                textures,
+                program,
+                view.material,
+                state,
+            )?;
+        }
+        Ok((stats, streaming))
+    }
+
     /// Draw a prepared plan with caller-owned blend and depth state. The state
     /// callback must restore its saved state when passed `Restore`.
     pub fn render_ordered(
@@ -350,6 +463,10 @@ impl GlSceneRenderer {
                 GlInstanceDevice::new(buffers, instance_budget)
             }),
             draw,
+            transparent: None,
+            instance_api: buffers,
+            draw_api: draws,
+            instance_budget,
             batcher: RenderBatcher::default(),
             mesh_retention: GlSceneMeshRetention::default(),
         })
@@ -377,6 +494,19 @@ impl GlSceneRenderer {
         scene: &Scene,
         plan: &crate::RenderPassPlan,
     ) -> Result<std::collections::BTreeSet<u64>, String> {
+        let bytes = plan
+            .batches()
+            .try_fold(0usize, |total, batch| {
+                batch
+                    .instances
+                    .len()
+                    .checked_mul(crate::INSTANCE_FLOATS * std::mem::size_of::<f32>())
+                    .and_then(|bytes| total.checked_add(bytes))
+            })
+            .ok_or("Ordered instance payload overflow")?;
+        if bytes > self.instance_budget {
+            return Err("Ordered instance payload exceeds the shared budget".into());
+        }
         let ids: std::collections::BTreeSet<_> = plan.batches().map(|batch| batch.mesh).collect();
         let uploaded = ids
             .iter()
@@ -787,6 +917,20 @@ impl GlSceneRenderer {
                 "Rebuild virtual texture registrations after changing scene bindings".into(),
             );
         }
+        self.render_ordered_virtual_prevalidated(scene, plan, surfaces, program, frame, state)
+    }
+
+    // The world path validates the source scene before constructing its compact
+    // geometry snapshot. That snapshot intentionally omits the binding catalog.
+    fn render_ordered_virtual_prevalidated(
+        &mut self,
+        scene: &Scene,
+        plan: &crate::RenderPassPlan,
+        surfaces: &mut GlVirtualSurfaceBindings<'_>,
+        program: &crate::GlMaterialProgram,
+        frame: &MaterialFrame,
+        state: impl FnMut(GlScenePass) -> Result<(), String>,
+    ) -> Result<(GlSceneFrame, GlSceneFrame), String> {
         let uploaded = self.prepare_ordered_meshes(scene, plan)?;
         let pins = prepare_scene_textures_with(
             scene,
@@ -1132,12 +1276,41 @@ impl GlSceneRenderer {
             let mesh_stats =
                 self.meshes
                     .sync_retained(scene, batches.iter().map(|batch| batch.mesh), keep)?;
-            self.instances.submit(batches)?;
+            // Keep the two passes resident independently. Submitting each pass
+            // through one tracker would evict the other pass every frame.
+            if transparent == Some(true) && batches.is_empty() {
+                if let Some((instances, _)) = &mut self.transparent {
+                    instances.release()?;
+                }
+                return Ok(GlSceneFrame {
+                    meshes: mesh_stats,
+                    draws: Default::default(),
+                    memory: self.memory(),
+                });
+            }
+            if transparent == Some(true) && self.transparent.is_none() {
+                self.transparent = Some((
+                    InstancePresentation::new(unsafe {
+                        GlInstanceDevice::new(self.instance_api, self.instance_budget)
+                    }),
+                    unsafe { GlInstancedDraw::new(self.draw_api)? },
+                ));
+            }
+            let (instances, draw) = if transparent == Some(true) {
+                let (instances, draw) = self
+                    .transparent
+                    .as_mut()
+                    .expect("initialized transparent pass");
+                (instances, draw)
+            } else {
+                (&mut self.instances, &mut self.draw)
+            };
+            instances.submit(batches)?;
             program.bind_frame(frame)?;
             let sources = &self.meshes;
-            let draws = self.draw.draw_batches_filtered(
+            let draws = draw.draw_batches_filtered(
                 self.meshes.device(),
-                self.instances.device(),
+                instances.device(),
                 batches,
                 |key, range, material| {
                     transparent.is_none_or(|pass| {
@@ -1178,7 +1351,11 @@ impl GlSceneRenderer {
     pub fn memory(&self) -> GlSceneMemory {
         GlSceneMemory {
             mesh_bytes: self.meshes.device().bytes(),
-            instance_bytes: self.instances.device().bytes(),
+            instance_bytes: self.instances.device().bytes().saturating_add(
+                self.transparent
+                    .as_ref()
+                    .map_or(0, |(instances, _)| instances.device().bytes()),
+            ),
             resident_meshes: self.meshes.len(),
         }
     }
@@ -1186,6 +1363,10 @@ impl GlSceneRenderer {
     /// Release buffers while the OpenGL context is still current.
     pub fn release(&mut self) -> Result<(), String> {
         self.instances.release()?;
+        if let Some((instances, _)) = &mut self.transparent {
+            instances.release()?;
+        }
+        self.transparent = None;
         self.meshes.clear();
         self.batcher.clear();
         Ok(())

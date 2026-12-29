@@ -430,5 +430,9 @@ void main() {
             * exp(clamp(-fog_params.z * low_height, -50.0, 50.0)) * average;
         lit = mix(fog_color, lit, exp(-min(optical, 80.0)));
     }
-    color = vec4(lit, base.a);
+    // Water transmits more of the scene when viewed head-on. Keep the authored
+    // alpha as an upper bound for unusually transparent water materials.
+    float opacity = water_surface != 0
+        ? min(base.a, mix(0.48, 0.96, fresnel.r)) : base.a;
+    color = vec4(lit, opacity);
 }

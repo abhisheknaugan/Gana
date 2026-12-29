@@ -196,35 +196,24 @@ pub fn run(
                 world.scene().lighting_at_hour(hour)?,
             )?;
             let view = camera.terrain_view(500., 2., 16, 65536)?;
-            if let Some(virtual_textures) = &mut virtual_textures {
-                let (_, _, streaming) = renderer.render_world_virtual(
-                    world.scene(),
-                    &mut terrain,
-                    gana_runtime::GlVirtualWorldView {
-                        terrain: view,
-                        material: &frame,
-                        selection: None,
-                        viewport: Some([width as u32, height as u32]),
-                    },
-                    &mut gana_runtime::GlWorldVirtualBindings {
-                        textures: &mut textures,
-                        virtual_textures,
-                    },
-                    &program,
-                    |_| true,
-                )?;
-                if let Some(profile) = &mut profile {
-                    profile.record_virtual_textures(streaming, virtual_textures.memory());
-                }
-            } else {
-                renderer.render_world(
-                    world.scene(),
-                    &mut terrain,
-                    view,
-                    &mut textures,
-                    &program,
-                    &frame,
-                )?;
+            let streaming = crate::scene_passes::present(
+                &mut renderer,
+                world.scene(),
+                &mut terrain,
+                gana_runtime::GlVirtualWorldView {
+                    terrain: view,
+                    material: &frame,
+                    selection: None,
+                    viewport: Some([width as u32, height as u32]),
+                },
+                &mut textures,
+                virtual_textures.as_mut(),
+                &program,
+                camera.forward(),
+                |_| true,
+            )?;
+            if let (Some(profile), Some(virtual_textures)) = (&mut profile, &virtual_textures) {
+                profile.record_virtual_textures(streaming, virtual_textures.memory());
             }
             if let Some(profile) = &mut profile {
                 profile.record_texture_memory(textures.memory());
