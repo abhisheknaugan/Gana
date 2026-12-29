@@ -478,7 +478,7 @@ void main() {
     reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     reflected = local_reflection(reflected, world_reflection, r);
     vec3 indirect = ambient * color * (1.0 - m) * irradiance
-        + fresnel_schlick(nv, f0) * reflected * environment_reflection;
+        + environment_brdf(nv, r, f0) * reflected * environment_reflection;
     float occlusion = 1.0;
     if (has_occlusion_map != 0)
         occlusion = mix(1.0, texture2D(occlusion_map, uv).r, occlusion_strength);
@@ -1472,7 +1472,9 @@ mod virtual_shader_tests {
     #[test]
     fn editor_sampling_matches_runtime_and_preserves_color_space() {
         let runtime = include_str!("../../gana_runtime/shaders/instanced_material.frag");
-        assert!(runtime.contains(VIRTUAL_SAMPLING));
+        assert!(runtime
+            .replace("\r\n", "\n")
+            .contains(&VIRTUAL_SAMPLING.replace("\r\n", "\n")));
         let material = with_virtual_sampling(FRAGMENT, false);
         for index in 0..5 {
             assert!(material.contains(&format!("virtual_tables[{index}]")));
