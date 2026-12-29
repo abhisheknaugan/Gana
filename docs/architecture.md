@@ -4059,3 +4059,11 @@ validation without changing persisted IDs. A synthetic Windows release test of
 three complete CPU paint strokes on one textured 257 by 257 tile measured 3.94
 to 4.50 ms versus 5.71 to 5.85 ms before caching. The first ID calculation still
 scans surface data. Editor rendering and GPU upload are excluded.
+
+Terrain surface refresh now shares immutable UV coordinates when the canonical
+grid and UV layout match. Switching between layered and unlayered mapping builds
+new coordinates, and externally assigned UVs cannot be reused as canonical.
+Each additional surface version on a 257 by 257 grid avoids a 528,392 byte UV
+allocation. Three synthetic Windows release complete CPU paint strokes on one
+textured tile measured 3.78 to 3.87 ms versus 3.94 to 4.50 ms at the previous
+checkpoint. This small sample excludes editor rendering and GPU upload.

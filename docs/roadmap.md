@@ -1516,3 +1516,5 @@ Canonical terrain snapshots now avoid repeated geometry validation on surface
 edits. External meshes retain validation and changed heights trigger rebuilds.
 Immutable mesh content IDs are cached across asset validation, with mutation
 invalidation. First identification and GPU upload costs remain open under T04.
+Terrain surface versions share matching canonical UV layouts. Layout changes
+rebuild coordinates and external UV assignments remain validated.

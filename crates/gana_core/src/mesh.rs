@@ -23,7 +23,8 @@ pub struct Mesh {
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
     used_material_slots: Vec<u32>,
-    texcoords: Vec<[f32; 2]>,
+    texcoords: Arc<[[f32; 2]]>,
+    terrain_uv_layered: Option<bool>,
     textures: Vec<Texture>,
     material_textures: Vec<Option<u32>>,
     normal_textures: Vec<Option<NormalTexture>>,
@@ -69,7 +70,8 @@ impl Mesh {
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             used_material_slots: Vec::new(),
-            texcoords: Vec::new(),
+            texcoords: Arc::from([]),
+            terrain_uv_layered: None,
             textures: Vec::new(),
             material_textures: Vec::new(),
             normal_textures: Vec::new(),
@@ -104,7 +106,7 @@ impl Mesh {
         heap.vec(&self.materials);
         heap.vec(&self.triangle_materials);
         heap.vec(&self.used_material_slots);
-        heap.vec(&self.texcoords);
+        shared_slice(heap, &self.texcoords);
         heap.vec(&self.textures);
         for texture in &self.textures {
             texture.account_heap(heap);
@@ -251,7 +253,8 @@ impl Mesh {
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             used_material_slots: Vec::new(),
-            texcoords: Vec::new(),
+            texcoords: Arc::from([]),
+            terrain_uv_layered: None,
             textures: Vec::new(),
             material_textures: Vec::new(),
             normal_textures: Vec::new(),
@@ -299,13 +302,23 @@ impl Mesh {
         &self.materials
     }
     pub fn with_textures(
-        mut self,
+        self,
         texcoords: Vec<[f32; 2]>,
         textures: Vec<Texture>,
         material_textures: Vec<Option<u32>>,
     ) -> Result<Self, String> {
+        self.with_texture_data(texcoords.into(), textures, material_textures, true)
+    }
+
+    fn with_texture_data(
+        mut self,
+        texcoords: Arc<[[f32; 2]]>,
+        textures: Vec<Texture>,
+        material_textures: Vec<Option<u32>>,
+        validate_uv: bool,
+    ) -> Result<Self, String> {
         if texcoords.len() != self.vertices.len()
-            || !texcoords.iter().flatten().all(|v| v.is_finite())
+            || (validate_uv && !texcoords.iter().flatten().all(|v| v.is_finite()))
             || textures.is_empty()
             || textures.len() > 4096
             || material_textures.len() != self.materials.len()
@@ -317,6 +330,7 @@ impl Mesh {
             return Err("Invalid mesh texture data".into());
         }
         self.content_hash.take();
+        self.terrain_uv_layered = None;
         self.texcoords = texcoords;
         self.textures = textures;
         self.material_textures = material_textures;
@@ -324,6 +338,30 @@ impl Mesh {
         self.metallic_roughness_textures.clear();
         self.surface_textures.clear();
         Ok(self)
+    }
+
+    pub(crate) fn with_terrain_uv_layout(mut self, layered: bool) -> Self {
+        self.terrain_uv_layered = Some(layered);
+        self
+    }
+
+    pub(crate) fn can_reuse_terrain_uv(&self, field: &crate::HeightField, layered: bool) -> bool {
+        self.matches_terrain_grid(field) && self.terrain_uv_layered == Some(layered)
+    }
+
+    pub(crate) fn reuse_terrain_uv(
+        self,
+        source: &Self,
+        field: &crate::HeightField,
+        layered: bool,
+        textures: Vec<Texture>,
+        material_textures: Vec<Option<u32>>,
+    ) -> Result<Self, String> {
+        if !self.matches_terrain_grid(field) || !source.can_reuse_terrain_uv(field, layered) {
+            return Err("Invalid terrain UV source".into());
+        }
+        self.with_texture_data(source.texcoords.clone(), textures, material_textures, false)
+            .map(|mesh| mesh.with_terrain_uv_layout(layered))
     }
     /// glTF linear packed texture, with roughness in green and metallic in blue.
     pub fn with_metallic_roughness_textures(
@@ -611,7 +649,7 @@ impl Mesh {
         }
         if !self.textures.is_empty() {
             byte(0xfe);
-            for uv in &self.texcoords {
+            for uv in self.texcoords.iter() {
                 for value in uv {
                     for b in value.to_bits().to_le_bytes() {
                         byte(b);

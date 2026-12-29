@@ -943,7 +943,7 @@ impl HeightField {
         }
         let mesh = Mesh::new_with_vertex_normals(vertices, triangles, normals)?
             .with_terrain_grid(self.height_snapshot());
-        self.apply_mesh_surface(mesh)
+        self.apply_mesh_surface(mesh, None)
     }
 
     /// Reuse a verified canonical grid when only paint or layer data changed.
@@ -961,7 +961,7 @@ impl HeightField {
             return self.to_mesh();
         }
         if mesh.matches_terrain_grid(self) {
-            return self.apply_mesh_surface(mesh.geometry_only());
+            return self.apply_mesh_surface(mesh.geometry_only(), Some(mesh));
         }
         for z in 0..self.depth {
             for x in 0..self.width {
@@ -987,35 +987,46 @@ impl HeightField {
         self.apply_mesh_surface(
             mesh.geometry_only()
                 .with_terrain_grid(self.height_snapshot()),
+            None,
         )
     }
 
-    fn apply_mesh_surface(&self, mesh: Mesh) -> Result<Mesh, String> {
+    fn apply_mesh_surface(&self, mesh: Mesh, source: Option<&Mesh>) -> Result<Mesh, String> {
         let surface = TerrainSurface::new(self)?;
         if surface.materials.is_empty() {
             return Ok(mesh);
         }
         let layered = self.has_layer_maps();
-        let mut uv = Vec::with_capacity(self.width * self.depth);
-        for z in 0..self.depth {
-            for x in 0..self.width {
-                uv.push(if layered {
-                    [
-                        (x as f32 * 255. / (self.width - 1) as f32 + 0.5) / 256.,
-                        (z as f32 * 255. / (self.depth - 1) as f32 + 0.5) / 256.,
-                    ]
-                } else {
-                    [
-                        (x as f32 + 0.5) / self.width as f32,
-                        (z as f32 + 0.5) / self.depth as f32,
-                    ]
-                });
-            }
-        }
         let count = mesh.triangles().len();
-        let mesh = mesh
-            .with_materials(surface.materials, vec![0; count])?
-            .with_textures(uv, surface.textures, surface.material_textures)?;
+        let mesh = mesh.with_materials(surface.materials, vec![0; count])?;
+        let mesh = if let Some(source) = source.filter(|m| m.can_reuse_terrain_uv(self, layered)) {
+            mesh.reuse_terrain_uv(
+                source,
+                self,
+                layered,
+                surface.textures,
+                surface.material_textures,
+            )?
+        } else {
+            let mut uv = Vec::with_capacity(self.width * self.depth);
+            for z in 0..self.depth {
+                for x in 0..self.width {
+                    uv.push(if layered {
+                        [
+                            (x as f32 * 255. / (self.width - 1) as f32 + 0.5) / 256.,
+                            (z as f32 * 255. / (self.depth - 1) as f32 + 0.5) / 256.,
+                        ]
+                    } else {
+                        [
+                            (x as f32 + 0.5) / self.width as f32,
+                            (z as f32 + 0.5) / self.depth as f32,
+                        ]
+                    });
+                }
+            }
+            mesh.with_textures(uv, surface.textures, surface.material_textures)?
+                .with_terrain_uv_layout(layered)
+        };
         let mesh = if surface.normal_textures.is_empty() {
             mesh
         } else {
@@ -1142,6 +1153,46 @@ impl HeightField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_refresh_shares_only_matching_terrain_uv_layouts() {
+        let mut field = HeightField::flat(17, 13, 0.75, 2.).unwrap();
+        field
+            .set_layer_texture(0, Some(Texture::new(2, 2, vec![100; 16]).unwrap()))
+            .unwrap();
+        let original = field.to_mesh().unwrap();
+        let mut painted = field.clone();
+        painted.paint([0., 0.], 2., 0.9, 1).unwrap();
+        let refreshed = painted.refresh_surface_mesh(&field, &original).unwrap();
+        assert_eq!(refreshed, painted.to_mesh().unwrap());
+        assert_eq!(
+            refreshed.texcoords().as_ptr(),
+            original.texcoords().as_ptr()
+        );
+        let mut unlayered = painted.clone();
+        unlayered.set_layer_texture(0, None).unwrap();
+        let unlayered_mesh = unlayered
+            .refresh_surface_mesh(&painted, &refreshed)
+            .unwrap();
+        assert_eq!(unlayered_mesh, unlayered.to_mesh().unwrap());
+        assert_ne!(
+            unlayered_mesh.texcoords().as_ptr(),
+            original.texcoords().as_ptr()
+        );
+        let replaced = original
+            .clone()
+            .with_textures(
+                vec![[0.; 2]; original.vertices().len()],
+                original.textures().to_vec(),
+                original.material_textures().to_vec(),
+            )
+            .unwrap();
+        assert!(!replaced.can_reuse_terrain_uv(&field, true));
+        assert_eq!(
+            painted.refresh_surface_mesh(&field, &replaced).unwrap(),
+            painted.to_mesh().unwrap()
+        );
+    }
 
     #[test]
     fn surface_refresh_matches_full_build_and_rejects_stale_geometry() {
