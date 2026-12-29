@@ -299,6 +299,32 @@ pub struct SceneOutput {
 }
 
 impl SceneOutput {
+    /// Resolve streamed scene products relative to the scene or bundle directory.
+    pub fn start_with_root(
+        scene: &gana_core::Scene,
+        root: &std::path::Path,
+    ) -> Result<Self, String> {
+        let root = root.to_owned();
+        let resolver: gana_runtime::AudioStreamResolver = Arc::new(move |reference| {
+            let stream = gana_assets::open_scene_audio_stream(reference, &[&root])?;
+            Ok(Box::new(stream) as Box<dyn gana_core::PcmSource>)
+        });
+        let audio = Arc::new(Mutex::new(SceneAudio::new_with_resolver(
+            scene,
+            48_000,
+            Some(resolver),
+        )?));
+        let paused = Arc::new(AtomicBool::new(false));
+        let output = AudioPreview::start(Source::Scene {
+            audio: Arc::clone(&audio),
+            paused: Arc::clone(&paused),
+        })?;
+        Ok(Self {
+            output,
+            audio,
+            paused,
+        })
+    }
     /// Pause the output worker while a host restores its streamed presentation.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Release);

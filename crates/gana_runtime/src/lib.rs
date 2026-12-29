@@ -365,7 +365,7 @@ pub use save_game::{
     migrate_save, LoadedGameSession, LoadedSave, LoadedWorldChanges, SaveRecovery, SaveSlotInfo,
     SaveSlotState, SaveSource, SaveStore,
 };
-pub use scene_audio::SceneAudio;
+pub use scene_audio::{AudioStreamResolver, SceneAudio};
 pub use scene_behavior::SceneBehaviorMachines;
 pub use scene_behavior_bundle::{GraphBindingFinding, SceneBehaviorBundle};
 pub use scene_behavior_document::SceneBehaviorDocument;

@@ -4197,3 +4197,8 @@ the transform policy and remaining world-streaming work.
 Long-form PCM playback can use a background-buffered source through the runtime
 mixer and Windows preview output. See [buffered audio streaming](engineering-evidence/streamed-audio.md)
 for the supported formats and remaining authoring work.
+
+Scene format 69 stores project-relative WAV stream references with decoded
+metadata. Asset code resolves and copies products for bundles and packages.
+The runtime accepts a host resolver and opens streams on demand. Resident clips
+remain compatible with earlier scene formats.

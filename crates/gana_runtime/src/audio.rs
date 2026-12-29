@@ -211,6 +211,9 @@ pub struct AudioMixer {
 }
 
 impl AudioMixer {
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
     /// Maximum simultaneous voices allocated by this mixer.
     pub fn voice_capacity(&self) -> usize {
         self.slots.len()
@@ -370,6 +373,9 @@ impl AudioMixer {
         clip: AudioClip,
         settings: VoiceSettings,
     ) -> Result<VoiceHandle, String> {
+        if clip.stream_reference().is_some() {
+            return Err("Streamed clips require an audio stream resolver".into());
+        }
         self.play_source(VoiceSource::Clip(clip), settings)
     }
 

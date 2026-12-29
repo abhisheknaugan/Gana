@@ -138,6 +138,10 @@ fn stop_scene_audio() {
 }
 
 fn update_scene_audio(editor: &mut Editor, seconds: f32) {
+    let audio_root = editor
+        .audio_root()
+        .unwrap_or(std::path::Path::new("."))
+        .to_owned();
     let Some(play) = editor.play.as_mut() else {
         stop_scene_audio();
         return;
@@ -166,7 +170,10 @@ fn update_scene_audio(editor: &mut Editor, seconds: f32) {
     SCENE_AUDIO.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_none() {
-            *slot = Some(audio_output::SceneOutput::start(play.scene()));
+            *slot = Some(audio_output::SceneOutput::start_with_root(
+                play.scene(),
+                &audio_root,
+            ));
         }
         match slot.as_ref().unwrap() {
             Ok(output) => {
@@ -1123,7 +1130,14 @@ fn save(hwnd: Handle, e: &mut Editor, save_as: bool) -> bool {
         let roots: Vec<_> = roots.iter().map(|p| p.as_path()).collect();
         gana_assets::update_bundle_with_virtual_textures(&path, &e.scene, &roots)
     } else {
-        scene_io::save(&path, &e.scene)
+        let roots = e.virtual_texture_roots();
+        let roots: Vec<_> = roots.iter().map(|p| p.as_path()).collect();
+        let destination = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        gana_assets::copy_scene_audio_streams(&e.scene, &roots, destination)
+            .and_then(|()| scene_io::save(&path, &e.scene))
     };
     match result {
         Ok(()) => {
@@ -3676,9 +3690,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 wide("Attach audio"),
                 "wav",
             ) {
-                if let Err(error) =
-                    gana_assets::import_audio(&path).and_then(|clip| e.attach_audio(clip))
-                {
+                if let Err(error) = e.attach_audio_file(&path) {
                     e.status = error.clone();
                     alert(hwnd, &error);
                 }
@@ -3762,7 +3774,15 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                 pitch: emitter.pitch,
                 ..Default::default()
             };
-            match audio_output::AudioPreview::play_with_settings(clip.clone(), settings) {
+            let preview = if let Some(reference) = clip.stream_reference() {
+                let root = e.audio_root().unwrap_or(std::path::Path::new("."));
+                gana_assets::open_scene_audio_stream(reference, &[root])
+                    .and_then(|source| gana_runtime::AudioStream::new(source, 4096, 4))
+                    .and_then(|stream| audio_output::AudioPreview::play_stream(stream, settings))
+            } else {
+                audio_output::AudioPreview::play_with_settings(clip.clone(), settings)
+            };
+            match preview {
                 Ok(preview) => {
                     AUDIO_PREVIEW.with(|slot| *slot.borrow_mut() = Some(preview));
                     unsafe {
@@ -3836,7 +3856,13 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
                         let player = crate::player_export::player_executable(&exe)?;
                         let roots = e.virtual_texture_roots();
                         let roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
-                        if e.scene.virtual_texture_bindings.is_empty() {
+                        if e.scene.virtual_texture_bindings.is_empty()
+                            && !e
+                                .scene
+                                .audio_clips
+                                .iter()
+                                .any(|c| c.clip.stream_reference().is_some())
+                        {
                             crate::player_export::export(&parent, &player, &e.scene, &e.hlod_groups)
                         } else {
                             crate::player_export::export_with_resources(
@@ -4397,9 +4423,7 @@ fn details_click(hwnd: Handle, e: &mut Editor, hit: crate::details::Hit) {
                             }
                             e.status = format!("Playing {}", path.display());
                         }),
-                        Action::AttachContentAudio => {
-                            gana_assets::import_audio(&path).and_then(|clip| e.attach_audio(clip))
-                        }
+                        Action::AttachContentAudio => e.attach_audio_file(&path),
                         Action::UseContentDecal => gana_assets::import_texture(&path)
                             .map(|texture| e.set_decal_texture(texture)),
                         _ => unreachable!(),
@@ -9504,6 +9528,7 @@ pub fn run() -> Result<(), String> {
         wav.extend(b"data");
         wav.extend(9600u32.to_le_bytes());
         wav.resize(wav.len() + 9600, 0);
+        let scene_wav = wav.clone();
         let source = gana_assets::WavStream::new(std::io::Cursor::new(wav))?;
         let stream = gana_runtime::AudioStream::new(source, 1024, 4)?;
         let preview = audio_output::AudioPreview::play_stream(stream, Default::default())?;
@@ -9514,7 +9539,48 @@ pub fn run() -> Result<(), String> {
             return Err("Streaming audio preview timed out".into());
         }
         preview.finish()?;
-        println!("Audio output, configured preview and streaming smoke test passed");
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gana-scene-audio-smoke-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+        let result = (|| -> Result<(), String> {
+            let path = root.join("silence.wav");
+            std::fs::write(&path, scene_wav).map_err(|e| e.to_string())?;
+            let reference = gana_assets::stage_scene_audio_stream(&path, &root)?;
+            let mut scene = Scene::default();
+            scene.objects.push(gana_core::SceneObject {
+                id: 1,
+                parent: None,
+                mesh: None,
+                material: None,
+                name: "Speaker".into(),
+                transform: Default::default(),
+            });
+            scene.audio_clips.push(gana_core::SceneAudioClip {
+                id: 2,
+                clip: gana_core::AudioClip::from_stream(reference)?,
+            });
+            scene.audio_emitters.push(gana_core::AudioEmitter {
+                object: 1,
+                clip: 2,
+                looping: true,
+                ..Default::default()
+            });
+            let output = audio_output::SceneOutput::start_with_root(&scene, &root)?;
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            output.check()?;
+            drop(output);
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_dir_all(&root).map_err(|e| e.to_string());
+        result?;
+        cleanup?;
+        println!("Audio output, configured preview and streamed scene smoke test passed");
         return Ok(());
     }
 

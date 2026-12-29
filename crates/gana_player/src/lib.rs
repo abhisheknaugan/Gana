@@ -11,6 +11,7 @@ use std::{
 };
 
 pub struct GamePackage {
+    pub asset_root: PathBuf,
     pub scene: Scene,
     pub hlod: Vec<HlodGroup>,
     pub behaviors: Option<SceneBehaviorBundle>,
@@ -41,6 +42,21 @@ pub fn packaged_scene_path(executable: &Path) -> Result<PathBuf, String> {
 impl GamePackage {
     pub fn load(path: &Path) -> Result<Self, String> {
         let scene = scene_io::load_scene(path)?;
+        let asset_root = if path.is_dir() {
+            path.to_owned()
+        } else {
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_owned()
+        };
+        for reference in scene
+            .audio_clips
+            .iter()
+            .filter_map(|c| c.clip.stream_reference())
+        {
+            gana_assets::open_scene_audio_stream(reference, &[&asset_root])?;
+        }
         let mut virtual_textures = BTreeMap::new();
         if !scene.virtual_texture_bindings.is_empty() {
             let root = path
@@ -70,6 +86,7 @@ impl GamePackage {
             None
         };
         Ok(Self {
+            asset_root,
             scene,
             hlod,
             behaviors,
@@ -207,6 +224,7 @@ mod tests {
     #[test]
     fn starts_authored_scene_and_advances() {
         let package = GamePackage {
+            asset_root: PathBuf::from("."),
             scene: Scene::default(),
             hlod: vec![],
             behaviors: None,

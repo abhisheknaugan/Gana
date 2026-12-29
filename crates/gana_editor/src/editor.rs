@@ -1,7 +1,7 @@
 use crate::math::{segment_distance, Camera, AXES, V3};
 use gana_core::{Affine, Material, MeshAsset, Scene, SceneObject, Transform};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const PANEL_SHIFT: i32 = 48;
 pub const TOP: i32 = 52 + PANEL_SHIFT;
@@ -569,11 +569,7 @@ pub static COMMANDS: [(Command, &str, &str); 434] = [
         "",
     ),
     (Command::PreviewSelectedAudio, "Preview selected audio", ""),
-    (
-        Command::NextEmbeddedAudio,
-        "Use next embedded audio clip",
-        "",
-    ),
+    (Command::NextEmbeddedAudio, "Use next audio clip", ""),
     (Command::BakeTopDecal, "Bake top decal on selected mesh", ""),
     (Command::BakeViewDecal, "Bake decal at view center", ""),
     (Command::EditViewDecalSize(0), "Edit view decal width", ""),
@@ -1921,11 +1917,37 @@ impl Default for Editor {
 }
 
 impl Editor {
+    pub fn audio_root(&self) -> Option<&Path> {
+        self.path.as_deref().map(|path| {
+            if path.is_dir() {
+                path
+            } else {
+                path.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+            }
+        })
+    }
     /// Search bundle products before the open project content folder.
     pub fn virtual_texture_roots(&self) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(path) = &self.scene_bundle_root {
             roots.push(path.clone());
+        }
+        if let Some(parent) = self
+            .path
+            .as_deref()
+            .filter(|path| !path.is_dir())
+            .and_then(|path| path.parent())
+        {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if !roots.iter().any(|root| root == parent) {
+                roots.push(parent.to_owned());
+            }
         }
         if let Some(catalog) = &self.project_catalog {
             if !roots.contains(&catalog.root) {
@@ -2423,6 +2445,24 @@ impl Editor {
         Ok(())
     }
 
+    pub fn attach_audio_file(&mut self, path: &Path) -> Result<(), String> {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+        {
+            if self.selected.is_none() {
+                return Err("Select an object first".into());
+            }
+            let root = self
+                .audio_root()
+                .ok_or("Save the scene before attaching a streamed WAV")?;
+            let reference = gana_assets::stage_scene_audio_stream(path, root)?;
+            self.attach_audio(gana_core::AudioClip::from_stream(reference)?)
+        } else {
+            self.attach_audio(gana_assets::import_audio(path)?)
+        }
+    }
+
     fn prune_audio(scene: &mut Scene) {
         let used: HashSet<_> = scene.audio_emitters.iter().map(|e| e.clip).collect();
         scene.audio_clips.retain(|c| used.contains(&c.id));
@@ -2444,7 +2484,7 @@ impl Editor {
             .position(|z| z.object == object)
     }
 
-    /// Assign the next embedded clip to the selected object, preserving emitter settings.
+    /// Assign the next clip to the selected object, preserving emitter settings.
     pub fn selected_particle_index(&self) -> Option<usize> {
         let id = self.selected.and_then(|i| self.scene.objects.get(i))?.id;
         self.scene
@@ -2750,7 +2790,7 @@ impl Editor {
         };
         let clips = &self.scene.audio_clips;
         if clips.is_empty() {
-            self.status = "No embedded audio clips".into();
+            self.status = "No audio clips".into();
             return;
         }
         let existing = self.selected_audio_index();
@@ -2761,7 +2801,7 @@ impl Editor {
         });
         let id = clips[current.map_or(0, |i| (i + 1) % clips.len())].id;
         if existing.is_some_and(|i| self.scene.audio_emitters[i].clip == id) {
-            self.status = "No other embedded audio clip".into();
+            self.status = "No other audio clip".into();
             return;
         }
         self.checkpoint();
@@ -2775,7 +2815,7 @@ impl Editor {
             });
         }
         Self::prune_audio(&mut self.scene);
-        self.status = format!("Using embedded audio clip {id}");
+        self.status = format!("Using audio clip {id}");
     }
 
     pub fn selected_audio_clip(&self) -> Option<(&gana_core::AudioClip, &gana_core::AudioEmitter)> {

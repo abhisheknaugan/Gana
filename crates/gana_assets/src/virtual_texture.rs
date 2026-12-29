@@ -487,6 +487,7 @@ pub fn save_bundle_with_virtual_textures(
         let bundle = staging.join("bundle");
         gana_core::scene_io::save_bundle(&bundle, scene)?;
         copy_scene_virtual_textures(scene, source_roots, &bundle)?;
+        crate::copy_scene_audio_streams(scene, source_roots, &bundle)?;
         if std::fs::symlink_metadata(directory).is_ok() {
             return Err("Scene bundle destination already exists".into());
         }
@@ -528,6 +529,7 @@ pub fn export_world_with_virtual_textures(
         let world = staging.join("world");
         build(&world)?;
         copy_scene_virtual_textures(scene, source_roots, &world)?;
+        crate::copy_scene_audio_streams(scene, source_roots, &world)?;
         if std::fs::symlink_metadata(directory).is_ok() {
             return Err("World destination already exists".into());
         }
@@ -550,6 +552,7 @@ pub fn update_bundle_with_virtual_textures(
 ) -> Result<(), String> {
     gana_core::scene_io::load_bundle(directory)?;
     copy_scene_virtual_textures(scene, source_roots, directory)?;
+    crate::copy_scene_audio_streams(scene, source_roots, directory)?;
     gana_core::scene_io::update_bundle(directory, scene)
 }
 

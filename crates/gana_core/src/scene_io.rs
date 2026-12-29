@@ -1170,6 +1170,7 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 66"
                 | "gana-scene 67"
                 | "gana-scene 68"
+                | "gana-scene 69"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1474,6 +1475,14 @@ fn encode_with_terrain_refs(
             .map_err(|e| e.to_string())?;
         }
         out.push('\n');
+    }
+    if scene
+        .audio_clips
+        .iter()
+        .any(|clip| clip.clip.stream_reference().is_some())
+    {
+        let end = out.find('\n').ok_or("Invalid scene header")?;
+        out.replace_range(..end, "gana-scene 69");
     }
     crate::scene_audio_io::encode(scene, &mut out)?;
     crate::scene_particle_io::encode(scene, &mut out)?;
@@ -1798,6 +1807,7 @@ fn decode_with_terrains(
     let mut lines = text.lines();
     let mut terrain_ids = std::collections::HashMap::new();
     let version = match lines.next() {
+        Some("gana-scene 69") => 69,
         Some("gana-scene 68") => 68,
         Some("gana-scene 67") => 67,
         Some("gana-scene 66") => 66,
@@ -1964,6 +1974,7 @@ fn decode_with_terrains(
         if (version >= 26
             && (line.starts_with("audio-clip ") || line.starts_with("audio-emitter ")))
             || (version >= 28 && line.starts_with("audio-zone "))
+            || (version >= 69 && line.starts_with("audio-stream "))
         {
             crate::scene_audio_io::decode_line(line, &mut scene)?;
             continue;
@@ -2844,7 +2855,7 @@ fn decode_with_terrains(
             transform,
         });
     }
-    if version >= 68 && scene.reflection_probe.is_none() {
+    if version == 68 && scene.reflection_probe.is_none() {
         return Err("Missing scene reflection probe".into());
     }
     if version == 67 || (version >= 68 && !weather_keys.is_empty()) {

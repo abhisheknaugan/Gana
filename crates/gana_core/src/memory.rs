@@ -78,6 +78,9 @@ impl Scene {
         h.vec(&self.mesh_ray_colliders);
         h.vec(&self.audio_clips);
         for clip in &self.audio_clips {
+            if let Some(stream) = clip.clip.stream_reference() {
+                h.add(stream.path.capacity());
+            }
             let samples = clip.clip.samples();
             h.shared(samples.as_ptr() as usize, std::mem::size_of_val(samples));
         }

@@ -1214,6 +1214,7 @@ impl StreamedGame {
             .map_or([0., 2., 0.], |s| s.position);
         game.wait_for_position([f64::from(spawn[0]), f64::from(spawn[2])])?;
         let package = crate::GamePackage {
+            asset_root: path.to_owned(),
             scene: gana_runtime::localize_streamed_scene(game.preview.scene(), game.origin)?,
             hlod: Vec::new(),
             behaviors: None,

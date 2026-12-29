@@ -34,6 +34,7 @@ crates/gana_assets/src/registry.rs	Content / Pipeline
 crates/gana_assets/src/registry_disk.rs	Content / Pipeline
 crates/gana_assets/src/registry_shared.rs	Content / Pipeline
 crates/gana_assets/src/rig.rs	Content / Import
+crates/gana_assets/src/scene_audio.rs	Content / Pipeline
 crates/gana_assets/src/sections.rs	Content / Import
 crates/gana_assets/src/tests.rs	Content / Import
 crates/gana_assets/src/tga.rs	Content / Import

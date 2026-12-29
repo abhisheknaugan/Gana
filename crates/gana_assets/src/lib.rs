@@ -138,6 +138,7 @@ mod paged_catalog;
 mod project;
 mod registry;
 mod rig;
+mod scene_audio;
 mod sections;
 mod tga;
 mod validation;
@@ -179,6 +180,9 @@ pub use registry::{
     AssetId, AssetRegistry, DiskDependencyIndex, RegistryAsset, RegistryInspection, SharedMap,
 };
 pub use rig::{import_gltf_rig, ImportedRig};
+pub use scene_audio::{
+    copy_scene_audio_streams, open_scene_audio_stream, stage_scene_audio_stream,
+};
 pub use sections::{
     import_gltf_sections, import_gltf_sections_snapshot, import_model_sections,
     import_model_sections_snapshot,

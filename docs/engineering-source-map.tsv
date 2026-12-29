@@ -41,6 +41,7 @@ crates/gana_assets/src/registry.rs	assets
 crates/gana_assets/src/registry_disk.rs	assets
 crates/gana_assets/src/registry_shared.rs	assets
 crates/gana_assets/src/rig.rs	assets
+crates/gana_assets/src/scene_audio.rs	assets
 crates/gana_assets/src/sections.rs	assets
 crates/gana_assets/src/tests.rs	assets
 crates/gana_assets/src/tga.rs	assets

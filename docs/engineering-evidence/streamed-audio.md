@@ -21,12 +21,20 @@ resident clips. Source errors are available through `AudioMixer::stream_status`.
 Dropping a stream signals the worker to stop. An in-progress source read must
 return before that worker can exit.
 
-The Windows editor audio preview and content browser use streaming for WAV.
-`AudioPreview::play_stream` plays until the voice completes and reports source
-errors through the output worker. A programmatic scene can also
-play a stream through `AudioMixer::play_stream`. Persistent scene asset references,
-editor browsing for persistent streamed assets and compressed streaming remain
-open. Existing embedded scene clips still use resident PCM.
+The Windows editor attaches WAV files as project-relative stream references.
+Save the scene first. Files already inside its directory are referenced in place.
+External files are copied into its `audio` folder. The scene stores metadata and
+the path, and the mixer opens a bounded stream on playback. The inspector can
+preview the same product. Existing embedded clips remain supported.
+
+Scene format 69 records stream references. Bundle saves and standalone exports
+copy products before publishing the scene. Existing destinations must match.
+The player checks paths and decoded metadata when loading. Scene audio retains
+its resolver through session resets and streamed world residency changes.
+The host supplies the resolver through `SceneAudio::new_with_resolver`.
+The editor copies external files synchronously. Compressed streaming and
+discrete surround output remain open. An imported file with unchanged metadata
+can change its content without an identity check.
 
 ## Verification
 
@@ -37,8 +45,14 @@ malformed channel masks and resident decode parity. Runtime tests cover seek
 and resampling parity, looping, refill, source failure and recovery, and a
 blocked source that does not block mixing. Device playback
 smoke testing passed with silent PCM on the Windows output path using
-`cargo run -p gana_editor -- --audio-smoke-test`. Audible quality and
+`cargo run -p gana_editor -- --audio-smoke-test`. The test also starts a
+looping scene through the Windows output device using a persisted reference.
+Audible quality and
 long-duration underrun qualification remain open.
+
+Additional tests cover reference serialization, unsafe paths, bundle copying,
+metadata mismatch, conflicting destinations, runtime restart and interaction,
+and playback data from an export after removing the source project.
 
 The ignored `benchmark_surround_stream` release test decoded one million
 synthetic 7.1 PCM frames to stereo in 58.57 ms median over five runs on the

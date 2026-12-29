@@ -345,13 +345,10 @@ fn run_inner(
         let mut audio =
             if package.scene.audio_emitters.is_empty() && package.scene.audio_zones.is_empty() {
                 None
-            } else if game.is_some() {
-                Some(gana_win32::audio_output::SceneOutput::start_streamed(
-                    session.scene(),
-                )?)
             } else {
-                Some(gana_win32::audio_output::SceneOutput::start(
+                Some(gana_win32::audio_output::SceneOutput::start_with_root(
                     session.scene(),
+                    &package.asset_root,
                 )?)
             };
         let mut presentation_generation = game.as_ref().map(|g| g.scene_generation());
@@ -609,14 +606,12 @@ fn run_inner(
                 {
                     audio = None;
                 } else if let Some(output) = &audio {
-                    output.with_scene_audio(|audio| {
-                        *audio = gana_runtime::SceneAudio::new_streamed(session.scene(), 48_000)?;
-                        Ok(())
-                    })?;
+                    output.with_scene_audio(|audio| audio.reset_scene(session.scene()))?;
                     output.set_paused(false);
                 } else {
-                    audio = Some(gana_win32::audio_output::SceneOutput::start_streamed(
+                    audio = Some(gana_win32::audio_output::SceneOutput::start_with_root(
                         session.scene(),
+                        &package.asset_root,
                     )?);
                 }
                 reset_presentation = false;
@@ -629,8 +624,9 @@ fn run_inner(
                     } else if !session.scene().audio_emitters.is_empty()
                         || !session.scene().audio_zones.is_empty()
                     {
-                        audio = Some(gana_win32::audio_output::SceneOutput::start_streamed(
+                        audio = Some(gana_win32::audio_output::SceneOutput::start_with_root(
                             session.scene(),
+                            &package.asset_root,
                         )?);
                     }
                     if let Some((effects, _)) = &mut particles {

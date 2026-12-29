@@ -7,6 +7,19 @@ use std::fmt::Write;
 pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
     scene.validate_audio()?;
     for asset in &scene.audio_clips {
+        if let Some(stream) = asset.clip.stream_reference() {
+            write!(
+                out,
+                "audio-stream {} {} {} {} ",
+                asset.id, stream.sample_rate, stream.channels, stream.frames
+            )
+            .map_err(|e| e.to_string())?;
+            for byte in stream.path.as_bytes() {
+                write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+            }
+            out.push('\n');
+            continue;
+        }
         write!(
             out,
             "audio-clip {} {} {} ",
@@ -57,7 +70,39 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
 
 pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
     let parts: Vec<_> = line.split_whitespace().collect();
-    if parts.first() == Some(&"audio-clip") {
+    if parts.first() == Some(&"audio-stream") {
+        if parts.len() != 6
+            || !parts[5].is_ascii()
+            || parts[5].len() % 2 != 0
+            || parts[5].len() > 8192
+        {
+            return Err("Invalid audio stream record".into());
+        }
+        let bytes = parts[5]
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                let digits = std::str::from_utf8(pair).map_err(|_| "Invalid audio stream path")?;
+                u8::from_str_radix(digits, 16).map_err(|_| "Invalid audio stream path")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let reference = crate::AudioStreamReference {
+            path: String::from_utf8(bytes).map_err(|_| "Invalid audio stream path")?,
+            sample_rate: parts[2].parse().map_err(|_| "Invalid audio stream rate")?,
+            channels: parts[3]
+                .parse()
+                .map_err(|_| "Invalid audio stream channels")?,
+            frames: parts[4]
+                .parse()
+                .map_err(|_| "Invalid audio stream frames")?,
+        };
+        scene.audio_clips.push(SceneAudioClip {
+            id: parts[1].parse().map_err(|_| "Invalid audio clip ID")?,
+            clip: AudioClip::from_stream(reference)?,
+        });
+    } else if parts.first() == Some(&"audio-clip") {
         if parts.len() != 5 {
             return Err("Invalid audio clip record".into());
         }
@@ -174,6 +219,40 @@ mod tests {
                 .audio_emitters
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn streamed_references_round_trip_and_reject_unsafe_paths() {
+        let reference = crate::AudioStreamReference {
+            path: "audio/forest ambience.wav".into(),
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 5_000_000_000,
+        };
+        let mut scene = scene();
+        scene.audio_clips[0].clip = AudioClip::from_stream(reference.clone()).unwrap();
+        let text = scene_io::encode(&scene).unwrap();
+        assert!(text.starts_with("gana-scene 69\n"));
+        assert!(text.len() < 4096);
+        assert_eq!(scene_io::decode(&text).unwrap(), scene);
+        let split = crate::WorldSceneCells::split(&scene, 32.).unwrap();
+        let joined = crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
+        assert_eq!(joined.audio_clips, scene.audio_clips);
+        for path in [
+            "../outside.wav",
+            "/root.wav",
+            "C:/file.wav",
+            "audio\\file.wav",
+            "audio//file.wav",
+            "audio/file.ogg",
+        ] {
+            assert!(AudioClip::from_stream(crate::AudioStreamReference {
+                path: path.into(),
+                ..reference.clone()
+            })
+            .is_err());
+        }
+        assert!(scene_io::decode(&text.replacen("gana-scene 69", "gana-scene 68", 1)).is_err());
     }
 
     #[test]

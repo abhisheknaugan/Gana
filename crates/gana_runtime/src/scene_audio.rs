@@ -1,7 +1,14 @@
 //! Scene audio playback independent of the editor and output device.
 use crate::{AudioBus, AudioMixer, AudioZone, Listener, SpatialSource, VoiceHandle, VoiceSettings};
 use gana_core::{AudioEmitter, AudioStart, Scene, SceneAudioBus};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+
+/// Opens a validated project audio product on demand. The host owns path resolution.
+pub type AudioStreamResolver = Arc<
+    dyn Fn(&gana_core::AudioStreamReference) -> Result<Box<dyn gana_core::PcmSource>, String>
+        + Send
+        + Sync,
+>;
 
 struct Emitter {
     config: AudioEmitter,
@@ -16,6 +23,7 @@ pub struct SceneAudio {
     clips: HashMap<u64, gana_core::AudioClip>,
     emitters: Vec<Emitter>,
     zones: Vec<gana_core::SceneAudioZone>,
+    resolver: Option<AudioStreamResolver>,
 }
 
 impl SceneAudio {
@@ -102,14 +110,29 @@ impl SceneAudio {
 
     /// The voice pool grows as emitters become resident, outside rendering.
     pub fn new_streamed(scene: &Scene, rate: u32) -> Result<Self, String> {
+        Self::new_with_resolver(scene, rate, None)
+    }
+
+    pub fn new_with_resolver(
+        scene: &Scene,
+        rate: u32,
+        resolver: Option<AudioStreamResolver>,
+    ) -> Result<Self, String> {
         let mut audio = Self {
             mixer: AudioMixer::new(rate, scene.audio_emitters.len().max(1))?,
             clips: HashMap::new(),
             emitters: Vec::new(),
             zones: Vec::new(),
+            resolver,
         };
         audio.sync_resident(scene)?;
         Ok(audio)
+    }
+
+    /// Replace the resident scene while retaining the host's asset resolver.
+    pub fn reset_scene(&mut self, scene: &Scene) -> Result<(), String> {
+        *self = Self::new_with_resolver(scene, self.mixer.sample_rate(), self.resolver.clone())?;
+        Ok(())
     }
 
     pub(crate) fn validate_origin_shift(&self, delta: [f32; 3]) -> Result<(), String> {
@@ -160,6 +183,7 @@ impl SceneAudio {
                 })
                 .collect(),
             zones: scene.audio_zones.clone(),
+            resolver: None,
         };
         audio.mixer.set_zones(
             audio
@@ -204,15 +228,35 @@ impl SceneAudio {
 
     fn start(&mut self, index: usize) -> Result<(), String> {
         let emitter = &mut self.emitters[index];
-        if let Some(handle) = emitter.voice.take() {
-            self.mixer.stop(handle);
-        }
         let clip = self
             .clips
             .get(&emitter.config.clip)
             .ok_or("Missing audio clip")?
             .clone();
-        emitter.voice = Some(self.mixer.play(clip, Self::settings(emitter))?);
+        let stream = if let Some(reference) = clip.stream_reference() {
+            let resolver = self
+                .resolver
+                .as_ref()
+                .ok_or("No audio stream resolver configured")?;
+            let source = resolver(reference)?;
+            if source.sample_rate() != reference.sample_rate
+                || source.channels() != usize::from(reference.channels)
+                || source.frames() != reference.frames
+            {
+                return Err("Resolved audio stream metadata changed".into());
+            }
+            Some(crate::AudioStream::new(source, 4096, 4)?)
+        } else {
+            None
+        };
+        if let Some(handle) = emitter.voice.take() {
+            self.mixer.stop(handle);
+        }
+        emitter.voice = Some(if let Some(stream) = stream {
+            self.mixer.play_stream(stream, Self::settings(emitter))?
+        } else {
+            self.mixer.play(clip, Self::settings(emitter))?
+        });
         Ok(())
     }
 
@@ -315,6 +359,62 @@ impl SceneAudio {
 mod tests {
     use super::*;
     use gana_core::{AudioClip, SceneAudioClip, SceneObject, Transform};
+
+    struct ConstantSource;
+    impl gana_core::PcmSource for ConstantSource {
+        fn sample_rate(&self) -> u32 {
+            8_000
+        }
+        fn channels(&self) -> usize {
+            1
+        }
+        fn frames(&self) -> u64 {
+            80_000
+        }
+        fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String> {
+            let count = output.len().min((80_000 - frame) as usize);
+            output[..count].fill(0.25);
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn streamed_scene_starts_interacts_and_keeps_resolver_after_reset() {
+        let mut scene = scene();
+        scene.audio_clips[0].clip = AudioClip::from_stream(gana_core::AudioStreamReference {
+            path: "audio/test.wav".into(),
+            sample_rate: 8_000,
+            channels: 1,
+            frames: 80_000,
+        })
+        .unwrap();
+        scene.audio_emitters[0].start = AudioStart::SceneStart;
+        assert!(SceneAudio::new_with_resolver(&scene, 48_000, None).is_err());
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&opens);
+        let resolver: AudioStreamResolver = Arc::new(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Box::new(ConstantSource))
+        });
+        let mut audio = SceneAudio::new_with_resolver(&scene, 48_000, Some(resolver)).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut output = [0.; 128];
+        loop {
+            audio.render(&mut output).unwrap();
+            if output.iter().any(|v| *v > 0.) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stream did not refill"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        scene.audio_emitters[0].start = AudioStart::Interact;
+        audio.reset_scene(&scene).unwrap();
+        assert!(audio.interact(1).unwrap());
+        assert_eq!(opens.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
 
     fn scene() -> Scene {
         Scene {

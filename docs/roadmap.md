@@ -1,5 +1,10 @@
 # Development roadmap
 
+WAV attachments now persist as project-relative streamed assets. Bundle saves
+and player exports include the referenced files. See the
+[audio streaming evidence](engineering-evidence/streamed-audio.md) for supported
+layouts and remaining compressed audio and device qualification work.
+
 Virtual texture streaming now drops obsolete camera requests and protects
 visible resident pages from eviction. The [moving GPU tests](engineering-evidence/texture-anisotropy.md)
 cover upright and grazing panels with upload and timing measurements.

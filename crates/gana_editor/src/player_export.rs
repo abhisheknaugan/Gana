@@ -378,6 +378,7 @@ pub fn export_with_resources(
         std::fs::create_dir(&bin).map_err(|e| e.to_string())?;
         std::fs::create_dir(&assets).map_err(|e| e.to_string())?;
         gana_assets::copy_scene_virtual_textures(scene, source_roots, &assets)?;
+        gana_assets::copy_scene_audio_streams(scene, source_roots, &assets)?;
         std::fs::copy(executable, &player).map_err(|e| e.to_string())?;
         scene_io::save_text(&level, &data)?;
         if let Some(text) = &hlod_data {
@@ -404,6 +405,61 @@ pub fn export_with_resources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_stream_is_independent_of_project_source() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-export-stream-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let project = root.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let source = root.join("input.wav");
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(40u32.to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(4u32.to_le_bytes());
+        wav.extend([0, 0, 0, 64]);
+        std::fs::write(&source, wav).unwrap();
+        let reference = gana_assets::stage_scene_audio_stream(&source, &project).unwrap();
+        let mut scene = package_smoke_scene().unwrap();
+        scene.audio_clips.push(gana_core::SceneAudioClip {
+            id: 10,
+            clip: gana_core::AudioClip::from_stream(reference.clone()).unwrap(),
+        });
+        scene.audio_emitters.push(gana_core::AudioEmitter {
+            object: 1,
+            clip: 10,
+            ..Default::default()
+        });
+        let exe = root.join("player.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let game = export_with_resources(&root, &exe, &scene, &[], None, &[&project]);
+        let game = game.unwrap();
+        std::fs::remove_dir_all(&project).unwrap();
+        std::fs::remove_file(&source).unwrap();
+        let restored = scene_io::load_scene(&game.join("assets/main.gana-scene")).unwrap();
+        assert_eq!(restored.audio_clips, scene.audio_clips);
+        let mut stream =
+            gana_assets::open_scene_audio_stream(&reference, &[&game.join("assets")]).unwrap();
+        use gana_core::PcmSource;
+        let mut samples = [0.; 2];
+        stream.read_frames(0, &mut samples).unwrap();
+        assert_eq!(samples, [0., 0.5]);
+        drop(stream);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn export_copies_virtual_products_and_cleans_up_failed_exports() {

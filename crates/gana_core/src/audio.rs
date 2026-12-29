@@ -9,12 +9,60 @@ pub trait PcmSource: Send + 'static {
     fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String>;
 }
 
-/// Interleaved mono or stereo PCM in the range [-1, 1].
+impl PcmSource for Box<dyn PcmSource> {
+    fn sample_rate(&self) -> u32 {
+        (**self).sample_rate()
+    }
+    fn channels(&self) -> usize {
+        (**self).channels()
+    }
+    fn frames(&self) -> u64 {
+        (**self).frames()
+    }
+    fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String> {
+        (**self).read_frames(frame, output)
+    }
+}
+
+/// Project-relative WAV product and the decoded metadata recorded at attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioStreamReference {
+    pub path: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+}
+
+impl AudioStreamReference {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.path.is_empty()
+            || self.path.len() > 4096
+            || self.path.chars().any(char::is_control)
+            || self.path.contains(['\\', ':', '\0'])
+            || !self
+                .path
+                .split('/')
+                .all(|p| !p.is_empty() && p != "." && p != "..")
+            || !self.path.to_ascii_lowercase().ends_with(".wav")
+            || !(8_000..=192_000).contains(&self.sample_rate)
+            || !(1..=2).contains(&self.channels)
+            || self.frames == 0
+            || self.frames > (1u64 << 53)
+            || usize::try_from(self.frames).is_err()
+        {
+            return Err("Invalid project-relative audio stream reference".into());
+        }
+        Ok(())
+    }
+}
+
+/// Resident PCM or a project-relative stream reference with decoded metadata.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioClip {
     sample_rate: u32,
     channels: u16,
     samples: Arc<[f32]>,
+    stream: Option<AudioStreamReference>,
 }
 
 impl AudioClip {
@@ -33,7 +81,20 @@ impl AudioClip {
             sample_rate,
             channels,
             samples: samples.into(),
+            stream: None,
         })
+    }
+    pub fn from_stream(reference: AudioStreamReference) -> Result<Self, String> {
+        reference.validate()?;
+        Ok(Self {
+            sample_rate: reference.sample_rate,
+            channels: reference.channels,
+            samples: Arc::from([]),
+            stream: Some(reference),
+        })
+    }
+    pub fn stream_reference(&self) -> Option<&AudioStreamReference> {
+        self.stream.as_ref()
     }
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
@@ -42,17 +103,21 @@ impl AudioClip {
         usize::from(self.channels)
     }
     pub fn samples(&self) -> &[f32] {
+        // Stream references have no resident samples. Resolve them through a PcmSource.
         &self.samples
     }
     pub fn frames(&self) -> usize {
-        self.samples.len() / self.channels()
+        self.stream.as_ref().map_or_else(
+            || self.samples.len() / self.channels(),
+            |s| s.frames as usize,
+        )
     }
     pub fn duration(&self) -> f64 {
         self.frames() as f64 / f64::from(self.sample_rate)
     }
 }
 
-/// An embedded clip shared by scene emitters.
+/// A resident or streamed clip shared by scene emitters.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneAudioClip {
     pub id: u64,
