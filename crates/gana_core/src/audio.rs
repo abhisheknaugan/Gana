@@ -31,6 +31,8 @@ pub struct AudioStreamReference {
     pub sample_rate: u32,
     pub channels: u16,
     pub frames: u64,
+    /// SHA-256 of the source product. Older scenes may omit it.
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 impl AudioStreamReference {

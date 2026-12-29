@@ -17,6 +17,12 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
             for byte in stream.path.as_bytes() {
                 write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
             }
+            if let Some(fingerprint) = stream.fingerprint {
+                out.push(' ');
+                for byte in fingerprint {
+                    write!(out, "{byte:02x}").map_err(|e| e.to_string())?;
+                }
+            }
             out.push('\n');
             continue;
         }
@@ -71,7 +77,7 @@ pub(crate) fn encode(scene: &Scene, out: &mut String) -> Result<(), String> {
 pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
     let parts: Vec<_> = line.split_whitespace().collect();
     if parts.first() == Some(&"audio-stream") {
-        if parts.len() != 6
+        if !(6..=7).contains(&parts.len())
             || !parts[5].is_ascii()
             || parts[5].len() % 2 != 0
             || parts[5].len() > 8192
@@ -97,6 +103,24 @@ pub(crate) fn decode_line(line: &str, scene: &mut Scene) -> Result<(), String> {
             frames: parts[4]
                 .parse()
                 .map_err(|_| "Invalid audio stream frames")?,
+            fingerprint: parts
+                .get(6)
+                .map(|hex| {
+                    if hex.len() != 64 || !hex.is_ascii() {
+                        return Err("Invalid audio stream fingerprint");
+                    }
+                    let mut digest = [0; 32];
+                    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+                        *byte = u8::from_str_radix(
+                            std::str::from_utf8(pair)
+                                .map_err(|_| "Invalid audio stream fingerprint")?,
+                            16,
+                        )
+                        .map_err(|_| "Invalid audio stream fingerprint")?;
+                    }
+                    Ok(digest)
+                })
+                .transpose()?,
         };
         scene.audio_clips.push(SceneAudioClip {
             id: parts[1].parse().map_err(|_| "Invalid audio clip ID")?,
@@ -228,6 +252,7 @@ mod tests {
             sample_rate: 48_000,
             channels: 2,
             frames: 5_000_000_000,
+            fingerprint: None,
         };
         let mut scene = scene();
         scene.audio_clips[0].clip = AudioClip::from_stream(reference.clone()).unwrap();
@@ -265,6 +290,26 @@ mod tests {
             .is_err());
         }
         assert!(scene_io::decode(&text.replacen("gana-scene 69", "gana-scene 68", 1)).is_err());
+    }
+
+    #[test]
+    fn fingerprinted_streams_round_trip_and_reject_invalid_records() {
+        let mut scene = scene();
+        scene.audio_clips[0].clip = AudioClip::from_stream(crate::AudioStreamReference {
+            path: "audio/forest.ogg".into(),
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 100_000,
+            fingerprint: Some([0xab; 32]),
+        })
+        .unwrap();
+        let text = scene_io::encode(&scene).unwrap();
+        assert!(text.starts_with("gana-scene 70\n"));
+        assert_eq!(scene_io::decode(&text).unwrap(), scene);
+        assert!(scene_io::decode(&text.replacen("gana-scene 70", "gana-scene 69", 1)).is_err());
+        let hash = "ab".repeat(32);
+        assert!(scene_io::decode(&text.replacen(&hash, "zz", 1)).is_err());
+        assert!(scene_io::decode(&text.replacen(&hash, &"zz".repeat(32), 1)).is_err());
     }
 
     #[test]

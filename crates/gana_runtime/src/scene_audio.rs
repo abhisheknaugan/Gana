@@ -386,6 +386,7 @@ mod tests {
             sample_rate: 8_000,
             channels: 1,
             frames: 80_000,
+            fingerprint: None,
         })
         .unwrap();
         scene.audio_emitters[0].start = AudioStart::SceneStart;

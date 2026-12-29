@@ -33,14 +33,19 @@ External files are copied into its `audio` folder. The scene stores metadata and
 the path, and the mixer opens a bounded stream on playback. The inspector can
 preview the same product. Existing embedded clips remain supported.
 
-Scene format 69 records stream references. Bundle saves and standalone exports
+Scene format 70 records SHA-256 fingerprints for newly attached streams.
+Format 69 references remain readable without fingerprints. Bundle saves and standalone exports
 copy products before publishing the scene. Existing destinations must match.
 The player checks paths and decoded metadata when loading. Scene audio retains
 its resolver through session resets and streamed world residency changes.
 The host supplies the resolver through `SceneAudio::new_with_resolver`.
-The editor copies external files synchronously. Other compressed codecs and
-discrete surround output remain open. An imported file with unchanged metadata
-can change its content without an identity check.
+The editor copies external files synchronously. Packaging checks fingerprinted
+products and removes newly copied files on mismatch. On the first playback read,
+the audio worker hashes the complete file, then decodes from that same handle.
+This adds startup latency proportional to file size and repeats for each opened
+stream. The file must remain unchanged during playback. Legacy references have
+metadata checks only. Other compressed codecs and discrete surround output
+remain open.
 
 ## Verification
 
@@ -64,6 +69,12 @@ and reopen bundled and exported streams after removing the source project.
 `examples/assets/audio-stream-test.ogg` is a synthetic stereo chirp and
 two sine tones encoded with FFmpeg and libvorbis at quality 9. It contains no
 recorded or externally sourced audio.
+Fingerprint tests cover format compatibility, malformed hashes, same-metadata
+content changes, playback rejection and failed-copy cleanup.
+The ignored `benchmark_audio_fingerprint` release test hashed 64 MiB of
+memory-backed data in 173.53 ms median over five runs on the local Windows
+workstation. Disk IO is excluded. Run
+`cargo test -p gana_assets --release benchmark_audio_fingerprint --lib -- --ignored --nocapture`.
 
 The ignored `benchmark_vorbis_stream` release test decoded the 15-second
 stereo fixture in 16.17 ms median and performed 32 seeks in 73.96 ms median

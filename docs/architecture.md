@@ -4198,7 +4198,9 @@ Long-form PCM playback can use a background-buffered source through the runtime
 mixer and Windows preview output. See [buffered audio streaming](engineering-evidence/streamed-audio.md)
 for the supported formats and remaining authoring work.
 
-Scene format 69 stores project-relative WAV and Ogg Vorbis stream references with decoded
-metadata. Asset code resolves and copies products for bundles and packages.
+Scene format 70 stores project-relative WAV and Ogg Vorbis stream references with
+decoded metadata and optional SHA-256 fingerprints. Format 69 references remain
+readable. Asset code checks fingerprints during packaging and on the first
+playback read, then retains the verified file handle for decoding.
 The runtime accepts a host resolver and opens streams on demand. Resident clips
 remain compatible with earlier scene formats.

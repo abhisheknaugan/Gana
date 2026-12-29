@@ -2,7 +2,7 @@
 use crate::{VorbisStream, WavStream};
 use gana_core::{AudioStreamReference, PcmSource, Scene};
 use std::{
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -18,13 +18,12 @@ fn source_path(reference: &AudioStreamReference, roots: &[&Path]) -> Result<Path
         .ok_or_else(|| format!("Missing audio stream {}", reference.path))
 }
 
-/// A file-backed audio source used by scene playback and editor previews.
-pub enum SceneAudioSource {
+enum Decoder {
     Wav(WavStream<std::fs::File>),
     Vorbis(Box<VorbisStream<std::fs::File>>),
 }
 
-impl PcmSource for SceneAudioSource {
+impl PcmSource for Decoder {
     fn sample_rate(&self) -> u32 {
         match self {
             Self::Wav(s) => s.sample_rate(),
@@ -51,18 +50,72 @@ impl PcmSource for SceneAudioSource {
     }
 }
 
-pub fn open_audio_stream(path: &Path) -> Result<SceneAudioSource, String> {
+/// A file-backed audio source used by scene playback and editor previews.
+pub struct SceneAudioSource {
+    decoder: Decoder,
+    verification: Option<(PathBuf, [u8; 32])>,
+}
+
+fn decoder_from_file(path: &Path, file: std::fs::File) -> Result<Decoder, String> {
     match path
         .extension()
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("wav") => WavStream::open(path).map(SceneAudioSource::Wav),
-        Some("ogg" | "oga") => VorbisStream::open(path)
-            .map(Box::new)
-            .map(SceneAudioSource::Vorbis),
+        Some("wav") => WavStream::new(file).map(Decoder::Wav),
+        Some("ogg" | "oga") => VorbisStream::new(file).map(Box::new).map(Decoder::Vorbis),
         _ => Err("Supported audio formats are WAV and Ogg Vorbis".into()),
+    }
+}
+
+pub fn open_audio_stream(path: &Path) -> Result<SceneAudioSource, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    Ok(SceneAudioSource {
+        decoder: decoder_from_file(path, file)?,
+        verification: None,
+    })
+}
+
+fn fingerprint(path: &Path) -> Result<[u8; 32], String> {
+    crate::AssetRegistry::file_fingerprint(path)
+}
+
+impl PcmSource for SceneAudioSource {
+    fn sample_rate(&self) -> u32 {
+        self.decoder.sample_rate()
+    }
+    fn channels(&self) -> usize {
+        self.decoder.channels()
+    }
+    fn frames(&self) -> u64 {
+        self.decoder.frames()
+    }
+    fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String> {
+        if let Some((path, expected)) = &self.verification {
+            // Playback reads run on the audio worker. Verify the same handle
+            // subsequently used by the decoder, then retain it for playback.
+            let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let actual = crate::digest::digest_reader(std::io::BufReader::new(&mut file))
+                .map_err(|e| e.to_string())?;
+            if &actual != expected {
+                return Err(format!(
+                    "Audio stream fingerprint changed: {}",
+                    path.display()
+                ));
+            }
+            file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            let decoder = decoder_from_file(path, file)?;
+            if decoder.sample_rate() != self.decoder.sample_rate()
+                || decoder.channels() != self.decoder.channels()
+                || decoder.frames() != self.decoder.frames()
+            {
+                return Err("Audio stream metadata changed during verification".into());
+            }
+            self.decoder = decoder;
+            self.verification = None;
+        }
+        self.decoder.read_frames(frame, output)
     }
 }
 
@@ -70,14 +123,28 @@ pub fn open_scene_audio_stream(
     reference: &AudioStreamReference,
     roots: &[&Path],
 ) -> Result<SceneAudioSource, String> {
-    let stream = open_audio_stream(&source_path(reference, roots)?)?;
+    let path = source_path(reference, roots)?;
+    let mut stream = open_audio_stream(&path)?;
     if stream.sample_rate() != reference.sample_rate
         || stream.channels() != usize::from(reference.channels)
         || stream.frames() != reference.frames
     {
         return Err(format!("Audio stream metadata changed: {}", reference.path));
     }
+    stream.verification = reference.fingerprint.map(|hash| (path, hash));
     Ok(stream)
+}
+
+fn verify_product(path: &Path, reference: &AudioStreamReference) -> Result<(), String> {
+    if let Some(expected) = reference.fingerprint {
+        if fingerprint(path)? != expected {
+            return Err(format!(
+                "Audio stream fingerprint changed: {}",
+                reference.path
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn destination_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -152,6 +219,7 @@ pub fn copy_scene_audio_streams(
                     reference.path
                 ));
             }
+            verify_product(&target, reference)?;
             continue;
         }
         let mut output = std::fs::OpenOptions::new()
@@ -163,6 +231,7 @@ pub fn copy_scene_audio_streams(
             let mut input = std::fs::File::open(&source).map_err(|e| e.to_string())?;
             std::io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
             output.flush().map_err(|e| e.to_string())?;
+            verify_product(&target, reference)?;
             Ok(())
         })();
         drop(output);
@@ -195,6 +264,7 @@ pub fn stage_scene_audio_stream(
                     sample_rate: stream.sample_rate(),
                     channels: stream.channels() as u16,
                     frames: stream.frames(),
+                    fingerprint: Some(fingerprint(&source_path)?),
                 };
                 if reference.validate().is_ok() {
                     return Ok(reference);
@@ -211,11 +281,12 @@ pub fn stage_scene_audio_stream(
         .and_then(|s| s.to_str())
         .ok_or("Missing audio extension")?
         .to_ascii_lowercase();
-    let reference = AudioStreamReference {
+    let mut reference = AudioStreamReference {
         path: format!("audio/stream-{}-{nonce}.{extension}", std::process::id()),
         sample_rate: stream.sample_rate(),
         channels: stream.channels() as u16,
         frames: stream.frames(),
+        fingerprint: None,
     };
     reference.validate()?;
     let target = destination_path(root, &reference.path)?;
@@ -229,6 +300,7 @@ pub fn stage_scene_audio_stream(
         std::io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
         output.flush().map_err(|e| e.to_string())?;
         open_scene_audio_stream(&reference, &[root])?;
+        reference.fingerprint = Some(fingerprint(&target)?);
         Ok(())
     })();
     drop(output);
@@ -243,6 +315,22 @@ pub fn stage_scene_audio_stream(
 mod tests {
     use super::*;
     use gana_core::{AudioClip, AudioEmitter, SceneAudioClip, SceneObject};
+
+    #[test]
+    #[ignore = "release benchmark"]
+    fn benchmark_audio_fingerprint() {
+        let bytes = vec![0x5a; 64 * 1024 * 1024];
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            std::hint::black_box(
+                crate::digest::digest_reader(std::io::Cursor::new(&bytes)).unwrap(),
+            );
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!("64 MiB SHA-256 median {:?}", times[2]);
+    }
 
     #[test]
     fn compressed_stream_survives_bundle_and_source_removal() {
@@ -353,6 +441,19 @@ mod tests {
         let mut wrong = reference.clone();
         wrong.frames += 1;
         assert!(open_scene_audio_stream(&wrong, &[&package]).is_err());
+        let mut changed = std::fs::read(project.join(&reference.path)).unwrap();
+        *changed.last_mut().unwrap() ^= 1;
+        std::fs::write(project.join(&reference.path), changed).unwrap();
+        let mut stale = open_scene_audio_stream(&reference, &[&project]).unwrap();
+        assert!(stale
+            .read_frames(0, &mut samples)
+            .unwrap_err()
+            .contains("fingerprint"));
+        drop(stale);
+        let failed_package = root.join("failed-package");
+        std::fs::create_dir(&failed_package).unwrap();
+        assert!(copy_scene_audio_streams(&scene, &[&project], &failed_package).is_err());
+        assert!(!failed_package.join(&reference.path).exists());
         std::fs::write(package.join(&reference.path), b"conflict").unwrap();
         assert!(copy_scene_audio_streams(&scene, &[&project], &package).is_err());
         assert!(open_scene_audio_stream(&reference, &[&package]).is_err());

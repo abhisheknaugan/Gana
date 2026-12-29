@@ -1171,6 +1171,7 @@ fn read_bundle_manifest_cancellable(
                 | "gana-scene 67"
                 | "gana-scene 68"
                 | "gana-scene 69"
+                | "gana-scene 70"
         )
     ) {
         return Err("Unsupported scene bundle".into());
@@ -1482,7 +1483,19 @@ fn encode_with_terrain_refs(
         .any(|clip| clip.clip.stream_reference().is_some())
     {
         let end = out.find('\n').ok_or("Invalid scene header")?;
-        out.replace_range(..end, "gana-scene 69");
+        let hashed = scene
+            .audio_clips
+            .iter()
+            .filter_map(|clip| clip.clip.stream_reference())
+            .any(|stream| stream.fingerprint.is_some());
+        out.replace_range(
+            ..end,
+            if hashed {
+                "gana-scene 70"
+            } else {
+                "gana-scene 69"
+            },
+        );
     }
     crate::scene_audio_io::encode(scene, &mut out)?;
     crate::scene_particle_io::encode(scene, &mut out)?;
@@ -1807,6 +1820,7 @@ fn decode_with_terrains(
     let mut lines = text.lines();
     let mut terrain_ids = std::collections::HashMap::new();
     let version = match lines.next() {
+        Some("gana-scene 70") => 70,
         Some("gana-scene 69") => 69,
         Some("gana-scene 68") => 68,
         Some("gana-scene 67") => 67,
@@ -1976,6 +1990,12 @@ fn decode_with_terrains(
             || (version >= 28 && line.starts_with("audio-zone "))
             || (version >= 69 && line.starts_with("audio-stream "))
         {
+            if version == 69
+                && line.starts_with("audio-stream ")
+                && line.split_whitespace().count() != 6
+            {
+                return Err("Invalid audio stream record for scene version 69".into());
+            }
             crate::scene_audio_io::decode_line(line, &mut scene)?;
             continue;
         }
