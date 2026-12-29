@@ -29,6 +29,7 @@ crates/gana_assets/src/jpeg.rs	assets
 crates/gana_assets/src/lib.rs	assets
 crates/gana_assets/src/mip_archive.rs	textures
 crates/gana_assets/src/mip_cache.rs	textures
+crates/gana_assets/src/model_importer.rs	assets
 crates/gana_assets/src/model_reimport.rs	assets
 crates/gana_assets/src/obj.rs	assets
 crates/gana_assets/src/ogg.rs	assets

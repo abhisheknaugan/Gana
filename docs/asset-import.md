@@ -308,6 +308,13 @@ Import `examples/assets/courtyard.obj` from the repository to try a concave text
 
 ## Supported geometry
 
+Additional static model formats can be registered through `ModelImporter` and
+`register_model_importer` before scanning content or opening the editor.
+Registered extensions appear in the model picker. Importers provide dependency
+inspection and compatibility diagnostics and can override section import.
+See the [importer registry evidence](engineering-evidence/model-importer-registry.md)
+for fingerprinting and current limitations.
+
 The following details apply to glTF and GLB.
 
 - glTF 2.0 JSON and GLB 2.0

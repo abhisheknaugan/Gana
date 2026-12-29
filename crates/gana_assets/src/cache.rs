@@ -232,6 +232,9 @@ fn convert_streamed_glb(path: &Path, snapshot: &StreamedGlbSnapshot) -> Result<M
 /// Fingerprint a model and its declared local dependencies without converting it.
 /// Missing or unsafe dependencies return an error rather than a partial identity.
 pub fn model_fingerprint(path: &Path) -> Result<String, String> {
+    if !super::model_importer::builtin(path) {
+        return super::model_importer::fingerprint(path);
+    }
     if is_large_glb(path)? {
         let snapshot = streamed_glb_snapshot(path)?;
         verify_streamed_glb(path, snapshot.fingerprint)?;
@@ -298,6 +301,14 @@ fn write_product(path: &Path, key: &str, asset: &MeshAsset) -> Result<(), String
 /// Convert a source and its dependency snapshot without writing cache files.
 /// Large OBJ sources are streamed and checked for changes before returning.
 pub fn import_model_snapshot(path: &Path) -> Result<(MeshAsset, String), String> {
+    if !super::model_importer::builtin(path) {
+        let fingerprint = model_fingerprint(path)?;
+        let asset = super::import_model(path)?;
+        if model_fingerprint(path)? != fingerprint {
+            return Err("Model or dependency changed during import; retry".into());
+        }
+        return Ok((asset, fingerprint));
+    }
     if is_large_glb(path)? {
         let snapshot = streamed_glb_snapshot(path)?;
         let asset = convert_streamed_glb(path, &snapshot)?;

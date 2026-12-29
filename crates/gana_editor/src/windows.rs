@@ -200,7 +200,15 @@ fn alert(hwnd: Handle, message: &str) {
 }
 fn choose_file(hwnd: Handle, save: bool, mesh: bool) -> Option<PathBuf> {
     let filter = if mesh {
-        wide("Supported models (*.gltf;*.glb;*.obj)\0*.gltf;*.glb;*.obj\0All files (*.*)\0*.*\0")
+        let patterns = gana_assets::registered_model_extensions()
+            .unwrap_or_default()
+            .iter()
+            .map(|extension| format!("*.{extension}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        wide(&format!(
+            "Supported models ({patterns})\0{patterns}\0All files (*.*)\0*.*\0"
+        ))
     } else {
         wide("Gana scene (*.gana)\0*.gana\0All files (*.*)\0*.*\0")
     };
@@ -1282,14 +1290,6 @@ fn import_model_sections(hwnd: Handle, e: &mut Editor) {
     let Some(path) = choose_file(hwnd, false, true) else {
         return;
     };
-    if !path.extension().is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("gltf")
-            || ext.eq_ignore_ascii_case("glb")
-            || ext.eq_ignore_ascii_case("obj")
-    }) {
-        alert(hwnd, "Section import requires a glTF, GLB or OBJ file.");
-        return;
-    }
     let path = match path.canonicalize() {
         Ok(path) => path,
         Err(error) => {
@@ -1341,7 +1341,7 @@ fn import_static_model(
             (result.asset, Some(detail))
         })
     } else {
-        gana_assets::import_model(path).map(|asset| (asset, None))
+        gana_assets::import_model_snapshot(path).map(|(asset, _)| (asset, None))
     }
 }
 fn import_mesh_at(hwnd: Handle, e: &mut Editor, path: PathBuf) {

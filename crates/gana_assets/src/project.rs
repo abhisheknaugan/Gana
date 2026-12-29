@@ -11,8 +11,10 @@ pub enum ContentKind {
 impl ContentKind {
     pub fn from_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        if crate::model_importer::supports(path) {
+            return Some(Self::Model);
+        }
         match extension.as_str() {
-            "gltf" | "glb" | "obj" => Some(Self::Model),
             "png" | "jpg" | "jpeg" | "tga" | "bmp" => Some(Self::Texture),
             "wav" | "ogg" | "oga" => Some(Self::Audio),
             _ => None,

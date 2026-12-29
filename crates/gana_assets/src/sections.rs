@@ -82,16 +82,7 @@ pub fn import_gltf_sections_snapshot(path: &Path) -> Result<(Vec<MeshAsset>, Str
 
 /// Import static model sections using the source format's importer.
 pub fn import_model_sections(path: &Path) -> Result<Vec<MeshAsset>, String> {
-    match path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("gltf" | "glb") => import_gltf_sections(path),
-        Some("obj") => super::obj::import_obj_sections(path),
-        _ => Err("Choose a glTF, GLB or OBJ file".into()),
-    }
+    crate::model_importer::find(path)?.sections(path)
 }
 
 /// Check source and dependency stability around a section import.

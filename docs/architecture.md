@@ -3537,6 +3537,12 @@ All texture roles in a primitive share the resulting mapping. Conflicting
 mappings are reported during compatibility inspection and rejected at import.
 See the [texture transform evidence](engineering-evidence/gltf-texture-transform.md).
 
+Static model dispatch uses a registered importer interface for conversion,
+sectioning, dependency inspection and diagnostics. The editor picker and content
+scanner use the registered extensions. Custom source fingerprints include the
+importer version and dependency hashes. See the
+[importer registry evidence](engineering-evidence/model-importer-registry.md).
+
 ## Verified world mesh pages
 
 World asset bundles externalize mesh documents per cell. A bundle reader captures

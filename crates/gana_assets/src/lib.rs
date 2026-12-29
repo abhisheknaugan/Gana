@@ -10,6 +10,7 @@ mod digest;
 mod jpeg;
 mod mip_archive;
 mod mip_cache;
+mod model_importer;
 mod model_reimport;
 mod obj;
 mod ogg;
@@ -155,6 +156,9 @@ pub use mip_archive::{
     write_texture_mip_archive, ArchiveMipSource, MipArchiveInfo, TextureMipArchive,
 };
 pub use mip_cache::open_cached_texture_mips;
+pub use model_importer::{
+    register_model_importer, registered_model_extensions, ModelImporter, ModelImporterRegistry,
+};
 pub use model_reimport::{
     plan_model_reimports, plan_model_reimports_in_project, reimport_changed_models, ModelReimport,
     ModelReimportPlan,
@@ -203,44 +207,17 @@ const MAX_TRIANGLES: usize = 300_000;
 
 /// Import a supported static model using its file extension.
 pub fn import_model(path: &Path) -> Result<MeshAsset, String> {
-    match path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("gltf" | "glb") => import_gltf(path),
-        Some("obj") => import_obj(path),
-        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
-    }
+    model_importer::find(path)?.import(path)
 }
 
 /// Inspect external files declared by a supported model.
 pub fn inspect_model_dependencies(path: &Path) -> Result<Vec<DependencyInspection>, String> {
-    match path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("gltf" | "glb") => inspect_gltf_dependencies(path),
-        Some("obj") => inspect_obj_dependencies(path),
-        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
-    }
+    model_importer::find(path)?.dependencies(path)
 }
 
 /// Inspect the limitations of the selected static model importer.
 pub fn inspect_model_compatibility(path: &Path) -> Result<Vec<ImportNotice>, String> {
-    match path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("gltf" | "glb") => inspect_gltf_compatibility(path),
-        Some("obj") => inspect_obj_compatibility(path),
-        _ => Err("Supported model formats are glTF, GLB and OBJ".into()),
-    }
+    model_importer::find(path)?.compatibility(path)
 }
 
 fn read_large_file(path: &Path) -> Result<Vec<u8>, String> {
@@ -494,7 +471,7 @@ fn percent_decode(s: &str) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(|_| "Invalid URI text".into())
 }
-fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
+fn external_source_path(base: &Path, uri: &str) -> Result<PathBuf, String> {
     let decoded = percent_decode(uri)?;
     let relative = Path::new(&decoded);
     if decoded.contains(':')
@@ -517,6 +494,30 @@ fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u
     if !path.starts_with(&root) {
         return Err("Buffer URI leaves the model folder".into());
     }
+    Ok(path)
+}
+
+/// Inspect a portable dependency URI without loading the entire file into memory.
+pub fn inspect_model_file_dependency(source: &Path, uri: &str) -> DependencyInspection {
+    let fingerprint = (|| {
+        let base = source.parent().unwrap_or_else(|| Path::new("."));
+        let path = external_source_path(base, uri)?;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("Model dependency is not a regular file".into());
+        }
+        digest::digest_reader(std::io::BufReader::new(file))
+            .map(|hash| digest::hex(&hash))
+            .map_err(|e| e.to_string())
+    })();
+    DependencyInspection {
+        uri: uri.into(),
+        fingerprint,
+    }
+}
+
+fn external_buffer_limited(base: &Path, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let path = external_source_path(base, uri)?;
     if limit == usize::MAX {
         read_large_file(&path)
     } else {
