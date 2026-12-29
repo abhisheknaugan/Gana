@@ -320,6 +320,7 @@ crates/gana_runtime/src/gl_transfer.rs	render
 crates/gana_runtime/src/gl_vegetation_renderer.rs	render
 crates/gana_runtime/src/gl_virtual_atlas.rs	render
 crates/gana_runtime/src/gl_virtual_page_device.rs	render
+crates/gana_runtime/src/gl_water_capture.rs	render
 crates/gana_runtime/src/graph.rs	behavior
 crates/gana_runtime/src/graph_debug.rs	behavior
 crates/gana_runtime/src/graph_io.rs	behavior

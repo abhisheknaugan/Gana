@@ -39,6 +39,12 @@ uniform vec3 fog_color;
 uniform vec3 fog_params;
 uniform float surface_wetness;
 uniform int water_surface;
+uniform int water_scene_enabled;
+uniform sampler2D water_scene_color;
+uniform sampler2D water_scene_depth;
+uniform vec4 water_viewport;
+uniform vec4 water_projection;
+uniform mat4 view_projection;
 uniform int water_wave_count;
 uniform vec4 water_waves[16];
 uniform vec4 water_motion[16];
@@ -434,5 +440,31 @@ void main() {
     // alpha as an upper bound for unusually transparent water materials.
     float opacity = water_surface != 0
         ? min(base.a, mix(0.48, 0.96, fresnel.r)) : base.a;
-    color = vec4(lit, opacity);
+    if (water_surface != 0 && water_scene_enabled != 0) {
+        vec2 size = water_viewport.zw;
+        vec2 border = 0.5 / size;
+        vec2 screen_uv = (gl_FragCoord.xy - water_viewport.xy) / size;
+        vec3 right = normalize(vec3(view_projection[0][0], view_projection[1][0], view_projection[2][0]));
+        vec3 up = normalize(vec3(view_projection[0][1], view_projection[1][1], view_projection[2][1]));
+        vec3 perturbation = n - safe_normal(world_normal, n);
+        vec2 slope = vec2(dot(perturbation, right), dot(perturbation, up));
+        float surface_distance = 1.0 / max(gl_FragCoord.w, 0.000001);
+        float original_depth = texture(water_scene_depth, clamp(screen_uv, border, 1.0 - border)).r;
+        float original_distance = water_projection.y / min(2.0 * original_depth - 1.0 + water_projection.x, -0.000001);
+        float thickness = max(original_distance - surface_distance, 0.0);
+        vec2 displaced = clamp(screen_uv + slope * 8.0 * min(thickness, 1.0) / size, border, 1.0 - border);
+        float scene_depth = texture(water_scene_depth, displaced).r;
+        // Reject foreground samples to prevent silhouettes bleeding into water.
+        if (scene_depth < gl_FragCoord.z - 0.00002) displaced = clamp(screen_uv, border, 1.0 - border);
+        vec3 behind = texture(water_scene_color, displaced).rgb;
+        vec3 transmission = exp(-vec3(0.18, 0.07, 0.035) * min(thickness, 1000.0));
+        vec3 refracted = behind * transmission + base.rgb * (1.0 - transmission) * 0.6;
+        float reflection_weight = clamp(fresnel.r + 0.12 * (1.0 - exp(-thickness)), 0.0, 1.0);
+        vec3 water = mix(refracted, lit, reflection_weight);
+        float shore = (1.0 - smoothstep(0.02, 0.25, thickness)) * clamp(length(slope) * 2.0 + 0.15, 0.0, 1.0);
+        water = mix(water, vec3(0.72, 0.80, 0.76), shore * 0.35);
+        color = vec4(water, base.a);
+    } else {
+        color = vec4(lit, opacity);
+    }
 }

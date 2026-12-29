@@ -139,6 +139,16 @@ mod windows {
         fn glReadBuffer(buffer: u32);
         fn glClearColor(r: f32, g: f32, b: f32, a: f32);
         fn glClear(mask: u32);
+        fn glCopyTexSubImage2D(
+            target: u32,
+            level: i32,
+            xoffset: i32,
+            yoffset: i32,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+        );
         fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, data: *mut c_void);
         fn glGetTexImage(target: u32, level: i32, format: u32, ty: u32, data: *mut c_void);
         fn glFrontFace(mode: u32);
@@ -210,6 +220,212 @@ mod windows {
             return Err("OpenGL context setup failed".into());
         }
         Ok(ctx)
+    }
+
+    fn water_capture_smoke(
+        buffers: GlInstanceApi,
+        draws: GlDrawApi,
+        texture_api: GlTextureApi,
+        api: GlMaterialApi,
+    ) -> Result<(), String> {
+        use gana_runtime::{
+            CameraPose, GlScenePass, GlSceneRenderer, GlVirtualWorldView, RenderCamera,
+            SceneTerrain,
+        };
+        fn pass_state(pass: GlScenePass) -> Result<(), String> {
+            unsafe {
+                match pass {
+                    GlScenePass::Opaque => {
+                        glEnable(0x0b71);
+                        glDisable(0x0be2);
+                        glDepthMask(1);
+                    }
+                    GlScenePass::Transparent => {
+                        glEnable(0x0be2);
+                        glBlendFunc(0x0302, 0x0303);
+                        glDepthMask(0);
+                    }
+                    GlScenePass::Restore => {
+                        glDisable(0x0be2);
+                        glDepthMask(1);
+                    }
+                }
+            }
+            Ok(())
+        }
+        let mut scene = Scene::default();
+        let ground = Mesh::new(
+            vec![
+                [-10., -1., -10.],
+                [10., -1., -10.],
+                [-10., -1., 10.],
+                [10., -1., 10.],
+            ],
+            vec![[0, 2, 1], [1, 2, 3]],
+        )?
+        .with_materials(
+            vec![Material {
+                base_color: [0., 0., 0., 1.],
+                emissive: [0.8, 0.05, 0.02],
+                ..Default::default()
+            }],
+            vec![0, 0],
+        )?;
+        let ground = scene.add_asset(MeshAsset::new("Ground".into(), ground)?)?;
+        let water = scene.add_asset(MeshAsset::new("Water".into(), gana_core::water_mesh()?)?)?;
+        for (id, mesh, scale) in [(1, ground, [1.; 3]), (2, water, [20., 1., 20.])] {
+            scene.objects.push(SceneObject {
+                id,
+                parent: None,
+                mesh: Some(mesh),
+                material: None,
+                name: format!("Object {id}"),
+                transform: Transform {
+                    scale,
+                    ..Default::default()
+                },
+            });
+        }
+        let program = unsafe { GlMaterialProgram::new(api)? };
+        let mut renderer = unsafe { GlSceneRenderer::new(buffers, draws, 8_000_000, 8_000_000)? };
+        let mut textures = unsafe { GlTextureDevice::new(texture_api, 1_000_000) };
+        let mut terrain = SceneTerrain::new(8)?;
+        let mut samples = [[0u8; 4]; 6];
+        for (i, size) in [128, 128, 96, 128, 128, 128].into_iter().enumerate() {
+            if i == 1 {
+                unsafe { program.configure_water_capture(glCopyTexSubImage2D, glGetIntegerv) };
+            }
+            if i == 3 {
+                scene.objects[0].transform.position[1] = 0.9;
+            }
+            if i == 4 {
+                scene.objects[1].material = Some(Material {
+                    base_color: [1., 1., 1., 0.],
+                    ..Default::default()
+                });
+            }
+            let camera = RenderCamera::from_pose(
+                CameraPose {
+                    position: [0., 3., 4.],
+                    forward: [0., -0.6, -0.8],
+                },
+                1.,
+                [size, size],
+                [0.1, 100.],
+            )?;
+            let frame = camera.material_frame(scene.lighting)?;
+            let view = camera.terrain_view(100., 1., 16, 4096)?;
+            unsafe {
+                glViewport(0, 0, size as i32, size as i32);
+                glClearColor(0., 0., 0., 1.);
+                glDepthMask(1);
+                glClear(0x4000 | 0x0100);
+            }
+            renderer.render_world_presented(
+                &scene,
+                &mut terrain,
+                GlVirtualWorldView {
+                    terrain: view,
+                    material: &frame,
+                    selection: None,
+                    viewport: None,
+                },
+                None,
+                &mut textures,
+                &program,
+                camera.forward(),
+                |id| i != 5 || id != 2,
+                pass_state,
+            )?;
+            let expected_bytes = if i == 0 {
+                0
+            } else {
+                size as usize * size as usize * 12
+            };
+            if program.water_capture_bytes() != expected_bytes {
+                return Err("Water capture payload accounting failed".into());
+            }
+            unsafe {
+                glReadPixels(
+                    size as i32 / 2,
+                    size as i32 / 2,
+                    1,
+                    1,
+                    0x1908,
+                    0x1401,
+                    samples[i].as_mut_ptr().cast(),
+                );
+                let error = glGetError();
+                if error != 0 {
+                    return Err(format!("Water capture GL error 0x{error:04x}"));
+                }
+            }
+        }
+        if samples[0][0].abs_diff(samples[1][0]) < 3
+            || samples[1][0].abs_diff(samples[2][0]) > 8
+            || samples[1][0].abs_diff(samples[3][0]) < 3
+            || samples[4][0].abs_diff(samples[5][0]) > 2
+        {
+            return Err(format!(
+                "Water capture or resize readback failed: {samples:?}"
+            ));
+        }
+        if std::env::var_os("GANA_WATER_CAPTURE_BENCH").is_some() {
+            scene.objects[0].transform.position[1] = 0.;
+            scene.objects[1].material = None;
+            let plain = unsafe { GlMaterialProgram::new(api)? };
+            let camera = RenderCamera::from_pose(
+                CameraPose {
+                    position: [0., 3., 4.],
+                    forward: [0., -0.6, -0.8],
+                },
+                1.,
+                [128, 128],
+                [0.1, 100.],
+            )?;
+            let frame = camera.material_frame(scene.lighting)?;
+            let view = camera.terrain_view(100., 1., 16, 4096)?;
+            unsafe { glViewport(0, 0, 128, 128) };
+            for (name, shader) in [("surface", &plain), ("capture", &program)] {
+                let mut elapsed = std::time::Duration::ZERO;
+                for iteration in 0..72 {
+                    if iteration == 8 {
+                        unsafe { glFinish() };
+                    }
+                    let start = std::time::Instant::now();
+                    unsafe {
+                        glDepthMask(1);
+                        glClear(0x4000 | 0x0100);
+                    }
+                    renderer.render_world_presented(
+                        &scene,
+                        &mut terrain,
+                        GlVirtualWorldView {
+                            terrain: view,
+                            material: &frame,
+                            selection: None,
+                            viewport: None,
+                        },
+                        None,
+                        &mut textures,
+                        shader,
+                        camera.forward(),
+                        |_| true,
+                        pass_state,
+                    )?;
+                    if iteration == 71 {
+                        unsafe { glFinish() };
+                    }
+                    if iteration >= 8 {
+                        elapsed += start.elapsed();
+                    }
+                }
+                println!("Water {name}, 128x128, 64 frames, synchronized wall time {:.3} ms/frame, capture payload {} bytes",
+                    elapsed.as_secs_f64() * 1000. / 64., shader.water_capture_bytes());
+            }
+        }
+        renderer.release()?;
+        Ok(())
     }
 
     pub fn run() -> Result<(), String> {
@@ -2312,6 +2528,7 @@ mod windows {
         material_program.unbind();
         textures.unbind_surface()?;
         drop(material_program);
+        water_capture_smoke(api, draw_api, texture_api, material_api)?;
         unsafe {
             use_program(0);
             delete_program(program);

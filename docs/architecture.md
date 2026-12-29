@@ -3834,3 +3834,10 @@ state. Compact render snapshots carry lighting and water waves without copying
 the virtual texture binding catalog. Shadow and reflection passes remain separate.
 The two presentation passes retain independent instance upload histories and
 share the configured instance payload budget.
+
+The player configures an optional context-owned water capture on the material
+program. The world renderer captures opaque color and depth at the transparent
+pass boundary only when water is visible. The capture reuses textures across
+frames and exposes its estimated payload. Perspective depth drives absorption
+and shallow intersection shading. Shadow and reflection renderers do not
+capture water. See the [water evidence](engineering-evidence/sky-water-rendering.md).

@@ -135,6 +135,8 @@ pub struct GlMaterialProgram {
     water_frame_seconds: std::cell::Cell<f64>,
     water_waves: std::cell::RefCell<Option<gana_core::WaterWaves>>,
     water_uploaded_time: std::cell::Cell<Option<f64>>,
+    water_capture: std::cell::RefCell<Option<crate::gl_water_capture::GlWaterCapture>>,
+    water_view: std::cell::Cell<Option<crate::gl_water_capture::WaterSceneView>>,
     virtual_mask: std::cell::Cell<i32>,
     uniforms: BTreeMap<&'static str, i32>,
     frame_ready: std::cell::Cell<bool>,
@@ -166,7 +168,12 @@ const VIRTUAL_SETTINGS: [&str; 5] = [
     "virtual_settings[4]",
 ];
 
-const UNIFORMS: [&str; 77] = [
+const UNIFORMS: [&str; 82] = [
+    "water_scene_enabled",
+    "water_scene_color",
+    "water_scene_depth",
+    "water_viewport",
+    "water_projection",
     "reflection_probe_atlas",
     "reflection_probe_enabled",
     "reflection_probe_center",
@@ -247,6 +254,43 @@ const UNIFORMS: [&str; 77] = [
 ];
 
 impl GlMaterialProgram {
+    /// Estimated resident color and depth capture payload, excluding driver overhead.
+    pub fn water_capture_bytes(&self) -> usize {
+        self.water_capture
+            .borrow()
+            .as_ref()
+            .map_or(0, |capture| capture.bytes())
+    }
+
+    /// Configure optional screen-space water capture for this context.
+    ///
+    /// # Safety
+    /// The functions must belong to the same current context as the program,
+    /// which must remain current through destruction.
+    pub unsafe fn configure_water_capture(
+        &self,
+        copy: crate::GlCopyTextureSubImage,
+        get_integer: crate::GlGetInteger,
+    ) {
+        if !self.depth && self.water_capture.borrow().is_none() {
+            *self.water_capture.borrow_mut() = Some(unsafe {
+                crate::gl_water_capture::GlWaterCapture::new(self.api.textures, copy, get_integer)
+            });
+        }
+    }
+
+    pub(crate) fn capture_water_scene(&self, frame: &MaterialFrame) -> Result<(), String> {
+        self.water_view.set(None);
+        if let Some(capture) = self.water_capture.borrow_mut().as_mut() {
+            self.water_view.set(capture.capture(frame)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear_water_scene(&self) {
+        self.water_view.set(None);
+    }
+
     /// Install a captured probe for subsequent frames. An uncaptured probe
     /// falls back to the procedural environment. Use the same GL context.
     pub fn set_reflection_probe(
@@ -312,6 +356,8 @@ impl GlMaterialProgram {
             water_frame_seconds: std::cell::Cell::new(0.),
             water_waves: std::cell::RefCell::new(None),
             water_uploaded_time: std::cell::Cell::new(None),
+            water_capture: std::cell::RefCell::new(None),
+            water_view: std::cell::Cell::new(None),
             virtual_mask: std::cell::Cell::new(0),
             uniforms,
             frame_ready: std::cell::Cell::new(false),
@@ -331,6 +377,8 @@ impl GlMaterialProgram {
                 result.location("reflection_clouds"),
                 crate::reflection_clouds::REFLECTION_CLOUD_UNIT as i32,
             );
+            (api.uniform_1i)(result.location("water_scene_color"), 0);
+            (api.uniform_1i)(result.location("water_scene_depth"), 1);
             (api.uniform_1i)(
                 result.location("reflection_probe_atlas"),
                 crate::reflection_clouds::REFLECTION_CLOUD_UNIT as i32,
@@ -632,6 +680,7 @@ impl GlMaterialProgram {
         unsafe {
             (self.api.use_program)(self.program);
             (self.api.uniform_1i)(self.location("water_surface"), 0);
+            (self.api.uniform_1i)(self.location("water_scene_enabled"), 0);
             (self.api.uniform_1i)(self.location("virtual_mask"), 0);
             (self.api.uniform_4fv)(self.location("base_color"), 1, m.base_color.as_ptr());
             (self.api.uniform_3fv)(self.location("emissive"), 1, m.emissive.as_ptr());
@@ -688,6 +737,20 @@ impl GlMaterialProgram {
         }
         unsafe {
             (self.api.uniform_1i)(self.location("water_surface"), 1);
+            if let Some(view) = self.water_view.get() {
+                (self.api.textures.active_texture)(0x84c0);
+                (self.api.textures.bind_texture)(0x0de1, view.color);
+                (self.api.textures.active_texture)(0x84c1);
+                (self.api.textures.bind_texture)(0x0de1, view.depth);
+                (self.api.textures.active_texture)(0x84c0);
+                (self.api.uniform_4fv)(self.location("water_viewport"), 1, view.viewport.as_ptr());
+                (self.api.uniform_4fv)(
+                    self.location("water_projection"),
+                    1,
+                    view.projection.as_ptr(),
+                );
+                (self.api.uniform_1i)(self.location("water_scene_enabled"), 1);
+            }
             (self.api.uniform_1f)(self.location("cloud_coverage"), cloud_coverage);
             if changed {
                 *cached = None;

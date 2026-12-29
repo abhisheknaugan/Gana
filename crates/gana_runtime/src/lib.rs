@@ -46,6 +46,7 @@ mod gl_texture_device;
 mod gl_tone_mapper;
 mod gl_transfer;
 mod gl_vegetation_renderer;
+mod gl_water_capture;
 mod graph;
 mod graph_io;
 mod headless;
@@ -249,6 +250,7 @@ pub use gl_texture_device::{
 pub use gl_tone_mapper::{GlToneMapApi, GlToneMapper};
 pub use gl_transfer::{GlTransferCapture, GlTransferKind, GlTransferStats};
 pub use gl_vegetation_renderer::{GlVegetationFrame, GlVegetationMemory, GlVegetationRenderer};
+pub use gl_water_capture::{GlCopyTextureSubImage, GlGetInteger};
 pub use graph::{
     DataLink, ExecLink, ExecPort, Graph, GraphAnalysis, GraphDebugChange, GraphDebugProbe,
     GraphDebugSession, GraphDebugStep, GraphDebugStop, GraphDebugValue, GraphEvent, GraphNode,

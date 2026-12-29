@@ -1470,3 +1470,7 @@ The Windows player now orders opaque and transparent world geometry in all
 regular, HLOD and virtual-texture paths. Water uses view-dependent opacity.
 Depth-aware refraction, shoreline interaction and representative GPU timing
 remain open under R06.
+
+The Windows player now captures opaque color and depth for water refraction,
+absorption and approximate shore foam. Screen-space reflections and
+representative GPU qualification remain open under R06.

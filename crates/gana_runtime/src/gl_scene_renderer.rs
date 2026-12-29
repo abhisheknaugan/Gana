@@ -394,7 +394,19 @@ impl GlSceneRenderer {
             view.terrain.camera,
             forward,
         )?;
-        if let Some(virtual_textures) = virtual_textures {
+        let water_visible = passes
+            .transparent
+            .iter()
+            .any(|batch| batch.mesh == gana_core::water_mesh_id());
+        program.clear_water_scene();
+        let mut state = state;
+        let state = |pass| {
+            if pass == GlScenePass::Transparent && water_visible && !program.is_depth() {
+                program.capture_water_scene(view.material)?;
+            }
+            state(pass)
+        };
+        let result = if let Some(virtual_textures) = virtual_textures {
             let mut bind = |id, channel| virtual_textures.bind(id, channel);
             self.render_ordered_virtual_prevalidated(
                 &prepared.scene,
@@ -407,7 +419,7 @@ impl GlSceneRenderer {
                 program,
                 view.material,
                 state,
-            )?;
+            )
         } else {
             self.render_ordered(
                 &prepared.scene,
@@ -416,8 +428,10 @@ impl GlSceneRenderer {
                 program,
                 view.material,
                 state,
-            )?;
-        }
+            )
+        };
+        program.clear_water_scene();
+        result?;
         Ok((stats, streaming))
     }
 

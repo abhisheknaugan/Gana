@@ -25,8 +25,9 @@ output lengths. Run
 `cargo test -p gana_core --release water_phase_packing_benchmark -- --ignored --nocapture`
 for the synthetic 16-wave phase packing measurement.
 
-The player still renders a planar surface with animated normals. Water depth,
-shore interaction, scene refraction and representative GPU cost remain open.
+The player renders a planar surface with animated normals. The later player
+capture path adds screen-space refraction and a shoreline approximation.
+Representative GPU cost remains open.
 
 The release phase packing benchmark measured 6.568 ms for 100,000 frames
 of 16 waves on the local Windows machine. It measures CPU phase preparation
@@ -50,6 +51,29 @@ still uses the opaque pass. The Windows GPU smoke checks transmission with
 two background colors. Workspace tests and the packaged player smoke cover
 the integrated path.
 
-The player does not yet sample opaque depth or color for refraction, shoreline
-foam or screen-space reflections. Transparent instances are sorted by bounds
-center, so intersecting surfaces can still produce ordering artifacts.
+Transparent instances are sorted by bounds center, so intersecting surfaces can
+still produce ordering artifacts.
+
+## Player depth and refraction
+
+The Windows world path copies opaque color and depth once per view when visible
+water is present. The program reuses the capture textures until the viewport
+changes. Perspective depth reconstructs view distance for absorption and a
+shallow intersection foam approximation. Wave-normal perturbations displace the
+refraction sample, and foreground depth rejects invalid samples. Explicit
+material alpha still controls the composite. Orthographic projections retain
+the surface-only path.
+
+The GPU smoke compares captured and uncaptured water, viewport resizing, shallow
+water and zero-alpha overrides. It also checks the capture payload estimate.
+CPU tests reconstruct depth at translated camera positions. Screen-space
+sampling cannot recover off-screen geometry or transparent objects behind water.
+The player has no screen-space water reflection tracing yet. Representative
+GPU timing and moving-camera visual qualification remain open under R06.
+
+Set `GANA_WATER_CAPTURE_BENCH=1` when running the `gl_draw_smoke` example to
+measure synchronized wall time. On the local RTX 4070, the debug build at
+128 by 128 pixels measured 0.164 ms per surface-only frame and 0.199 ms per
+capture frame over 64 frames after eight warm-up frames. The capture used
+196,608 bytes of estimated payload. This small synthetic test includes CPU
+submission and GPU completion and does not qualify production scene cost.
