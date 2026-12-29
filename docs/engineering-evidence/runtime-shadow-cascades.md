@@ -37,7 +37,10 @@ Scene and resource changes still invalidate every tile. Independent caster
 bounds and GPU timing on representative worlds remain open. The 180 unit
 limit is the shadow coverage distance, not a world or asset size limit.
 Distant shadows currently fade out.
-The editor has a separate shadow implementation. Matching editor and player
+The editor uses receiver-plane correction for its four bilinear depth comparisons.
+It transforms eye-position derivatives into each cascade's texture coordinates
+before comparison, with a zero-gradient fallback for degenerate projections.
+Sample centers are clamped to the depth map. Matching editor and player
 images under motion and qualification of thin geometry, grazing light and
 large terrain scenes remain open. No claim of production frame time or
 artifact-free rendering follows from the smoke tests.

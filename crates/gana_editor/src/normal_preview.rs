@@ -210,43 +210,51 @@ uniform int shadow_only;
 varying vec3 eye_pos;
 varying vec3 eye_normal;
 varying vec2 uv;
-float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale) {
+float shadow_compare(sampler2D map, vec2 uv, vec3 p, vec2 gradient, float bias) {
+    vec2 center = clamp(uv, vec2(shadow_texel * 0.5), vec2(1.0 - shadow_texel * 0.5));
+    float depth = texture2D(map, center).r;
+    float receiver = p.z + dot(gradient, center - p.xy) - bias;
+    return (depth >= 0.99999 || receiver <= depth) ? 1.0 : 0.0;
+}
+float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale, vec3 eye_dx, vec3 eye_dy) {
     vec3 p = (matrix * vec4(eye_pos, 1.0)).xyz;
     if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-    float bias = bias_scale * (0.5 + 1.5 * (1.0 - slope));
+    vec3 dx = (matrix * vec4(eye_dx, 0.0)).xyz;
+    vec3 dy = (matrix * vec4(eye_dy, 0.0)).xyz;
+    float det = dx.x * dy.y - dx.y * dy.x;
+    vec2 gradient = abs(det) > 1e-12
+        ? vec2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dx.z * dy.x) / det
+        : vec2(0.0);
+    float bias = max(0.000002, bias_scale * (0.5 + 1.5 * (1.0 - slope)));
     // Bilinear comparison filtering keeps the four taps continuous across texel edges.
     vec2 texel_position = p.xy / shadow_texel - 0.5;
     vec2 fraction = fract(texel_position);
     vec2 origin = (floor(texel_position) + 0.5) * shadow_texel;
-    float d00 = texture2D(map, origin).r;
-    float d10 = texture2D(map, origin + vec2(shadow_texel, 0.0)).r;
-    float d01 = texture2D(map, origin + vec2(0.0, shadow_texel)).r;
-    float d11 = texture2D(map, origin + vec2(shadow_texel)).r;
-    float z = p.z - bias;
-    float a = (d00 >= 0.99999 || z <= d00) ? 1.0 : 0.0;
-    float b = (d10 >= 0.99999 || z <= d10) ? 1.0 : 0.0;
-    float c = (d01 >= 0.99999 || z <= d01) ? 1.0 : 0.0;
-    float d = (d11 >= 0.99999 || z <= d11) ? 1.0 : 0.0;
+    float a = shadow_compare(map, origin, p, gradient, bias);
+    float b = shadow_compare(map, origin + vec2(shadow_texel, 0.0), p, gradient, bias);
+    float c = shadow_compare(map, origin + vec2(0.0, shadow_texel), p, gradient, bias);
+    float d = shadow_compare(map, origin + vec2(shadow_texel), p, gradient, bias);
     return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
 }
 float visibility(float slope) {
     if (has_shadow == 0) return 1.0;
+    vec3 eye_dx = dFdx(eye_pos), eye_dy = dFdy(eye_pos);
     float depth = -eye_pos.z;
-    if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x);
-    if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x);
+    if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x, eye_dx, eye_dy);
+    if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x, eye_dx, eye_dy);
     if (depth < shadow_splits.x) {
-        return mix(sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x),
-                   sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y),
+        return mix(sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x, eye_dx, eye_dy),
+                   sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y, eye_dx, eye_dy),
                    smoothstep(shadow_splits.x * 0.9, shadow_splits.x, depth));
     }
-    if (depth < shadow_splits.y * 0.9) return sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y);
+    if (depth < shadow_splits.y * 0.9) return sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y, eye_dx, eye_dy);
     if (depth < shadow_splits.y) {
-        return mix(sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y),
-                   sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z),
+        return mix(sample_shadow(shadow_map1, world_shadow1, slope, shadow_bias_scales.y, eye_dx, eye_dy),
+                   sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z, eye_dx, eye_dy),
                    smoothstep(shadow_splits.y * 0.9, shadow_splits.y, depth));
     }
     if (depth >= shadow_splits.z) return 1.0;
-    return mix(sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z), 1.0,
+    return mix(sample_shadow(shadow_map2, world_shadow2, slope, shadow_bias_scales.z, eye_dx, eye_dy), 1.0,
                smoothstep(shadow_splits.z * 0.9, shadow_splits.z, depth));
 }
 
