@@ -21,6 +21,11 @@ resident clips. Source errors are available through `AudioMixer::stream_status`.
 Dropping a stream signals the worker to stop. An in-progress source read must
 return before that worker can exit.
 
+Exactly silent scene voices suspend stream reads and advance their playback
+clock. When audible again, the worker refills at the current cursor. A read
+already in progress can finish after suspension and its result is discarded.
+The mixer never waits for the worker to resume. See [scene audio scale](audio-scene-scale.md).
+
 Ogg Vorbis streams use a seekable decoder with a decoded packet buffer.
 Opening reads the header and the final Ogg pages to obtain the frame count.
 Seeking uses page granules and decoder preroll, with a rewind fallback when

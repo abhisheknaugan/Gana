@@ -172,6 +172,7 @@ struct Voice {
     cursor: f64,
     gain: f32,
     ramp_remaining: u32,
+    virtualized: bool,
 }
 enum VoiceSource {
     Clip(AudioClip),
@@ -389,6 +390,20 @@ impl AudioMixer {
         self.play_source(VoiceSource::Stream(stream), settings)
     }
 
+    pub(crate) fn play_suspended_stream(
+        &mut self,
+        stream: crate::AudioStream,
+        settings: VoiceSettings,
+    ) -> Result<VoiceHandle, String> {
+        let handle = self.play_source(VoiceSource::Stream(stream), settings)?;
+        self.slots[handle.slot]
+            .voice
+            .as_mut()
+            .expect("new voice")
+            .virtualized = true;
+        Ok(handle)
+    }
+
     fn play_source(
         &mut self,
         source: VoiceSource,
@@ -410,6 +425,7 @@ impl AudioMixer {
             cursor: 0.,
             gain: settings.gain,
             ramp_remaining: 0,
+            virtualized: false,
         });
         Ok(VoiceHandle {
             slot: index,
@@ -461,6 +477,14 @@ impl AudioMixer {
         self.slots
             .get(handle.slot)
             .is_some_and(|slot| slot.generation == handle.generation && slot.voice.is_some())
+    }
+    /// A virtual voice advances its clock without reading or mixing samples.
+    pub fn is_virtualized(&self, handle: VoiceHandle) -> bool {
+        self.slots
+            .get(handle.slot)
+            .filter(|slot| slot.generation == handle.generation)
+            .and_then(|slot| slot.voice.as_ref())
+            .is_some_and(|voice| voice.virtualized)
     }
     pub fn update(&mut self, handle: VoiceHandle, settings: VoiceSettings) -> Result<(), String> {
         if !settings.validate() {
@@ -531,6 +555,44 @@ impl AudioMixer {
             let (right, left) = angle.sin_cos();
             let (rate, channels, frames) = voice.source.metadata();
             let step = f64::from(rate) / f64::from(self.rate) * f64::from(settings.pitch * doppler);
+            // Exact silence can be skipped without introducing an audibility threshold.
+            let silent = gain == 0.
+                || (voice.gain == 0. && settings.gain == 0. && voice.ramp_remaining == 0);
+            if silent {
+                if !voice.virtualized {
+                    voice.virtualized = match &voice.source {
+                        VoiceSource::Stream(stream) => {
+                            stream.try_set_suspended(true, voice.cursor as u64)
+                        }
+                        VoiceSource::Clip(_) => true,
+                    };
+                }
+                let count = if settings.looping {
+                    output.len() / 2
+                } else {
+                    ((frames as f64 - voice.cursor).max(0.) / step).ceil() as usize
+                }
+                .min(output.len() / 2);
+                for _ in 0..count.min(voice.ramp_remaining as usize) {
+                    voice.gain += (settings.gain - voice.gain) / voice.ramp_remaining as f32;
+                    voice.ramp_remaining -= 1;
+                }
+                voice.cursor += step * count as f64;
+                if settings.looping {
+                    voice.cursor %= frames as f64;
+                } else if voice.cursor >= frames as f64 {
+                    slot.voice = None;
+                }
+                continue;
+            }
+            if voice.virtualized {
+                if let VoiceSource::Stream(stream) = &voice.source {
+                    if !stream.try_set_suspended(false, voice.cursor as u64) {
+                        continue;
+                    }
+                }
+                voice.virtualized = false;
+            }
             let stream = match &voice.source {
                 VoiceSource::Stream(stream) => Some(stream),
                 VoiceSource::Clip(_) => None,
@@ -659,6 +721,129 @@ impl AudioMixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_bus_preserves_fractional_loop_and_gain_ramp() {
+        let clip = AudioClip::new(8_000, 1, (0..13).map(|i| i as f32 / 20.).collect()).unwrap();
+        let mut reference = AudioMixer::new(16_000, 1).unwrap();
+        let mut mixer = AudioMixer::new(16_000, 1).unwrap();
+        let settings = VoiceSettings {
+            looping: true,
+            pitch: 1.5,
+            ..Default::default()
+        };
+        let a = reference.play(clip.clone(), settings).unwrap();
+        let b = mixer.play(clip, settings).unwrap();
+        reference.set_gain_ramp(0.001).unwrap();
+        mixer.set_gain_ramp(0.001).unwrap();
+        let changed = VoiceSettings {
+            gain: 0.3,
+            ..settings
+        };
+        reference.update(a, changed).unwrap();
+        mixer.update(b, changed).unwrap();
+        mixer.set_bus(AudioBus::Effects, 0.).unwrap();
+        let mut discarded = [0.; 70];
+        let mut actual = [0.; 70];
+        reference.render(&mut discarded).unwrap();
+        mixer.render(&mut actual).unwrap();
+        assert!(actual.iter().all(|v| *v == 0.));
+        assert!(mixer.is_virtualized(b));
+        mixer.set_bus(AudioBus::Effects, 1.).unwrap();
+        reference.render(&mut discarded).unwrap();
+        mixer.render(&mut actual).unwrap();
+        assert!(!mixer.is_virtualized(b));
+        for (x, y) in actual.iter().zip(discarded) {
+            assert!((x - y).abs() < 1e-6, "{x} != {y}");
+        }
+        assert!(mixer.stop(b));
+        assert!(!mixer.is_virtualized(b));
+    }
+
+    #[test]
+    fn inaudible_spatial_voice_ends_and_can_reenter_range() {
+        let clip = AudioClip::new(8_000, 1, vec![0.5; 8]).unwrap();
+        let mut mixer = AudioMixer::new(8_000, 2).unwrap();
+        let source = SpatialSource {
+            position: [20., 0., 0.],
+            velocity: [0.; 3],
+            min_distance: 1.,
+            max_distance: 10.,
+        };
+        let settings = VoiceSettings {
+            spatial: Some(source),
+            looping: true,
+            ..Default::default()
+        };
+        let looping = mixer.play(clip.clone(), settings).unwrap();
+        let once = mixer
+            .play(
+                clip,
+                VoiceSettings {
+                    looping: false,
+                    ..settings
+                },
+            )
+            .unwrap();
+        mixer.render(&mut [0.; 16]).unwrap();
+        assert!(mixer.is_virtualized(looping));
+        assert!(!mixer.is_playing(once));
+        mixer
+            .update(
+                looping,
+                VoiceSettings {
+                    spatial: Some(SpatialSource {
+                        position: [0.; 3],
+                        ..source
+                    }),
+                    ..settings
+                },
+            )
+            .unwrap();
+        let mut output = [0.; 4];
+        mixer.render(&mut output).unwrap();
+        assert!(!mixer.is_virtualized(looping));
+        assert!(output.iter().all(|v| *v > 0.));
+    }
+
+    #[test]
+    #[ignore = "release benchmark"]
+    fn benchmark_virtual_voices() {
+        let clip = AudioClip::new(48_000, 1, vec![0.25; 1024]).unwrap();
+        let mut timings = Vec::new();
+        for gain in [0.0001, 0.] {
+            let mut mixer = AudioMixer::new(48_000, 512).unwrap();
+            for _ in 0..512 {
+                mixer
+                    .play(
+                        clip.clone(),
+                        VoiceSettings {
+                            looping: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            mixer.set_bus(AudioBus::Effects, gain).unwrap();
+            let mut samples = [0.; 512];
+            mixer.render(&mut samples).unwrap();
+            let mut runs = Vec::new();
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                for _ in 0..40 {
+                    mixer.render(&mut samples).unwrap();
+                    std::hint::black_box(&samples);
+                }
+                runs.push(start.elapsed());
+            }
+            runs.sort();
+            timings.push(runs[2]);
+        }
+        eprintln!(
+            "512 voices, 40 x 256 frames, near-silent {:?}, virtual {:?}",
+            timings[0], timings[1]
+        );
+    }
     #[test]
     fn listener_motion_resets_on_teleports_and_invalid_intervals() {
         let mut motion = ListenerMotion::default();

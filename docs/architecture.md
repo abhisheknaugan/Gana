@@ -4204,3 +4204,8 @@ readable. Asset code checks fingerprints during packaging and on the first
 playback read, then retains the verified file handle for decoding.
 The runtime accepts a host resolver and opens streams on demand. Resident clips
 remain compatible with earlier scene formats.
+
+The mixer virtualizes exactly silent voices. Their playback clocks continue
+while stream workers suspend reads, and audible voices resume at the current
+cursor. See [scene audio scale](engineering-evidence/audio-scene-scale.md) for
+the measured workload and remaining voice scheduling work.

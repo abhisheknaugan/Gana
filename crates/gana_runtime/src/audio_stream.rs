@@ -19,6 +19,7 @@ pub(crate) struct StreamBuffer {
     next: u64,
     generation: u64,
     reset: bool,
+    suspended: bool,
     error: Option<String>,
 }
 
@@ -63,6 +64,7 @@ pub struct AudioStreamStatus {
     pub buffered_frames: u64,
     pub next_frame: u64,
     pub error: Option<String>,
+    pub suspended: bool,
 }
 
 /// Owns a background reader. The mixer never performs source I/O or waits for it.
@@ -74,10 +76,23 @@ pub struct AudioStream {
 }
 
 impl AudioStream {
-    pub fn new(
+    pub fn new(source: impl PcmSource, block_frames: usize, blocks: usize) -> Result<Self, String> {
+        Self::with_suspension(source, block_frames, blocks, false)
+    }
+
+    pub(crate) fn new_suspended(
+        source: impl PcmSource,
+        block_frames: usize,
+        blocks: usize,
+    ) -> Result<Self, String> {
+        Self::with_suspension(source, block_frames, blocks, true)
+    }
+
+    fn with_suspension(
         mut source: impl PcmSource,
         block_frames: usize,
         blocks: usize,
+        suspended: bool,
     ) -> Result<Self, String> {
         let rate = source.sample_rate();
         let channels = source.channels();
@@ -105,6 +120,7 @@ impl AudioStream {
                 next: 0,
                 generation: 0,
                 reset: false,
+                suspended,
                 error: None,
             }),
             wake: Condvar::new(),
@@ -125,7 +141,11 @@ impl AudioStream {
                     }) {
                         state.blocks.pop_front();
                     }
-                    if state.blocks.len() < blocks && state.next < frames && state.error.is_none() {
+                    if !state.suspended
+                        && state.blocks.len() < blocks
+                        && state.next < frames
+                        && state.error.is_none()
+                    {
                         break;
                     }
                     state = worker
@@ -193,6 +213,7 @@ impl AudioStream {
                 .sum(),
             next_frame: state.next,
             error: state.error.clone(),
+            suspended: state.suspended,
         }
     }
 
@@ -205,6 +226,21 @@ impl AudioStream {
     pub(crate) fn request(&self, buffer: &mut StreamBuffer, frame: u64) {
         buffer.request(frame);
         self.shared.wake.notify_one();
+    }
+    /// Change playback residency without waiting for the decoder or mixer lock.
+    pub(crate) fn try_set_suspended(&self, suspended: bool, frame: u64) -> bool {
+        let Ok(mut state) = self.shared.buffer.try_lock() else {
+            return false;
+        };
+        if state.suspended != suspended {
+            state.suspended = suspended;
+            state.reset = true;
+            state.next = frame;
+            state.requested = frame;
+            state.generation = state.generation.wrapping_add(1);
+            self.shared.wake.notify_one();
+        }
+        true
     }
     pub(crate) fn seek(&self, frame: u64) {
         let mut state = self.shared.buffer.lock().unwrap_or_else(|e| e.into_inner());
@@ -261,6 +297,79 @@ mod tests {
             assert!(Instant::now() < deadline, "stream timed out: {status:?}");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    struct CountingSource(Arc<std::sync::atomic::AtomicUsize>);
+    impl PcmSource for CountingSource {
+        fn sample_rate(&self) -> u32 {
+            8_000
+        }
+        fn channels(&self) -> usize {
+            1
+        }
+        fn frames(&self) -> u64 {
+            1_000
+        }
+        fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            for (i, sample) in output.iter_mut().enumerate() {
+                *sample = ((frame + i as u64) % 100) as f32 / 200.;
+            }
+            Ok(output.len())
+        }
+    }
+
+    fn wait_for_virtualization(mixer: &mut AudioMixer, voice: crate::VoiceHandle, expected: bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while mixer.is_virtualized(voice) != expected {
+            mixer.render(&mut []).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn virtual_stream_stops_reads_and_resumes_at_the_current_cursor() {
+        use std::sync::atomic::AtomicUsize;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let stream = AudioStream::new_suspended(CountingSource(reads.clone()), 16, 2).unwrap();
+        let mut mixer = AudioMixer::new(8_000, 1).unwrap();
+        let voice = mixer
+            .play_suspended_stream(
+                stream,
+                VoiceSettings {
+                    looping: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        mixer.set_bus(crate::AudioBus::Effects, 0.).unwrap();
+        mixer.render(&mut [0.; 50]).unwrap();
+        assert!(mixer.is_virtualized(voice));
+        assert!(mixer.stream_status(voice).unwrap().suspended);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+        mixer.set_bus(crate::AudioBus::Effects, 1.).unwrap();
+        wait_for_virtualization(&mut mixer, voice, false);
+        wait_for(&mixer, voice, 57);
+        let mut output = [0.; 8];
+        mixer.render(&mut output).unwrap();
+        assert!((output[0] - (25. / 200.) * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        mixer.set_bus(crate::AudioBus::Effects, 0.).unwrap();
+        wait_for_virtualization(&mut mixer, voice, true);
+        mixer.render(&mut [0.; 40]).unwrap();
+        assert!(mixer.stream_status(voice).unwrap().suspended);
+        mixer.seek(voice, 100).unwrap();
+        mixer.render(&mut [0.; 20]).unwrap();
+        let count = reads.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(reads.load(Ordering::Relaxed), count);
+        mixer.set_bus(crate::AudioBus::Effects, 1.).unwrap();
+        wait_for_virtualization(&mut mixer, voice, false);
+        wait_for(&mixer, voice, 142);
+        mixer.render(&mut output).unwrap();
+        assert!((output[0] - (10. / 200.) * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!(!mixer.stream_status(voice).unwrap().suspended);
     }
 
     #[test]

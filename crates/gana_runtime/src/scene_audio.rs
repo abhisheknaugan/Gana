@@ -245,7 +245,7 @@ impl SceneAudio {
             {
                 return Err("Resolved audio stream metadata changed".into());
             }
-            Some(crate::AudioStream::new(source, 4096, 4)?)
+            Some(crate::AudioStream::new_suspended(source, 4096, 4)?)
         } else {
             None
         };
@@ -253,7 +253,8 @@ impl SceneAudio {
             self.mixer.stop(handle);
         }
         emitter.voice = Some(if let Some(stream) = stream {
-            self.mixer.play_stream(stream, Self::settings(emitter))?
+            self.mixer
+                .play_suspended_stream(stream, Self::settings(emitter))?
         } else {
             self.mixer.play(clip, Self::settings(emitter))?
         });
