@@ -4117,3 +4117,14 @@ Single-joint sampling visits only the selected channels. Clip construction
 validates duplicate channels and rebuilds the index after edits. A synthetic
 Windows release test of 10,000 samples on a 1,024-track clip measured 0.154 ms
 indexed versus 2.90 ms scanning. Full-pose sampling is unchanged.
+
+The Windows editor uses 64-cell terrain tiles to reduce repeated surface binding
+and mesh identification after paint edits. Per-tile LOD and shared border normals
+remain enabled. The tile size is an internal rendering choice.
+
+The editor terrain profile measures actual draw submission and synchronized frames
+with and without an active brush. On a synthetic four-tile 257 by 257 textured
+scene at 1200 by 780 on an RTX 4070, the inactive-brush median frame fell from
+115.8 ms with 16-cell tiles to 23.4 ms with 64-cell tiles. Active-brush median
+was 8.5 ms with 64-cell tiles. Each case used 24 strokes in a release build.
+This is local synthetic evidence. Larger scenes and other GPUs remain unqualified.

@@ -1531,3 +1531,7 @@ the sequential evaluation path.
 Rigid single-joint vertices now use direct CPU skinning, with weighted vertices
 retaining general evaluation.
 Single-joint animation sampling now uses a validated per-joint channel index.
+
+T04 now includes a Windows terrain frame profile for active and inactive brush
+workflows. Larger editor tiles reduce the measured synthetic post-paint frame cost.
+Representative scene and hardware qualification remains open.

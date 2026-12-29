@@ -5783,8 +5783,13 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize)
                             win.smoke_error = Some(error);
                         }
                     }
-                    if std::env::args().any(|a| a == "--viewport-profile") && !win.painted {
-                        if let Err(error) = crate::viewport_profile::run(&mut win.editor, w, h, win.font) {
+                    if std::env::args().any(|a| a == "--viewport-profile" || a == "--terrain-profile") && !win.painted {
+                        let result = if std::env::args().any(|a| a == "--terrain-profile") {
+                            crate::viewport_profile::run_terrain(&mut win.editor, w, h, win.font)
+                        } else {
+                            crate::viewport_profile::run(&mut win.editor, w, h, win.font)
+                        };
+                        if let Err(error) = result {
                             win.smoke_error = Some(error);
                         }
                     }
@@ -9552,7 +9557,8 @@ pub fn run() -> Result<(), String> {
         .any(|a| a == "--contact-shading-smoke-test" || a == "--contact-shading-bench");
     let occlusion_smoke =
         std::env::args().any(|a| a == "--occlusion-smoke-test" || a == "--occlusion-bench");
-    let viewport_profile = std::env::args().any(|a| a == "--viewport-profile");
+    let viewport_profile =
+        std::env::args().any(|a| a == "--viewport-profile" || a == "--terrain-profile");
     let post_bench = std::env::args().any(|a| a == "--post-bench");
     let gpu_timing_bench = std::env::args().any(|a| a == "--gpu-timing-bench");
     let pbr_smoke =

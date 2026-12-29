@@ -1,6 +1,10 @@
 use gana_core::{Affine, HeightField, MeshAsset, Scene, TerrainEdgeNormalSet, TerrainRenderCache};
 use std::collections::{BTreeMap, HashMap};
 
+// Larger editor tiles reduce repeated surface binding and asset hashing after
+// paint strokes. The cache still selects detail independently for each tile.
+const VIEWPORT_TILE_CELLS: usize = 64;
+
 struct Entry {
     mesh: u64,
     field: HeightField,
@@ -49,7 +53,7 @@ impl TerrainViewport {
                 .get(&object.id)
                 .is_none_or(|entry| entry.field != *field)
             {
-                let Ok(cache) = TerrainRenderCache::new(field, 16) else {
+                let Ok(cache) = TerrainRenderCache::new(field, VIEWPORT_TILE_CELLS) else {
                     continue;
                 };
                 self.entries.insert(
@@ -120,7 +124,7 @@ mod tests {
 
     #[test]
     fn tiles_follow_transforms_and_selected_terrain_keeps_source_mesh() {
-        let field = HeightField::flat(33, 33, 1., 0.).unwrap();
+        let field = HeightField::flat(129, 129, 1., 0.).unwrap();
         let mut scene = Scene::default();
         let mesh = scene
             .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
@@ -148,5 +152,32 @@ mod tests {
         scene.objects.clear();
         viewport.update(&scene, &[], [], [0.; 3], None);
         assert!(viewport.entries.is_empty());
+    }
+
+    #[test]
+    fn painted_surface_refreshes_viewport_tiles() {
+        let field = HeightField::flat(129, 129, 1., 0.).unwrap();
+        let mut scene = Scene::default();
+        let mesh = scene
+            .add_asset(MeshAsset::new("Terrain".into(), field.to_mesh().unwrap()).unwrap())
+            .unwrap();
+        scene.terrains.push(gana_core::TerrainAsset { mesh, field });
+        scene.objects.push(SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: "Terrain".into(),
+            transform: Transform::default(),
+        });
+        let transforms = scene.world_transforms().unwrap();
+        let mut viewport = TerrainViewport::default();
+        let before = viewport.update(&scene, &transforms, [0], [0., 10., 0.], None);
+        scene
+            .paint_terrain_tiles(&[1], [0., 0.], 8., 1., 1)
+            .unwrap();
+        let after = viewport.update(&scene, &transforms, [0], [0., 10., 0.], None);
+        assert_eq!(after[&0].len(), before[&0].len());
+        assert!(before[&0].iter().zip(&after[&0]).any(|(a, b)| a.id != b.id));
     }
 }

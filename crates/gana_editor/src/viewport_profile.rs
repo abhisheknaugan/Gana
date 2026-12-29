@@ -42,6 +42,132 @@ pub fn device_id() -> String {
         .join("-")
 }
 
+/// Profile real terrain edits and viewport rendering on a synthetic tiled scene.
+#[cfg(windows)]
+pub fn run_terrain(
+    editor: &mut crate::editor::Editor,
+    width: i32,
+    height: i32,
+    font: u32,
+) -> Result<(), String> {
+    use crate::{
+        math::V3,
+        native::{glFinish, glGetError},
+        render,
+    };
+    use gana_core::{HeightField, MeshAsset, Scene, SceneObject, TerrainAsset, Texture, Transform};
+    use std::time::Instant;
+
+    let mut field = HeightField::flat(257, 257, 1., 0.)?;
+    for (layer, color) in [[90, 112, 65, 255], [132, 108, 75, 255]]
+        .into_iter()
+        .enumerate()
+    {
+        let pixels = (0..32 * 32)
+            .flat_map(|i| {
+                let factor = if (i % 32 / 4 + i / 32 / 4) % 2 == 0 {
+                    1.0
+                } else {
+                    0.8
+                };
+                [
+                    ((color[0] as f32) * factor) as u8,
+                    ((color[1] as f32) * factor) as u8,
+                    ((color[2] as f32) * factor) as u8,
+                    255,
+                ]
+            })
+            .collect();
+        field.set_layer_texture(layer, Some(Texture::new(32, 32, pixels)?))?;
+    }
+    let mut scene = Scene::default();
+    let mesh = scene.add_asset(MeshAsset::new("Profile terrain".into(), field.to_mesh()?)?)?;
+    scene.terrains.push(TerrainAsset { mesh, field });
+    for (i, (x, z)) in [(-128., -128.), (128., -128.), (-128., 128.), (128., 128.)]
+        .into_iter()
+        .enumerate()
+    {
+        scene.objects.push(SceneObject {
+            id: i as u64 + 1,
+            parent: None,
+            mesh: Some(mesh),
+            material: None,
+            name: format!("Terrain {i}"),
+            transform: Transform {
+                position: [x, 0., z],
+                ..Default::default()
+            },
+        });
+    }
+    editor.scene = scene;
+    let initial_scene = editor.scene.clone();
+    let position = V3(-90., 85., -65.);
+    let direction = (V3(-128., 0., -128.) - position).unit();
+    editor.camera.position = position;
+    editor.camera.yaw = direction.0.atan2(direction.2);
+    editor.camera.pitch = direction.1.asin();
+    for active in [false, true] {
+        editor.scene = initial_scene.clone();
+        editor.selected = active.then_some(0);
+        editor.terrain_brush = None;
+        editor.terrain_paint = None;
+        if active {
+            editor.start_terrain_paint(1);
+        }
+        println!("Terrain profile active brush {active}");
+        for _ in 0..3 {
+            render::draw(editor, width, height, font);
+            unsafe { glFinish() };
+        }
+        let mut edits = Vec::new();
+        let mut submits = Vec::new();
+        let mut frames = Vec::new();
+        for i in 0..24 {
+            let start = Instant::now();
+            let result = editor.scene.paint_terrain_tiles_with_cleanup(
+                &[1],
+                [
+                    -128. + (i % 6) as f32 * 3. - 8.,
+                    -128. + (i / 6) as f32 * 3. - 5.,
+                ],
+                8.,
+                0.45,
+                1 + i % 2,
+                &[],
+            )?;
+            if result.changed_objects.is_empty() {
+                return Err("Terrain profile stroke did not change the scene".into());
+            }
+            edits.push(start.elapsed());
+            let submit = Instant::now();
+            render::draw(editor, width, height, font);
+            submits.push(submit.elapsed());
+            unsafe { glFinish() };
+            frames.push(start.elapsed());
+        }
+        let error = unsafe { glGetError() };
+        if error != 0 {
+            return Err(format!("Terrain profile OpenGL error {error}"));
+        }
+        let edit = Distribution::from_durations(&edits).ok_or("No terrain edit samples")?;
+        let submit = Distribution::from_durations(&submits).ok_or("No terrain submit samples")?;
+        let frame = Distribution::from_durations(&frames).ok_or("No terrain frame samples")?;
+        println!("Terrain profile: edit p50 {:.3} p95 {:.3} ms, submit p50 {:.3} p95 {:.3} ms, synchronized frame p50 {:.3} p95 {:.3} ms, {} samples", edit.median_ms, edit.p95_ms, submit.median_ms, submit.p95_ms, frame.median_ms, frame.p95_ms, frame.samples);
+        println!(
+            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
+            device_id(),
+            edit.median_ms,
+            edit.p95_ms,
+            submit.median_ms,
+            submit.p95_ms,
+            frame.median_ms,
+            frame.p95_ms,
+            frame.samples
+        );
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 pub fn run(
     editor: &mut crate::editor::Editor,
