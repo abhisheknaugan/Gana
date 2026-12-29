@@ -3988,3 +3988,10 @@ remain compatible with existing documents.
 A synthetic Windows debug test on a 257 by 257 terrain measured 263.4 ms for
 ten IDs with a repeated geometry scan and 66.1 ms with the cached prefix.
 This excludes initial construction and does not measure full edit latency.
+
+Terrain color baking without source layer images reuses the last converted
+weight to color result across rows and incremental steps. Different weights
+still use the same linear to sRGB conversion. A synthetic Windows debug test
+with repeated weights on a 257 by 257 field measured 21.4 ms for direct color
+conversion and 2.9 ms for the cached conversion. This excludes texture hashing,
+weight baking and mesh updates. Textured layer baking uses its existing path.

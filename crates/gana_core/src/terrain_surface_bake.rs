@@ -23,6 +23,35 @@ pub struct TerrainSurfaceBake {
     normal: Option<Texture>,
     roughness: Option<Texture>,
     weights: Option<Texture>,
+    last_paint_color: Option<([u8; 4], [u8; 4])>,
+}
+
+fn paint_color(pixel: [u8; 4]) -> [u8; 4] {
+    let channels: [f32; 3] = std::array::from_fn(|channel| {
+        (0..4)
+            .map(|layer| TERRAIN_LAYER_COLORS[layer][channel] * f32::from(pixel[layer]) / 255.)
+            .sum()
+    });
+    let [r, g, b] = channels.map(|linear| {
+        let srgb = if linear <= 0.0031308 {
+            linear * 12.92
+        } else {
+            1.055 * linear.powf(1. / 2.4) - 0.055
+        };
+        (srgb.clamp(0., 1.) * 255.).round() as u8
+    });
+    [r, g, b, 255]
+}
+
+fn cached_paint_color(pixel: [u8; 4], last: &mut Option<([u8; 4], [u8; 4])>) -> [u8; 4] {
+    match *last {
+        Some((weight, color)) if weight == pixel => color,
+        _ => {
+            let color = paint_color(pixel);
+            *last = Some((pixel, color));
+            color
+        }
+    }
 }
 
 impl TerrainSurfaceBake {
@@ -55,6 +84,7 @@ impl TerrainSurfaceBake {
             normal: None,
             roughness: None,
             weights: None,
+            last_paint_color: None,
         }
     }
 
@@ -88,6 +118,7 @@ impl TerrainSurfaceBake {
             let end = self.row + remaining.min(out_height - self.row);
             let rows = self.row..end;
             let weights = self.field.paint_weights();
+            let last_paint_color = &mut self.last_paint_color;
             self.builder
                 .as_mut()
                 .unwrap()
@@ -123,24 +154,8 @@ impl TerrainSurfaceBake {
                             let weights = weights.ok_or("Missing terrain paint weights")?;
                             for z in rows {
                                 for pixel in &weights[z * width..(z + 1) * width] {
-                                    let channels: [f32; 3] = std::array::from_fn(|channel| {
-                                        (0..4)
-                                            .map(|layer| {
-                                                TERRAIN_LAYER_COLORS[layer][channel]
-                                                    * f32::from(pixel[layer])
-                                                    / 255.
-                                            })
-                                            .sum()
-                                    });
-                                    for linear in channels {
-                                        let srgb = if linear <= 0.0031308 {
-                                            linear * 12.92
-                                        } else {
-                                            1.055 * linear.powf(1. / 2.4) - 0.055
-                                        };
-                                        pixels.push((srgb.clamp(0., 1.) * 255.).round() as u8);
-                                    }
-                                    pixels.push(255);
+                                    let color = cached_paint_color(*pixel, last_paint_color);
+                                    pixels.extend_from_slice(&color);
                                 }
                             }
                         }
@@ -191,5 +206,56 @@ impl TerrainSurfaceBake {
             self.roughness,
             self.weights,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_paint_colors_match_direct_bake_across_steps() {
+        let mut field = HeightField::flat(17, 13, 1., 0.).unwrap();
+        let weights: Vec<_> = (0..17 * 13)
+            .map(|i| match i / 17 % 4 {
+                0 | 1 => [255, 0, 0, 0],
+                2 => [i as u8, 0, 0, 255 - i as u8],
+                _ => [0, 128, 127, 0],
+            })
+            .collect();
+        field.set_paint_weights(weights.clone()).unwrap();
+        let mut bake = TerrainSurfaceBake::new(&field);
+        while !bake.step(1).unwrap() {}
+        let surface = bake.finish().unwrap();
+        let expected: Vec<_> = weights.into_iter().flat_map(paint_color).collect();
+        assert_eq!(surface.textures[0].pixels(), expected);
+    }
+
+    #[test]
+    #[ignore = "manual paint color conversion timing"]
+    fn benchmark_repeated_paint_colors() {
+        use std::{hint::black_box, time::Instant};
+        let weights: Vec<_> = (0..257 * 257)
+            .map(|i| {
+                if i % 257 == 0 {
+                    [128, 127, 0, 0]
+                } else {
+                    [255, 0, 0, 0]
+                }
+            })
+            .collect();
+        let start = Instant::now();
+        let direct: Vec<_> = weights.iter().copied().flat_map(paint_color).collect();
+        let full = start.elapsed();
+        let start = Instant::now();
+        let mut last = None;
+        let cached: Vec<_> = weights
+            .iter()
+            .copied()
+            .flat_map(|pixel| cached_paint_color(pixel, &mut last))
+            .collect();
+        let elapsed = start.elapsed();
+        assert_eq!(black_box(direct), black_box(cached));
+        eprintln!("257 by 257 repeated paint colors, debug: direct {full:?}, cached {elapsed:?}");
     }
 }
