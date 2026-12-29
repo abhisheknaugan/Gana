@@ -159,7 +159,11 @@ fn full_detail(viewport: [u32; 2]) -> [f32; 2] {
 }
 
 // Screen XY and reciprocal clip W. Near-plane crossings use full detail.
-fn screen_point(point: [f32; 3], matrix: [f32; 16], viewport: [u32; 2]) -> Option<[f32; 3]> {
+pub(crate) fn screen_point(
+    point: [f32; 3],
+    matrix: [f32; 16],
+    viewport: [u32; 2],
+) -> Option<[f32; 3]> {
     let clip: [f32; 4] = std::array::from_fn(|row| {
         matrix[row] * point[0]
             + matrix[4 + row] * point[1]

@@ -1,5 +1,9 @@
 # Development roadmap
 
+Virtual texture requests now use perspective-correct triangle UV gradients,
+including rotated and sheared mappings, within a bounded projection budget.
+Incomplete estimates request full detail before residency coarsening.
+
 Virtual material textures now use bounded four-tap anisotropic filtering.
 The page planner accounts for grazing footprints and filter neighbors.
 The [sampling evidence](engineering-evidence/texture-anisotropy.md) records

@@ -80,13 +80,132 @@ fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32, limit: usize) -> Op
     Some(pages.into_iter().collect())
 }
 
-fn requested_mip(info: VirtualTextureInfo, pixels: [f32; 2]) -> u8 {
-    // Match the four-tap virtual sampler for axis-aligned projected footprints.
-    // The projection is conservative and cannot recover per-fragment UV shear.
-    let x = info.width as f32 / pixels[0].max(1.);
-    let y = info.height as f32 / pixels[1].max(1.);
-    let footprint = x.min(y).max(x.max(y) / 4.);
-    footprint.max(1.).log2().floor().min(f32::from(info.root())) as u8
+const VIRTUAL_TRIANGLE_BUDGET: usize = 8192;
+
+#[derive(Clone, Copy, Debug)]
+struct UvGradient {
+    dx: [f64; 2],
+    dy: [f64; 2],
+}
+
+// Perspective-correct derivatives at the projected vertices and center.
+// Invalid projections request the finest mip through the caller's fallback.
+fn triangle_gradients(points: [[f32; 3]; 3], uv: [[f32; 2]; 3]) -> Option<[UvGradient; 4]> {
+    let [a, b, c] = points.map(|p| p.map(f64::from));
+    let uv = uv.map(|p| p.map(f64::from));
+    let (x1, y1, x2, y2) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+    let det = x1 * y2 - x2 * y1;
+    if !det.is_finite() || det.abs() < 1e-8 {
+        return None;
+    }
+    let lx = [(y1 - y2) / det, y2 / det, -y1 / det];
+    let ly = [(x2 - x1) / det, -x2 / det, x1 / det];
+    let q = [a[2], b[2], c[2]];
+    let gradients = std::array::from_fn(|sample| {
+        let weights = if sample < 3 {
+            std::array::from_fn(|i| if i == sample { 1. } else { 0. })
+        } else {
+            [1. / 3.; 3]
+        };
+        let reciprocal_w: f64 = (0..3).map(|i| weights[i] * q[i]).sum();
+        let value: [f64; 2] = std::array::from_fn(|axis| {
+            (0..3).map(|i| weights[i] * q[i] * uv[i][axis]).sum::<f64>() / reciprocal_w
+        });
+        let derivative = |lambda: [f64; 3]| {
+            std::array::from_fn(|axis| {
+                (0..3)
+                    .map(|i| lambda[i] * q[i] * (uv[i][axis] - value[axis]))
+                    .sum::<f64>()
+                    / reciprocal_w
+            })
+        };
+        UvGradient {
+            dx: derivative(lx),
+            dy: derivative(ly),
+        }
+    });
+    gradients
+        .iter()
+        .all(|g| g.dx.iter().chain(&g.dy).all(|v| v.is_finite()))
+        .then_some(gradients)
+}
+
+fn requested_mip(info: VirtualTextureInfo, gradients: Option<&[UvGradient]>) -> u8 {
+    let Some(gradients) = gradients.filter(|g| !g.is_empty()) else {
+        return 0;
+    };
+    let mut width = f64::INFINITY;
+    for gradient in gradients {
+        let [dx, dy] = [gradient.dx, gradient.dy]
+            .map(|g| [g[0] * f64::from(info.width), g[1] * f64::from(info.height)]);
+        let a = dx[0] * dx[0] + dy[0] * dy[0];
+        let b = dx[0] * dx[1] + dy[0] * dy[1];
+        let c = dx[1] * dx[1] + dy[1] * dy[1];
+        let major = (0.5 * (a + c + (a - c).hypot(2. * b))).max(0.).sqrt();
+        let minor = (dx[0] * dy[1] - dx[1] * dy[0]).abs() / major.max(1e-12);
+        // Match the shader's four-tap footprint width.
+        width = width.min(minor.max(major / 4.).max(1.));
+    }
+    width.log2().floor().min(f64::from(info.root())) as u8
+}
+
+// Bound CPU projection work. Any incomplete mesh requests full detail and
+// remains subject to the existing residency budget.
+fn virtual_gradients(
+    scene: &Scene,
+    batches: &[RenderBatch],
+    matrix: [f32; 16],
+    viewport: [u32; 2],
+    mut budget: usize,
+) -> Result<BTreeMap<u64, Option<Vec<UvGradient>>>, String> {
+    let assets: BTreeMap<_, _> = scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
+    let mut results = BTreeMap::<u64, Option<Vec<UvGradient>>>::new();
+    let mut seen = std::collections::HashSet::new();
+    for batch in batches {
+        let mesh = assets
+            .get(&batch.mesh)
+            .ok_or("Missing virtual projection mesh")?;
+        for instance in &batch.instances {
+            let entry = results
+                .entry(batch.mesh)
+                .or_insert_with(|| Some(Vec::new()));
+            if entry.is_none() {
+                break;
+            }
+            let transform = (
+                instance.world.basis.map(|column| column.map(f32::to_bits)),
+                instance.world.translation.map(f32::to_bits),
+            );
+            if !seen.insert((batch.mesh, instance.object, transform)) {
+                continue;
+            }
+            if mesh.texcoords().is_empty() || mesh.triangles().len() > budget {
+                *entry = None;
+                break;
+            }
+            budget -= mesh.triangles().len();
+            for triangle in mesh.triangles() {
+                let points = triangle.map(|i| {
+                    crate::texture_projection::screen_point(
+                        instance.world.point(mesh.vertices()[i as usize]),
+                        matrix,
+                        viewport,
+                    )
+                });
+                let [Some(a), Some(b), Some(c)] = points else {
+                    *entry = None;
+                    break;
+                };
+                let uv = triangle.map(|i| mesh.texcoords()[i as usize]);
+                let Some(gradients) = triangle_gradients([a, b, c], uv) else {
+                    *entry = None;
+                    break;
+                };
+                entry.as_mut().unwrap().extend(gradients);
+            }
+        }
+    }
+    Ok(results)
 }
 
 // Coarsen the request when the visible working set cannot fit the slot budget.
@@ -310,6 +429,13 @@ impl RequestPlanner {
             .collect();
         self.projection
             .update(geometry, &relevant, matrix, viewport)?;
+        let gradients = virtual_gradients(
+            geometry,
+            &relevant,
+            matrix,
+            viewport,
+            VIRTUAL_TRIANGLE_BUDGET,
+        )?;
         let meshes: BTreeSet<_> = relevant.iter().map(|batch| batch.mesh).collect();
         let available = slots.saturating_sub(registry.textures().count());
         let mut demands = BTreeMap::<u64, Vec<TextureDemand>>::new();
@@ -341,7 +467,7 @@ impl RequestPlanner {
                     .ok_or("Missing virtual texture metadata")?;
                 demands.entry(texture).or_default().push(TextureDemand {
                     bounds,
-                    mip: requested_mip(info, pixels),
+                    mip: requested_mip(info, gradients.get(&mesh).and_then(Option::as_deref)),
                     pixels: (pixels[0] * pixels[1]).clamp(1., 1e12),
                 });
             }
@@ -392,17 +518,115 @@ mod tests {
     }
 
     #[test]
-    fn projected_mip_tracks_screen_footprint_and_clamps_to_root() {
+    fn projected_mip_tracks_principal_axes_and_clamps_to_root() {
         let info = VirtualTextureInfo {
             width: 4096,
             height: 2048,
             tile: 256,
         };
-        assert_eq!(requested_mip(info, [4096., 2048.]), 0);
-        assert_eq!(requested_mip(info, [1024., 512.]), 2);
-        assert_eq!(requested_mip(info, [4096., 512.]), 0);
-        assert_eq!(requested_mip(info, [4096., 128.]), 2);
-        assert_eq!(requested_mip(info, [1., 1.]), 4);
+        let gradient = |x: f64, y: f64| UvGradient {
+            dx: [x / 4096., 0.],
+            dy: [0., y / 2048.],
+        };
+        let mip = |g| requested_mip(info, Some(&[g]));
+        assert_eq!(mip(gradient(1., 1.)), 0);
+        assert_eq!(mip(gradient(4., 4.)), 2);
+        assert_eq!(mip(gradient(8., 1.)), 1);
+        assert_eq!(mip(gradient(16., 1.)), 2);
+        assert_eq!(mip(gradient(4096., 2048.)), 4);
+        assert_eq!(requested_mip(info, None), 0);
+        // A rotated footprint has the same singular values.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(
+            mip(UvGradient {
+                dx: [8. * s / 4096., 8. * s / 2048.],
+                dy: [-s / 4096., s / 2048.],
+            }),
+            1
+        );
+        // Parallel UV gradients are rank one even when both axes vary.
+        assert_eq!(
+            mip(UvGradient {
+                dx: [8. / 4096., 8. / 2048.],
+                dy: [0., 0.],
+            }),
+            1
+        );
+    }
+
+    #[test]
+    fn triangle_gradients_follow_perspective_and_reject_degeneracy() {
+        let points = [[0., 0., 1.], [100., 0., 1.], [0., 100., 1.]];
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        let gradients = triangle_gradients(points, uv).unwrap();
+        for g in gradients {
+            assert!((g.dx[0] - 0.01).abs() < 1e-9);
+            assert!((g.dy[1] - 0.01).abs() < 1e-9);
+        }
+        let mut perspective = points;
+        perspective[1][2] = 0.25;
+        let gradients = triangle_gradients(perspective, uv).unwrap();
+        assert!(gradients[0].dx[0] < gradients[1].dx[0]);
+        assert_ne!(gradients[0].dx, gradients[3].dx);
+        assert!(triangle_gradients([points[0], points[1], points[1]], uv).is_none());
+    }
+
+    #[test]
+    fn virtual_projection_budget_falls_back_without_dropping_instances() {
+        use gana_core::{Affine, Material, Mesh, MeshAsset, Texture};
+        let mesh = Mesh::new(
+            vec![[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]],
+            vec![[0, 1, 2]],
+        )
+        .unwrap()
+        .with_materials(vec![Material::default()], vec![0])
+        .unwrap()
+        .with_textures(
+            vec![[0., 0.], [1., 0.], [0.5, 1.]],
+            vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
+            vec![Some(0)],
+        )
+        .unwrap();
+        let mut scene = Scene::default();
+        let id = scene
+            .add_asset(MeshAsset::new("gradient".into(), mesh).unwrap())
+            .unwrap();
+        let mut batch = RenderBatch {
+            mesh: id,
+            material: None,
+            mirrored: false,
+            instances: vec![crate::RenderInstance {
+                object: 1,
+                world: Affine::default(),
+            }],
+        };
+        let matrix = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+        let gradients = virtual_gradients(
+            &scene,
+            &[batch.clone(), batch.clone()],
+            matrix,
+            [800, 600],
+            1,
+        )
+        .unwrap();
+        assert_eq!(gradients[&id].as_ref().unwrap().len(), 4);
+        batch.instances.push(crate::RenderInstance {
+            object: 2,
+            world: Affine::default(),
+        });
+        let gradients = virtual_gradients(&scene, &[batch], matrix, [800, 600], 1).unwrap();
+        assert!(gradients[&id].is_none());
+        assert_eq!(
+            requested_mip(
+                VirtualTextureInfo {
+                    width: 4096,
+                    height: 4096,
+                    tile: 256
+                },
+                None
+            ),
+            0
+        );
     }
 
     #[test]
@@ -629,6 +853,12 @@ mod tests {
             )
             .unwrap()
             .with_materials(vec![Material::default()], vec![0])
+            .unwrap()
+            .with_textures(
+                vec![[0., 0.], [1., 0.], [0., 1.]],
+                vec![gana_core::Texture::new(1, 1, vec![255; 4]).unwrap()],
+                vec![Some(0)],
+            )
             .unwrap();
             let id = scene
                 .add_asset(MeshAsset::new(format!("Mesh {index}"), mesh).unwrap())
