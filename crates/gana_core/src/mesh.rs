@@ -13,10 +13,10 @@ pub const MAX_TRIANGLES: usize = 300_000;
 pub struct Mesh {
     vertices: Arc<[[f32; 3]]>,
     triangles: Arc<[[u32; 3]]>,
-    geometry_hash: u64,
+    geometry_hash: OnceLock<u64>,
     content_hash: OnceLock<u64>,
     bounds: [[f32; 3]; 2],
-    shades: Arc<[f32]>,
+    shades: OnceLock<Arc<[f32]>>,
     face_normals: Arc<[[f32; 3]]>,
     vertex_normals: Arc<[[f32; 3]]>,
     terrain_grid: Option<crate::terrain::TerrainHeightSnapshot>,
@@ -38,9 +38,8 @@ impl PartialEq for Mesh {
     fn eq(&self, other: &Self) -> bool {
         self.vertices == other.vertices
             && self.triangles == other.triangles
-            && self.geometry_hash == other.geometry_hash
             && self.bounds == other.bounds
-            && self.shades == other.shades
+            && self.shades() == other.shades()
             && self.face_normals == other.face_normals
             && self.vertex_normals == other.vertex_normals
             && self.materials == other.materials
@@ -61,7 +60,7 @@ impl Mesh {
         Self {
             vertices: self.vertices.clone(),
             triangles: self.triangles.clone(),
-            geometry_hash: self.geometry_hash,
+            geometry_hash: self.geometry_hash.clone(),
             content_hash: OnceLock::new(),
             bounds: self.bounds,
             shades: self.shades.clone(),
@@ -99,7 +98,9 @@ impl Mesh {
         }
         shared_slice(heap, &self.vertices);
         shared_slice(heap, &self.triangles);
-        shared_slice(heap, &self.shades);
+        if let Some(shades) = self.shades.get() {
+            shared_slice(heap, shades);
+        }
         shared_slice(heap, &self.face_normals);
         shared_slice(heap, &self.vertex_normals);
         if let Some(grid) = &self.terrain_grid {
@@ -161,17 +162,27 @@ impl Mesh {
         if positions.len() != self.vertices.len() || normals.len() != positions.len() {
             return Err("Deformed mesh vertex count mismatch".into());
         }
-        let mut result = Self::build(positions, self.triangles.clone(), Some(normals))?;
-        result.materials = self.materials.clone();
-        result.triangle_materials = self.triangle_materials.clone();
-        result.used_material_slots = self.used_material_slots.clone();
-        result.texcoords = self.texcoords.clone();
-        result.textures = self.textures.clone();
-        result.material_textures = self.material_textures.clone();
-        result.normal_textures = self.normal_textures.clone();
-        result.metallic_roughness_textures = self.metallic_roughness_textures.clone();
-        result.surface_textures = self.surface_textures.clone();
-        Ok(result)
+        if !positions.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Mesh contains invalid positions or indices".into());
+        }
+        let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        for p in &positions {
+            for axis in 0..3 {
+                bounds[0][axis] = bounds[0][axis].min(p[axis]);
+                bounds[1][axis] = bounds[1][axis].max(p[axis]);
+            }
+        }
+        let mut result = self.clone();
+        result.vertices = positions.into();
+        result.bounds = bounds;
+        result.geometry_hash = OnceLock::new();
+        result.content_hash = OnceLock::new();
+        result.shades = OnceLock::new();
+        result.face_normals = Arc::from([]);
+        result.terrain_grid = None;
+        result.terrain_uv_layered = None;
+        result.terrain_uniform_slots = false;
+        result.with_vertex_normals(normals)
     }
 
     pub fn new(vertices: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<Self, String> {
@@ -219,35 +230,19 @@ impl Mesh {
             Vec::new()
         };
         for t in triangles.iter() {
-            let [a, b, c] = t.map(|i| vertices[i as usize]);
-            let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
-            let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
-            let n = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
-            let shade = if length.is_finite() && length > 1e-10 {
-                if needs_faces {
-                    face_normals.push(n.map(|v| v / length));
-                }
-                (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length).clamp(0.2, 0.85)
-            } else {
-                if needs_faces {
-                    face_normals.push([0., 1., 0.]);
-                }
-                0.48
-            };
+            let (shade, normal) = Self::face_shading(&vertices, t, needs_faces);
+            if needs_faces {
+                face_normals.push(normal);
+            }
             shades.push(shade);
         }
         let mesh = Self {
-            geometry_hash: Self::hash_geometry(&vertices, &triangles),
+            geometry_hash: OnceLock::from(Self::hash_geometry(&vertices, &triangles)),
             content_hash: OnceLock::new(),
             vertices: vertices.into(),
             triangles,
             bounds,
-            shades: shades.into(),
+            shades: OnceLock::from(Arc::<[f32]>::from(shades)),
             face_normals: face_normals.into(),
             vertex_normals: Arc::from([]),
             terrain_grid: None,
@@ -266,6 +261,34 @@ impl Mesh {
         match normals {
             Some(normals) => mesh.with_vertex_normals(normals),
             None => Ok(mesh),
+        }
+    }
+
+    fn face_shading(
+        vertices: &[[f32; 3]],
+        triangle: &[u32; 3],
+        needs_normal: bool,
+    ) -> (f32, [f32; 3]) {
+        let [a, b, c] = triangle.map(|i| vertices[i as usize]);
+        let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
+        let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = (n.iter().map(|x| x * x).sum::<f32>()).sqrt();
+        if length.is_finite() && length > 1e-10 {
+            (
+                (0.48 + 0.28 * (n[0] * 0.3 + n[1] * 0.8 + n[2] * 0.5) / length).clamp(0.2, 0.85),
+                if needs_normal {
+                    n.map(|v| v / length)
+                } else {
+                    [0.; 3]
+                },
+            )
+        } else {
+            (0.48, [0., 1., 0.])
         }
     }
     pub fn with_materials(
@@ -553,7 +576,13 @@ impl Mesh {
         self.bounds
     }
     pub fn shades(&self) -> &[f32] {
-        &self.shades
+        self.shades.get_or_init(|| {
+            self.triangles
+                .iter()
+                .map(|t| Self::face_shading(&self.vertices, t, false).0)
+                .collect::<Vec<_>>()
+                .into()
+        })
     }
     pub fn face_normals(&self) -> &[[f32; 3]] {
         &self.face_normals
@@ -645,7 +674,13 @@ impl Mesh {
     pub fn content_id(&self) -> u64 {
         *self
             .content_hash
-            .get_or_init(|| self.content_id_from_geometry(self.geometry_hash))
+            .get_or_init(|| self.content_id_from_geometry(self.geometry_hash()))
+    }
+
+    fn geometry_hash(&self) -> u64 {
+        *self
+            .geometry_hash
+            .get_or_init(|| Self::hash_geometry(&self.vertices, &self.triangles))
     }
 
     fn content_id_from_geometry(&self, mut hash: u64) -> u64 {
@@ -827,11 +862,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deformed_mesh_defers_derived_data_and_matches_a_full_build() {
+        let source = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]).unwrap();
+        let positions = vec![[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]];
+        for normals in [
+            vec![[0., 0., 1.]; 3],
+            vec![[0., 0., 1.], [0.; 3], [0., 0., 1.]],
+        ] {
+            let posed = source.deformed(positions.clone(), normals.clone()).unwrap();
+            assert!(posed.geometry_hash.get().is_none());
+            assert!(posed.shades.get().is_none());
+            assert!(Arc::ptr_eq(
+                &source.shared_triangles(),
+                &posed.shared_triangles()
+            ));
+            let rebuilt =
+                Mesh::new_with_vertex_normals(positions.clone(), vec![[0, 1, 2]], normals).unwrap();
+            assert_eq!(posed.content_id(), rebuilt.content_id());
+            assert_eq!(posed.shades(), rebuilt.shades());
+            assert_eq!(posed.face_normals(), rebuilt.face_normals());
+            assert_eq!(posed.bounds(), rebuilt.bounds());
+        }
+        assert!(source
+            .deformed(vec![[f32::NAN; 3]; 3], vec![[0., 0., 1.]; 3])
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "manual animated mesh construction benchmark"]
+    fn benchmark_deformed_mesh_derived_data() {
+        use std::{hint::black_box, time::Instant};
+        let source = crate::HeightField::flat(129, 129, 1., 0.)
+            .unwrap()
+            .to_mesh()
+            .unwrap();
+        let positions = source.vertices().to_vec();
+        let normals = source.vertex_normals().to_vec();
+        let start = Instant::now();
+        for _ in 0..5 {
+            black_box(
+                Mesh::new_with_vertex_normals(
+                    positions.clone(),
+                    source.triangles().to_vec(),
+                    normals.clone(),
+                )
+                .unwrap(),
+            );
+        }
+        let full = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..5 {
+            black_box(source.deformed(positions.clone(), normals.clone()).unwrap());
+        }
+        eprintln!(
+            "129 by 129 mesh, five poses: full {full:?}, deferred {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     fn content_hash_cache_is_invalidated_by_surface_and_normal_edits() {
         fn verify(mesh: &Mesh) {
             assert_eq!(
                 mesh.content_id(),
-                mesh.content_id_from_geometry(mesh.geometry_hash)
+                mesh.content_id_from_geometry(mesh.geometry_hash())
             );
             assert!(mesh.content_hash.get().is_some());
         }
@@ -891,7 +985,7 @@ mod tests {
         let start = Instant::now();
         for _ in 0..10 {
             assert_eq!(
-                black_box(&mesh).content_id_from_geometry(mesh.geometry_hash),
+                black_box(&mesh).content_id_from_geometry(mesh.geometry_hash()),
                 expected
             );
         }
@@ -1037,7 +1131,10 @@ mod tests {
         let copy = mesh.geometry_only();
         assert!(Arc::ptr_eq(&mesh.vertices, &copy.vertices));
         assert!(Arc::ptr_eq(&mesh.triangles, &copy.triangles));
-        assert!(Arc::ptr_eq(&mesh.shades, &copy.shades));
+        assert!(Arc::ptr_eq(
+            mesh.shades.get().unwrap(),
+            copy.shades.get().unwrap()
+        ));
         assert!(Arc::ptr_eq(&mesh.vertex_normals, &copy.vertex_normals));
         assert!(copy.materials.is_empty());
         assert_eq!(copy.content_id(), mesh.content_id());

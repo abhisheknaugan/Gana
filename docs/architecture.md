@@ -4087,3 +4087,9 @@ Windows editor retains the topology identity for indexed preview buffers and
 uploads only vertices when the topology and buffer sizes still match. Changes
 to topology or normal splitting use the full upload path. Material runs are
 rebuilt for the current mesh. Actual GPU transfer time remains unmeasured.
+
+Deformed meshes defer geometry hashing and face shading until content IDs or
+shades are requested. Bounds and input validation remain immediate. Tests compare
+derived values and fallback face normals against full construction. Five synthetic
+Windows release poses of a 129 by 129 mesh took 1.13 ms deferred versus 4.91 ms
+for full construction. Deferred work is excluded from that timing.
