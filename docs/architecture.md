@@ -4188,3 +4188,8 @@ frames measured 4.92 ms active and 24.22 ms inactive. Other hardware remains ope
 Presented world rendering now runs a conservative CPU visibility stage before
 texture streaming and draw planning. Its coverage rules, costs and qualification
 limits are recorded in [presented world visibility](engineering-evidence/scene-occlusion.md).
+
+Terrain preparation admits fields by distance to their local horizontal
+footprints and shares chunk work in that order. See
+[terrain streaming admission](engineering-evidence/terrain-admission.md) for
+the transform policy and remaining world-streaming work.

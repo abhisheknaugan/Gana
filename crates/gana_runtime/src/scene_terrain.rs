@@ -138,6 +138,18 @@ fn norm_bound(transform: Affine) -> f32 {
     (columns.into_iter().fold(0., f32::max) * rows.into_iter().fold(0., f32::max)).sqrt()
 }
 
+// Match the chunk cache's local XZ distance test without reading height samples.
+// This remains conservative for rotated, sheared and nonuniformly scaled fields
+// because the world radius is expanded by the inverse transform's norm bound.
+fn terrain_horizontal_distance(field: &HeightField, camera: [f32; 3]) -> f64 {
+    let (width, depth, spacing) = field.dimensions();
+    let half_x = (width - 1) as f64 * f64::from(spacing) * 0.5;
+    let half_z = (depth - 1) as f64 * f64::from(spacing) * 0.5;
+    let dx = (f64::from(camera[0]).abs() - half_x).max(0.);
+    let dz = (f64::from(camera[2]).abs() - half_z).max(0.);
+    dx.hypot(dz)
+}
+
 fn mirrored(a: Affine) -> bool {
     let [x, y, z] = a.basis;
     x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0])
@@ -1045,10 +1057,12 @@ impl SceneTerrain {
         }
         self.refresh_seam_normals(scene)?;
         let transforms = scene.world_transforms()?;
+        // Scene::terrain searches linearly. Index once for large streamed worlds.
+        let fields: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, &t.field)).collect();
         let mut objects = Vec::new();
         for (object, world) in scene.objects.iter().zip(transforms) {
             let Some(mesh) = object.mesh else { continue };
-            let Some(field) = scene.terrain(mesh) else {
+            let Some(&field) = fields.get(&mesh) else {
                 continue;
             };
             if let Some(material) = object.material {
@@ -1056,7 +1070,8 @@ impl SceneTerrain {
             }
             let inverse = world.inverse().ok_or("Invalid terrain transform")?;
             let local = inverse.point(camera);
-            let local_radius = radius * norm_bound(inverse);
+            let inverse_scale = norm_bound(inverse);
+            let local_radius = radius * inverse_scale;
             let vertical_scale = world.basis[1].iter().map(|v| v * v).sum::<f32>().sqrt();
             let error_scale = vertical_scale * norm_bound(inverse);
             if !local.iter().all(|v| v.is_finite())
@@ -1066,9 +1081,19 @@ impl SceneTerrain {
             {
                 return Err("Terrain transform exceeds render range".into());
             }
-            let distance = (0..3)
-                .map(|i| (world.translation[i] - camera[i]).powi(2))
-                .sum::<f32>();
+            let local_distance = terrain_horizontal_distance(field, local);
+            let admission_radius = f64::from(local_radius)
+                * if self.instances.contains_key(&object.id) {
+                    1.1
+                } else {
+                    1.
+                };
+            if local_distance > admission_radius * (1. + 4. * f64::from(f32::EPSILON)) {
+                continue;
+            }
+            // Compare distance to the field footprint in world units. A large
+            // field can overlap the camera even when its origin is far away.
+            let distance = local_distance / f64::from(inverse_scale);
             objects.push((
                 distance,
                 object.id,
@@ -1290,6 +1315,89 @@ mod tests {
             viewport_height: 1080,
             max_pixels: 2.,
         }
+    }
+
+    #[test]
+    fn distant_terrain_does_not_bake_or_reside_until_approached() {
+        let mut scene = scene();
+        scene.objects[1].transform.position[0] = 10_000.;
+        let mut terrain = SceneTerrain::with_frame_budgets(8, 16, 3).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 30., view(), 16).unwrap();
+        assert!(frame
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .all(|i| i.object == 1));
+        assert!(!terrain.instances.contains_key(&2));
+        let frame = terrain
+            .prepare(&scene, [10_000., 0., 0.], 30., view(), 16)
+            .unwrap();
+        assert!(!terrain.instances.contains_key(&1));
+        assert!(!frame.batches.is_empty());
+        assert!(frame
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .all(|i| i.object == 2));
+        assert!(frame.removed_chunks > 0);
+    }
+
+    #[test]
+    fn streaming_prioritizes_footprints_and_handles_transformed_fields() {
+        let mut scene = scene();
+        scene.objects[0].transform.position = [70., 0., 0.];
+        scene.objects[0].transform.scale = [-10., 1., 1.];
+        scene.objects[1].transform.position = [10., 0., 0.];
+        scene.objects[1].transform.scale = [0.1, 1., 1.];
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let frame = terrain.prepare(&scene, [0.; 3], 15., view(), 1).unwrap();
+        let objects: Vec<_> = frame
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .map(|i| i.object)
+            .collect();
+        assert_eq!(objects, vec![1]);
+        // Rotation must use the camera in field-local coordinates.
+        scene.objects[0].transform.rotation[1] = 90.;
+        let frame = terrain
+            .prepare(&scene, [70., 0., 0.], 15., view(), 16)
+            .unwrap();
+        assert!(frame
+            .batches
+            .iter()
+            .flat_map(|b| &b.instances)
+            .any(|i| i.object == 1));
+    }
+
+    #[test]
+    #[ignore = "manual large-world terrain admission benchmark"]
+    fn benchmark_distant_terrain_admission() {
+        let mut scene = scene();
+        let template = scene.objects[0].clone();
+        scene.objects.truncate(1);
+        for id in 2..=10_001 {
+            let mut object = template.clone();
+            object.id = id;
+            object.transform.position[0] = 1000. + id as f32 * 32.;
+            scene.objects.push(object);
+        }
+        let mut terrain = SceneTerrain::new(8).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            let frame = terrain.prepare(&scene, [0.; 3], 30., view(), 16).unwrap();
+            assert!(frame
+                .batches
+                .iter()
+                .flat_map(|b| &b.instances)
+                .all(|i| i.object == 1));
+            assert_eq!(terrain.instances.len(), 1);
+            std::hint::black_box(frame);
+        }
+        eprintln!(
+            "10000 distant terrain objects, mean preparation {:?}",
+            start.elapsed() / 10
+        );
     }
 
     fn settle_automatic_seams(terrain: &mut SceneTerrain, scene: &Scene) {

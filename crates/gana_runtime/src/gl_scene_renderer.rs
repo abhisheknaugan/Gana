@@ -375,10 +375,12 @@ impl GlSceneRenderer {
         } else {
             terrain.prepare_world_render(&mut self.batcher, scene, view.terrain)?
         };
+        let terrain_meshes: std::collections::HashSet<_> =
+            scene.terrains.iter().map(|terrain| terrain.mesh).collect();
         let terrain_objects: std::collections::HashSet<_> = scene
             .objects
             .iter()
-            .filter(|object| object.mesh.is_some_and(|id| scene.terrain(id).is_some()))
+            .filter(|object| object.mesh.is_some_and(|id| terrain_meshes.contains(&id)))
             .map(|object| object.id)
             .collect();
         for batch in &mut prepared.batches {
