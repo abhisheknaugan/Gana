@@ -331,6 +331,7 @@ crates/gana_runtime/src/scene_particles.rs	Effects / Particles
 crates/gana_runtime/src/scene_rigid_boxes.rs	Physics / Collision
 crates/gana_runtime/src/scene_simulation.rs	Physics / Collision
 crates/gana_runtime/src/scene_terrain.rs	Physics / Collision
+crates/gana_runtime/src/scene_terrain_auto.rs	Physics / Collision
 crates/gana_runtime/src/scene_vegetation.rs	World / Vegetation
 crates/gana_runtime/src/scene_virtual_textures.rs	Rendering / Materials
 crates/gana_runtime/src/server_peers.rs	Networking / Multiplayer

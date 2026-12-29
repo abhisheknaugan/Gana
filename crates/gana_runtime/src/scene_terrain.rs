@@ -8,6 +8,9 @@ use gana_core::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
+#[path = "scene_terrain_auto.rs"]
+mod automatic;
+
 struct TerrainInstance {
     mesh: u64,
     field: HeightField,
@@ -109,6 +112,7 @@ pub struct SceneTerrain {
     surfaces: HashMap<TerrainSurfaceKey, Weak<TerrainSurface>>,
     surface_bakes: HashMap<TerrainSurfaceKey, TerrainSurfaceBake>,
     seam_groups: Vec<Vec<u64>>,
+    automatic_seams: Option<automatic::AutomaticSeams>,
     seam_indices: Vec<usize>,
     seam_field_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
@@ -212,6 +216,7 @@ impl SceneTerrain {
             surfaces: HashMap::new(),
             surface_bakes: HashMap::new(),
             seam_groups: Vec::new(),
+            automatic_seams: None,
             seam_indices: Vec::new(),
             seam_field_indices: Vec::new(),
             seam_signature: None,
@@ -419,6 +424,7 @@ impl SceneTerrain {
             }
         }
         self.seam_groups = groups;
+        self.automatic_seams = None;
         self.seam_group_cache = vec![None; self.seam_groups.len()];
         self.seam_work = (0..self.seam_groups.len()).map(|_| None).collect();
         self.seam_pending_objects.clear();
@@ -426,6 +432,26 @@ impl SceneTerrain {
         self.seam_field_indices.clear();
         self.seam_signature = None;
         Ok(())
+    }
+
+    /// Discover matching aligned terrain neighborhoods for a runtime scene.
+    /// Invalid, overlapping or mismatched neighborhoods retain local normals.
+    /// Unchanged scene inputs reuse the previous discovery result.
+    pub fn prepare_automatic_seams(&mut self, scene: &Scene) -> Result<bool, String> {
+        if self
+            .automatic_seams
+            .as_ref()
+            .is_some_and(|inputs| inputs.matches(scene))
+        {
+            return Ok(false);
+        }
+        let inputs = automatic::AutomaticSeams::capture(scene);
+        let groups = inputs.groups(scene);
+        if groups != self.seam_groups {
+            self.set_seam_groups(groups)?;
+        }
+        self.automatic_seams = Some(inputs);
+        Ok(true)
     }
 
     /// Discover connected tiles in the supplied selection and enable their shared
@@ -1475,6 +1501,157 @@ mod tests {
             full_time,
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn automatic_seams_isolate_a_bad_border_in_a_connected_world() {
+        let mut bytes = b"P5\n13 3\n255\n".to_vec();
+        bytes.extend((0..39).map(|i| i as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == ids[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field
+            .sculpt(
+                [1., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 1.5,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        assert_eq!(terrain.seam_groups, vec![ids[2..].to_vec()]);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 20).unwrap();
+        assert_eq!(terrain.seam_normals.len(), 4);
+    }
+
+    #[test]
+    fn automatic_seams_keep_independent_valid_neighborhoods() {
+        let mut scene = Scene::default();
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let valid = scene.append_tiled_heightmap("Valid", &map, 3).unwrap();
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend((0..15).map(|i| (i * i) as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let invalid = scene.append_tiled_heightmap("Invalid", &map, 3).unwrap();
+        for object in &mut scene.objects {
+            if invalid.contains(&object.id) {
+                object.transform.position[0] += 100.;
+            }
+        }
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == invalid[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field
+            .sculpt(
+                [1., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 1.5,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        assert_eq!(terrain.seam_groups, vec![valid.clone()]);
+        terrain.prepare(&scene, [0.; 3], 200., view(), 10).unwrap();
+        assert!(valid.iter().all(|id| terrain.seam_normals.contains_key(id)));
+        assert!(invalid
+            .iter()
+            .all(|id| !terrain.seam_normals.contains_key(id)));
+    }
+
+    #[test]
+    fn automatic_seams_publish_reuse_and_recover_after_edits() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend((0..15).map(|i| (i * i) as u8));
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        assert_eq!(terrain.seam_groups, vec![ids.clone()]);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert_eq!(
+            terrain.seam_normals[&ids[0]][&[2, 1]],
+            terrain.seam_normals[&ids[1]][&[0, 1]]
+        );
+        assert!(!terrain.prepare_automatic_seams(&scene).unwrap());
+
+        let mesh = scene
+            .objects
+            .iter()
+            .find(|o| o.id == ids[0])
+            .unwrap()
+            .mesh
+            .unwrap();
+        let field = &mut scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field;
+        let original = field.clone();
+        field
+            .sculpt(
+                [1., 0.],
+                gana_core::Brush {
+                    mode: gana_core::BrushMode::Raise,
+                    radius: 1.5,
+                    strength: 2.,
+                },
+            )
+            .unwrap();
+        assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        assert!(terrain.seam_groups.is_empty());
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert!(terrain.seam_normals.is_empty());
+
+        scene
+            .terrains
+            .iter_mut()
+            .find(|t| t.mesh == mesh)
+            .unwrap()
+            .field = original;
+        assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        assert_eq!(terrain.seam_groups, vec![ids.clone()]);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert_eq!(terrain.seam_normals.len(), 2);
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == ids[1])
+            .unwrap()
+            .transform
+            .rotation[1] = 15.;
+        assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        assert!(terrain.seam_groups.is_empty());
     }
 
     #[test]

@@ -101,6 +101,7 @@ pub fn present(
     forward: [f32; 3],
     visible: impl FnMut(u64) -> bool,
 ) -> Result<GlVirtualTextureFrame, String> {
+    terrain.prepare_automatic_seams(scene)?;
     unsafe {
         program.configure_water_capture(gl::glCopyTexSubImage2D, gl::glGetIntegerv);
     }

@@ -398,6 +398,7 @@ crates/gana_runtime/src/scene_particles.rs	effects
 crates/gana_runtime/src/scene_rigid_boxes.rs	physics
 crates/gana_runtime/src/scene_simulation.rs	runtime
 crates/gana_runtime/src/scene_terrain.rs	world
+crates/gana_runtime/src/scene_terrain_auto.rs	world
 crates/gana_runtime/src/scene_vegetation.rs	vegetation
 crates/gana_runtime/src/scene_virtual_textures.rs	textures
 crates/gana_runtime/src/server_peers.rs	network

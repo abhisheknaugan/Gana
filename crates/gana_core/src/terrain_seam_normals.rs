@@ -111,6 +111,16 @@ struct SeamFinalizer {
 }
 
 impl TerrainSeamSetup {
+    /// Check shared heights for resolved terrain assets without allocating
+    /// a map of every border sample. Invalid layouts return an error.
+    pub fn heights_match(
+        selected: &[(&crate::SceneObject, &crate::TerrainAsset)],
+    ) -> Result<bool, String> {
+        let tiles = aligned_tiles_from_assets(selected)?;
+        let pairs = super::touching_pairs(&tile_bounds(&tiles));
+        super::seam_heights_match(&tiles, &pairs)
+    }
+
     /// Begin capturing a selection one tile at a time.
     pub fn begin_capture(count: usize) -> Result<Self, String> {
         if count == 0 {

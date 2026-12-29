@@ -355,6 +355,35 @@ fn report(tiles: &[Tile<'_>], points: &Boundary) -> TerrainSeamReport {
     result
 }
 
+fn seam_heights_match(tiles: &[Tile<'_>], pairs: &[[usize; 2]]) -> Result<bool, String> {
+    let bounds = tile_bounds(tiles);
+    for &[a, b] in pairs {
+        validate_pair(&bounds, a, b)?;
+    }
+    for &[a, b] in pairs {
+        let start = [
+            bounds[a].0[0].max(bounds[b].0[0]),
+            bounds[a].0[1].max(bounds[b].0[1]),
+        ];
+        let end = [
+            bounds[a].1[0].min(bounds[b].1[0]),
+            bounds[a].1[1].min(bounds[b].1[1]),
+        ];
+        let height = |tile: &Tile<'_>, x: i64, z: i64| {
+            let width = tile.field.dimensions().0;
+            tile.field.heights()[(z - tile.grid[1]) as usize * width + (x - tile.grid[0]) as usize]
+        };
+        for z in start[1]..=end[1] {
+            for x in start[0]..=end[0] {
+                if height(&tiles[a], x, z) != height(&tiles[b], x, z) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 impl crate::Scene {
     /// Find connected groups of aligned terrain objects sharing an edge or corner.
     /// Isolated objects are omitted. Heights may differ and can be repaired separately.

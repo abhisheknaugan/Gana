@@ -28,7 +28,21 @@ finishes, so large selections need frame-time qualification.
 The core test `large_terrain_selection_discovers_only_touching_pairs` exercises
 289 tiles and compares incremental and synchronous normals. The runtime test
 `shared_normals_publish_for_more_than_256_terrain_tiles` covers discovery,
-publication and reuse. Runtime seam groups remain explicitly configured.
+publication and reuse.
+
+The Windows player now discovers aligned, matching terrain neighborhoods in
+the scene pass and publishes shared normals through the runtime terrain cache.
+Unchanged inputs reuse discovery. Changed heights, placements and streamed
+terrain membership trigger rediscovery. Invalid or mismatched neighborhoods
+keep local normals. Tiles incident to a bad border are excluded while other
+matching connected areas retain shared normals. Rotated, scaled, parented and vertically offset terrain
+remains outside the aligned path.
+
+Discovery currently runs synchronously when inputs change. Streaming transitions
+and large-world rediscovery need frame-time qualification. The runtime test
+`automatic_seams_publish_reuse_and_recover_after_edits` covers publication,
+reuse, mismatch fallback and recovery. A connected-world test also checks
+that a bad border does not disable distant matching tiles.
 
 The editor test covers shared normals, cache reuse, sculpt invalidation and
 placement changes. Large individual neighborhoods can still exceed the core
