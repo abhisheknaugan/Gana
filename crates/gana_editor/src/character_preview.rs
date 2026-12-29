@@ -7,7 +7,7 @@ use gana_core::{
     AnimationEvent, AnimationEventDocument, FacialExpression, JointRotationOffsets, MeshAsset,
     Rotation, SceneObject, Transform,
 };
-use gana_runtime::{morph_vertices, skin_vertices};
+use gana_runtime::morph_and_skin_vertices;
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -2166,15 +2166,11 @@ impl CharacterPreview {
         };
         let weights = self.facial_weights()?;
         let mesh = &self.source.mesh.mesh;
-        let morphed = morph_vertices(
+        let skinned = morph_and_skin_vertices(
             mesh.vertices(),
             &self.normals,
             &self.source.morph_targets,
             &weights,
-        )?;
-        let skinned = skin_vertices(
-            &morphed.positions,
-            &morphed.normals,
             &self.source.weights,
             &skeleton.skin_matrices(&pose)?,
         )?;

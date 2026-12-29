@@ -4093,3 +4093,9 @@ shades are requested. Bounds and input validation remain immediate. Tests compar
 derived values and fallback face normals against full construction. Five synthetic
 Windows release poses of a 129 by 129 mesh took 1.13 ms deferred versus 4.91 ms
 for full construction. Deferred work is excluded from that timing.
+
+When all morph weights are zero, combined morph and skin evaluation normalizes
+bind normals during skinning. It avoids two intermediate vertex arrays while
+retaining input validation and the two-stage result. The editor uses this path
+for character previews. Five synthetic Windows release poses of 100,000 vertices
+measured 15.73 ms versus 18.99 ms for separate morph and skin stages.

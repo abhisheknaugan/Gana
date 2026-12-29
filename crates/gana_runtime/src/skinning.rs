@@ -14,6 +14,26 @@ pub fn skin_vertices(
     weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
+    skin_vertices_impl(positions, normals, weights, matrices, false)
+}
+
+/// Skin the bind pose with the same input normalization used by morphing.
+pub(crate) fn skin_normalized_vertices(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    weights: &[SkinWeights],
+    matrices: &[Affine],
+) -> Result<SkinnedVertices, String> {
+    skin_vertices_impl(positions, normals, weights, matrices, true)
+}
+
+fn skin_vertices_impl(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    weights: &[SkinWeights],
+    matrices: &[Affine],
+    normalize_input: bool,
+) -> Result<SkinnedVertices, String> {
     if positions.len() != weights.len()
         || positions.len() != normals.len()
         || !positions
@@ -33,6 +53,16 @@ pub fn skin_vertices(
         normals: Vec::with_capacity(normals.len()),
     };
     for ((position, normal), influences) in positions.iter().zip(normals).zip(weights) {
+        let mut normal = *normal;
+        if normalize_input {
+            let length = normal.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if !length.is_finite() {
+                return Err("Morph normal overflow".into());
+            }
+            if length > 1e-8 {
+                normal = normal.map(|v| v / length);
+            }
+        }
         let mut p = [0.; 3];
         let mut n = [0.; 3];
         for (joint, weight) in influences.influences() {
@@ -40,7 +70,7 @@ pub fn skin_vertices(
                 .get(joint)
                 .ok_or("Skin joint out of range")?
                 .point(*position);
-            let direction = normal_matrices[joint].vector(*normal);
+            let direction = normal_matrices[joint].vector(normal);
             for i in 0..3 {
                 p[i] += point[i] * weight;
                 n[i] += direction[i] * weight;

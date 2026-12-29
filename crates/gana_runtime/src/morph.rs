@@ -8,19 +8,7 @@ pub fn morph_vertices(
     targets: &[MorphTarget],
     weights: &[f32],
 ) -> Result<SkinnedVertices, String> {
-    if positions.len() != normals.len()
-        || targets.len() != weights.len()
-        || targets.len() > 128
-        || !positions
-            .iter()
-            .chain(normals)
-            .flatten()
-            .chain(weights)
-            .all(|v| v.is_finite())
-        || targets.iter().any(|t| t.vertex_count() != positions.len())
-    {
-        return Err("Invalid morph input".into());
-    }
+    validate_morph_inputs(positions, normals, targets, weights)?;
     let mut result = SkinnedVertices {
         positions: positions.to_vec(),
         normals: normals.to_vec(),
@@ -51,6 +39,28 @@ pub fn morph_vertices(
     Ok(result)
 }
 
+fn validate_morph_inputs(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    targets: &[MorphTarget],
+    weights: &[f32],
+) -> Result<(), String> {
+    if positions.len() != normals.len()
+        || targets.len() != weights.len()
+        || targets.len() > 128
+        || !positions
+            .iter()
+            .chain(normals)
+            .flatten()
+            .chain(weights)
+            .all(|v| v.is_finite())
+        || targets.iter().any(|t| t.vertex_count() != positions.len())
+    {
+        return Err("Invalid morph input".into());
+    }
+    Ok(())
+}
+
 /// Apply bind-space morphs before skinning into skeleton space.
 pub fn morph_and_skin_vertices(
     positions: &[[f32; 3]],
@@ -60,6 +70,15 @@ pub fn morph_and_skin_vertices(
     skin_weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
+    if morph_weights.iter().all(|&weight| weight == 0.) {
+        validate_morph_inputs(positions, normals, targets, morph_weights)?;
+        return crate::skinning::skin_normalized_vertices(
+            positions,
+            normals,
+            skin_weights,
+            matrices,
+        );
+    }
     let morphed = morph_vertices(positions, normals, targets, morph_weights)?;
     crate::skin_vertices(&morphed.positions, &morphed.normals, skin_weights, matrices)
 }
@@ -68,6 +87,84 @@ pub fn morph_and_skin_vertices(
 mod tests {
     use super::*;
     use gana_core::MorphDelta;
+
+    #[test]
+    fn inactive_morphs_match_the_two_stage_reference() {
+        let positions = [[1., 2., 3.], [-1., 0., 2.], [0.; 3]];
+        let normals = [[2., 3., 1.], [0.; 3], [0., 1e-10, 0.]];
+        let target = MorphTarget::new(
+            "shape".into(),
+            3,
+            vec![MorphDelta {
+                vertex: 0,
+                position: [1., 0., 0.],
+                normal: [0., 1., 0.],
+            }],
+        )
+        .unwrap();
+        let skin = SkinWeights::new([0, 1, 0, 0], [1., 2., 0., 0.], 2).unwrap();
+        let matrices = [
+            Affine::default(),
+            Affine {
+                basis: [[2., 0., 0.], [0., 1., 0.], [0., 0., 0.5]],
+                translation: [3., 0., 0.],
+            },
+        ];
+        let targets = [target];
+        let morphed = morph_vertices(&positions, &normals, &targets, &[0.]).unwrap();
+        let expected =
+            crate::skin_vertices(&morphed.positions, &morphed.normals, &[skin; 3], &matrices)
+                .unwrap();
+        assert_eq!(
+            morph_and_skin_vertices(&positions, &normals, &targets, &[0.], &[skin; 3], &matrices)
+                .unwrap(),
+            expected
+        );
+        assert!(morph_and_skin_vertices(
+            &positions,
+            &normals,
+            &targets,
+            &[],
+            &[skin; 3],
+            &matrices
+        )
+        .is_err());
+    }
+
+    #[test]
+    #[ignore = "manual inactive morph skinning benchmark"]
+    fn benchmark_inactive_morph_skinning() {
+        use std::{hint::black_box, time::Instant};
+        let positions = vec![[1., 2., 3.]; 100_000];
+        let normals = vec![[0., 1., 0.]; positions.len()];
+        let skin = SkinWeights::new([0; 4], [1., 0., 0., 0.], 1).unwrap();
+        let weights = vec![skin; positions.len()];
+        let matrices = [Affine::default()];
+        let start = Instant::now();
+        for _ in 0..5 {
+            let m = morph_vertices(black_box(&positions), &normals, &[], &[]).unwrap();
+            black_box(crate::skin_vertices(&m.positions, &m.normals, &weights, &matrices).unwrap());
+        }
+        let reference = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..5 {
+            black_box(
+                morph_and_skin_vertices(
+                    black_box(&positions),
+                    &normals,
+                    &[],
+                    &[],
+                    &weights,
+                    &matrices,
+                )
+                .unwrap(),
+            );
+        }
+        eprintln!(
+            "100k vertices, five poses: two-stage {reference:?}, fused {:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn morphs_are_transformed_by_skinning() {
         let target = MorphTarget::new(
