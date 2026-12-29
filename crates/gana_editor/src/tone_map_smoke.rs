@@ -271,6 +271,80 @@ unsafe fn editor_material_parity_smoke(
     )?;
     let mut scene = Scene::default();
     let id = scene.add_asset(MeshAsset::new("Material parity".into(), mesh)?)?;
+    let images = [
+        [
+            [0, 16, 240, 255],
+            [255, 220, 8, 255],
+            [32, 180, 64, 255],
+            [210, 32, 160, 255],
+        ],
+        [
+            [128, 128, 255, 255],
+            [150, 128, 250, 255],
+            [128, 145, 250, 255],
+            [120, 130, 255, 255],
+        ],
+        [
+            [255, 80, 20, 255],
+            [255, 180, 240, 255],
+            [255, 120, 90, 255],
+            [255, 220, 180, 255],
+        ],
+        [
+            [0, 0, 0, 255],
+            [240, 60, 10, 255],
+            [20, 80, 180, 255],
+            [255, 200, 50, 255],
+        ],
+        [
+            [40, 0, 0, 255],
+            [220, 0, 0, 255],
+            [100, 0, 0, 255],
+            [180, 0, 0, 255],
+        ],
+    ]
+    .map(|pixels| Texture::new(2, 2, pixels.into_iter().flatten().collect()))
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let textured_mesh = Mesh::new(
+        vec![
+            [-0.9, -0.9, -0.5],
+            [0.9, -0.9, -0.5],
+            [0.9, 0.9, -0.5],
+            [-0.9, 0.9, -0.5],
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+    )?
+    .with_materials(vec![Material::default()], vec![0, 0])?
+    .with_textures(
+        vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        images.clone(),
+        vec![Some(0)],
+    )?
+    .with_normal_textures(vec![Some(gana_core::NormalTexture {
+        texture: 1,
+        scale: 0.7,
+    })])?
+    .with_metallic_roughness_textures(vec![Some(2)])?
+    .with_surface_textures(vec![SurfaceTextures {
+        emissive: Some(3),
+        occlusion: Some(gana_core::OcclusionTexture {
+            texture: 4,
+            strength: 0.7,
+        }),
+    }])?;
+    let textured_id = scene.add_asset(MeshAsset::new("Textured parity".into(), textured_mesh)?)?;
+    let mut image_ids = [0; 5];
+    for (i, image) in images.iter().enumerate() {
+        let usage = match i {
+            0 | 3 => gana_core::TextureUsage::Color,
+            1 => gana_core::TextureUsage::Normal,
+            _ => gana_core::TextureUsage::Data,
+        };
+        image_ids[i] = crate::render::texture_resource_id(image, usage)
+            .ok_or("Editor texture upload failed")?;
+    }
+    let active_texture: unsafe extern "system" fn(u32) = unsafe { load(b"glActiveTexture\0")? };
     scene.objects.push(SceneObject {
         id: 1,
         parent: None,
@@ -295,94 +369,131 @@ unsafe fn editor_material_parity_smoke(
     normal_preview::set_view_up([0., 1., 0.], 0.);
     normal_preview::set_surface_wetness(0.);
     let mut max_error = 0.0_f32;
+    let mut reference_samples = [[0.0_f32; 3]; 2];
     let result = (|| {
-        for (ambient, reflection, intensity) in
-            [(0., 1., 0.), (0.18, 1., 1.), (1., 0., 2.), (0.5, 2., 0.5)]
-        {
-            let light = SceneLighting {
-                direction: [0.3, 0.5, 1.],
-                ambient,
-                intensity,
-                cloud_coverage: 0.,
-                environment: gana_core::EnvironmentLighting {
-                    reflection,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            for metallic in [0., 1.] {
-                for roughness in [0.15, 0.6, 1.] {
-                    let material = Material {
-                        base_color: [0.6, 0.25, 0.1, 1.],
-                        metallic,
-                        roughness,
+        for textured in [false, true] {
+            scene.objects[0].mesh = Some(if textured { textured_id } else { id });
+            for (ambient, reflection, intensity) in
+                [(0., 1., 0.), (0.18, 1., 1.), (1., 0., 2.), (0.5, 2., 0.5)]
+            {
+                let light = SceneLighting {
+                    direction: [0.3, 0.5, 1.],
+                    ambient,
+                    intensity,
+                    cloud_coverage: 0.,
+                    environment: gana_core::EnvironmentLighting {
+                        reflection,
                         ..Default::default()
-                    };
-                    scene.objects[0].material = Some(material);
-                    if !crate::bloom::begin(SIZE, SIZE, false, false) {
-                        return Err("Editor HDR target unavailable for material comparison".into());
-                    }
-                    unsafe {
-                        glDisable(0x0b71);
-                    }
-                    if !normal_preview::enable(Default::default(), material, light, None, false) {
-                        return Err("Editor material shader unavailable".into());
-                    }
-                    unsafe {
-                        glBegin(0x0007);
-                        glNormal3f(0., 0., 1.);
-                        for (x, y) in [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)] {
-                            glVertex3f(x, y, -0.5);
+                    },
+                    ..Default::default()
+                };
+                for metallic in [0., 1.] {
+                    for roughness in [0.15, 0.6, 1.] {
+                        let material = Material {
+                            base_color: [0.6, 0.25, 0.1, 1.],
+                            emissive: [0.1, 0.2, 0.3],
+                            metallic,
+                            roughness,
+                        };
+                        scene.objects[0].material = Some(material);
+                        if !crate::bloom::begin(SIZE, SIZE, false, false) {
+                            return Err(
+                                "Editor HDR target unavailable for material comparison".into()
+                            );
                         }
-                        glEnd();
-                    }
-                    normal_preview::disable();
-                    let mut editor = [0_f32; 4];
-                    unsafe { glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, editor.as_mut_ptr().cast()) };
-                    crate::bloom::finish(
-                        0,
-                        0,
-                        SIZE,
-                        SIZE,
-                        gana_core::PostProcessing {
-                            bloom: false,
-                            ..Default::default()
-                        },
-                        [0.; 2],
-                    );
-                    target.begin()?;
-                    unsafe {
-                        glDisable(0x0b71);
-                        glClearColor(0., 0., 0., 0.);
-                        glClear(0x4000 | 0x0100);
-                    }
-                    let frame = MaterialFrame::from_scene_lighting(identity, [0.; 3], light)?;
-                    renderer.render_culled(
-                        &scene,
-                        &mut textures,
-                        &program,
-                        GlSceneView {
-                            max_instances: 16,
-                            material_frame: frame,
-                        },
-                    )?;
-                    let mut runtime = [0_f32; 4];
-                    unsafe {
-                        glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, runtime.as_mut_ptr().cast())
-                    };
-                    target.end([SIZE as u32; 2])?;
-                    if editor[3] < 0.99 || runtime[3] < 0.99 || runtime[0] <= 0.00001 {
-                        return Err(format!("Material parity sample was not shaded: editor {editor:?}, runtime {runtime:?}"));
-                    }
-                    for i in 0..3 {
-                        max_error = max_error.max((editor[i] - runtime[i]).abs());
-                    }
-                    if (0..3).any(|i| {
-                        !editor[i].is_finite()
-                            || !runtime[i].is_finite()
-                            || (editor[i] - runtime[i]).abs() > 0.004 + runtime[i].abs() * 0.02
-                    }) {
-                        return Err(format!("Material parity mismatch ambient {ambient}, reflection {reflection}, metallic {metallic}, roughness {roughness}: editor {editor:?}, runtime {runtime:?}"));
+                        unsafe {
+                            glDisable(0x0b71);
+                            active_texture(0x84c0);
+                            if textured {
+                                glBindTexture(0x0de1, image_ids[0]);
+                            }
+                        }
+                        let preview = if textured {
+                            normal_preview::PreviewTextures {
+                                normal: Some(gana_core::NormalTexture {
+                                    texture: 1,
+                                    scale: 0.7,
+                                }),
+                                normal_id: Some(image_ids[1]),
+                                metallic_roughness_id: Some(image_ids[2]),
+                                emissive_id: Some(image_ids[3]),
+                                occlusion_id: Some(image_ids[4]),
+                                occlusion_strength: 0.7,
+                                has_base: true,
+                            }
+                        } else {
+                            Default::default()
+                        };
+                        if !normal_preview::enable(preview, material, light, None, false) {
+                            return Err("Editor material shader unavailable".into());
+                        }
+                        unsafe {
+                            glBegin(0x0007);
+                            glNormal3f(0., 0., 1.);
+                            for (x, y, u, v) in [
+                                (-0.9, -0.9, 0., 0.),
+                                (0.9, -0.9, 1., 0.),
+                                (0.9, 0.9, 1., 1.),
+                                (-0.9, 0.9, 0., 1.),
+                            ] {
+                                glTexCoord2f(u, v);
+                                glVertex3f(x, y, -0.5);
+                            }
+                            glEnd();
+                        }
+                        normal_preview::disable();
+                        let mut editor = [0_f32; 4];
+                        unsafe {
+                            glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, editor.as_mut_ptr().cast())
+                        };
+                        crate::bloom::finish(
+                            0,
+                            0,
+                            SIZE,
+                            SIZE,
+                            gana_core::PostProcessing {
+                                bloom: false,
+                                ..Default::default()
+                            },
+                            [0.; 2],
+                        );
+                        target.begin()?;
+                        unsafe {
+                            glDisable(0x0b71);
+                            glClearColor(0., 0., 0., 0.);
+                            glClear(0x4000 | 0x0100);
+                        }
+                        let frame = MaterialFrame::from_scene_lighting(identity, [0.; 3], light)?;
+                        renderer.render_culled(
+                            &scene,
+                            &mut textures,
+                            &program,
+                            GlSceneView {
+                                max_instances: 16,
+                                material_frame: frame,
+                            },
+                        )?;
+                        let mut runtime = [0_f32; 4];
+                        unsafe {
+                            glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, runtime.as_mut_ptr().cast())
+                        };
+                        target.end([SIZE as u32; 2])?;
+                        if ambient == 0. && metallic == 0. && roughness == 0.15 {
+                            reference_samples[usize::from(textured)].copy_from_slice(&runtime[..3]);
+                        }
+                        if editor[3] < 0.99 || runtime[3] < 0.99 || runtime[0] <= 0.00001 {
+                            return Err(format!("Material parity sample was not shaded: editor {editor:?}, runtime {runtime:?}"));
+                        }
+                        for i in 0..3 {
+                            max_error = max_error.max((editor[i] - runtime[i]).abs());
+                        }
+                        if (0..3).any(|i| {
+                            !editor[i].is_finite()
+                                || !runtime[i].is_finite()
+                                || (editor[i] - runtime[i]).abs() > 0.004 + runtime[i].abs() * 0.02
+                        }) {
+                            return Err(format!("Material parity mismatch textured {textured}, ambient {ambient}, reflection {reflection}, metallic {metallic}, roughness {roughness}: editor {editor:?}, runtime {runtime:?}"));
+                        }
                     }
                 }
             }
@@ -398,7 +509,13 @@ unsafe fn editor_material_parity_smoke(
         glEnable(0x0b71);
     }
     result?;
-    println!("Editor and runtime material HDR response agrees across 24 settings, maximum absolute error {max_error:.6}");
+    if (0..3).all(|i| (reference_samples[0][i] - reference_samples[1][i]).abs() < 0.01) {
+        return Err(format!(
+            "Textured material did not change the shaded sample: {reference_samples:?}"
+        ));
+    }
+    println!("Untextured and textured HDR reference samples {reference_samples:?}");
+    println!("Editor and runtime material HDR response agrees across 48 settings, maximum absolute error {max_error:.6}");
     Ok(())
 }
 

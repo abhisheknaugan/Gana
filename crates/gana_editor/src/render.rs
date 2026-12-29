@@ -667,7 +667,10 @@ fn update_local_terrain_mips(
     true
 }
 
-fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Option<u32> {
+pub(crate) fn texture_resource_id(
+    texture: &gana_core::Texture,
+    usage: TextureUsage,
+) -> Option<u32> {
     UPLOAD.with(|budget| {
         let mut budget = budget.borrow_mut();
         TEXTURES.with(|cache| {
@@ -772,7 +775,7 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                 let gpu = cache.get_mut(&key).unwrap();
                 unsafe {
                     glBindTexture(TEXTURE_2D, gpu.id);
-                    upload_mip(next, &gpu.levels[next]);
+                    upload_mip(next, &gpu.levels[next], usage);
                     glTexParameteri(TEXTURE_2D, 0x813c, next as i32);
                 }
                 gpu.base = next;
@@ -811,7 +814,7 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                         glTexImage2D(
                             TEXTURE_2D,
                             level as i32,
-                            0x1908,
+                            texture_internal_format(usage),
                             w as i32,
                             h as i32,
                             0,
@@ -869,7 +872,7 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                 glTexParameteri(TEXTURE_2D, 0x813c, base as i32);
                 glTexParameteri(TEXTURE_2D, 0x813d, (levels.len() - 1) as i32);
                 for (level, mip) in levels.iter().enumerate().skip(base) {
-                    upload_mip(level, mip);
+                    upload_mip(level, mip, usage);
                 }
             }
             cache.insert(
@@ -892,11 +895,19 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
     })
 }
 
-unsafe fn upload_mip(level: usize, mip: &gana_core::Texture) {
+fn texture_internal_format(usage: TextureUsage) -> i32 {
+    if usage == TextureUsage::Color {
+        0x8c43
+    } else {
+        0x8058
+    }
+}
+
+unsafe fn upload_mip(level: usize, mip: &gana_core::Texture, usage: TextureUsage) {
     glTexImage2D(
         TEXTURE_2D,
         level as i32,
-        0x1908,
+        texture_internal_format(usage),
         mip.width() as i32,
         mip.height() as i32,
         0,
@@ -1543,7 +1554,8 @@ fn scene_ui(e: &Editor, x: i32, bottom: i32, width: i32, height: i32, base: u32)
                         .textures()
                         .iter()
                         .position(|t| t.content_id() == *id)?;
-                    texture_id(asset, Some(slot), TextureUsage::Color)
+                    // UI is drawn directly to the display in encoded color space.
+                    texture_id(asset, Some(slot), TextureUsage::Data)
                 });
                 if let Some(texture) = texture {
                     unsafe {

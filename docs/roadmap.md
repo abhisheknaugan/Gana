@@ -1,8 +1,8 @@
 # Development roadmap
 
-Editor material previews now match runtime direct and environment lighting in
-the [HDR material comparison](engineering-evidence/material-ggx.md). Textured
-and moving scene parity remains open.
+Editor color textures now filter in linear light. The [HDR material comparison](engineering-evidence/material-ggx.md)
+checks five texture channels alongside direct and environment lighting.
+Moving scene parity remains open.
 
 Direct and HDR sky rendering now share the same highlight compression.
 The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers editor and

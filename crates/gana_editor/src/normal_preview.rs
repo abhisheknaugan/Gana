@@ -106,11 +106,6 @@ fn with_virtual_sampling(fragment: &str, depth: bool) -> String {
             ),
         );
     }
-    source = source.replace(
-        "color *= srgb_to_linear(sample_color.rgb);",
-        "color *= (virtual_mask & 1) != 0 ? sample_color.rgb : srgb_to_linear(sample_color.rgb);",
-    );
-    source = source.replace("srgb_to_linear(((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]) : texture2D(emissive_map, uv)).rgb)", "((virtual_mask & 8) != 0 ? virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear(texture2D(emissive_map, uv).rgb))");
     if !depth {
         // Both viewport and player trace the same captured depth representation.
         let runtime = gana_runtime::INSTANCED_MATERIAL_FRAGMENT;
@@ -264,9 +259,6 @@ float visibility(float slope) {
 
 // GGX distribution and height-correlated Smith visibility.
 const float PI = 3.14159265;
-vec3 srgb_to_linear(vec3 c) {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-}
 vec3 linear_to_srgb(vec3 c) {
     c = max(c, vec3(0.0));
     return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
@@ -385,7 +377,7 @@ void main() {
     float alpha = base_color.a;
     if (has_base != 0) {
         vec4 sample_color = texture2D(base_map, uv);
-        color *= srgb_to_linear(sample_color.rgb);
+        color *= sample_color.rgb;
         alpha *= sample_color.a;
     }
     if (alpha_cutoff > 0.0 && alpha < alpha_cutoff) discard;
@@ -458,7 +450,7 @@ void main() {
     if (has_occlusion_map != 0)
         occlusion = mix(1.0, texture2D(occlusion_map, uv).r, occlusion_strength);
     vec3 emission = emissive;
-    if (has_emissive_map != 0) emission *= srgb_to_linear(texture2D(emissive_map, uv).rgb);
+    if (has_emissive_map != 0) emission *= texture2D(emissive_map, uv).rgb;
     vec3 hdr = max(direct + indirect * occlusion + emission, vec3(0.0)) * exp2(exposure);
     if (fog_params.x > 0.0) {
         float start_height = -fog_params.y;
@@ -1379,10 +1371,9 @@ mod virtual_shader_tests {
             assert!(material.contains(&format!("virtual_tables[{index}]")));
             assert!(material.contains(&format!("(virtual_mask & {})", 1 << index)));
         }
-        assert!(material.contains(
-            "(virtual_mask & 1) != 0 ? sample_color.rgb : srgb_to_linear(sample_color.rgb)"
-        ));
-        assert!(material.contains("virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3]).rgb : srgb_to_linear"));
+        assert!(material.contains("color *= sample_color.rgb;"));
+        assert!(material.contains("virtual_sample(uv, emissive_map, virtual_tables[3], virtual_sizes[3], virtual_settings[3])"));
+        assert!(!material.contains("srgb_to_linear"));
         let depth = with_virtual_sampling(DEPTH_FRAGMENT, true);
         assert!(depth.contains("virtual_sample(uv, base_map, virtual_tables[0]"));
         assert!(!depth.contains("virtual_sample(uv, normal_map"));
