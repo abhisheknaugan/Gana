@@ -122,6 +122,7 @@ pub fn run_terrain(
         let mut edits = Vec::new();
         let mut submits = Vec::new();
         let mut frames = Vec::new();
+        let initial_reuses = crate::mesh_buffer::surface_reuses();
         for i in 0..24 {
             let start = Instant::now();
             let result = editor.scene.paint_terrain_tiles_with_cleanup(
@@ -152,9 +153,11 @@ pub fn run_terrain(
         let edit = Distribution::from_durations(&edits).ok_or("No terrain edit samples")?;
         let submit = Distribution::from_durations(&submits).ok_or("No terrain submit samples")?;
         let frame = Distribution::from_durations(&frames).ok_or("No terrain frame samples")?;
+        let surface_reuses = crate::mesh_buffer::surface_reuses() - initial_reuses;
+        println!("Terrain profile reused {surface_reuses} indexed surface buffers");
         println!("Terrain profile: edit p50 {:.3} p95 {:.3} ms, submit p50 {:.3} p95 {:.3} ms, synchronized frame p50 {:.3} p95 {:.3} ms, {} samples", edit.median_ms, edit.p95_ms, submit.median_ms, submit.p95_ms, frame.median_ms, frame.p95_ms, frame.samples);
         println!(
-            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
+            r#"GANA_TERRAIN_PROFILE {{"version":1,"scene":"four_textured_tiles_257","active_brush":{active},"surface_reuses":{surface_reuses},"width":{width},"height":{height},"device":"{}","edit_p50_ms":{:.6},"edit_p95_ms":{:.6},"submit_p50_ms":{:.6},"submit_p95_ms":{:.6},"frame_p50_ms":{:.6},"frame_p95_ms":{:.6},"samples":{}}}"#,
             device_id(),
             edit.median_ms,
             edit.p95_ms,

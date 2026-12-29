@@ -1535,3 +1535,7 @@ Single-joint animation sampling now uses a validated per-joint channel index.
 T04 now includes a Windows terrain frame profile for active and inactive brush
 workflows. Larger editor tiles reduce the measured synthetic post-paint frame cost.
 Representative scene and hardware qualification remains open.
+
+The editor reuses indexed GPU buffers across surface revisions with shared
+vertex inputs. The terrain profile reports reuse counts. T04 remains open for
+changed texture uploads and representative scene and hardware qualification.

@@ -1,6 +1,6 @@
 //! Compatibility-profile vertex buffers for the Windows mesh preview.
 use crate::native::*;
-use gana_core::{Mesh, Scene};
+use gana_core::{Mesh, MeshVertexStream, Scene};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -146,6 +146,7 @@ struct Buffer {
     used: u64,
     runs: Arc<[Run]>,
     indexed_topology: Option<Arc<[[u32; 3]]>>,
+    vertex_stream: Option<MeshVertexStream>,
 }
 
 fn can_update_vertices(topology: Option<&Arc<[[u32; 3]]>>, bytes: usize, mesh: &Mesh) -> bool {
@@ -168,6 +169,7 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
     static IMMEDIATE: Cell<bool> = const { Cell::new(false) };
     static DRAWS: Cell<usize> = const { Cell::new(0) };
+    static SURFACE_REUSES: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn prepare(id: u64, mesh: &Mesh) -> Option<([u32; 2], Arc<[Run]>)> {
@@ -236,6 +238,7 @@ pub fn prepare(id: u64, mesh: &Mesh) -> Option<([u32; 2], Arc<[Run]>)> {
                 used: now,
                 runs: runs.clone(),
                 indexed_topology: indexed_eligible(mesh).then(|| mesh.shared_triangles()),
+                vertex_stream: indexed_eligible(mesh).then(|| mesh.vertex_stream()),
             },
         );
         Some((names, runs))
@@ -277,6 +280,7 @@ pub fn update_dynamic(id: u64, mesh: &Mesh) {
                 }
             } else if let Some(buffer) = cache.buffers.get_mut(&id) {
                 buffer.runs = indexed_runs(mesh).into();
+                buffer.vertex_stream = Some(mesh.vertex_stream());
             }
             return;
         }
@@ -316,6 +320,7 @@ pub fn update_dynamic(id: u64, mesh: &Mesh) {
             buffer.bytes = bytes;
             buffer.runs = runs.into();
             buffer.indexed_topology = indexed_eligible(mesh).then(|| mesh.shared_triangles());
+            buffer.vertex_stream = indexed_eligible(mesh).then(|| mesh.vertex_stream());
         }
     });
 }
@@ -363,6 +368,37 @@ pub fn retain(scene: &Scene, extra: impl IntoIterator<Item = u64>) {
         let mut cache = cache.borrow_mut();
         let ids: HashSet<_> = scene.assets.iter().map(|a| a.id).chain(extra).collect();
         let api = cache.api.flatten();
+        let obsolete: Vec<_> = cache
+            .buffers
+            .keys()
+            .filter(|id| !ids.contains(id))
+            .copied()
+            .collect();
+        if !obsolete.is_empty() {
+            // Surface-only asset revisions share all indexed vertex inputs.
+            // Move the GPU allocation to the new content ID before eviction.
+            let replacements: HashMap<_, _> = scene
+                .assets
+                .iter()
+                .filter(|asset| !cache.buffers.contains_key(&asset.id))
+                .map(|asset| (asset.mesh.vertex_stream().identity(), asset))
+                .collect();
+            for old_id in obsolete {
+                let Some(stream) = cache.buffers[&old_id].vertex_stream.as_ref() else {
+                    continue;
+                };
+                let Some(asset) = replacements.get(&stream.identity()) else {
+                    continue;
+                };
+                if cache.buffers.contains_key(&asset.id) {
+                    continue;
+                }
+                let mut buffer = cache.buffers.remove(&old_id).unwrap();
+                buffer.runs = indexed_runs(&asset.mesh).into();
+                cache.buffers.insert(asset.id, buffer);
+                SURFACE_REUSES.set(SURFACE_REUSES.get() + 1);
+            }
+        }
         cache.buffers.retain(|id, b| {
             if ids.contains(id) {
                 true
@@ -391,6 +427,10 @@ pub fn shutdown() {
         }
         *cache = Cache::default();
     });
+}
+
+pub fn surface_reuses() -> usize {
+    SURFACE_REUSES.get()
 }
 
 #[cfg(test)]

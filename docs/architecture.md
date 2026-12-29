@@ -4128,3 +4128,11 @@ scene at 1200 by 780 on an RTX 4070, the inactive-brush median frame fell from
 115.8 ms with 16-cell tiles to 23.4 ms with 64-cell tiles. Active-brush median
 was 8.5 ms with 64-cell tiles. Each case used 24 strokes in a release build.
 This is local synthetic evidence. Larger scenes and other GPUs remain unqualified.
+
+The Windows editor transfers indexed GPU buffers between surface revisions when
+positions, normals, UVs and topology share immutable storage. Material runs are
+refreshed independently. Changed vertex inputs require a fresh upload.
+On the same synthetic terrain profile, active-brush median synchronized frame
+time fell from 8.5 ms to 4.8 ms. The profile recorded 23 buffer reuses across
+24 strokes. Inactive-brush median remained about 23 ms. GPU upload of changed
+textures and representative hardware qualification remain open under T04.

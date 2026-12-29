@@ -33,6 +33,27 @@ pub struct Mesh {
     surface_textures: Vec<SurfaceTextures>,
 }
 
+/// Retains the immutable inputs used by an indexed vertex buffer.
+#[derive(Clone)]
+pub struct MeshVertexStream {
+    vertices: Arc<[[f32; 3]]>,
+    normals: Arc<[[f32; 3]]>,
+    uv: Arc<[[f32; 2]]>,
+    triangles: Arc<[[u32; 3]]>,
+}
+
+impl MeshVertexStream {
+    /// Identity is valid while this stream or the originating mesh is alive.
+    pub fn identity(&self) -> [usize; 4] {
+        [
+            self.vertices.as_ptr() as usize,
+            self.normals.as_ptr() as usize,
+            self.uv.as_ptr() as usize,
+            self.triangles.as_ptr() as usize,
+        ]
+    }
+}
+
 // Provenance is a cache hint and does not affect mesh value equality.
 impl PartialEq for Mesh {
     fn eq(&self, other: &Self) -> bool {
@@ -55,6 +76,15 @@ impl PartialEq for Mesh {
 }
 
 impl Mesh {
+    pub fn vertex_stream(&self) -> MeshVertexStream {
+        MeshVertexStream {
+            vertices: self.vertices.clone(),
+            normals: self.vertex_normals.clone(),
+            uv: self.texcoords.clone(),
+            triangles: self.triangles.clone(),
+        }
+    }
+
     /// Share geometry and lighting data without retaining the source surface.
     pub(crate) fn geometry_only(&self) -> Self {
         Self {
@@ -917,6 +947,31 @@ mod tests {
         eprintln!(
             "129 by 129 mesh, five poses: full {full:?}, deferred {:?}",
             start.elapsed()
+        );
+    }
+
+    #[test]
+    fn vertex_stream_identity_tracks_only_buffer_inputs() {
+        let mesh = Mesh::new_with_vertex_normals(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2]],
+            vec![[0., 0., 1.]; 3],
+        )
+        .unwrap();
+        let surfaced = mesh
+            .clone()
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        assert_eq!(
+            mesh.vertex_stream().identity(),
+            surfaced.vertex_stream().identity()
+        );
+        let posed = mesh
+            .deformed(mesh.vertices().to_vec(), vec![[0., 1., 0.]; 3])
+            .unwrap();
+        assert_ne!(
+            mesh.vertex_stream().identity(),
+            posed.vertex_stream().identity()
         );
     }
 

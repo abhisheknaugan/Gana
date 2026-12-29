@@ -74,7 +74,7 @@ pub use lighting::{
 };
 pub use lod_chain::{LodChain, LodLevel};
 pub use material::{Material, NormalTexture, OcclusionTexture, SurfaceTextures};
-pub use mesh::{Mesh, MeshAsset, MAX_TRIANGLES, MAX_VERTICES};
+pub use mesh::{Mesh, MeshAsset, MeshVertexStream, MAX_TRIANGLES, MAX_VERTICES};
 pub use mesh_lod::MeshLodReport;
 pub use morph::{MorphDelta, MorphTarget};
 pub use morph_animation::{MorphAnimation, MorphKey};
