@@ -311,6 +311,7 @@ pub enum Command {
     ScatterVariationDown,
     ScatterNextSeed,
     GenerateTerrainHills,
+    ErodeTerrain,
     NextTerrainSeed,
     TerrainAmplitudeUp,
     TerrainAmplitudeDown,
@@ -401,7 +402,7 @@ pub enum Command {
     ResetLayout,
 }
 
-pub static COMMANDS: [(Command, &str, &str); 434] = [
+pub static COMMANDS: [(Command, &str, &str); 435] = [
     (Command::ToggleGrid, "Toggle viewport grid", ""),
     (
         Command::GraphAddNamedCinematicMarker,
@@ -1231,6 +1232,11 @@ pub static COMMANDS: [(Command, &str, &str); 434] = [
         Command::GenerateTerrainHills,
         "Replace terrain with hills",
         "",
+    ),
+    (
+        Command::ErodeTerrain,
+        "Erode terrain slopes",
+        "Relax steep slopes with thermal erosion",
     ),
     (Command::NextTerrainSeed, "Change terrain noise seed", ""),
     (
@@ -4544,6 +4550,37 @@ impl Editor {
                 self.scene = scene;
                 self.status = format!("Terrain hills generated with seed {}", self.terrain_seed);
             }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub fn erode_terrain(&mut self) {
+        let result = (|| -> Result<Option<(Scene, usize)>, String> {
+            let index = self.selected.ok_or("Select terrain first")?;
+            let mut field = self
+                .scene
+                .objects
+                .get(index)
+                .and_then(|o| o.mesh)
+                .and_then(|id| self.scene.terrain(id))
+                .ok_or("Select terrain first")?
+                .clone();
+            let report = field.erode_thermal(Default::default())?;
+            if report.changed_samples == 0 {
+                return Ok(None);
+            }
+            Ok(Some((
+                self.terrain_scene(index, field)?,
+                report.changed_samples,
+            )))
+        })();
+        match result {
+            Ok(Some((scene, changed))) => {
+                self.checkpoint();
+                self.scene = scene;
+                self.status = format!("Eroded terrain: {changed} samples changed");
+            }
+            Ok(None) => self.status = "Terrain has no slopes above the erosion threshold".into(),
             Err(error) => self.status = error,
         }
     }
@@ -10599,6 +10636,28 @@ mod tests {
         editor.start_terrain_path();
         assert_eq!(editor.terrain_path.as_ref().unwrap().object, object);
         editor.cancel_terrain_path();
+        assert_eq!(editor.scene, after);
+    }
+
+    #[test]
+    fn terrain_erosion_is_instance_local_and_undoable() {
+        let mut editor = Editor::default();
+        editor.add_terrain();
+        editor.terrain_amplitude = 80.;
+        editor.terrain_wavelength = 8.;
+        editor.generate_terrain_hills();
+        let original = editor.selected.unwrap();
+        let original_mesh = editor.scene.objects[original].mesh;
+        editor.duplicate();
+        let copy = editor.selected.unwrap();
+        let before = editor.scene.clone();
+        editor.erode_terrain();
+        assert_eq!(editor.scene.objects[original].mesh, original_mesh);
+        assert_ne!(editor.scene.objects[copy].mesh, original_mesh);
+        let after = editor.scene.clone();
+        editor.undo();
+        assert_eq!(editor.scene, before);
+        editor.redo();
         assert_eq!(editor.scene, after);
     }
 

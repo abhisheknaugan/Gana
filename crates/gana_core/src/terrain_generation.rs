@@ -10,6 +10,34 @@ pub struct TerrainNoise {
     pub persistence: f32,
 }
 
+/// Settings for mass-conserving thermal erosion on a heightfield.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThermalErosionSettings {
+    pub iterations: u32,
+    /// Maximum stable slope in degrees.
+    pub talus_degrees: f32,
+    /// Fraction of the stable transfer rate applied on each iteration.
+    pub strength: f32,
+}
+
+impl Default for ThermalErosionSettings {
+    fn default() -> Self {
+        Self {
+            iterations: 24,
+            talus_degrees: 32.,
+            strength: 0.8,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ThermalErosionReport {
+    pub iterations: u32,
+    pub changed_samples: usize,
+    /// Sum of transferred height times cell area, including repeated transfers.
+    pub transported_volume: f64,
+}
+
 impl Default for TerrainNoise {
     fn default() -> Self {
         Self {
@@ -45,6 +73,103 @@ fn noise(x: f64, z: f64, seed: u64) -> f64 {
 }
 
 impl HeightField {
+    /// Relax slopes above the talus angle using simultaneous, downhill transfers.
+    /// The outer sample ring stays fixed so adjacent terrain tiles can retain
+    /// their shared boundary. Paint and material layers are preserved.
+    pub fn erode_thermal(
+        &mut self,
+        settings: ThermalErosionSettings,
+    ) -> Result<ThermalErosionReport, String> {
+        if settings.iterations == 0
+            || !(0. ..=89.).contains(&settings.talus_degrees)
+            || !(0. ..=1.).contains(&settings.strength)
+        {
+            return Err("Invalid thermal erosion settings".into());
+        }
+        let count = self.heights.len();
+        let mut heights = Vec::new();
+        heights
+            .try_reserve_exact(count)
+            .map_err(|_| "Insufficient erosion memory")?;
+        heights.extend(self.heights.iter().map(|&h| f64::from(h)));
+        let mut delta = Vec::new();
+        delta
+            .try_reserve_exact(count)
+            .map_err(|_| "Insufficient erosion memory")?;
+        delta.resize(count, 0f64);
+        let slope = f64::from(settings.talus_degrees).to_radians().tan();
+        let spacing = f64::from(self.spacing);
+        let diagonal = spacing * std::f64::consts::SQRT_2;
+        let neighbors = [
+            (-1isize, -1isize, diagonal),
+            (0, -1, spacing),
+            (1, -1, diagonal),
+            (-1, 0, spacing),
+            (1, 0, spacing),
+            (-1, 1, diagonal),
+            (0, 1, spacing),
+            (1, 1, diagonal),
+        ];
+        let mut report = ThermalErosionReport::default();
+        for _ in 0..settings.iterations {
+            delta.fill(0.);
+            let mut moved = 0.;
+            // Exclude the outer ring as both donors and receivers.
+            for z in 1..self.depth.saturating_sub(1) {
+                for x in 1..self.width.saturating_sub(1) {
+                    let i = z * self.width + x;
+                    let mut best = 0.;
+                    let mut destination = i;
+                    for &(dx, dz, distance) in &neighbors {
+                        let nx = x as isize + dx;
+                        let nz = z as isize + dz;
+                        if nx <= 0
+                            || nz <= 0
+                            || nx >= self.width as isize - 1
+                            || nz >= self.depth as isize - 1
+                        {
+                            continue;
+                        }
+                        let j = nz as usize * self.width + nx as usize;
+                        let excess = heights[i] - heights[j] - slope * distance;
+                        if excess > best {
+                            best = excess;
+                            destination = j;
+                        }
+                    }
+                    if best > 0. {
+                        // Eight possible incoming neighbors bound the total
+                        // transfer rate, keeping updates stable.
+                        let amount = best * f64::from(settings.strength) * 0.125;
+                        delta[i] -= amount;
+                        delta[destination] += amount;
+                        moved += amount;
+                    }
+                }
+            }
+            report.iterations += 1;
+            report.transported_volume += moved * spacing * spacing;
+            if moved == 0. {
+                break;
+            }
+            for (height, change) in heights.iter_mut().zip(&delta) {
+                *height += change;
+            }
+        }
+        let result: Vec<f32> = heights.into_iter().map(|h| h as f32).collect();
+        if result.iter().any(|h| !h.is_finite() || h.abs() > 10000.) {
+            return Err("Erosion produced invalid heights".into());
+        }
+        report.changed_samples = result
+            .iter()
+            .zip(self.heights.iter())
+            .filter(|(a, b)| a.to_bits() != b.to_bits())
+            .count();
+        if report.changed_samples > 0 {
+            self.heights = result.into();
+        }
+        Ok(report)
+    }
     /// Generate a continuous alpine basin in world coordinates. Domain-warped
     /// ridges surround a glacial lake; aligned tiles sample the same field.
     pub fn generate_alpine_at(
@@ -146,6 +271,58 @@ impl HeightField {
 mod tests {
     use super::*;
     use crate::HeightField;
+
+    #[test]
+    fn thermal_erosion_preserves_mass_borders_and_paint() {
+        let mut heights = vec![0.; 81];
+        heights[4 * 9 + 4] = 20.;
+        let mut field = HeightField::new(9, 9, 1., heights).unwrap();
+        field.paint([0., 0.], 3., 1., 2).unwrap();
+        let before = field.clone();
+        let mut repeat = field.clone();
+        let report = field.erode_thermal(Default::default()).unwrap();
+        assert_eq!(report, repeat.erode_thermal(Default::default()).unwrap());
+        assert_eq!(field, repeat);
+        assert!(report.changed_samples > 1 && report.transported_volume > 0.);
+        assert!(field.heights()[40] < before.heights()[40]);
+        assert_eq!(field.paint_weights(), before.paint_weights());
+        for z in 0..9 {
+            for x in 0..9 {
+                if x == 0 || z == 0 || x == 8 || z == 8 {
+                    assert_eq!(field.heights()[z * 9 + x], before.heights()[z * 9 + x]);
+                }
+            }
+        }
+        let sum = |f: &HeightField| f.heights().iter().map(|&h| f64::from(h)).sum::<f64>();
+        assert!((sum(&field) - sum(&before)).abs() < 0.00001);
+    }
+
+    #[test]
+    fn thermal_erosion_rejects_invalid_settings_atomically() {
+        let mut field = HeightField::flat(5, 5, 1., 0.).unwrap();
+        let before = field.clone();
+        for settings in [
+            ThermalErosionSettings {
+                iterations: 0,
+                ..Default::default()
+            },
+            ThermalErosionSettings {
+                talus_degrees: f32::NAN,
+                ..Default::default()
+            },
+            ThermalErosionSettings {
+                strength: 1.1,
+                ..Default::default()
+            },
+        ] {
+            assert!(field.erode_thermal(settings).is_err());
+            assert_eq!(field, before);
+        }
+        let report = field.erode_thermal(Default::default()).unwrap();
+        assert_eq!(report.changed_samples, 0);
+        assert_eq!(report.iterations, 1);
+        assert_eq!(field, before);
+    }
 
     #[test]
     fn terrain_noise_is_seeded_bounded_and_preserves_paint() {

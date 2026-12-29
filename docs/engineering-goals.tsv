@@ -6,7 +6,7 @@ R04	render	Temporal reconstruction and frame stability	Measure ghosting disocclu
 R05	render	Unified HDR exposure and color pipeline	Match editor and runtime reference captures with documented tolerances	integrating	docs/engineering-evidence/viewport-targets.md	docs/engineering-evidence/sky-tone-parity.md	-
 R06	render	Water with depth reflections refraction and shore interaction	Validate shoreline and moving camera captures alongside GPU timings	integrating	docs/engineering-evidence/sky-water-rendering.md	docs/engineering-evidence/sky-water-rendering.md	-
 T01	terrain	Multiresolution streamed terrain	Traverse expanding terrain regions without aggregate scene size rejection	building	docs/engineering-evidence/terrain-admission.md	docs/engineering-evidence/terrain-admission.md	-
-T02	terrain	Erosion and geological surface authoring	Compare editable terrain against surveyed reference landscapes	planned	-	-	-
+T02	terrain	Erosion and geological surface authoring	Compare editable terrain against surveyed reference landscapes	integrating	docs/engineering-evidence/terrain-erosion.md	docs/engineering-evidence/terrain-erosion.md	-
 T03	terrain	GPU terrain material blending with tiled detail	Verify close and distant detail without repeated bake artifacts or seam discontinuities	planned	-	-	-
 T04	terrain	Layered terrain editing and persistence	Save reload and undo edits across tile boundaries	planned	-	-	-
 W01	world	Hierarchical world indexing and streaming	Traverse dense and sparse expanding worlds while reporting IO memory and latency	building	docs/engineering-evidence/scene-scale.md	-	-

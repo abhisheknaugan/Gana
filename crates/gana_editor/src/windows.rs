@@ -4012,6 +4012,7 @@ fn execute(hwnd: Handle, e: &mut Editor, command: Command) {
             e.status = format!("Scatter seed: {}", e.scatter_seed);
         }
         Command::GenerateTerrainHills => e.generate_terrain_hills(),
+        Command::ErodeTerrain => e.erode_terrain(),
         Command::NextTerrainSeed => {
             e.terrain_seed = e.terrain_seed.wrapping_add(1);
             e.status = format!("Terrain noise seed: {}", e.terrain_seed);

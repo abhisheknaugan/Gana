@@ -20,7 +20,7 @@ pub use chunks::{
     TerrainChunk, TerrainChunkCache, TerrainChunkGrid, TerrainChunkUpdate, TerrainLodView,
     TerrainRenderCache, TerrainStreamView, TerrainSurface, TerrainSurfaceBake, TerrainSurfaceKey,
 };
-pub use generation::TerrainNoise;
+pub use generation::{TerrainNoise, ThermalErosionReport, ThermalErosionSettings};
 pub use pgm::{TerrainHeightTile, TiledHeightmap};
 pub use seams::{
     TerrainEdgeNormalSet, TerrainEdgeNormals, TerrainPaintResult, TerrainPaintSeamReport,

@@ -74,6 +74,11 @@ fn actions(editing: bool, painting: bool) -> Vec<(Command, &'static str, &'stati
         vec![
             (SculptRaise, "Sculpt terrain", "Open terrain sculpting"),
             (PaintTerrain, "Paint terrain", "Open terrain painting"),
+            (
+                ErodeTerrain,
+                "Erode slopes",
+                "Relax steep slopes with thermal erosion",
+            ),
         ]
     };
     if painting {
@@ -192,7 +197,7 @@ mod tests {
                 item.command
             );
         }
-        assert_eq!(layout(0, 800, false, false).len(), 2);
+        assert_eq!(layout(0, 800, false, false).len(), 3);
         assert!(hit(&items, 480, 1000).is_none());
         let height = panel_height(230, true, true);
         assert!(items
