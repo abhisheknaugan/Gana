@@ -4099,3 +4099,9 @@ bind normals during skinning. It avoids two intermediate vertex arrays while
 retaining input validation and the two-stage result. The editor uses this path
 for character previews. Five synthetic Windows release poses of 100,000 vertices
 measured 15.73 ms versus 18.99 ms for separate morph and skin stages.
+
+Sparse active morphs can be applied while skinning each vertex. Stable ordering
+preserves accumulation order for overlapping targets. Dense morphs retain the
+sequential array path. A synthetic Windows release test of five poses with
+100,000 vertices and 1,000 deltas measured 15.60 ms versus 18.32 ms for the
+two-stage path. Tests compare overlapping sparse output against the reference.

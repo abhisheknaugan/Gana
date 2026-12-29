@@ -1,4 +1,4 @@
-use gana_core::{Affine, SkinWeights};
+use gana_core::{Affine, MorphDelta, SkinWeights};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkinnedVertices {
@@ -14,7 +14,7 @@ pub fn skin_vertices(
     weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
-    skin_vertices_impl(positions, normals, weights, matrices, false)
+    skin_vertices_impl::<false, false>(positions, normals, weights, matrices, &[])
 }
 
 /// Skin the bind pose with the same input normalization used by morphing.
@@ -24,15 +24,26 @@ pub(crate) fn skin_normalized_vertices(
     weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
-    skin_vertices_impl(positions, normals, weights, matrices, true)
+    skin_vertices_impl::<true, false>(positions, normals, weights, matrices, &[])
 }
 
-fn skin_vertices_impl(
+/// Apply sorted sparse morph deltas while traversing the bind vertices.
+pub(crate) fn skin_sparse_morphed_vertices(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
     weights: &[SkinWeights],
     matrices: &[Affine],
-    normalize_input: bool,
+    deltas: &[(f32, &MorphDelta)],
+) -> Result<SkinnedVertices, String> {
+    skin_vertices_impl::<true, true>(positions, normals, weights, matrices, deltas)
+}
+
+fn skin_vertices_impl<const NORMALIZE: bool, const SPARSE: bool>(
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    weights: &[SkinWeights],
+    matrices: &[Affine],
+    deltas: &[(f32, &MorphDelta)],
 ) -> Result<SkinnedVertices, String> {
     if positions.len() != weights.len()
         || positions.len() != normals.len()
@@ -52,9 +63,28 @@ fn skin_vertices_impl(
         positions: Vec::with_capacity(positions.len()),
         normals: Vec::with_capacity(normals.len()),
     };
-    for ((position, normal), influences) in positions.iter().zip(normals).zip(weights) {
+    let mut deltas = deltas.iter().peekable();
+    for (index, ((position, normal), influences)) in
+        positions.iter().zip(normals).zip(weights).enumerate()
+    {
+        let mut position = *position;
         let mut normal = *normal;
-        if normalize_input {
+        if SPARSE {
+            while deltas
+                .peek()
+                .is_some_and(|(_, delta)| delta.vertex == index)
+            {
+                let &(weight, delta) = deltas.next().unwrap();
+                for axis in 0..3 {
+                    position[axis] += delta.position[axis] * weight;
+                    normal[axis] += delta.normal[axis] * weight;
+                }
+            }
+            if !position.iter().all(|v| v.is_finite()) {
+                return Err("Morph position overflow".into());
+            }
+        }
+        if NORMALIZE {
             let length = normal.iter().map(|x| x * x).sum::<f32>().sqrt();
             if !length.is_finite() {
                 return Err("Morph normal overflow".into());
@@ -69,7 +99,7 @@ fn skin_vertices_impl(
             let point = matrices
                 .get(joint)
                 .ok_or("Skin joint out of range")?
-                .point(*position);
+                .point(position);
             let direction = normal_matrices[joint].vector(normal);
             for i in 0..3 {
                 p[i] += point[i] * weight;
