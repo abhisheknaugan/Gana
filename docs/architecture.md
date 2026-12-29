@@ -1,5 +1,10 @@
 # Gana architecture
 
+Save slots support streaming producers and validated streaming reads. Current-version
+world changes write and decode records incrementally. The slot lock protects
+backup rotation and publication. Older migrations and layered checkpoints still
+use materialized documents. See [save evidence](engineering-evidence/save-scale.md).
+
 The Windows player binds the session wave field and clock to the material program. Bounded f64 phase offsets preserve GPU precision during long sessions. See the [water evidence](engineering-evidence/sky-water-rendering.md).
 
 The Windows player uses a three-tile directional shadow atlas with independently refreshed tiles, distance blending and a single-map allocation fallback. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md) records cache behavior and remaining qualification.

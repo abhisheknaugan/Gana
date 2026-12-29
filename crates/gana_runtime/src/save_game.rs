@@ -3,7 +3,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, BufRead, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -41,6 +41,49 @@ fn checksum_update(mut crc: u32, data: &[u8]) -> u32 {
     crc
 }
 
+fn copy_payload(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<(u64, u32)> {
+    let mut buffer = [0; 65536];
+    let mut size = 0u64;
+    let mut crc = !0_u32;
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        size = size
+            .checked_add(count as u64)
+            .ok_or_else(|| io::Error::other("Save size overflow"))?;
+        crc = checksum_update(crc, &buffer[..count]);
+        writer.write_all(&buffer[..count])?;
+    }
+    Ok((size, !crc))
+}
+
+struct PayloadWriter<'a> {
+    file: &'a mut File,
+    size: u64,
+    crc: u32,
+}
+
+impl Write for PayloadWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let size = self
+            .size
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| io::Error::other("Save size overflow"))?;
+        self.file.write_all(bytes)?;
+        self.size = size;
+        self.crc = checksum_update(self.crc, bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 fn valid_slot(slot: &str) -> bool {
     if slot.is_empty()
         || slot.len() > 64
@@ -56,6 +99,20 @@ fn valid_slot(slot: &str) -> bool {
         && !(upper.len() == 4
             && (upper.starts_with("COM") || upper.starts_with("LPT"))
             && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
+fn validate_world_identity(line: &str, world_id: u128) -> Result<(), String> {
+    let identity = line
+        .strip_prefix("world ")
+        .ok_or("Invalid world save identity")?;
+    if identity.len() != 32 || !identity.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Invalid world save identity".into());
+    }
+    let stored_id = u128::from_str_radix(identity, 16).map_err(|error| error.to_string())?;
+    if stored_id != world_id {
+        return Err("Save belongs to a different world".into());
+    }
+    Ok(())
 }
 
 enum ReadError {
@@ -94,9 +151,13 @@ fn read_exact(file: &mut File, bytes: &mut [u8]) -> Result<(), ReadError> {
 
 fn read_record(path: &Path, collect: bool) -> Result<(u32, usize, Vec<u8>), ReadError> {
     let mut file = File::open(path)?;
+    read_record_from(&mut file, collect)
+}
+
+fn read_record_from(file: &mut File, collect: bool) -> Result<(u32, usize, Vec<u8>), ReadError> {
     let file_size = file.metadata()?.len();
     let mut header = [0; HEADER_BYTES];
-    read_exact(&mut file, &mut header)?;
+    read_exact(file, &mut header)?;
     let version = u32::from_le_bytes(header[4..8].try_into().unwrap());
     let (size, crc, header_size) = match &header[..4] {
         b"GSAV" => (
@@ -106,7 +167,7 @@ fn read_record(path: &Path, collect: bool) -> Result<(u32, usize, Vec<u8>), Read
         ),
         b"GS64" => {
             let mut tail = [0; 4];
-            read_exact(&mut file, &mut tail)?;
+            read_exact(file, &mut tail)?;
             let mut length = [0; 8];
             length[..4].copy_from_slice(&header[8..12]);
             length[4..].copy_from_slice(&header[12..16]);
@@ -128,7 +189,7 @@ fn read_record(path: &Path, collect: bool) -> Result<(u32, usize, Vec<u8>), Read
     let mut state = !0_u32;
     while remaining != 0 {
         let count = remaining.min(buffer.len());
-        read_exact(&mut file, &mut buffer[..count])?;
+        read_exact(file, &mut buffer[..count])?;
         state = checksum_update(state, &buffer[..count]);
         if collect {
             data.try_reserve(count)
@@ -204,6 +265,16 @@ fn write_atomic_with(
     validate_version: Option<u32>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_atomic_staged(root, path, validate_version, write, || Ok(()))
+}
+
+fn write_atomic_staged(
+    root: &Path,
+    path: &Path,
+    validate_version: Option<u32>,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    before_publish: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let mut temporary = None;
     for _ in 0..32 {
         let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
@@ -238,6 +309,7 @@ fn write_atomic_with(
                 return Err(io::Error::other("Refusing to copy a newer save"));
             }
         }
+        before_publish()?;
         fs::rename(&temp, path)?;
         sync_directory(root)
     })();
@@ -450,31 +522,151 @@ impl SaveStore {
         Ok(file)
     }
 
-    /// Commit a new primary after preserving the previous valid primary.
-    /// A corrupt primary never replaces an existing backup.
-    pub fn save(&self, slot: &str, data: &[u8]) -> Result<(), String> {
-        let path = self.path(slot)?;
-        let _lock = self.lock(slot)?;
+    fn prepare_backup(&self, slot: &str, path: &Path) -> Result<(), String> {
         match backup_may_be_newer(&self.backup_path(slot), self.version) {
             Ok(true) => return Err("Refusing to overwrite a newer save backup".into()),
             Ok(false) => {}
             Err(error) if error.unavailable_or_corrupt() => {}
             Err(error) => return Err(error.to_string()),
         }
-        match read_record(&path, false) {
+        match read_record(path, false) {
             Ok((version, _, _)) if version > self.version => {
                 return Err("Refusing to overwrite a newer save version".into())
             }
-            Ok(_) => copy_atomic(&self.root, &self.backup_path(slot), &path, self.version)
+            Ok(_) => copy_atomic(&self.root, &self.backup_path(slot), path, self.version)
                 .map_err(|e| format!("Could not preserve save backup: {e}"))?,
             Err(error) if error.unavailable_or_corrupt() => {}
             Err(error) => return Err(error.to_string()),
         }
+        Ok(())
+    }
+
+    /// Commit a new primary after preserving the previous valid primary.
+    /// A corrupt primary never replaces an existing backup.
+    pub fn save(&self, slot: &str, data: &[u8]) -> Result<(), String> {
+        let path = self.path(slot)?;
+        let _lock = self.lock(slot)?;
+        self.prepare_backup(slot, &path)?;
         write_atomic(&self.root, &path, self.version, data).map_err(|e| e.to_string())
+    }
+
+    /// Stream a payload into an atomic slot without retaining it in memory.
+    /// The previous backup is untouched if reading or staging the payload fails.
+    pub fn save_from_reader(&self, slot: &str, reader: &mut impl Read) -> Result<(), String> {
+        self.save_with_writer(slot, |writer| io::copy(reader, writer).map(|_| ()))
+    }
+
+    /// Generate a payload directly into a staged slot. The producer may fail
+    /// without replacing either the primary or its backup.
+    pub fn save_with_writer(
+        &self,
+        slot: &str,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<(), String> {
+        let path = self.path(slot)?;
+        let _lock = self.lock(slot)?;
+        write_atomic_staged(
+            &self.root,
+            &path,
+            None,
+            |file| {
+                file.write_all(b"GS64")?;
+                file.write_all(&self.version.to_le_bytes())?;
+                file.write_all(&[0; 12])?;
+                let mut payload = PayloadWriter {
+                    file,
+                    size: 0,
+                    crc: !0,
+                };
+                {
+                    let mut buffered = io::BufWriter::with_capacity(65536, &mut payload);
+                    write(&mut buffered)?;
+                    buffered.flush()?;
+                }
+                let (size, crc) = (payload.size, !payload.crc);
+                file.seek(SeekFrom::Start(8))?;
+                file.write_all(&size.to_le_bytes())?;
+                file.write_all(&crc.to_le_bytes())?;
+                Ok(())
+            },
+            || self.prepare_backup(slot, &path).map_err(io::Error::other),
+        )
+        .map_err(|error| error.to_string())
     }
 
     pub fn load(&self, slot: &str) -> Result<(u32, Vec<u8>), String> {
         read_save(&self.path(slot)?).map_err(|e| e.to_string())
+    }
+
+    fn validated_record(
+        &self,
+        slot: &str,
+        recovery: SaveRecovery,
+    ) -> Result<(SaveSource, File, u32, usize), String> {
+        let path = self.path(slot)?;
+        let open = |path: &Path| -> Result<(File, u32, usize), ReadError> {
+            let mut file = File::open(path)?;
+            let (version, size, _) = read_record_from(&mut file, false)?;
+            Ok((file, version, size))
+        };
+        let (source, (file, version, size)) = match open(&path) {
+            Ok(record) => (SaveSource::Primary, record),
+            Err(error)
+                if recovery == SaveRecovery::AllowBackup && error.unavailable_or_corrupt() =>
+            {
+                let record = open(&self.backup_path(slot))
+                    .map_err(|backup| format!("Primary: {error}; backup: {backup}"))?;
+                (SaveSource::Backup, record)
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok((source, file, version, size))
+    }
+
+    fn payload_header(file: &mut File) -> io::Result<(usize, u32)> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)?;
+        let header_size = match &magic {
+            b"GSAV" => HEADER_BYTES,
+            b"GS64" => EXTENDED_HEADER_BYTES,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid save header",
+                ))
+            }
+        };
+        file.seek(SeekFrom::Start((header_size - 4) as u64))?;
+        let mut crc = [0; 4];
+        file.read_exact(&mut crc)?;
+        Ok((header_size, u32::from_le_bytes(crc)))
+    }
+
+    /// Validate a slot before streaming its payload to the writer. Backup
+    /// recovery is attempted only for missing or corrupt primary records.
+    /// Writer errors can leave partial output and never trigger recovery.
+    pub fn load_to_writer(
+        &self,
+        slot: &str,
+        recovery: SaveRecovery,
+        writer: &mut impl Write,
+    ) -> Result<(SaveSource, u32, u64), String> {
+        let _lock = self.lock(slot)?;
+        let (source, mut file, version, size) = self.validated_record(slot, recovery)?;
+        let copy = (|| -> io::Result<u64> {
+            let (_, crc) = Self::payload_header(&mut file)?;
+            let (copied, actual) = copy_payload(&mut (&mut file).take(size as u64), writer)?;
+            if copied != size as u64 || actual != crc {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Save changed while reading",
+                ));
+            }
+            Ok(copied)
+        })()
+        .map_err(|error| error.to_string())?;
+        Ok((source, version, copy))
     }
 
     /// Try the backup only for a missing or corrupt primary. Permission and
@@ -529,11 +721,10 @@ impl SaveStore {
             return Err("World identity must be nonzero".into());
         }
         changes.validate_catalog(catalog)?;
-        let payload = format!(
-            "gana-world-save 1\nworld {world_id:032x}\n{}",
-            changes.encode()?
-        );
-        self.save(slot, payload.as_bytes())
+        self.save_with_writer(slot, |writer| {
+            writeln!(writer, "gana-world-save 1\nworld {world_id:032x}")?;
+            changes.write_to(writer).map_err(io::Error::other)
+        })
     }
 
     /// Decode a migrated overlay and validate its catalog before returning it.
@@ -549,19 +740,43 @@ impl SaveStore {
         if world_id == 0 {
             return Err("World identity must be nonzero".into());
         }
+        {
+            let _lock = self.lock(slot)?;
+            let (source, mut file, version, size) = self.validated_record(slot, recovery)?;
+            if version == self.version {
+                Self::payload_header(&mut file).map_err(|error| error.to_string())?;
+                let mut reader = io::BufReader::new(file.take(size as u64));
+                let mut line = String::new();
+                (&mut reader)
+                    .take(128)
+                    .read_line(&mut line)
+                    .map_err(|error| error.to_string())?;
+                if line != "gana-world-save 1\n" {
+                    return Err("Invalid world save envelope".into());
+                }
+                line.clear();
+                (&mut reader)
+                    .take(128)
+                    .read_line(&mut line)
+                    .map_err(|error| error.to_string())?;
+                validate_world_identity(line.trim_end_matches('\n'), world_id)?;
+                let changes = crate::WorldChanges::decode_reader(reader)?;
+                changes.validate_catalog(catalog)?;
+                return Ok(LoadedWorldChanges {
+                    source,
+                    original_version: version,
+                    version,
+                    changes,
+                });
+            }
+        }
         let loaded = self.load_migrated(slot, recovery, migrate)?;
         let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
         let body = text
             .strip_prefix("gana-world-save 1\nworld ")
             .ok_or("Invalid world save envelope")?;
         let (identity, overlay) = body.split_once('\n').ok_or("Invalid world save identity")?;
-        if identity.len() != 32 || !identity.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Invalid world save identity".into());
-        }
-        let stored_id = u128::from_str_radix(identity, 16).map_err(|e| e.to_string())?;
-        if stored_id != world_id {
-            return Err("Save belongs to a different world".into());
-        }
+        validate_world_identity(&format!("world {identity}"), world_id)?;
         let changes = crate::WorldChanges::decode(overlay)?;
         changes.validate_catalog(catalog)?;
         Ok(LoadedWorldChanges {
@@ -727,6 +942,64 @@ mod tests {
         let data: Vec<_> = (0..65536).map(|i| (i * 31 + i / 11) as u8).collect();
         assert_eq!(checksum(&data), bitwise_checksum(&data));
         assert_eq!(checksum(&[]), 0);
+    }
+
+    #[test]
+    fn streamed_slots_preserve_backups_on_producer_failure_and_recover() {
+        struct FailingReader(bool);
+        impl Read for FailingReader {
+            fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+                if self.0 {
+                    return Err(io::Error::other("producer failed"));
+                }
+                self.0 = true;
+                bytes[0] = 42;
+                Ok(1)
+            }
+        }
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("output failed"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (root, store) = store(3);
+        store.save("slot", b"first").unwrap();
+        store.save_from_reader("slot", &mut &b"second"[..]).unwrap();
+        assert!(store
+            .save_from_reader("slot", &mut FailingReader(false))
+            .is_err());
+        assert!(store
+            .save_with_writer("slot", |writer| {
+                writer.write_all(b"partial")?;
+                Err(io::Error::other("producer failed"))
+            })
+            .is_err());
+        assert_eq!(store.load("slot").unwrap().1, b"second");
+        let mut output = Vec::new();
+        assert_eq!(
+            store
+                .load_to_writer("slot", SaveRecovery::PrimaryOnly, &mut output)
+                .unwrap(),
+            (SaveSource::Primary, 3, 6)
+        );
+        assert_eq!(output, b"second");
+        assert!(store
+            .load_to_writer("slot", SaveRecovery::AllowBackup, &mut FailingWriter)
+            .is_err());
+        fs::write(store.path("slot").unwrap(), b"corrupt").unwrap();
+        output.clear();
+        assert_eq!(
+            store
+                .load_to_writer("slot", SaveRecovery::AllowBackup, &mut output)
+                .unwrap(),
+            (SaveSource::Backup, 3, 5)
+        );
+        assert_eq!(output, b"first");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

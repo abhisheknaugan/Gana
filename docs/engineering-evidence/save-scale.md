@@ -13,6 +13,14 @@ and migration paths no longer enforce the old payload ceiling.
 
 Tests cover a save larger than 16 MiB, backup preservation, catalog budgets and
 extended header recovery. Backup copies stream to a temporary file and are
-verified before replacement. Loading still materializes the payload in memory.
-Incremental world saves and large-scale IO and crash-recovery qualification
-remain open.
+verified before replacement. `save_from_reader` and `save_with_writer` stage
+GS64 payloads with incremental checksums and rotate the backup only after the
+new payload is flushed. `load_to_writer` validates before emitting data and
+can recover from a corrupt primary. Output errors may leave partial output.
+
+Current-version world change saves and loads stream records through these paths.
+World changes, patches and layer stacks no longer have aggregate byte or count
+ceilings. Individual world-change records are limited to 4 KiB to reject malformed
+lines. The decoded overrides remain resident, and older-version migrations and
+layered checkpoints still materialize documents. Large-scale IO and crash-recovery
+qualification remain open.

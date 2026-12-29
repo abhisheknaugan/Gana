@@ -1,4 +1,4 @@
-use super::{TransformOverride, WorldChanges, HEADER, MAX_BYTES, MAX_CHANGES};
+use super::{TransformOverride, WorldChanges, HEADER};
 use crate::{WorldBundle, WorldCellStore};
 use gana_core::{scene_io, CellCoord, WorldCellCatalog};
 use std::{
@@ -10,7 +10,6 @@ use std::{
 type Key = (CellCoord, u64);
 const PATCH_HEADER: &str = "gana-world-patch 1";
 const AFTER_MARKER: &str = "--- after ---";
-const MAX_PATCH_BYTES: usize = 2 * MAX_BYTES + 128;
 
 /// A reversible set of changes with expected prior values.
 /// Applying a patch rejects concurrent edits to the same objects.
@@ -42,7 +41,7 @@ impl WorldChangePatch {
         Self { entries }
     }
 
-    /// Encode expected and replacement overrides as two bounded change documents.
+    /// Encode expected and replacement overrides as two change documents.
     pub fn encode(&self) -> Result<String, String> {
         let mut before = WorldChanges::default();
         let mut after = WorldChanges::default();
@@ -62,26 +61,15 @@ impl WorldChangePatch {
                     .insert(id, value.clone());
             }
         }
-        if before.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES
-            || after.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES
-        {
-            return Err("World patch exceeds the change limit".into());
-        }
         let text = format!(
             "{PATCH_HEADER}\n{}{AFTER_MARKER}\n{}",
             before.encode()?,
             after.encode()?
         );
-        if text.len() > MAX_PATCH_BYTES {
-            return Err("World patch is too large".into());
-        }
         Ok(text)
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_PATCH_BYTES {
-            return Err("World patch is too large".into());
-        }
         let normalized = text.replace("\r\n", "\n");
         let body = normalized
             .strip_prefix(&format!("{PATCH_HEADER}\n"))
@@ -114,11 +102,9 @@ impl WorldChangePatch {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut text = String::new();
-        file.take(MAX_PATCH_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
+        file.read_to_string(&mut text).map_err(|e| e.to_string())?;
         Self::decode(&text)
     }
 
@@ -223,9 +209,6 @@ impl WorldChanges {
                 }
             }
         }
-        if next.transforms.values().map(BTreeMap::len).sum::<usize>() > MAX_CHANGES {
-            return Err("World change limit reached".into());
-        }
         next.encode()?;
         Ok(next)
     }
@@ -288,6 +271,6 @@ mod tests {
             "transform 0 0 1 1 2 1 0 0 0 1 1 1\ntransform 0 0 1",
         );
         assert!(WorldChangePatch::decode(&duplicate).is_err());
-        assert!(WorldChangePatch::decode(&"x".repeat(MAX_PATCH_BYTES + 1)).is_err());
+        assert!(WorldChangePatch::decode("invalid patch header").is_err());
     }
 }

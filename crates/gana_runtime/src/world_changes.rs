@@ -1,5 +1,10 @@
 use gana_core::{scene_io, CellCoord, Scene, Transform, WorldCellCatalog, WorldSceneCells};
-use std::{collections::BTreeMap, fmt::Write, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as FmtWrite,
+    io::{BufRead, Read, Write},
+    path::Path,
+};
 
 #[path = "world_change_history.rs"]
 mod history;
@@ -7,8 +12,6 @@ pub use history::WorldChangeHistory;
 
 const HEADER: &str = "gana-world-changes 2";
 const LEGACY_HEADER: &str = "gana-world-changes 1";
-const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_CHANGES: usize = 100_000;
 
 #[derive(Clone, PartialEq)]
 struct TransformOverride {
@@ -58,13 +61,9 @@ impl WorldChanges {
         if catalog.coverage(cell).is_none() {
             return Err("Unknown world cell".into());
         }
-        if updates.len() > MAX_CHANGES {
-            return Err("World transform batch exceeds the change limit".into());
-        }
         let objects: BTreeMap<_, _> = base.objects.iter().map(|o| (o.id, &o.transform)).collect();
         let mut seen = std::collections::BTreeSet::new();
         let previous = self.transforms.get(&cell).cloned().unwrap_or_default();
-        let previous_count = previous.len();
         let mut next = Self::default();
         if !previous.is_empty() {
             next.transforms.insert(cell, previous);
@@ -88,12 +87,6 @@ impl WorldChanges {
                     },
                 );
             }
-        }
-        let next_count = self.transforms.values().map(BTreeMap::len).sum::<usize>()
-            - previous_count
-            + next.transforms.get(&cell).map_or(0, BTreeMap::len);
-        if next_count > MAX_CHANGES {
-            return Err("World change limit reached".into());
         }
         let mut candidate = base.clone();
         next.apply_to_cell(catalog, cell, &mut candidate)?;
@@ -132,11 +125,7 @@ impl WorldChanges {
                 target.insert(id, change.clone());
             }
         }
-        let count: usize = next.transforms.values().map(BTreeMap::len).sum();
-        if count > MAX_CHANGES {
-            return Err("World change limit reached".into());
-        }
-        next.encode()?;
+        next.write_to(&mut std::io::sink())?;
         next.validate_bundle(bundle)?;
         *self = next;
         Ok(())
@@ -263,13 +252,21 @@ impl WorldChanges {
     }
 
     pub fn encode(&self) -> Result<String, String> {
+        let mut bytes = Vec::new();
+        self.write_to(&mut bytes)?;
+        String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    /// Write records incrementally in the same format as `encode`.
+    pub fn write_to(&self, output: &mut (impl Write + ?Sized)) -> Result<(), String> {
         fn write_transform(text: &mut String, t: &Transform) -> Result<(), String> {
             for v in t.position.iter().chain(&t.rotation).chain(&t.scale) {
                 write!(text, " {v}").map_err(|e| e.to_string())?;
             }
             Ok(())
         }
-        let mut text = format!("{HEADER}\n");
+        writeln!(output, "{HEADER}").map_err(|error| error.to_string())?;
+        let mut text = String::new();
         for (&cell, changes) in &self.transforms {
             for (&id, change) in changes {
                 Self::validate_transform(id, &change.value)?;
@@ -282,20 +279,44 @@ impl WorldChanges {
                     write_transform(&mut text, source)?;
                 }
                 text.push('\n');
+                output
+                    .write_all(text.as_bytes())
+                    .map_err(|error| error.to_string())?;
+                text.clear();
             }
         }
-        if text.len() > MAX_BYTES {
-            return Err("World changes are too large".into());
-        }
-        Ok(text)
+        Ok(())
     }
 
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() > MAX_BYTES {
-            return Err("World changes are too large".into());
+        Self::decode_reader(text.as_bytes())
+    }
+
+    /// Decode one record at a time. Individual records have a bounded length
+    /// to reject malformed input without allocating an unbounded line.
+    pub fn decode_reader(mut reader: impl BufRead) -> Result<Self, String> {
+        fn line(reader: &mut impl BufRead, text: &mut String) -> Result<bool, String> {
+            text.clear();
+            let count = reader
+                .take(4097)
+                .read_line(text)
+                .map_err(|error| error.to_string())?;
+            if count > 4096 {
+                return Err("World change record is too long".into());
+            }
+            if text.ends_with('\n') {
+                text.pop();
+                if text.ends_with('\r') {
+                    text.pop();
+                }
+            }
+            Ok(count != 0)
         }
-        let mut lines = text.lines();
-        let header = lines.next().ok_or("Missing world changes header")?;
+        let mut text = String::new();
+        if !line(&mut reader, &mut text)? {
+            return Err("Missing world changes header".into());
+        }
+        let header = text.clone();
         if header != HEADER && header != LEGACY_HEADER {
             return Err("Unsupported world changes".into());
         }
@@ -311,9 +332,8 @@ impl WorldChanges {
             })
         }
         let mut result = Self::default();
-        let mut count = 0;
-        for line in lines {
-            let fields: Vec<_> = line.split_whitespace().collect();
+        while line(&mut reader, &mut text)? {
+            let fields: Vec<_> = text.split_whitespace().collect();
             if fields.len() < 13 || fields[0] != "transform" {
                 return Err("Invalid world change".into());
             }
@@ -334,16 +354,14 @@ impl WorldChanges {
             if let Some(source) = &source {
                 Self::validate_transform(id, source)?;
             }
-            count += 1;
-            if count > MAX_CHANGES
-                || result
-                    .transforms
-                    .entry(cell)
-                    .or_default()
-                    .insert(id, TransformOverride { value, source })
-                    .is_some()
+            if result
+                .transforms
+                .entry(cell)
+                .or_default()
+                .insert(id, TransformOverride { value, source })
+                .is_some()
             {
-                return Err("Duplicate or excessive world changes".into());
+                return Err("Duplicate world change".into());
             }
         }
         Ok(result)
@@ -397,11 +415,7 @@ impl WorldChanges {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(MAX_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
-        Self::decode(&text)
+        Self::decode_reader(std::io::BufReader::new(file))
     }
 }
 
@@ -411,6 +425,36 @@ mod tests {
     use crate::{StreamConfig, StreamedWorld, WorldBundle};
     use gana_core::SceneObject;
     use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn streamed_world_changes_exceed_former_aggregate_limits() {
+        let value = Transform {
+            position: [0.12345679; 3],
+            rotation: [0.12345679; 3],
+            scale: [0.12345679; 3],
+        };
+        let mut changes = WorldChanges::default();
+        let cell = changes
+            .transforms
+            .entry(CellCoord { x: 0, z: 0 })
+            .or_default();
+        for id in 1..=100_001 {
+            cell.insert(
+                id,
+                TransformOverride {
+                    value: value.clone(),
+                    source: Some(value.clone()),
+                },
+            );
+        }
+        let mut bytes = Vec::new();
+        changes.write_to(&mut bytes).unwrap();
+        assert!(bytes.len() > 16 * 1024 * 1024);
+        let decoded = WorldChanges::decode_reader(std::io::Cursor::new(bytes)).unwrap();
+        assert!(decoded == changes);
+        let malformed = format!("{HEADER}\n{}\n", "x".repeat(4097));
+        assert!(WorldChanges::decode(&malformed).is_err());
+    }
 
     #[test]
     fn cross_cell_history_is_atomic_and_detects_conflicts() {

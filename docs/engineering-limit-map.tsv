@@ -19,6 +19,7 @@ crates/gana_core/src/scene_io.rs	MAX_SCENE_CINEMATIC_BYTES	1024 * 1024	geometry
 crates/gana_core/src/scene_io.rs	MAX_SCENE_LOCALIZATION_BYTES	4 * 1024 * 1024	geometry
 crates/gana_core/src/scene_io.rs	MAX_VISUAL_GRAPH_BYTES	64 * 1024	geometry
 crates/gana_core/src/scene_io.rs	MAX_VISUAL_UI_BYTES	4 * 1024 * 1024	geometry
+crates/gana_core/src/surface_motion.rs	MAX_WAVES	16	physics
 crates/gana_core/src/terrain.rs	MAX_DOCUMENT_BYTES	8 * 1024 * 1024	terrain
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_LAYER_SIDE	256	terrain
 crates/gana_core/src/terrain.rs	MAX_TERRAIN_SIDE	257	terrain
@@ -28,12 +29,10 @@ crates/gana_core/src/terrain_pgm.rs	MAX_MAP_SIDE	(MAX_TERRAIN_SIDE - 1) * 16 + 1
 crates/gana_core/src/terrain_pgm.rs	MAX_SIDE	MAX_MAP_SIDE	terrain
 crates/gana_core/src/texture.rs	MAX_TEXTURE_BYTES	8 * 1024 * 1024	textures
 crates/gana_core/src/texture.rs	MAX_TEXTURE_SIDE	1024	textures
-crates/gana_core/src/vegetation.rs	MAX_CANDIDATES	1_000_000	vegetation
+crates/gana_core/src/vegetation.rs	MAX_VEGETATION_CANDIDATES	1_000_000	vegetation
 crates/gana_core/src/vegetation_density.rs	MAX_SAMPLES	4_194_304	vegetation
 crates/gana_core/src/vegetation_profile.rs	MAX_BYTES	64 * 1024	vegetation
 crates/gana_core/src/world_partition.rs	MAX_CELLS_PER_ITEM	4096	world
-crates/gana_core/src/world_partition.rs	MAX_INDEX_ITEMS	100_000	world
-crates/gana_core/src/world_partition.rs	MAX_INDEX_REFERENCES	1_000_000	world
 crates/gana_core/src/world_partition.rs	MAX_WORLD_INDEX_BYTES	16 * 1024 * 1024	world
 crates/gana_editor/src/dock.rs	MAX_PANEL	480	editor
 crates/gana_editor/src/instancing.rs	CACHE_BUDGET	32 * 1024 * 1024	render
@@ -56,6 +55,7 @@ crates/gana_runtime/src/behavior_state_io.rs	MAX_BYTES	2 * 1024 * 1024	behavior
 crates/gana_runtime/src/dynamics.rs	MAX_STREAMED_BODIES	4096	physics
 crates/gana_runtime/src/fragments.rs	MAX_BUFFERED	48 * 1024 * 1024	physics
 crates/gana_runtime/src/fragments.rs	MAX_MESSAGE	24 * 1024 * 1024	physics
+crates/gana_runtime/src/gl_anisotropy.rs	MAX_ANISOTROPY	0x84fe	render
 crates/gana_runtime/src/gl_clustered_lights.rs	MAX_TEXTURE_BUFFER_SIZE	0x8c2b	render
 crates/gana_runtime/src/graph.rs	MAX_GRAPH_NODES	256	behavior
 crates/gana_runtime/src/graph_debug.rs	EXECUTION_BUDGET	1024	behavior
@@ -93,12 +93,8 @@ crates/gana_runtime/src/ui_io.rs	MAX_BYTES	4 * 1024 * 1024	interface
 crates/gana_runtime/src/ui_io.rs	MAX_NODES	16_384	interface
 crates/gana_runtime/src/ui_io.rs	MAX_TEXT_BYTES	4096	interface
 crates/gana_runtime/src/vegetation_render.rs	MAX_CULLED_CACHE_BYTES	64 * 1024 * 1024	vegetation
+crates/gana_runtime/src/virtual_texture_projection.rs	VIRTUAL_TRIANGLE_BUDGET	8192	textures
 crates/gana_runtime/src/world_change_history.rs	MAX_HISTORY_ITEMS	100_000	world
-crates/gana_runtime/src/world_change_layers.rs	MAX_LAYERS	256	world
-crates/gana_runtime/src/world_change_layers.rs	MAX_LAYER_BYTES	64 * 1024 * 1024	world
-crates/gana_runtime/src/world_change_patch.rs	MAX_PATCH_BYTES	2 * MAX_BYTES + 128	world
-crates/gana_runtime/src/world_changes.rs	MAX_BYTES	16 * 1024 * 1024	world
-crates/gana_runtime/src/world_changes.rs	MAX_CHANGES	100_000	world
 crates/gana_runtime/src/world_hlod.rs	MAX_INDEX_BYTES	16 * 1024 * 1024	world
 crates/gana_runtime/src/world_hlod.rs	MAX_MEMBERS	256	world
 crates/gana_runtime/src/world_hlod_cross.rs	CACHE_LIMIT	64 * 1024 * 1024	world

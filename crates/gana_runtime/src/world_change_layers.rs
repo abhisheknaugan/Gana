@@ -1,10 +1,7 @@
 use crate::WorldCellStore;
 use crate::{WorldBundle, WorldChangePatch, WorldChanges};
 use gana_core::{scene_io, WorldCellCatalog};
-use std::{fmt::Write, io::Read, path::Path, sync::Arc};
-
-const MAX_LAYERS: usize = 256;
-const MAX_LAYER_BYTES: usize = 64 * 1024 * 1024;
+use std::{collections::HashSet, fmt::Write, io::Read, path::Path, sync::Arc};
 
 /// One ordered set of world overrides. IDs remain stable when layers are reordered.
 #[derive(Clone, PartialEq)]
@@ -102,7 +99,7 @@ impl WorldChangeLayers {
         &self.resolved
     }
 
-    /// Encode the base and ordered layers in a bounded, length-prefixed document.
+    /// Encode the base and ordered layers in a length-prefixed document.
     pub fn encode(&self) -> Result<String, String> {
         let base = self.base.encode()?;
         let mut text = format!("gana-world-layers 1\nbase {}\n", base.len());
@@ -122,9 +119,6 @@ impl WorldChangeLayers {
             text.push_str(&layer.name);
             text.push('\n');
             text.push_str(&patch);
-            if text.len() > MAX_LAYER_BYTES {
-                return Err("World layers are too large".into());
-            }
         }
         Ok(text)
     }
@@ -152,9 +146,6 @@ impl WorldChangeLayers {
             text.parse()
                 .map_err(|_| "Invalid world layer length".into())
         }
-        if text.len() > MAX_LAYER_BYTES {
-            return Err("World layers are too large".into());
-        }
         let mut rest = text;
         if line(&mut rest)? != "gana-world-layers 1" {
             return Err("Unsupported world layers".into());
@@ -170,10 +161,11 @@ impl WorldChangeLayers {
                 .strip_prefix("layers ")
                 .ok_or("Invalid world layer count")?,
         )?;
-        if count > MAX_LAYERS {
-            return Err("Too many world layers".into());
+        if count > rest.len() {
+            return Err("Invalid world layer count".into());
         }
-        let mut layers = Vec::with_capacity(count);
+        let mut layers = Vec::new();
+        let mut ids = HashSet::new();
         for _ in 0..count {
             let fields: Vec<_> = line(&mut rest)?.split_whitespace().collect();
             let ["layer", id, enabled, name_len, patch_len] = fields.as_slice() else {
@@ -192,7 +184,7 @@ impl WorldChangeLayers {
             rest = &rest[1..];
             let patch = WorldChangePatch::decode(take(&mut rest, number(patch_len)?)?)?;
             let mut layer = WorldChangeLayer::new(id, name, patch)?;
-            if layers.iter().any(|l: &WorldChangeLayer| l.id == id) {
+            if !ids.insert(id) {
                 return Err("Duplicate world layer ID".into());
             }
             layer.enabled = enabled;
@@ -228,11 +220,9 @@ impl WorldChangeLayers {
         store: &WorldCellStore,
         catalog: &WorldCellCatalog,
     ) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut text = String::new();
-        file.take(MAX_LAYER_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
+        file.read_to_string(&mut text).map_err(|e| e.to_string())?;
         Self::decode_in(&text, store, catalog)
     }
 
@@ -304,9 +294,6 @@ impl WorldChangeLayers {
         catalog: &WorldCellCatalog,
         progress: impl FnMut(usize, usize) -> Result<(), String>,
     ) -> Result<(), String> {
-        if edits.len() > 1024 {
-            return Err("Too many world layer edits".into());
-        }
         if edits.is_empty() {
             return Ok(());
         }
@@ -320,10 +307,7 @@ impl WorldChangeLayers {
             };
             match edit {
                 WorldLayerEdit::Insert { index, layer } => {
-                    if *index > layers.len()
-                        || layers.len() >= MAX_LAYERS
-                        || layers.iter().any(|l| l.id == layer.id)
-                    {
+                    if *index > layers.len() || layers.iter().any(|l| l.id == layer.id) {
                         return Err(format!("Layer edit {operation}: invalid insertion"));
                     }
                     layers.insert(*index, layer.clone());
@@ -374,8 +358,8 @@ impl WorldChangeLayers {
         if index > self.layers.len() {
             return Err("Invalid world layer index".into());
         }
-        if self.layers.len() >= MAX_LAYERS || self.layers.iter().any(|l| l.id == layer.id) {
-            return Err("Duplicate or excessive world layers".into());
+        if self.layers.iter().any(|l| l.id == layer.id) {
+            return Err("Duplicate world layer".into());
         }
         let mut layers = self.layers.clone();
         layers.insert(index, layer);
@@ -471,5 +455,36 @@ impl WorldChangeLayers {
 
     pub fn replace_base(&mut self, base: WorldChanges, bundle: &WorldBundle) -> Result<(), String> {
         self.install(base, self.layers.clone(), bundle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gana_core::Scene;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn layers_round_trip_beyond_former_count_limit() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gana-layer-count-{nonce}"));
+        let bundle = WorldBundle::export_new(&root, &Scene::default(), 10.).unwrap();
+        let mut layers = WorldChangeLayers::new(WorldChanges::default(), &bundle).unwrap();
+        layers.layers = (1..=300)
+            .map(|id| {
+                WorldChangeLayer::new(id, format!("Layer {id}"), WorldChangePatch::default())
+                    .unwrap()
+            })
+            .collect();
+        let encoded = layers.encode().unwrap();
+        let decoded = WorldChangeLayers::decode(&encoded, &bundle).unwrap();
+        assert_eq!(decoded.layers.len(), 300);
+        assert!(decoded == layers);
+        let malformed = encoded.replacen("layers 300\n", "layers 999999999\n", 1);
+        assert!(WorldChangeLayers::decode(&malformed, &bundle).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

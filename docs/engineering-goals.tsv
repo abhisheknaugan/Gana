@@ -11,7 +11,7 @@ T03	terrain	GPU terrain material blending with tiled detail	Verify close and dis
 T04	terrain	Layered terrain editing and persistence	Save reload and undo edits across tile boundaries	planned	-	-	-
 W01	world	Hierarchical world indexing and streaming	Traverse dense and sparse expanding worlds while reporting IO memory and latency	building	docs/engineering-evidence/scene-scale.md	-	-
 W02	world	Precision across large coordinates	Test movement physics audio and rendering across origin changes	planned	-	-	-
-W03	world	Persistent world changes and recovery	Replay edits after interruption and verify deterministic restoration	planned	-	-	-
+W03	world	Persistent world changes and recovery	Replay edits after interruption and verify deterministic restoration	building	docs/engineering-evidence/save-scale.md	-	-
 W04	world	Predictive multi-observer residency	Test fast reversals multiple players and cameras under memory pressure	integrating	docs/engineering-evidence/observer-streaming.md	docs/engineering-evidence/observer-streaming.md	-
 V01	vegetation	Dense varied vegetation and forests	Measure visible density silhouette quality and frame cost on forest routes	planned	-	-	-
 V02	vegetation	Wind and weather response	Capture vegetation precipitation and lighting through changing weather	planned	-	-	-
