@@ -3,15 +3,17 @@
 
 pub const REFLECTION_CLOUD_WIDTH: u32 = 256;
 pub const REFLECTION_CLOUD_HEIGHT: u32 = 128;
-pub(crate) const REFLECTION_CLOUD_UNIT: u32 = 15;
+pub const REFLECTION_CLOUD_UNIT: u32 = 15;
 
-pub(crate) struct GlReflectionClouds {
+/// Context-owned directional cloud field shared by material renderers.
+pub struct GlReflectionClouds {
     api: crate::GlTextureApi,
     texture: u32,
 }
 impl GlReflectionClouds {
+    /// # Safety
     /// The context must stay current through destruction.
-    pub(crate) unsafe fn new(api: crate::GlTextureApi) -> Result<Self, String> {
+    pub unsafe fn new(api: crate::GlTextureApi) -> Result<Self, String> {
         let mut texture = 0;
         unsafe { (api.gen_textures)(1, &mut texture) };
         if texture == 0 {
@@ -48,7 +50,9 @@ impl GlReflectionClouds {
         }
         Ok(result)
     }
-    pub(crate) unsafe fn bind(&self) {
+    /// # Safety
+    /// The texture's OpenGL context must be current.
+    pub unsafe fn bind(&self) {
         unsafe {
             (self.api.active_texture)(0x84c0 + REFLECTION_CLOUD_UNIT);
             (self.api.bind_texture)(0x0de1, self.texture);

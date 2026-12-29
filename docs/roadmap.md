@@ -1,8 +1,9 @@
 # Development roadmap
 
-Editor color textures now filter in linear light. The [HDR material comparison](engineering-evidence/material-ggx.md)
-checks five texture channels alongside direct and environment lighting.
-Moving scene parity remains open.
+Editor reflections now use the runtime's directional cloud field. The
+[HDR material comparison](engineering-evidence/material-ggx.md) checks 768
+settings across texture channels, local lights, fog, wetness and camera rotation.
+Shadowed and moving scene parity remains open.
 
 Direct and HDR sky rendering now share the same highlight compression.
 The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers editor and

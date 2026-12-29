@@ -130,6 +130,31 @@ fn with_virtual_sampling(fragment: &str, depth: bool) -> String {
             "void main() {",
             &format!("{}\nvoid main() {{", &runtime[start..end]),
         );
+        // Use the runtime's directional environment lookup in world space.
+        let start = runtime
+            .find("float hash(vec2 p)")
+            .expect("cloud field start");
+        let end = runtime[start..]
+            .find("// Match the six capture cameras")
+            .expect("cloud field end")
+            + start;
+        let environment = runtime[start..end]
+            .replace("sky_color", "environment_sky")
+            .replace("ground_color", "environment_ground")
+            .replace("light_direction", "world_light_direction()");
+        let helpers = format!(
+            r#"
+vec3 safe_normal(vec3 v, vec3 fallback) {{
+    float len = length(v);
+    return len > 0.00001 ? v / len : fallback;
+}}
+vec3 world_light_direction() {{
+    return probe_right * light_direction.x + probe_up * light_direction.y + probe_back * light_direction.z;
+}}
+{environment}
+"#
+        );
+        source = source.replace("void main() {", &format!("{helpers}void main() {{"));
     }
     source
 }
@@ -169,6 +194,8 @@ uniform vec3 view_up;
 uniform vec3 environment_sky;
 uniform vec3 environment_ground;
 uniform float environment_reflection;
+uniform float cloud_coverage;
+uniform sampler2D reflection_clouds;
 uniform sampler2D reflection_probe_atlas;
 uniform int reflection_probe_enabled;
 uniform vec3 reflection_probe_center;
@@ -439,10 +466,11 @@ void main() {
     vec3 sky = environment_sky;
     vec3 irradiance = mix(ground, sky, clamp(dot(n, up) * 0.5 + 0.5, 0.0, 1.0));
     vec3 reflection = reflect(-view, n);
-    vec3 reflected = mix(ground, sky, clamp(dot(reflection, up) * 0.5 + 0.5, 0.0, 1.0));
-    reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     world_position = probe_camera + probe_right * eye_pos.x + probe_up * eye_pos.y + probe_back * eye_pos.z;
     vec3 world_reflection = probe_right * reflection.x + probe_up * reflection.y + probe_back * reflection.z;
+    vec3 reflected = water_surface != 0 && environment_reflection > 0.0
+        ? water_environment(world_reflection) : specular_environment(world_reflection, r, m);
+    reflected = mix(reflected, (ground + sky) * 0.5, r * r);
     reflected = local_reflection(reflected, world_reflection, r);
     vec3 indirect = ambient * color * (1.0 - m) * irradiance
         + fresnel_schlick(nv, f0) * reflected * environment_reflection;
@@ -543,6 +571,8 @@ struct Api {
     environment_sky: i32,
     environment_ground: i32,
     environment_reflection: i32,
+    cloud_coverage: i32,
+    reflection_clouds: i32,
     probe_atlas: i32,
     probe_enabled: i32,
     probe_center: i32,
@@ -553,6 +583,7 @@ struct Api {
     probe_up: i32,
     probe_back: i32,
     last_probe: Option<ProbeView>,
+    last_basis: Option<ViewBasis>,
     fog_color: i32,
     fog_params: i32,
     surface_wetness: i32,
@@ -759,6 +790,8 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         environment_sky: loc("environment_sky"),
         environment_ground: loc("environment_ground"),
         environment_reflection: loc("environment_reflection"),
+        cloud_coverage: loc("cloud_coverage"),
+        reflection_clouds: loc("reflection_clouds"),
         probe_atlas: loc("reflection_probe_atlas"),
         probe_enabled: loc("reflection_probe_enabled"),
         probe_center: loc("reflection_probe_center"),
@@ -769,6 +802,7 @@ unsafe fn initialize(instanced: bool, depth_only: bool) -> Option<Api> {
         probe_up: loc("probe_up"),
         probe_back: loc("probe_back"),
         last_probe: None,
+        last_basis: None,
         fog_color: loc("fog_color"),
         fog_params: loc("fog_params"),
         surface_wetness: loc("surface_wetness"),
@@ -815,6 +849,8 @@ unsafe fn log_error(get_log: GetInfoLog, id: u32, label: &str) {
 
 thread_local! {
     static PROBE_VIEW: Cell<Option<ProbeView>> = const { Cell::new(None) };
+    static VIEW_BASIS: Cell<ViewBasis> = const { Cell::new(ViewBasis { camera: [0.; 3], basis: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] }) };
+    static CLOUDS: RefCell<Option<Option<gana_runtime::GlReflectionClouds>>> = const { RefCell::new(None) };
     static BOUND_PROBE: Cell<Option<u32>> = const { Cell::new(None) };
     static SPOTS: Cell<SpotBindings> = const { Cell::new(SpotBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4], directions: [[0.; 4]; 4], inner: [0.; 4] }) };
     static POINTS: Cell<PointBindings> = const { Cell::new(PointBindings { count: 0, positions: [[0.; 4]; 4], colors: [[0.; 4]; 4] }) };
@@ -830,11 +866,15 @@ thread_local! {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+struct ViewBasis {
+    camera: [f32; 3],
+    basis: [[f32; 3]; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
 struct ProbeView {
     texture: u32,
     settings: gana_core::SceneReflectionProbe,
-    camera: [f32; 3],
-    basis: [[f32; 3]; 3],
 }
 
 pub fn set_reflection_probe(
@@ -842,12 +882,11 @@ pub fn set_reflection_probe(
     camera: crate::math::Camera,
 ) {
     let (right, up, forward) = camera.basis();
-    PROBE_VIEW.set(probe.map(|(texture, settings)| ProbeView {
-        texture,
-        settings,
+    VIEW_BASIS.set(ViewBasis {
         camera: camera.position.array(),
         basis: [right.array(), up.array(), (forward * -1.).array()],
-    }));
+    });
+    PROBE_VIEW.set(probe.map(|(texture, settings)| ProbeView { texture, settings }));
     BOUND_PROBE.set(None);
 }
 
@@ -1043,11 +1082,60 @@ pub fn enable_mode(
         unsafe {
             (api.use_program)(api.program);
             let probe = PROBE_VIEW.get();
-            (api.uniform1i)(api.probe_atlas, 15);
+            (api.uniform1i)(api.probe_atlas, gana_runtime::REFLECTION_CLOUD_UNIT as i32);
+            (api.uniform1i)(
+                api.reflection_clouds,
+                gana_runtime::REFLECTION_CLOUD_UNIT as i32,
+            );
             (api.uniform1i)(api.probe_enabled, i32::from(probe.is_some()));
+            let basis = VIEW_BASIS.get();
+            if FORCE_UPLOAD.get() || api.last_basis != Some(basis) {
+                for (location, value) in [
+                    (api.probe_camera, basis.camera),
+                    (api.probe_right, basis.basis[0]),
+                    (api.probe_up, basis.basis[1]),
+                    (api.probe_back, basis.basis[2]),
+                ] {
+                    (api.uniform3f)(location, value[0], value[1], value[2]);
+                }
+                api.last_basis = Some(basis);
+            }
+            let clouds_available = if probe.is_none() {
+                CLOUDS.with(|cell| {
+                    let mut clouds = cell.borrow_mut();
+                    let clouds = clouds.get_or_insert_with(|| {
+                        let result = crate::gl_api::apis().and_then(|(_, api)| {
+                            gana_runtime::GlReflectionClouds::new(api.program.textures)
+                        });
+                        if let Err(error) = &result {
+                            eprintln!("Reflection cloud lookup unavailable: {error}");
+                        }
+                        result.ok()
+                    });
+                    if let Some(clouds) = clouds {
+                        if BOUND_PROBE.get() != Some(0) {
+                            clouds.bind();
+                            BOUND_PROBE.set(Some(0));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                })
+            } else {
+                false
+            };
+            (api.uniform1f)(
+                api.cloud_coverage,
+                if clouds_available {
+                    light.cloud_coverage
+                } else {
+                    0.
+                },
+            );
             if let Some(probe) = probe {
                 if BOUND_PROBE.get() != Some(probe.texture) {
-                    (api.active_texture)(0x84cf);
+                    (api.active_texture)(0x84c0 + gana_runtime::REFLECTION_CLOUD_UNIT);
                     glBindTexture(0x0de1, probe.texture);
                     (api.active_texture)(0x84c0);
                     BOUND_PROBE.set(Some(probe.texture));
@@ -1056,10 +1144,6 @@ pub fn enable_mode(
                     for (location, value) in [
                         (api.probe_center, probe.settings.center),
                         (api.probe_extents, probe.settings.half_extents),
-                        (api.probe_camera, probe.camera),
-                        (api.probe_right, probe.basis[0]),
-                        (api.probe_up, probe.basis[1]),
-                        (api.probe_back, probe.basis[2]),
                     ] {
                         (api.uniform3f)(location, value[0], value[1], value[2]);
                     }
@@ -1355,6 +1439,8 @@ pub fn shutdown() {
     DEPTH_API.with(close);
     DEPTH_SINGLE_API.with(close);
     BOUND_SHADOWS.set(None);
+    CLOUDS.with(|clouds| clouds.borrow_mut().take());
+    BOUND_PROBE.set(None);
     FORCE_UPLOAD.set(false);
 }
 

@@ -16,17 +16,25 @@ The editor preview uses the runtime's direct lighting normalization,
 independent environment reflection strength and filtered roughness. Editor
 color textures use sRGB GPU storage so filtering occurs in linear light, as in
 the runtime. Data and normal textures remain linear. The GPU smoke compares
-editor and runtime linear HDR pixels across 48 settings covering ambient
+editor and runtime linear HDR pixels across 768 settings covering ambient
 intensity, reflection strength, metallic and roughness with and without
-base color, normal, metallic roughness, emissive and occlusion maps.
+base color, normal, metallic roughness, emissive and occlusion maps. It also
+exercises point and spot lights, height fog, wetness, cloud coverage and a
+half-turn of the camera and scene. The editor now uses the runtime's directional
+cloud lookup and world-space environment shader for reflections.
 On NVIDIA GeForce RTX 4070 with OpenGL 4.6 and driver 621.14, the maximum
 absolute difference was 0. The test requires shaded samples and allows 0.004
 absolute error plus 2 percent per channel. Run it with
 `gana_editor.exe --runtime-tone-map-smoke-test` on Windows.
 
-The comparison uses flat geometry with clouds and fog disabled. It checks a
-filtered texture sample and verifies that texturing changes the result. Local
-lights, shadows and moving scenes still need matched editor and runtime captures.
+The release `--viewport-profile` run on the same GPU measured world GPU
+medians of 0.391 ms in overview and 0.681 ms in detail at 1200 by 780.
+These 24-sample synthetic views provide a local baseline, not a representative
+open-world performance qualification.
+
+The comparison uses flat geometry with tilted normals. It checks that textures
+and cloud reflections change the result. Shadowed and moving scenes still need
+matched editor and runtime captures.
 An additional pixel comparison checks that varying vertex normals broaden a
 highlight relative to a constant normal at the same sampled orientation.
 The red-channel HDR samples were 635.0 and 3.1836 respectively on the local GPU.

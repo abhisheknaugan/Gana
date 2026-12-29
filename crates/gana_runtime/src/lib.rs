@@ -316,7 +316,8 @@ pub use player_authority::{PlayerAuthority, PlayerPrediction, PlayerSnapshot, Pl
 pub use prediction::PredictionBuffer;
 pub use quality::{QualitySettings, QualityTier};
 pub use reflection_clouds::{
-    reflection_cloud_pixels, REFLECTION_CLOUD_HEIGHT, REFLECTION_CLOUD_WIDTH,
+    reflection_cloud_pixels, GlReflectionClouds, REFLECTION_CLOUD_HEIGHT, REFLECTION_CLOUD_UNIT,
+    REFLECTION_CLOUD_WIDTH,
 };
 pub use remote_players::{
     PlayerRespawnEvent, RemotePlayerBatch, RemotePlayerSample, RemotePlayerTracks, RemoteRoster,
