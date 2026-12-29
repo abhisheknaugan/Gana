@@ -1521,8 +1521,8 @@ Editor terrain seam previews now process normal generation in bounded steps.
 The T01 and T03 goals still require representative large-world visual and
 performance qualification.
 
-Terrain seam alignment budgets bounds-tree insertion and touching-pair queries
-across updates in the editor and runtime. Dense individual queries remain indivisible.
+Terrain seam alignment budgets bounds-tree insertion, query traversal and pair
+emission across updates in the editor and runtime, including dense overlaps.
 
 Editor terrain neighbor discovery now uses a bounds hierarchy for placement
 changes. The T01 large-world qualification remains open.

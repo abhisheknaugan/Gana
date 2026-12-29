@@ -3910,7 +3910,8 @@ The editor terrain seam preview advances capture, alignment, pair validation,
 finalization, normal samples and publication under shared per-frame budgets.
 Alignment includes budgeted spatial bounds-tree insertion and touching-pair
 queries. The compressed radix tree uses tile indices to distinguish coincident
-centers. An individual tile query remains indivisible.
+centers. Queries resume between node visits and ordered pair emissions. A shared
+budget unit covers one alignment operation or up to 32 tree operations.
 Height edits cancel affected jobs and retain the last published border normals
 until replacement data is ready. Placement changes clear the preview cache.
 Invalid seams discard the affected published result. The aligned terrain path keeps its existing transform and selection constraints.

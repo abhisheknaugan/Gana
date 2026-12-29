@@ -69,12 +69,14 @@ Incremental alignment now also budgets touching-pair queries by source tile.
 Both editor and runtime use this path. Pair order matches the synchronous
 reference, including overlapping bounds. Tree construction also advances one
 tile at a time using a compressed spatial radix tree. Coincident centers use
-tile indices to distinguish keys. A single dense tile query can still exceed
-the intended time budget.
+tile indices to distinguish keys. Query traversal and ordered pair emission
+also resume within a tile. A budget unit covers one alignment operation or up
+to 32 tree operations. Dense overlapping bounds still require quadratic output.
 
-On Windows debug, a synthetic 4,096-tile grid with 64 queries per step measured
-3.141 ms total tree construction, 60.3 us p95 per build step and 68.1 us peak.
-Query steps measured 184.1 us p95 and 205.4 us peak.
+On Windows debug, a synthetic 4,096-tile grid with 64 raw operations per step
+measured 3.586 ms total tree construction, 71 us p95 per build step and 133 us
+peak. Query steps measured 5.3 us p95 and 85.3 us peak. These step sizes differ
+from the editor and runtime budget units.
 This measures CPU search only. Reproduce with
 `cargo test -p gana_core benchmark_budgeted_pair_search --lib -- --ignored --nocapture`.
 

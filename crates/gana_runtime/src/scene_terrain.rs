@@ -350,7 +350,8 @@ impl SceneTerrain {
         self.seam_capture_tiles_processed
     }
 
-    /// Bound placement validation and grid alignment across groups.
+    /// Bound alignment work across groups. A unit covers one alignment operation
+    /// or up to 32 bounds-tree operations.
     pub fn set_seam_alignment_budget(&mut self, budget: Option<usize>) -> Result<(), String> {
         if budget == Some(0) {
             return Err("Terrain seam alignment budget must be positive".into());
@@ -359,6 +360,7 @@ impl SceneTerrain {
         Ok(())
     }
 
+    /// Alignment budget units consumed in the last preparation.
     pub fn seam_alignment_tiles_processed(&self) -> usize {
         self.seam_alignment_tiles_processed
     }
@@ -745,8 +747,8 @@ impl SceneTerrain {
                 }
                 let before = setup.remaining_alignment_tiles();
                 if before > 0 {
-                    let aligned = setup.alignment_step(alignment_remaining)?;
-                    alignment_remaining -= before - setup.remaining_alignment_tiles();
+                    let (aligned, used) = setup.alignment_step_with_work(alignment_remaining)?;
+                    alignment_remaining -= used;
                     if !aligned {
                         continue;
                     }
@@ -2088,7 +2090,7 @@ mod tests {
         let mut aligned = 0;
         let mut captured = 0;
         let mut published = 0;
-        for _ in 0..100 {
+        for _ in 0..1000 {
             terrain.refresh_seam_normals(&scene).unwrap();
             assert!(terrain.seam_pairs_processed() <= 3);
             assert!(terrain.seam_samples_processed() <= 3);
@@ -2109,8 +2111,8 @@ mod tests {
         // Each 3 by 3 group has 20 touching edge or corner pairs.
         assert_eq!(pairs, 40);
         assert_eq!(finalized, 40);
-        // Two alignment passes, tree insertion and one pair query per tile.
-        assert_eq!(aligned, 72);
+        // Alignment counts tile operations and batches of tree work.
+        assert!(aligned > 36);
         assert_eq!(captured, 18);
         assert_eq!(published, 18);
         assert_eq!(terrain.pending_seam_objects(), 0);

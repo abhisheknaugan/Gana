@@ -167,6 +167,7 @@ impl SpatialKey {
 struct BoundsNode {
     bounds: TileBounds,
     key: SpatialKey,
+    max_index: usize,
     branch: Option<(u32, [usize; 2])>,
 }
 
@@ -182,6 +183,7 @@ impl BoundsTree {
         self.nodes.push(BoundsNode {
             bounds,
             key,
+            max_index: index,
             branch: None,
         });
         self.root = Some(match self.root {
@@ -202,6 +204,9 @@ impl BoundsTree {
                     self.nodes[children[0]].bounds,
                     self.nodes[children[1]].bounds,
                 );
+                self.nodes[node].max_index = self.nodes[children[0]]
+                    .max_index
+                    .max(self.nodes[children[1]].max_index);
                 return node;
             }
         }
@@ -212,6 +217,7 @@ impl BoundsTree {
         self.nodes.push(BoundsNode {
             bounds: Self::union(self.nodes[node].bounds, self.nodes[leaf].bounds),
             key: self.nodes[node].key,
+            max_index: self.nodes[node].max_index.max(self.nodes[leaf].max_index),
             branch: Some((difference, children)),
         });
         parent
@@ -223,20 +229,6 @@ impl BoundsTree {
             std::array::from_fn(|i| a.1[i].max(b.1[i])),
         )
     }
-
-    fn query_at(&self, node: usize, bounds: TileBounds, index: usize, pairs: &mut Vec<[usize; 2]>) {
-        let node = &self.nodes[node];
-        if !intersects(node.bounds, bounds) {
-            return;
-        }
-        if let Some((_, children)) = node.branch {
-            for child in children {
-                self.query_at(child, bounds, index, pairs);
-            }
-        } else if node.key.index > index {
-            pairs.push([index, node.key.index]);
-        }
-    }
 }
 
 /// Find touching tiles, including shared edges and corners, in stable order.
@@ -246,12 +238,17 @@ fn touching_pairs(bounds: &[TileBounds]) -> Vec<[usize; 2]> {
     pairs
 }
 
-/// Query one tile at a time against a shared bounds tree. Each tile's output
-/// is sorted before appending the next tile, preserving lexicographic order.
+/// Query tiles against the tree with resumable traversal and ordered output.
 struct TouchingPairsWork {
     tree: BoundsTree,
     built: usize,
     next: usize,
+    query: Option<PairQuery>,
+}
+
+struct PairQuery {
+    stack: Vec<usize>,
+    matches: BTreeSet<usize>,
 }
 
 impl TouchingPairsWork {
@@ -263,6 +260,7 @@ impl TouchingPairsWork {
             },
             built: 0,
             next: 0,
+            query: None,
         }
     }
 
@@ -271,25 +269,54 @@ impl TouchingPairsWork {
     }
 
     fn step(&mut self, bounds: &[TileBounds], budget: usize, pairs: &mut Vec<[usize; 2]>) -> bool {
+        self.step_with_work(bounds, budget, pairs).0
+    }
+
+    // One unit inserts a tile, visits a tree node, or emits a pair.
+    fn step_with_work(
+        &mut self,
+        bounds: &[TileBounds],
+        budget: usize,
+        pairs: &mut Vec<[usize; 2]>,
+    ) -> (bool, usize) {
+        let mut used = 0;
         let build_end = self.built + budget.min(bounds.len() - self.built);
         for (index, &tile) in bounds.iter().enumerate().take(build_end).skip(self.built) {
             self.tree.insert(tile, index);
         }
-        let budget = budget - (build_end - self.built);
+        used += build_end - self.built;
         self.built = build_end;
         if self.built != bounds.len() {
-            return false;
+            return (false, used);
         }
-        let end = self.next + budget.min(self.remaining(bounds));
-        if let Some(root) = self.tree.root {
-            for (index, &tile) in bounds.iter().enumerate().take(end).skip(self.next) {
-                let start = pairs.len();
-                self.tree.query_at(root, tile, index, pairs);
-                pairs[start..].sort_unstable();
+        while self.next < bounds.len() {
+            let query = self.query.get_or_insert_with(|| PairQuery {
+                stack: vec![self.tree.root.unwrap()],
+                matches: BTreeSet::new(),
+            });
+            if query.stack.is_empty() && query.matches.is_empty() {
+                self.query = None;
+                self.next += 1;
+                continue;
             }
+            if used == budget {
+                break;
+            }
+            if let Some(index) = query.stack.pop() {
+                let node = &self.tree.nodes[index];
+                if node.max_index > self.next && intersects(node.bounds, bounds[self.next]) {
+                    if let Some((_, children)) = node.branch {
+                        query.stack.extend(children);
+                    } else if node.key.index > self.next {
+                        query.matches.insert(node.key.index);
+                    }
+                }
+            } else if let Some(index) = query.matches.pop_first() {
+                pairs.push([self.next, index]);
+            }
+            used += 1;
         }
-        self.next = end;
-        self.remaining(bounds) == 0
+        (self.next == bounds.len(), used)
     }
 }
 
@@ -761,6 +788,25 @@ mod tests {
     }
 
     #[test]
+    fn dense_pair_queries_resume_within_a_tile() {
+        let bounds = vec![([0, 0], [10, 10]); 128];
+        let mut search = TouchingPairsWork::new(&bounds);
+        let mut pairs = Vec::new();
+        let mut partial_query = false;
+        loop {
+            let (done, used) = search.step_with_work(&bounds, 7, &mut pairs);
+            assert!(used <= 7);
+            partial_query |= search.query.is_some();
+            if done {
+                break;
+            }
+            assert!(used > 0);
+        }
+        assert!(partial_query);
+        assert_eq!(pairs, reference_touching_pairs(&bounds));
+    }
+
+    #[test]
     #[ignore = "synthetic terrain pair scheduling benchmark"]
     fn benchmark_budgeted_pair_search() {
         use std::time::Instant;
@@ -790,7 +836,7 @@ mod tests {
         steps.sort_unstable();
         build_steps.sort_unstable();
         eprintln!(
-            "4096 tiles, 64 tiles per step, build={build:?}, build p95={:?}, peak={:?}, query p95={:?}, peak={:?}",
+            "4096 tiles, 64 operations per step, build={build:?}, build p95={:?}, peak={:?}, query p95={:?}, peak={:?}",
             build_steps[build_steps.len() * 95 / 100],
             build_steps.last().unwrap(),
             steps[steps.len() * 95 / 100],

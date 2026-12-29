@@ -424,9 +424,8 @@ impl SeamJob {
             if self.captured < self.ids.len() {
                 return Ok(None);
             }
-            let before = setup.remaining_alignment_tiles();
-            let done = setup.alignment_step(budget.alignment)?;
-            budget.alignment -= before - setup.remaining_alignment_tiles();
+            let (done, used) = setup.alignment_step_with_work(budget.alignment)?;
+            budget.alignment -= used;
             if !done {
                 return Ok(None);
             }

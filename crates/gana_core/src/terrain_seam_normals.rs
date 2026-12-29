@@ -183,16 +183,24 @@ impl TerrainSeamSetup {
         self.alignment.as_ref().map_or(0, |work| work.remaining()) + self.pair_tiles
     }
 
-    /// Validate placements, align tiles, build the bounds tree and query pairs
-    /// in at most `budget` tile operations.
+    /// Advance alignment under a shared work budget.
     pub fn alignment_step(&mut self, budget: usize) -> Result<bool, String> {
+        self.alignment_step_with_work(budget).map(|(done, _)| done)
+    }
+
+    /// Return completion and budget units consumed. One unit handles one
+    /// alignment operation or up to 32 tree insertions, visits or pair emissions.
+    pub fn alignment_step_with_work(&mut self, budget: usize) -> Result<(bool, usize), String> {
         let mut budget = budget;
+        let mut used = 0;
         if let Some(work) = &mut self.alignment {
             let before = work.remaining();
             let done = work.step(budget)?;
-            budget -= before - work.remaining();
+            let consumed = before - work.remaining();
+            budget -= consumed;
+            used += consumed;
             if !done {
-                return Ok(false);
+                return Ok((false, used));
             }
             let (tiles, bounds) = self.alignment.take().unwrap().finish();
             self.tiles = tiles;
@@ -201,15 +209,21 @@ impl TerrainSeamSetup {
         }
         if let Some(search) = &mut self.pair_search {
             let before = search.remaining(&self.bounds);
-            let done = search.step(&self.bounds, budget, &mut self.pairs);
+            const SEARCH_OPERATIONS_PER_UNIT: usize = 32;
+            let (done, consumed) = search.step_with_work(
+                &self.bounds,
+                budget.saturating_mul(SEARCH_OPERATIONS_PER_UNIT),
+                &mut self.pairs,
+            );
+            used += consumed.div_ceil(SEARCH_OPERATIONS_PER_UNIT);
             self.pair_tiles -= before - search.remaining(&self.bounds);
             if !done {
-                return Ok(false);
+                return Ok((false, used));
             }
             self.pair_search = None;
             self.remaining = self.pairs.len();
         }
-        Ok(true)
+        Ok((true, used))
     }
 
     /// Validate bindings, transforms and alignment, then snapshot height data.
@@ -783,9 +797,8 @@ mod tests {
             assert!(!setup.alignment_step(0).unwrap());
             assert!(setup.step(1).is_err());
             while setup.remaining_alignment_tiles() != 0 {
-                let before = setup.remaining_alignment_tiles();
-                setup.alignment_step(budget).unwrap();
-                assert!(before - setup.remaining_alignment_tiles() <= budget);
+                let (_, used) = setup.alignment_step_with_work(budget).unwrap();
+                assert!(used <= budget);
             }
             setup.step(usize::MAX).unwrap();
             let mut bake = setup.finish().unwrap();
