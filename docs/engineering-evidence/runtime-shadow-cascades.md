@@ -40,7 +40,10 @@ Distant shadows currently fade out.
 The editor uses receiver-plane correction for its four bilinear depth comparisons.
 It transforms eye-position derivatives into each cascade's texture coordinates
 before comparison, with a zero-gradient fallback for degenerate projections.
-Sample centers are clamped to the depth map. Matching editor and player
+Sample centers are clamped to the depth map.
+The editor also fades visibility near the fitted map's XY boundary, reducing
+hard cutoffs as the projection moves. The fade can soften shadows at the map edge.
+Matching editor and player
 images under motion and qualification of thin geometry, grazing light and
 large terrain scenes remain open. No claim of production frame time or
 artifact-free rendering follows from the smoke tests.

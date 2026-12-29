@@ -234,7 +234,11 @@ float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale, v
     float b = shadow_compare(map, origin + vec2(shadow_texel, 0.0), p, gradient, bias);
     float c = shadow_compare(map, origin + vec2(0.0, shadow_texel), p, gradient, bias);
     float d = shadow_compare(map, origin + vec2(shadow_texel), p, gradient, bias);
-    return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
+    float visibility = mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
+    // The fitted map can move across the scene as the camera moves.
+    // Fade its outer border to prevent a hard shadow cutoff.
+    float edge = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
+    return mix(1.0, visibility, smoothstep(0.0, 0.06, edge));
 }
 float visibility(float slope) {
     if (has_shadow == 0) return 1.0;
