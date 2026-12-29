@@ -118,7 +118,13 @@ pub struct SceneTerrain {
     seam_field_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
     seam_fields: Vec<TerrainHeightSnapshot>,
-    seam_group_cache: Vec<Option<(SeamSignature, TerrainSeamNormalSets)>>,
+    seam_group_cache: Vec<
+        Option<(
+            SeamSignature,
+            TerrainSeamNormalSets,
+            Vec<TerrainHeightSnapshot>,
+        )>,
+    >,
     seam_normals: TerrainSeamNormalSets,
     seam_updates: BTreeSet<u64>,
 }
@@ -439,14 +445,50 @@ impl SceneTerrain {
         Ok(())
     }
 
+    // Automatic discovery can add or remove unrelated neighborhoods. Keep work
+    // for identical groups so a newly streamed tile does not rebake the world.
+    fn replace_automatic_seam_groups(&mut self, groups: Vec<Vec<u64>>) -> Result<(), String> {
+        let mut previous: HashMap<_, _> = self
+            .seam_groups
+            .iter()
+            .cloned()
+            .zip(
+                self.seam_group_cache
+                    .iter_mut()
+                    .map(Option::take)
+                    .zip(self.seam_work.iter_mut().map(Option::take)),
+            )
+            .collect();
+        self.set_seam_groups(groups)?;
+        for (index, group) in self.seam_groups.iter().enumerate() {
+            if let Some((cache, work)) = previous.remove(group) {
+                self.seam_group_cache[index] = cache;
+                self.seam_work[index] = work;
+            }
+        }
+        Ok(())
+    }
+
     /// Discover matching aligned terrain neighborhoods for a runtime scene.
     /// Invalid, overlapping or mismatched neighborhoods retain local normals.
     /// Discovery runs on a worker. Unchanged scene inputs reuse its result.
     pub fn prepare_automatic_seams(&mut self, scene: &Scene) -> Result<bool, String> {
-        let changed = !self
+        let inputs_changed = !self
             .automatic_seams
             .as_ref()
             .is_some_and(|inputs| inputs.matches(scene));
+        // Streaming can add tiles every frame. Let a still-valid snapshot finish
+        // before requesting the expanded scene, otherwise discovery can starve.
+        let deferred = inputs_changed
+            && self
+                .seam_discovery
+                .as_ref()
+                .is_some_and(|worker| worker.pending())
+            && self
+                .automatic_seams
+                .as_ref()
+                .is_some_and(|inputs| inputs.is_extended_by(scene));
+        let changed = inputs_changed && !deferred;
         if changed {
             let inputs = automatic::AutomaticSeams::capture(scene);
             let snapshot = inputs.snapshot_scene(scene);
@@ -458,7 +500,7 @@ impl SceneTerrain {
                     previous.retain_unchanged_groups(scene, &self.seam_groups)
                 });
             if retained != self.seam_groups {
-                self.set_seam_groups(retained)?;
+                self.replace_automatic_seam_groups(retained)?;
             }
             if self.seam_discovery.is_none() {
                 self.seam_discovery = automatic::DiscoveryWorker::start().ok();
@@ -478,7 +520,7 @@ impl SceneTerrain {
             Some(Ok(Some(groups))) => {
                 if groups != self.seam_groups {
                     let inputs = self.automatic_seams.take();
-                    self.set_seam_groups(groups)?;
+                    self.replace_automatic_seam_groups(groups)?;
                     self.automatic_seams = inputs;
                 }
                 Ok(true)
@@ -489,7 +531,7 @@ impl SceneTerrain {
                 let groups =
                     automatic::AutomaticSeams::discover(scene, &|| false).unwrap_or_default();
                 if groups != self.seam_groups {
-                    self.set_seam_groups(groups)?;
+                    self.replace_automatic_seam_groups(groups)?;
                 }
                 self.automatic_seams = Some(inputs);
                 Ok(true)
@@ -633,16 +675,21 @@ impl SceneTerrain {
         for (index, group) in self.seam_groups.iter().enumerate() {
             let group_signature = &signature[offset..offset + group.len()];
             let group_fields = &fields[offset..offset + group.len()];
-            let same_group_fields = self.seam_fields.len() == fields.len()
-                && self.seam_fields[offset..offset + group.len()]
-                    .iter()
-                    .zip(group_fields)
-                    .all(|(a, b)| a.matches_field(b));
+            let same_group_fields =
+                self.seam_group_cache[index]
+                    .as_ref()
+                    .is_some_and(|(_, _, cached)| {
+                        cached.len() == group_fields.len()
+                            && cached
+                                .iter()
+                                .zip(group_fields)
+                                .all(|(a, b)| a.matches_field(b))
+                    });
             offset += group.len();
             if !same_group_fields
                 || self.seam_group_cache[index]
                     .as_ref()
-                    .is_none_or(|(cached, _)| cached != group_signature)
+                    .is_none_or(|(cached, _, _)| cached != group_signature)
             {
                 let start = offset - group.len();
                 let work_matches = self.seam_work[index].as_ref().is_some_and(|work| {
@@ -754,7 +801,8 @@ impl SceneTerrain {
         }
         for &(index, _, _) in &needed {
             let work = self.seam_work[index].take().unwrap();
-            self.seam_group_cache[index] = Some((work.signature, work.normals.unwrap()));
+            self.seam_group_cache[index] =
+                Some((work.signature, work.normals.unwrap(), work.fields));
         }
         self.seam_pending_objects.clear();
         // Keep unchanged groups in place. Only changed groups need new map
@@ -1246,10 +1294,14 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             terrain.prepare_automatic_seams(scene).unwrap();
-            if !terrain
-                .seam_discovery
+            if terrain
+                .automatic_seams
                 .as_ref()
-                .is_some_and(|worker| worker.pending())
+                .is_some_and(|inputs| inputs.matches(scene))
+                && !terrain
+                    .seam_discovery
+                    .as_ref()
+                    .is_some_and(|worker| worker.pending())
             {
                 return;
             }
@@ -1595,6 +1647,43 @@ mod tests {
             idle[50],
             idle[95]
         );
+    }
+
+    #[test]
+    fn automatic_seams_finish_snapshots_when_streaming_only_adds_tiles() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let first = scene.append_tiled_heightmap("First", &map, 3).unwrap();
+        let original = scene.clone();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare_automatic_seams(&scene).unwrap();
+
+        let second = scene.append_tiled_heightmap("Second", &map, 3).unwrap();
+        for object in &mut scene.objects {
+            if second.contains(&object.id) {
+                object.transform.position[0] += 100.;
+            }
+        }
+        // The pending request must keep its original snapshot, even if the
+        // worker has already completed and its result is waiting in the queue.
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        assert!(terrain.automatic_seams.as_ref().unwrap().matches(&original));
+        settle_automatic_seams(&mut terrain, &scene);
+        assert_eq!(terrain.seam_groups, vec![first.clone(), second]);
+        terrain.prepare(&scene, [0.; 3], 500., view(), 20).unwrap();
+        let normal = terrain.seam_normals[&first[0]].clone();
+
+        let third = scene.append_tiled_heightmap("Third", &map, 3).unwrap();
+        for object in &mut scene.objects {
+            if third.contains(&object.id) {
+                object.transform.position[0] += 200.;
+            }
+        }
+        settle_automatic_seams(&mut terrain, &scene);
+        terrain.prepare(&scene, [0.; 3], 500., view(), 20).unwrap();
+        assert!(normal.shares_storage(&terrain.seam_normals[&first[0]]));
     }
 
     #[test]

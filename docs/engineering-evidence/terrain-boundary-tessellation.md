@@ -40,6 +40,10 @@ remains outside the aligned path.
 
 Discovery runs on a single worker using shared height snapshots. New requests
 cancel older searches at checkpoints, and stale results are discarded.
+When streaming only adds tiles, a valid in-flight snapshot may finish before
+the expanded scene is requested. Changes to existing placements or height
+storage still supersede it. Identical groups retain their cached normals and
+in-progress bake work when other groups are added or removed.
 Unchanged published groups remain usable during rediscovery. Snapshot capture
 and worker scheduling still run on the render thread. Streaming transitions
 and large-world rediscovery need frame-time qualification. The runtime test
@@ -59,8 +63,8 @@ cargo test -p gana_runtime benchmark_automatic_seam_discovery --lib -- --ignored
 ~~~
 
 The editor test covers shared normals, cache reuse, sculpt invalidation and
-placement changes. Large individual neighborhoods can still exceed the core
-seam baker's selection limit. Visual qualification remains open.
+placement changes. Large connected neighborhoods still require bake budgets
+and memory qualification. Visual qualification remains open.
 
 The synthetic Windows release CPU benchmark built 256 tiles four times per LOD
 from a 257 by 257 heightfield with 16 cells per tile. Measured totals for LODs 0

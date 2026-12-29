@@ -136,6 +136,34 @@ impl AutomaticSeams {
                 .map(seam_signature_entry))
     }
 
+    /// An in-flight snapshot remains valid when the scene only adds terrain.
+    /// Existing inputs must retain their bindings, placement and height storage.
+    pub(super) fn is_extended_by(&self, scene: &Scene) -> bool {
+        let fields: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, &t.field)).collect();
+        if fields.len() != scene.terrains.len()
+            || !self.fields.iter().all(|(mesh, snapshot)| {
+                fields
+                    .get(mesh)
+                    .is_some_and(|field| snapshot.matches_field(field))
+            })
+        {
+            return false;
+        }
+        let mut objects = HashMap::new();
+        for object in &scene.objects {
+            if object.mesh.is_some_and(|mesh| self.meshes.contains(&mesh))
+                && objects
+                    .insert(object.id, seam_signature_entry(object))
+                    .is_some()
+            {
+                return false;
+            }
+        }
+        self.objects
+            .iter()
+            .all(|signature| objects.get(&signature.0) == Some(signature))
+    }
+
     /// Capture only terrain data. Height samples retain their shared storage.
     pub(super) fn snapshot_scene(&self, scene: &Scene) -> Scene {
         Scene {
@@ -401,7 +429,6 @@ impl DiscoveryWorker {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn pending(&self) -> bool {
         self.pending
     }
