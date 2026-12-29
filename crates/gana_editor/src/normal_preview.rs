@@ -297,7 +297,7 @@ vec3 direct_brdf(vec3 n, vec3 view, vec3 light, vec3 color, vec3 f0, float r, fl
     vec3 f = fresnel_schlick(vh, f0);
     vec3 specular = ggx_distribution(nh, alpha2) * smith_visibility(nv, nl, alpha2) * f;
     vec3 lambert = (1.0 - f) * (1.0 - m) * color / PI;
-    return (lambert + specular) * nl * PI;
+    return (lambert + specular) * nl;
 }
 // Water reflection shared functions
 vec3 water_reflection(vec3 color, vec3 normal, float roughness_value) {
@@ -347,6 +347,7 @@ vec4 water_composite(vec3 color, float alpha, vec3 normal, float roughness_value
 }
 void main() {
     vec3 n = normalize(eye_normal);
+    float normal_variance = 0.0;
     if (has_normal != 0) {
       vec3 px = dFdx(eye_pos), py = dFdy(eye_pos);
       vec2 ux = dFdx(uv), uy = dFdy(uv);
@@ -360,6 +361,10 @@ void main() {
             vec3 raw_b = (py * ux.x - px * uy.x) / det;
             if (dot(b, raw_b) < 0.0) b = -b;
             vec3 m = texture2D(normal_map, uv).xyz * 2.0 - 1.0;
+            float normal_length = length(m);
+            normal_variance = max(1.0 - normal_length, 0.0) / max(normal_length, 0.05)
+                * normal_scale * normal_scale;
+            if (normal_length >= 0.01) m /= normal_length;
             m.xy *= normal_scale;
             vec3 mapped = t * m.x + b * m.y + n * m.z;
             if (length(mapped) > 0.000001) n = normalize(mapped);
@@ -394,6 +399,10 @@ void main() {
     }
     r = clamp(r, 0.045, 1.0);
     r = clamp(r * mix(1.0, 0.32, surface_wetness), 0.045, 1.0);
+    vec3 normal_dx = dFdx(n), normal_dy = dFdy(n);
+    float variance = 0.5 * (dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy)) + normal_variance;
+    float micro_alpha = r * r;
+    r = pow(clamp(micro_alpha * micro_alpha + min(2.0 * variance, 0.25), 0.000004100625, 1.0), 0.25);
     m = clamp(m, 0.0, 1.0);
     vec3 f0 = water_surface != 0 ? vec3(0.02) : mix(vec3(0.04), color, m);
     float nv = max(dot(n, view), 0.0);
@@ -443,8 +452,8 @@ void main() {
     world_position = probe_camera + probe_right * eye_pos.x + probe_up * eye_pos.y + probe_back * eye_pos.z;
     vec3 world_reflection = probe_right * reflection.x + probe_up * reflection.y + probe_back * reflection.z;
     reflected = local_reflection(reflected, world_reflection, r);
-    vec3 indirect = ambient * (color * (1.0 - m) * irradiance
-        + fresnel_schlick(nv, f0) * reflected * mix(0.25, 1.0, m) * environment_reflection);
+    vec3 indirect = ambient * color * (1.0 - m) * irradiance
+        + fresnel_schlick(nv, f0) * reflected * environment_reflection;
     float occlusion = 1.0;
     if (has_occlusion_map != 0)
         occlusion = mix(1.0, texture2D(occlusion_map, uv).r, occlusion_strength);

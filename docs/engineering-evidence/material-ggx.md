@@ -11,6 +11,19 @@ linear pixels against the analytic response. It covers four light angles, four
 roughness values and both metallic and dielectric materials. The comparison
 allows 0.003 absolute error plus 1.5 percent of the expected value for HDR
 storage and shader precision.
+
+The editor preview now uses the runtime's direct lighting normalization,
+independent environment reflection strength and filtered roughness. The GPU
+smoke also compares editor and runtime linear HDR pixels across 24 settings
+covering ambient intensity, reflection strength, metallic and roughness.
+On NVIDIA GeForce RTX 4070 with OpenGL 4.6 and driver 621.14, the maximum
+absolute difference was 0. The test requires shaded samples and allows 0.004
+absolute error plus 2 percent per channel. Run it with
+`gana_editor.exe --runtime-tone-map-smoke-test` on Windows.
+
+This comparison uses flat untextured geometry with clouds and fog disabled.
+Textured materials, local lights, shadows and moving scenes still need matched
+editor and runtime captures.
 An additional pixel comparison checks that varying vertex normals broaden a
 highlight relative to a constant normal at the same sampled orientation.
 The red-channel HDR samples were 635.0 and 3.1836 respectively on the local GPU.

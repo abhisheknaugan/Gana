@@ -246,6 +246,162 @@ unsafe fn material_response_smoke(
     Ok(())
 }
 
+/// Compare editor preview and runtime lighting in linear HDR before compositing.
+unsafe fn editor_material_parity_smoke(
+    target: &mut GlHdrTarget,
+    material_api: GlMaterialApi,
+) -> Result<(), String> {
+    use crate::{native::*, normal_preview};
+    use gana_core::SceneLighting;
+
+    const SIZE: i32 = 16;
+    target.resize(SIZE as u32, SIZE as u32)?;
+    let (buffers, draws, textures) = unsafe { draw_apis()? };
+    let program = unsafe { GlMaterialProgram::new(material_api)? };
+    let mut renderer = unsafe { GlSceneRenderer::new(buffers, draws, 1024 * 1024, 1024 * 1024)? };
+    let mut textures = unsafe { GlTextureDevice::new(textures, 1024 * 1024) };
+    let mesh = Mesh::new(
+        vec![
+            [-0.9, -0.9, -0.5],
+            [0.9, -0.9, -0.5],
+            [0.9, 0.9, -0.5],
+            [-0.9, 0.9, -0.5],
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+    )?;
+    let mut scene = Scene::default();
+    let id = scene.add_asset(MeshAsset::new("Material parity".into(), mesh)?)?;
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: Some(id),
+        material: None,
+        name: "Material parity".into(),
+        transform: Transform::default(),
+    });
+    let identity = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+    unsafe {
+        glMatrixMode(0x1701);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(0x1700);
+        glPushMatrix();
+        glLoadIdentity();
+        for state in [0x0b71, 0x0b44, 0x0be2, 0x0c11, 0x0b90] {
+            glDisable(state);
+        }
+        glColorMask(1, 1, 1, 1);
+    }
+    normal_preview::set_view_up([0., 1., 0.], 0.);
+    normal_preview::set_surface_wetness(0.);
+    let mut max_error = 0.0_f32;
+    let result = (|| {
+        for (ambient, reflection, intensity) in
+            [(0., 1., 0.), (0.18, 1., 1.), (1., 0., 2.), (0.5, 2., 0.5)]
+        {
+            let light = SceneLighting {
+                direction: [0.3, 0.5, 1.],
+                ambient,
+                intensity,
+                cloud_coverage: 0.,
+                environment: gana_core::EnvironmentLighting {
+                    reflection,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            for metallic in [0., 1.] {
+                for roughness in [0.15, 0.6, 1.] {
+                    let material = Material {
+                        base_color: [0.6, 0.25, 0.1, 1.],
+                        metallic,
+                        roughness,
+                        ..Default::default()
+                    };
+                    scene.objects[0].material = Some(material);
+                    if !crate::bloom::begin(SIZE, SIZE, false, false) {
+                        return Err("Editor HDR target unavailable for material comparison".into());
+                    }
+                    unsafe {
+                        glDisable(0x0b71);
+                    }
+                    if !normal_preview::enable(Default::default(), material, light, None, false) {
+                        return Err("Editor material shader unavailable".into());
+                    }
+                    unsafe {
+                        glBegin(0x0007);
+                        glNormal3f(0., 0., 1.);
+                        for (x, y) in [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)] {
+                            glVertex3f(x, y, -0.5);
+                        }
+                        glEnd();
+                    }
+                    normal_preview::disable();
+                    let mut editor = [0_f32; 4];
+                    unsafe { glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, editor.as_mut_ptr().cast()) };
+                    crate::bloom::finish(
+                        0,
+                        0,
+                        SIZE,
+                        SIZE,
+                        gana_core::PostProcessing {
+                            bloom: false,
+                            ..Default::default()
+                        },
+                        [0.; 2],
+                    );
+                    target.begin()?;
+                    unsafe {
+                        glDisable(0x0b71);
+                        glClearColor(0., 0., 0., 0.);
+                        glClear(0x4000 | 0x0100);
+                    }
+                    let frame = MaterialFrame::from_scene_lighting(identity, [0.; 3], light)?;
+                    renderer.render_culled(
+                        &scene,
+                        &mut textures,
+                        &program,
+                        GlSceneView {
+                            max_instances: 16,
+                            material_frame: frame,
+                        },
+                    )?;
+                    let mut runtime = [0_f32; 4];
+                    unsafe {
+                        glReadPixels(8, 8, 1, 1, 0x1908, 0x1406, runtime.as_mut_ptr().cast())
+                    };
+                    target.end([SIZE as u32; 2])?;
+                    if editor[3] < 0.99 || runtime[3] < 0.99 || runtime[0] <= 0.00001 {
+                        return Err(format!("Material parity sample was not shaded: editor {editor:?}, runtime {runtime:?}"));
+                    }
+                    for i in 0..3 {
+                        max_error = max_error.max((editor[i] - runtime[i]).abs());
+                    }
+                    if (0..3).any(|i| {
+                        !editor[i].is_finite()
+                            || !runtime[i].is_finite()
+                            || (editor[i] - runtime[i]).abs() > 0.004 + runtime[i].abs() * 0.02
+                    }) {
+                        return Err(format!("Material parity mismatch ambient {ambient}, reflection {reflection}, metallic {metallic}, roughness {roughness}: editor {editor:?}, runtime {runtime:?}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    unsafe {
+        glMatrixMode(0x1700);
+        glPopMatrix();
+        glMatrixMode(0x1701);
+        glPopMatrix();
+        glMatrixMode(0x1700);
+        glEnable(0x0b71);
+    }
+    result?;
+    println!("Editor and runtime material HDR response agrees across 24 settings, maximum absolute error {max_error:.6}");
+    Ok(())
+}
+
 /// Compare the bounded uniform path with a clustered frame containing more
 /// than four lights, then restore the uniform path on the same program.
 unsafe fn clustered_light_smoke(
@@ -2150,6 +2306,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
         unsafe { mesh_to_hdr_smoke(&mut target, &mapper, material_api, width, height)? };
     unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
     unsafe { material_response_smoke(&mut target, material_api)? };
+    unsafe { editor_material_parity_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(

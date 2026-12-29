@@ -1,5 +1,9 @@
 # Development roadmap
 
+Editor material previews now match runtime direct and environment lighting in
+the [HDR material comparison](engineering-evidence/material-ggx.md). Textured
+and moving scene parity remains open.
+
 Direct and HDR sky rendering now share the same highlight compression.
 The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers editor and
 runtime sky output across exposure, cloud and camera settings. Full image
