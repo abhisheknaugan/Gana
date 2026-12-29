@@ -78,6 +78,7 @@ crates/gana_core/src/facial_expression.rs	animation
 crates/gana_core/src/hierarchy.rs	geometry
 crates/gana_core/src/joint_offsets.rs	animation
 crates/gana_core/src/lib.rs	core
+crates/gana_core/src/light_basis.rs	core
 crates/gana_core/src/light_probes.rs	render
 crates/gana_core/src/lighting.rs	render
 crates/gana_core/src/lod_chain.rs	assets

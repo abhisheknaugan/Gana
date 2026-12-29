@@ -45,19 +45,6 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn unit(a: [f32; 3]) -> Option<[f32; 3]> {
-    let length = dot(a, a).sqrt();
-    (length.is_finite() && length > 1e-6).then(|| a.map(|v| v / length))
-}
-
 impl DirectionalShadow {
     /// Snap the light-space center to texels to reduce shimmer during camera motion.
     pub fn camera_local(
@@ -76,15 +63,8 @@ impl DirectionalShadow {
         {
             return Err("Invalid directional shadow bounds".into());
         }
-        let direction = unit(direction).ok_or("Invalid shadow light direction")?;
-        let helper = if direction[1].abs() > 0.95 {
-            [1., 0., 0.]
-        } else {
-            [0., 1., 0.]
-        };
-        let right = unit(cross(helper, direction)).ok_or("Invalid shadow basis")?;
-        let up = cross(direction, right);
-        let axes = [right, up, direction.map(|v| -v)];
+        let axes = gana_core::directional_light_basis(direction)
+            .ok_or("Invalid shadow light direction")?;
         let scales = [radius, radius, depth];
         let texel = 2. * radius / resolution as f32;
         let rows: [[f32; 4]; 3] = std::array::from_fn(|i| {

@@ -146,18 +146,7 @@ fn projected_bounds(transform: Affine, [lo, hi]: [[f32; 3]; 2], axes: [V3; 3]) -
 type Caster = ([[f32; 3]; 2], Affine);
 
 fn fit(scene: &Scene, transforms: &[Affine], vegetation: &[Caster]) -> Option<[f32; 16]> {
-    let direction = V3::from(scene.lighting.direction).unit();
-    if direction.length() < 0.5 {
-        return None;
-    }
-    let helper = if direction.1.abs() > 0.95 {
-        V3(1., 0., 0.)
-    } else {
-        V3(0., 1., 0.)
-    };
-    let right = helper.cross(direction).unit();
-    let up = direction.cross(right).unit();
-    let axes = [right, up, -direction];
+    let axes = light_axes(V3::from(scene.lighting.direction))?;
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     let assets: HashMap<_, _> = scene.assets.iter().map(|a| (a.id, a)).collect();
@@ -241,17 +230,7 @@ pub struct Binding {
 }
 
 fn light_axes(direction: V3) -> Option<[V3; 3]> {
-    let direction = direction.unit();
-    if direction.length() < 0.5 {
-        return None;
-    }
-    let helper = if direction.1.abs() > 0.95 {
-        V3(1., 0., 0.)
-    } else {
-        V3(0., 1., 0.)
-    };
-    let right = helper.cross(direction).unit();
-    Some([right, direction.cross(right).unit(), -direction])
+    gana_core::directional_light_basis(direction.array()).map(|axes| axes.map(V3::from))
 }
 
 fn cascade_clip(

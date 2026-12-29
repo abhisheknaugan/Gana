@@ -2,6 +2,12 @@
 
 ## Implementation
 
+Editor and runtime shadow projections share a light basis. Its reference axis
+keeps the usual solar arc through the vertical direction continuous, avoiding
+the previous abrupt map rotation near overhead light. A fallback near the
+positive and negative Z poles can still rotate the map. Tests sweep a full
+solar arc and check orthogonality and continuity.
+
 The Windows player uses three camera-centered orthographic shadow projections.
 Their distance boundaries are 12, 45 and 180 world units. Each projection
 covers 1.2 times its boundary to allow overlap. The shared material shader

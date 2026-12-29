@@ -14,6 +14,7 @@ mod depth_pyramid;
 mod facial_expression;
 mod hierarchy;
 mod joint_offsets;
+mod light_basis;
 mod light_probes;
 mod lighting;
 mod lod_chain;
@@ -65,6 +66,7 @@ pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use facial_expression::FacialExpression;
 pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
 pub use joint_offsets::JointRotationOffsets;
+pub use light_basis::directional_light_basis;
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
     Antialiasing, EnvironmentLighting, FogSettings, PointLight, PostProcessing, RenderQuality,
