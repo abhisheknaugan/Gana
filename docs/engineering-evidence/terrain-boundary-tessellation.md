@@ -1,0 +1,18 @@
+# Terrain boundary tessellation
+
+V1-09 covers terrain LOD and seams. The chunk builder now retains each original
+heightfield sample along tile boundaries at every LOD. Boundary cells connect
+these samples to the coarse interior with triangle fans. Vertical skirts were
+removed from the draw and shadow geometry to avoid overlapping surfaces.
+
+Tests compare shared positions, normals, UVs and boundary segments across LODs,
+including steep heights and partial tiles. They check upward triangle winding.
+Separate heightfields still need matching borders and shared normals through the
+terrain seam tools. GPU shadow bias and material discontinuities can also produce
+visible lines. Representative editor and runtime image qualification remains open.
+
+The synthetic Windows release CPU benchmark built 256 tiles four times per LOD
+from a 257 by 257 heightfield with 16 cells per tile. Measured totals for LODs 0
+through 4 were 5.04, 4.61, 2.90, 2.33 and 1.82 ms. These are one-run CPU build
+times, without GPU rendering or a baseline comparison. Reproduce with
+`cargo test --release -p gana_core benchmark_stitched_terrain_chunks -- --ignored --nocapture`.

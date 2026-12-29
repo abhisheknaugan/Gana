@@ -1074,46 +1074,6 @@ impl TerrainChunkGrid {
         lod
     }
 
-    // Bound the vertical gap between any pair of neighboring edge LODs.
-    // All chunks share the same grid anchors along their common edge.
-    fn skirt_depth(
-        &self,
-        field: &HeightField,
-        start: [usize; 2],
-        end: [usize; 2],
-        lod: u32,
-    ) -> f32 {
-        let mut gap = 0f32;
-        let height = |x: usize, z: usize| field.heights()[z * self.width + x];
-        for axis in 0..2 {
-            let fixed = 1 - axis;
-            for side in [start[fixed], end[fixed]] {
-                let sample = |v| {
-                    if axis == 0 {
-                        height(v, side)
-                    } else {
-                        height(side, v)
-                    }
-                };
-                for level in 1..=self.max_lod() {
-                    let step = 1usize << level;
-                    for v in start[axis]..=end[axis] {
-                        let lo = start[axis] + (v - start[axis]) / step * step;
-                        let hi = (lo + step).min(end[axis]);
-                        if hi == lo {
-                            continue;
-                        }
-                        let t = (v - lo) as f32 / (hi - lo) as f32;
-                        let interpolated = sample(lo) * (1. - t) + sample(hi) * t;
-                        gap = gap.max((sample(v) - interpolated).abs());
-                    }
-                }
-            }
-        }
-        // Two independently simplified edges can deviate in opposite directions.
-        2. * gap + self.spacing * (1u32 << lod) as f32 * 2.
-    }
-
     pub fn build(
         &self,
         field: &HeightField,
@@ -1152,34 +1112,39 @@ impl TerrainChunkGrid {
             triangles: Vec::new(),
         };
         let layered = field.has_layer_maps();
+        let push_vertex = |chunk: &mut TerrainChunk, x: usize, z: usize| {
+            let index = chunk.vertices.len() as u32;
+            chunk.vertices.push(field.grid_position(x, z));
+            let (lx, rx) = (x.saturating_sub(1), (x + 1).min(width - 1));
+            let (bz, fz) = (z.saturating_sub(1), (z + 1).min(depth - 1));
+            let h = field.heights();
+            let dx = (h[z * width + rx] - h[z * width + lx]) / ((rx - lx) as f32 * spacing);
+            let dz = (h[fz * width + x] - h[bz * width + x]) / ((fz - bz) as f32 * spacing);
+            let length = (dx * dx + 1. + dz * dz).sqrt();
+            chunk
+                .normals
+                .push(edge_normals.get(&[x, z]).copied().unwrap_or([
+                    -dx / length,
+                    1. / length,
+                    -dz / length,
+                ]));
+            let uv = if layered {
+                [
+                    (x as f32 * 255. / (width - 1) as f32 + 0.5) / 256.,
+                    (z as f32 * 255. / (depth - 1) as f32 + 0.5) / 256.,
+                ]
+            } else {
+                [
+                    (x as f32 + 0.5) / width as f32,
+                    (z as f32 + 0.5) / depth as f32,
+                ]
+            };
+            chunk.uv.push(uv);
+            index
+        };
         for &z in &zs {
             for &x in &xs {
-                chunk.vertices.push(field.grid_position(x, z));
-                let (lx, rx) = (x.saturating_sub(1), (x + 1).min(width - 1));
-                let (bz, fz) = (z.saturating_sub(1), (z + 1).min(depth - 1));
-                let h = field.heights();
-                let dx = (h[z * width + rx] - h[z * width + lx]) / ((rx - lx) as f32 * spacing);
-                let dz = (h[fz * width + x] - h[bz * width + x]) / ((fz - bz) as f32 * spacing);
-                let length = (dx * dx + 1. + dz * dz).sqrt();
-                chunk
-                    .normals
-                    .push(edge_normals.get(&[x, z]).copied().unwrap_or([
-                        -dx / length,
-                        1. / length,
-                        -dz / length,
-                    ]));
-                let uv = if layered {
-                    [
-                        (x as f32 * 255. / (width - 1) as f32 + 0.5) / 256.,
-                        (z as f32 * 255. / (depth - 1) as f32 + 0.5) / 256.,
-                    ]
-                } else {
-                    [
-                        (x as f32 + 0.5) / width as f32,
-                        (z as f32 + 0.5) / depth as f32,
-                    ]
-                };
-                chunk.uv.push(uv);
+                push_vertex(&mut chunk, x, z);
             }
         }
         let (nx, nz) = (xs.len(), zs.len());
@@ -1187,33 +1152,67 @@ impl TerrainChunkGrid {
             for x in 0..nx - 1 {
                 let a = (z * nx + x) as u32;
                 let c = a + nx as u32;
-                chunk.triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
+                let (x0, x1, z0, z1) = (xs[x], xs[x + 1], zs[z], zs[z + 1]);
+                let left = x == 0;
+                let right = x + 2 == nx;
+                let top = z == 0;
+                let bottom = z + 2 == nz;
+                if (x1 - x0 == 1 && z1 - z0 == 1) || !(left || right || top || bottom) {
+                    chunk.triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
+                    continue;
+                }
+                // Every chunk uses the original heightfield samples on its perimeter.
+                // Adjacent LODs then share identical edges without overlapping skirts.
+                let mut ring = Vec::new();
+                ring.push(a);
+                if left {
+                    for zz in z0 + 1..z1 {
+                        ring.push(push_vertex(&mut chunk, x0, zz));
+                    }
+                }
+                ring.push(c);
+                if bottom {
+                    for xx in x0 + 1..x1 {
+                        ring.push(push_vertex(&mut chunk, xx, z1));
+                    }
+                }
+                ring.push(c + 1);
+                if right {
+                    for zz in (z0 + 1..z1).rev() {
+                        ring.push(push_vertex(&mut chunk, x1, zz));
+                    }
+                }
+                ring.push(a + 1);
+                if top {
+                    for xx in (x0 + 1..x1).rev() {
+                        ring.push(push_vertex(&mut chunk, xx, z0));
+                    }
+                }
+                let corners = [a, c, c + 1, a + 1].map(|i| i as usize);
+                let center = chunk.vertices.len() as u32;
+                let position = std::array::from_fn(|axis| {
+                    corners
+                        .iter()
+                        .map(|&i| chunk.vertices[i][axis])
+                        .sum::<f32>()
+                        * 0.25
+                });
+                let normal: [f32; 3] = std::array::from_fn(|axis| {
+                    corners.iter().map(|&i| chunk.normals[i][axis]).sum::<f32>()
+                });
+                let norm = normal.iter().map(|v| v * v).sum::<f32>().sqrt().max(0.0001);
+                let uv = std::array::from_fn(|axis| {
+                    corners.iter().map(|&i| chunk.uv[i][axis]).sum::<f32>() * 0.25
+                });
+                chunk.vertices.push(position);
+                chunk.normals.push(normal.map(|v| v / norm));
+                chunk.uv.push(uv);
+                for i in 0..ring.len() {
+                    chunk
+                        .triangles
+                        .push([center, ring[i], ring[(i + 1) % ring.len()]]);
+                }
             }
-        }
-        // Duplicate the perimeter into a downward skirt to cover mixed LOD seams.
-        let edge: Vec<usize> = (0..nx)
-            .chain((1..nz).map(|z| z * nx + nx - 1))
-            .chain((0..nx - 1).rev().map(|x| (nz - 1) * nx + x))
-            .chain((1..nz - 1).rev().map(|z| z * nx))
-            .collect();
-        let skirt = chunk.vertices.len() as u32;
-        let skirt_depth = self.skirt_depth(field, start, end, lod);
-        for &i in &edge {
-            let mut p = chunk.vertices[i];
-            p[1] -= skirt_depth;
-            chunk.vertices.push(p);
-            chunk.normals.push(chunk.normals[i]);
-            chunk.uv.push(chunk.uv[i]);
-        }
-        for i in 0..edge.len() {
-            let next = (i + 1) % edge.len();
-            let (a, b, c, d) = (
-                edge[i] as u32,
-                edge[next] as u32,
-                skirt + i as u32,
-                skirt + next as u32,
-            );
-            chunk.triangles.extend([[a, b, c], [b, d, c]]);
         }
         Ok(chunk)
     }
@@ -1248,7 +1247,7 @@ mod tests {
     }
 
     #[test]
-    fn border_normals_invalidate_rendered_chunks_and_preserve_skirts() {
+    fn border_normals_invalidate_rendered_chunks() {
         let field = HeightField::flat(9, 9, 1., 0.).unwrap();
         let mut cache = TerrainRenderCache::new(&field, 8).unwrap();
         cache.update(&field, [0.; 3], 100., None, false).unwrap();
@@ -1260,22 +1259,106 @@ mod tests {
         cache.update(&field, [0.; 3], 100., None, false).unwrap();
         let chunk = cache.chunks.chunks().next().unwrap();
         assert_eq!(chunk.normals[0], [1., 0., 0.]);
-        assert_eq!(chunk.normals[81], [1., 0., 0.]);
+        assert_eq!(chunk.normals.len(), 81);
         normals.insert([4, 4], [0., 1., 0.]);
         assert!(cache.set_edge_normals(normals).is_err());
         assert_eq!(cache.assets().count(), 1);
     }
 
     #[test]
-    fn skirts_cover_steep_mixed_lod_edges() {
+    fn mixed_lod_edges_share_exact_height_samples_and_normals() {
         let mut heights = vec![0.; 17 * 9];
         heights[4 * 17 + 8] = -100.;
         let field = HeightField::new(17, 9, 1., heights).unwrap();
         let grid = TerrainChunkGrid::new(&field, 8).unwrap();
-        let coarse = grid.build(&field, [0, 0], 3).unwrap();
-        assert!(coarse.vertices[4..].iter().all(|p| p[1] < -100.));
-        let fine = grid.build(&field, [1, 0], 0).unwrap();
-        assert!(fine.vertices.iter().any(|p| p[1] < -200.));
+        for lod in 0..=grid.max_lod() {
+            let left = grid.build(&field, [0, 0], lod).unwrap();
+            let right = grid.build(&field, [1, 0], 0).unwrap();
+            for z in 0..9 {
+                let position = field.grid_position(8, z);
+                let find =
+                    |chunk: &TerrainChunk| chunk.vertices.iter().position(|p| *p == position);
+                let a = find(&left).expect("coarse edge sample");
+                let b = find(&right).expect("fine edge sample");
+                assert_eq!(left.normals[a], right.normals[b]);
+                assert_eq!(left.uv[a], right.uv[b]);
+            }
+            assert!(left.vertices.iter().all(|p| p[1] >= -100.));
+            assert!(left
+                .triangles
+                .iter()
+                .all(|t| t.iter().all(|&i| (i as usize) < left.vertices.len())));
+        }
+    }
+
+    #[test]
+    fn partial_chunks_keep_matching_boundary_segments_and_upward_winding() {
+        let heights = (0..14 * 19)
+            .map(|i| ((i * 17 % 31) as f32 - 15.) * 0.3)
+            .collect();
+        let field = HeightField::new(19, 14, 1., heights).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 8).unwrap();
+        let segments = |chunk: &TerrainChunk, axis: usize, fixed: f32| {
+            let mut edges = std::collections::BTreeSet::new();
+            for t in &chunk.triangles {
+                let p = t.map(|i| chunk.vertices[i as usize]);
+                let winding = (p[1][2] - p[0][2]) * (p[2][0] - p[0][0])
+                    - (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]);
+                assert!(winding > 0.);
+                for i in 0..3 {
+                    let (a, b) = (p[i], p[(i + 1) % 3]);
+                    if a[axis] == fixed && b[axis] == fixed {
+                        let other = 2 - axis;
+                        let pair = if a[other] < b[other] {
+                            [a[other].to_bits(), b[other].to_bits()]
+                        } else {
+                            [b[other].to_bits(), a[other].to_bits()]
+                        };
+                        edges.insert(pair);
+                    }
+                }
+            }
+            edges
+        };
+        for lod in 0..=grid.max_lod() {
+            let a = grid.build(&field, [1, 1], lod).unwrap();
+            let b = grid.build(&field, [2, 1], 0).unwrap();
+            let c = grid.build(&field, [1, 0], 0).unwrap();
+            let x = field.grid_position(16, 8)[0];
+            let z = field.grid_position(8, 8)[2];
+            assert_eq!(segments(&a, 0, x), segments(&b, 0, x));
+            assert_eq!(segments(&a, 2, z), segments(&c, 2, z));
+            assert!(!segments(&a, 0, x).is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic terrain boundary build benchmark"]
+    fn benchmark_stitched_terrain_chunks() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let heights = (0..257 * 257)
+            .map(|i| ((i * 17 % 31) as f32 - 15.) * 0.1)
+            .collect();
+        let field = HeightField::new(257, 257, 1., heights).unwrap();
+        let grid = TerrainChunkGrid::new(&field, 16).unwrap();
+        for lod in 0..=grid.max_lod() {
+            let start = Instant::now();
+            let mut vertices = 0;
+            for _ in 0..4 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let chunk = grid.build(&field, [x, z], lod).unwrap();
+                        vertices += chunk.vertices.len();
+                        black_box(chunk);
+                    }
+                }
+            }
+            println!(
+                "stitched terrain LOD {lod}: {:?}, {vertices} vertices",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

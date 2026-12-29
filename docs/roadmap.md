@@ -447,7 +447,7 @@ The Windows viewport exposes sculpt modes, paint layers and brush radius through
 
 The core supports world-space terrain ray hits and surface normals. The editor can drop a selected hierarchy onto terrain with undo. Rigid body collision remains open.
 
-The core can generate terrain tiles with multiple detail levels and skirts. The Windows viewport, player and shadow pass render tiles, and the streamed preview retains caches across unrelated cell changes. Production rendering remains open.
+The core generates terrain tiles with shared full-resolution perimeter samples across detail levels. The Windows viewport, player and shadow pass render tiles, and the streamed preview retains caches across unrelated cell changes. Cross-field visual qualification and production rendering remain open under V1-09.
 
 The Windows editor can create HLOD groups from root meshes and descendants, preview proxies and save documents. The player exports and loads these documents. Nested groups can bake combined source geometry with materials and textures, with optional conservative simplification. Background batch baking with progress, cancellation and edit conflict detection is available alongside affected ancestor rebuilding.
 

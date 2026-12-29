@@ -3218,9 +3218,9 @@
             "evidence": "crates/gana_core/src/terrain_chunks.rs#screen_cache_reuses_errors_and_invalidates_height_edits"
           },
           {
-            "name": "Cover steep mixed-LOD terrain edges with skirts",
+            "name": "Share steep terrain boundary samples across mixed LODs",
             "status": "done",
-            "evidence": "crates/gana_core/src/terrain_chunks.rs#skirts_cover_steep_mixed_lod_edges"
+            "evidence": "crates/gana_core/src/terrain_chunks.rs#mixed_lod_edges_share_exact_height_samples_and_normals"
           },
           {
             "name": "Implement, test and document Terrain level of detail",
