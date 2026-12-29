@@ -5946,9 +5946,9 @@ fn draw_inspector(e: &Editor, geometry: crate::dock::Geometry, x: f32, h: i32, b
             button(
                 310.,
                 if emitter.is_some() {
-                    "Replace WAV"
+                    "Replace audio"
                 } else {
-                    "Attach WAV"
+                    "Attach audio"
                 },
             );
             if let Some(emitter) = emitter {

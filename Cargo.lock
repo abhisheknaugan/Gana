@@ -21,6 +21,7 @@ dependencies = [
  "json",
  "lewton",
  "miniz_oxide",
+ "ogg",
 ]
 
 [[package]]

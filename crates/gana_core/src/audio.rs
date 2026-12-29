@@ -24,7 +24,7 @@ impl PcmSource for Box<dyn PcmSource> {
     }
 }
 
-/// Project-relative WAV product and the decoded metadata recorded at attachment.
+/// Project-relative audio product and the decoded metadata recorded at attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioStreamReference {
     pub path: String,
@@ -43,7 +43,11 @@ impl AudioStreamReference {
                 .path
                 .split('/')
                 .all(|p| !p.is_empty() && p != "." && p != "..")
-            || !self.path.to_ascii_lowercase().ends_with(".wav")
+            || !["wav", "ogg", "oga"].iter().any(|ext| {
+                self.path
+                    .rsplit_once('.')
+                    .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case(ext))
+            })
             || !(8_000..=192_000).contains(&self.sample_rate)
             || !(1..=2).contains(&self.channels)
             || self.frames == 0

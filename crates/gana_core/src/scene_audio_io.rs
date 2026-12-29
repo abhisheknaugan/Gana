@@ -238,13 +238,25 @@ mod tests {
         let split = crate::WorldSceneCells::split(&scene, 32.).unwrap();
         let joined = crate::WorldSceneCells::combine(&split.global, split.cells.values()).unwrap();
         assert_eq!(joined.audio_clips, scene.audio_clips);
+        for path in ["audio/forest.ogg", "audio/forest.OGA"] {
+            let mut compressed = scene.clone();
+            compressed.audio_clips[0].clip = AudioClip::from_stream(crate::AudioStreamReference {
+                path: path.into(),
+                ..reference.clone()
+            })
+            .unwrap();
+            assert_eq!(
+                scene_io::decode(&scene_io::encode(&compressed).unwrap()).unwrap(),
+                compressed
+            );
+        }
         for path in [
             "../outside.wav",
             "/root.wav",
             "C:/file.wav",
             "audio\\file.wav",
             "audio//file.wav",
-            "audio/file.ogg",
+            "audio/file.mp3",
         ] {
             assert!(AudioClip::from_stream(crate::AudioStreamReference {
                 path: path.into(),

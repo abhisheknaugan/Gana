@@ -10,3 +10,4 @@ json = { path = "../../vendor/json" }
 miniz_oxide = { path = "../../vendor/miniz_oxide" }
 jpeg-decoder = { path = "../../vendor/jpeg-decoder" }
 lewton = "0.10.2"
+ogg = "0.8.0"

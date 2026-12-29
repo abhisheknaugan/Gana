@@ -21,7 +21,13 @@ resident clips. Source errors are available through `AudioMixer::stream_status`.
 Dropping a stream signals the worker to stop. An in-progress source read must
 return before that worker can exit.
 
-The Windows editor attaches WAV files as project-relative stream references.
+Ogg Vorbis streams use a seekable decoder with a decoded packet buffer.
+Opening reads the header and the final Ogg pages to obtain the frame count.
+Seeking uses page granules and decoder preroll, with a rewind fallback when
+a page cannot establish a safe position. Mono and stereo at 8 to 192 kHz
+are supported. Chained and multiplexed streams are unsupported.
+
+The Windows editor attaches WAV and Ogg Vorbis files as project-relative stream references.
 Save the scene first. Files already inside its directory are referenced in place.
 External files are copied into its `audio` folder. The scene stores metadata and
 the path, and the mixer opens a bounded stream on playback. The inspector can
@@ -32,7 +38,7 @@ copy products before publishing the scene. Existing destinations must match.
 The player checks paths and decoded metadata when loading. Scene audio retains
 its resolver through session resets and streamed world residency changes.
 The host supplies the resolver through `SceneAudio::new_with_resolver`.
-The editor copies external files synchronously. Compressed streaming and
+The editor copies external files synchronously. Other compressed codecs and
 discrete surround output remain open. An imported file with unchanged metadata
 can change its content without an identity check.
 
@@ -53,6 +59,17 @@ long-duration underrun qualification remain open.
 Additional tests cover reference serialization, unsafe paths, bundle copying,
 metadata mismatch, conflicting destinations, runtime restart and interaction,
 and playback data from an export after removing the source project.
+The Ogg tests compare sequential and randomized seeks against resident decoding
+and reopen bundled and exported streams after removing the source project.
+`examples/assets/audio-stream-test.ogg` is a synthetic stereo chirp and
+two sine tones encoded with FFmpeg and libvorbis at quality 9. It contains no
+recorded or externally sourced audio.
+
+The ignored `benchmark_vorbis_stream` release test decoded the 15-second
+stereo fixture in 16.17 ms median and performed 32 seeks in 73.96 ms median
+over five runs on the local Windows workstation. The input is memory-backed
+and excludes disk and device costs. Run
+`cargo test -p gana_assets --release benchmark_vorbis_stream --lib -- --ignored --nocapture`.
 
 The ignored `benchmark_surround_stream` release test decoded one million
 synthetic 7.1 PCM frames to stereo in 58.57 ms median over five runs on the

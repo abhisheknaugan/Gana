@@ -562,7 +562,7 @@ pub static COMMANDS: [(Command, &str, &str); 434] = [
     (Command::ExportPlayer, "Export playable game", ""),
     (Command::PreviewAudio, "Preview WAV audio", ""),
     (Command::StopAudioPreview, "Stop audio preview", ""),
-    (Command::AttachAudio, "Attach WAV to selection", ""),
+    (Command::AttachAudio, "Attach audio to selection", ""),
     (
         Command::ShowAudioInspector,
         "Edit selected audio inspector",
@@ -2446,16 +2446,17 @@ impl Editor {
     }
 
     pub fn attach_audio_file(&mut self, path: &Path) -> Result<(), String> {
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
-        {
+        if path.extension().is_some_and(|ext| {
+            ["wav", "ogg", "oga"]
+                .iter()
+                .any(|s| ext.eq_ignore_ascii_case(s))
+        }) {
             if self.selected.is_none() {
                 return Err("Select an object first".into());
             }
             let root = self
                 .audio_root()
-                .ok_or("Save the scene before attaching a streamed WAV")?;
+                .ok_or("Save the scene before attaching streamed audio")?;
             let reference = gana_assets::stage_scene_audio_stream(path, root)?;
             self.attach_audio(gana_core::AudioClip::from_stream(reference)?)
         } else {

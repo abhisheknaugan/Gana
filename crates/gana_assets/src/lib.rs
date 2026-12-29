@@ -170,7 +170,7 @@ pub use model_reimport::{
 pub use obj::{
     import_obj, import_obj_sections, inspect_obj_compatibility, inspect_obj_dependencies,
 };
-pub use ogg::{decode_ogg, import_audio, import_ogg};
+pub use ogg::{decode_ogg, import_audio, import_ogg, VorbisStream};
 pub use paged_catalog::PagedContentCatalog;
 pub use project::{
     scan_asset_folder, scan_content_folder, ContentAsset, ContentCatalog, ContentFolderScan,
@@ -181,7 +181,8 @@ pub use registry::{
 };
 pub use rig::{import_gltf_rig, ImportedRig};
 pub use scene_audio::{
-    copy_scene_audio_streams, open_scene_audio_stream, stage_scene_audio_stream,
+    copy_scene_audio_streams, open_audio_stream, open_scene_audio_stream, stage_scene_audio_stream,
+    SceneAudioSource,
 };
 pub use sections::{
     import_gltf_sections, import_gltf_sections_snapshot, import_model_sections,

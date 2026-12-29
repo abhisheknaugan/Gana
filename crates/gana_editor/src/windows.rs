@@ -23,16 +23,9 @@ mod detached;
 use gana_win32::mouse_look;
 
 fn preview_audio(path: &std::path::Path) -> Result<audio_output::AudioPreview, String> {
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
-    {
-        let source = gana_assets::WavStream::open(path)?;
-        let stream = gana_runtime::AudioStream::new(source, 4096, 4)?;
-        audio_output::AudioPreview::play_stream(stream, Default::default())
-    } else {
-        gana_assets::import_audio(path).and_then(audio_output::AudioPreview::play)
-    }
+    let source = gana_assets::open_audio_stream(path)?;
+    let stream = gana_runtime::AudioStream::new(source, 4096, 4)?;
+    audio_output::AudioPreview::play_stream(stream, Default::default())
 }
 
 const PANEL_SYNC: u32 = 0x8002;

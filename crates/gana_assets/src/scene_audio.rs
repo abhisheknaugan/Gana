@@ -1,5 +1,5 @@
 //! Portable, independently stored scene audio products.
-use crate::WavStream;
+use crate::{VorbisStream, WavStream};
 use gana_core::{AudioStreamReference, PcmSource, Scene};
 use std::{
     io::{Read, Write},
@@ -18,11 +18,59 @@ fn source_path(reference: &AudioStreamReference, roots: &[&Path]) -> Result<Path
         .ok_or_else(|| format!("Missing audio stream {}", reference.path))
 }
 
+/// A file-backed audio source used by scene playback and editor previews.
+pub enum SceneAudioSource {
+    Wav(WavStream<std::fs::File>),
+    Vorbis(Box<VorbisStream<std::fs::File>>),
+}
+
+impl PcmSource for SceneAudioSource {
+    fn sample_rate(&self) -> u32 {
+        match self {
+            Self::Wav(s) => s.sample_rate(),
+            Self::Vorbis(s) => s.sample_rate(),
+        }
+    }
+    fn channels(&self) -> usize {
+        match self {
+            Self::Wav(s) => s.channels(),
+            Self::Vorbis(s) => s.channels(),
+        }
+    }
+    fn frames(&self) -> u64 {
+        match self {
+            Self::Wav(s) => s.frames(),
+            Self::Vorbis(s) => s.frames(),
+        }
+    }
+    fn read_frames(&mut self, frame: u64, output: &mut [f32]) -> Result<usize, String> {
+        match self {
+            Self::Wav(s) => s.read_frames(frame, output),
+            Self::Vorbis(s) => s.read_frames(frame, output),
+        }
+    }
+}
+
+pub fn open_audio_stream(path: &Path) -> Result<SceneAudioSource, String> {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("wav") => WavStream::open(path).map(SceneAudioSource::Wav),
+        Some("ogg" | "oga") => VorbisStream::open(path)
+            .map(Box::new)
+            .map(SceneAudioSource::Vorbis),
+        _ => Err("Supported audio formats are WAV and Ogg Vorbis".into()),
+    }
+}
+
 pub fn open_scene_audio_stream(
     reference: &AudioStreamReference,
     roots: &[&Path],
-) -> Result<WavStream<std::fs::File>, String> {
-    let stream = WavStream::open(&source_path(reference, roots)?)?;
+) -> Result<SceneAudioSource, String> {
+    let stream = open_audio_stream(&source_path(reference, roots)?)?;
     if stream.sample_rate() != reference.sample_rate
         || stream.channels() != usize::from(reference.channels)
         || stream.frames() != reference.frames
@@ -126,12 +174,12 @@ pub fn copy_scene_audio_streams(
     Ok(())
 }
 
-/// Import a WAV into a saved project's audio folder without decoding its samples.
+/// Import audio into a saved project's audio folder without decoding its samples.
 pub fn stage_scene_audio_stream(
     source: &Path,
     root: &Path,
 ) -> Result<AudioStreamReference, String> {
-    let stream = WavStream::open(source)?;
+    let stream = open_audio_stream(source)?;
     if let (Ok(root_path), Ok(source_path)) = (root.canonicalize(), source.canonicalize()) {
         if let Ok(relative) = source_path.strip_prefix(root_path) {
             let parts: Option<Vec<_>> = relative
@@ -158,8 +206,13 @@ pub fn stage_scene_audio_stream(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
+    let extension = source
+        .extension()
+        .and_then(|s| s.to_str())
+        .ok_or("Missing audio extension")?
+        .to_ascii_lowercase();
     let reference = AudioStreamReference {
-        path: format!("audio/stream-{}-{nonce}.wav", std::process::id()),
+        path: format!("audio/stream-{}-{nonce}.{extension}", std::process::id()),
         sample_rate: stream.sample_rate(),
         channels: stream.channels() as u16,
         frames: stream.frames(),
@@ -190,6 +243,49 @@ pub fn stage_scene_audio_stream(
 mod tests {
     use super::*;
     use gana_core::{AudioClip, AudioEmitter, SceneAudioClip, SceneObject};
+
+    #[test]
+    fn compressed_stream_survives_bundle_and_source_removal() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-ogg-assets-{}-{nonce}", std::process::id()));
+        let project = root.join("project");
+        let bundle = root.join("bundle");
+        std::fs::create_dir_all(&project).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/audio-stream-test.ogg");
+        let reference = stage_scene_audio_stream(&source, &project).unwrap();
+        assert!(reference.path.ends_with(".ogg"));
+        assert_eq!(
+            stage_scene_audio_stream(&project.join(&reference.path), &project).unwrap(),
+            reference
+        );
+        let mut scene = Scene::default();
+        scene.audio_clips.push(SceneAudioClip {
+            id: 1,
+            clip: AudioClip::from_stream(reference.clone()).unwrap(),
+        });
+        crate::save_bundle_with_virtual_textures(&bundle, &scene, &[&project]).unwrap();
+        std::fs::remove_dir_all(&project).unwrap();
+        let restored = gana_core::scene_io::load_bundle(&bundle).unwrap();
+        assert_eq!(restored.audio_clips, scene.audio_clips);
+        let mut stream = open_scene_audio_stream(&reference, &[&bundle]).unwrap();
+        let decoded = crate::decode_ogg(&std::fs::read(source).unwrap()).unwrap();
+        let mut samples = [0.; 512];
+        let count = stream.read_frames(400_000, &mut samples).unwrap();
+        assert_eq!(
+            &samples[..count * 2],
+            &decoded.samples()[800_000..800_000 + count * 2]
+        );
+        let mut wrong = reference;
+        wrong.sample_rate += 1;
+        assert!(open_scene_audio_stream(&wrong, &[&bundle]).is_err());
+        drop(stream);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn stage_copy_reopen_and_reject_conflicts() {

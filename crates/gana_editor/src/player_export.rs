@@ -407,6 +407,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exported_vorbis_stream_survives_project_removal() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("gana-export-vorbis-{}-{nonce}", std::process::id()));
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/assets/audio-stream-test.ogg");
+        let reference = gana_assets::stage_scene_audio_stream(&source, &project).unwrap();
+        let mut scene = package_smoke_scene().unwrap();
+        scene.audio_clips.push(gana_core::SceneAudioClip {
+            id: 10,
+            clip: gana_core::AudioClip::from_stream(reference.clone()).unwrap(),
+        });
+        scene.audio_emitters.push(gana_core::AudioEmitter {
+            object: 1,
+            clip: 10,
+            ..Default::default()
+        });
+        let exe = root.join("player.exe");
+        std::fs::write(&exe, b"test").unwrap();
+        let game = export_with_resources(&root, &exe, &scene, &[], None, &[&project]).unwrap();
+        std::fs::remove_dir_all(&project).unwrap();
+        let restored = scene_io::load_scene(&game.join("assets/main.gana-scene")).unwrap();
+        assert_eq!(restored.audio_clips, scene.audio_clips);
+        let mut stream =
+            gana_assets::open_scene_audio_stream(&reference, &[&game.join("assets")]).unwrap();
+        use gana_core::PcmSource;
+        let mut samples = [0.; 256];
+        assert_eq!(stream.read_frames(400_000, &mut samples).unwrap(), 128);
+        assert!(samples.iter().any(|v| v.abs() > 0.01));
+        drop(stream);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn exported_stream_is_independent_of_project_source() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
