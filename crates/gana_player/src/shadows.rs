@@ -160,6 +160,7 @@ fn dirty_shadow_tiles(
 }
 
 pub struct PlayerShadows {
+    light_frame: gana_core::DirectionalLightFrame,
     api: GlShadowApi,
     textures: GlTextureApi,
     buffers: GlInstanceApi,
@@ -246,6 +247,7 @@ impl PlayerShadows {
             unsafe { GlSceneRenderer::new(buffers, draws, 128 * 1024 * 1024, 64 * 1024 * 1024)? };
         scene.set_mesh_retention(gana_runtime::GlSceneMeshRetention::VisibleBatches);
         Ok(Self {
+            light_frame: Default::default(),
             api,
             textures,
             buffers,
@@ -323,10 +325,22 @@ impl PlayerShadows {
             [stable_shadow_eye(frame.eye, resolution); 3]
         };
         let shadow = if target.is_cascaded() {
-            DirectionalShadow::camera_cascaded_at(eyes, lighting.direction, resolution)?
+            DirectionalShadow::camera_cascaded_at_with_frame(
+                eyes,
+                lighting.direction,
+                resolution,
+                &mut self.light_frame,
+            )?
         } else {
             let center = std::array::from_fn(|i| eyes[0][i] + camera.forward()[i] * 20.);
-            DirectionalShadow::camera_local(center, lighting.direction, 80., 200., resolution)?
+            DirectionalShadow::camera_local_with_frame(
+                center,
+                lighting.direction,
+                80.,
+                200.,
+                resolution,
+                &mut self.light_frame,
+            )?
         };
         let mut view = camera.terrain_view(110., 2., 16, 65536)?;
         let keys: [ShadowViewKey; 3] = std::array::from_fn(|tile| ShadowViewKey {

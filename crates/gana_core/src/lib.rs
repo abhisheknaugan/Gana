@@ -66,7 +66,7 @@ pub use depth_pyramid::{DepthPyramid, ScreenBounds};
 pub use facial_expression::FacialExpression;
 pub use hierarchy::{WorldTransformCache, WorldTransformUpdate};
 pub use joint_offsets::JointRotationOffsets;
-pub use light_basis::directional_light_basis;
+pub use light_basis::{directional_light_basis, DirectionalLightFrame};
 pub use light_probes::{LightProbe, ProbeGrid};
 pub use lighting::{
     Antialiasing, EnvironmentLighting, FogSettings, PointLight, PostProcessing, RenderQuality,

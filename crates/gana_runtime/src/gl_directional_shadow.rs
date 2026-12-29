@@ -54,6 +54,33 @@ impl DirectionalShadow {
         depth: f32,
         resolution: u32,
     ) -> Result<Self, String> {
+        let axes = gana_core::directional_light_basis(direction)
+            .ok_or("Invalid shadow light direction")?;
+        Self::camera_local_axes(center, axes, radius, depth, resolution)
+    }
+
+    /// Use a persistent frame for an animated directional light.
+    pub fn camera_local_with_frame(
+        center: [f32; 3],
+        direction: [f32; 3],
+        radius: f32,
+        depth: f32,
+        resolution: u32,
+        frame: &mut gana_core::DirectionalLightFrame,
+    ) -> Result<Self, String> {
+        let axes = frame
+            .update(direction)
+            .ok_or("Invalid shadow light direction")?;
+        Self::camera_local_axes(center, axes, radius, depth, resolution)
+    }
+
+    fn camera_local_axes(
+        center: [f32; 3],
+        axes: [[f32; 3]; 3],
+        radius: f32,
+        depth: f32,
+        resolution: u32,
+    ) -> Result<Self, String> {
         if !center.iter().all(|v| v.is_finite())
             || !radius.is_finite()
             || !depth.is_finite()
@@ -63,8 +90,6 @@ impl DirectionalShadow {
         {
             return Err("Invalid directional shadow bounds".into());
         }
-        let axes = gana_core::directional_light_basis(direction)
-            .ok_or("Invalid shadow light direction")?;
         let scales = [radius, radius, depth];
         let texel = 2. * radius / resolution as f32;
         let rows: [[f32; 4]; 3] = std::array::from_fn(|i| {
@@ -111,12 +136,35 @@ impl DirectionalShadow {
         direction: [f32; 3],
         resolution: u32,
     ) -> Result<Self, String> {
+        let axes = gana_core::directional_light_basis(direction)
+            .ok_or("Invalid shadow light direction")?;
+        Self::camera_cascaded_axes(centers, axes, resolution)
+    }
+
+    /// Keep all cascades in the same transported frame.
+    pub fn camera_cascaded_at_with_frame(
+        centers: [[f32; 3]; 3],
+        direction: [f32; 3],
+        resolution: u32,
+        frame: &mut gana_core::DirectionalLightFrame,
+    ) -> Result<Self, String> {
+        let axes = frame
+            .update(direction)
+            .ok_or("Invalid shadow light direction")?;
+        Self::camera_cascaded_axes(centers, axes, resolution)
+    }
+
+    fn camera_cascaded_axes(
+        centers: [[f32; 3]; 3],
+        axes: [[f32; 3]; 3],
+        resolution: u32,
+    ) -> Result<Self, String> {
         let splits = DIRECTIONAL_SHADOW_SPLITS;
         let mut clips = [[0.; 16]; 3];
         for (i, split) in splits.into_iter().enumerate() {
-            clips[i] = Self::camera_local(
+            clips[i] = Self::camera_local_axes(
                 centers[i],
-                direction,
+                axes,
                 split * 1.2,
                 (split * 2.).max(200.),
                 resolution,
@@ -383,6 +431,36 @@ impl Drop for GlDirectionalShadow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animated_cascades_share_a_continuous_frame_at_the_pole() {
+        let mut frame = gana_core::DirectionalLightFrame::default();
+        let mut previous: Option<[f32; 16]> = None;
+        for step in -100..=100 {
+            let angle = step as f32 * 0.0001;
+            let shadow = DirectionalShadow::camera_cascaded_at_with_frame(
+                [[0.; 3]; 3],
+                [angle.sin(), 0., angle.cos()],
+                1024,
+                &mut frame,
+            )
+            .unwrap();
+            let clips = shadow.cascades.unwrap().clips;
+            for clip in clips {
+                let row = [clip[0], clip[4], clip[8]];
+                let length = dot(row, row).sqrt();
+                let reference = [clips[0][0], clips[0][4], clips[0][8]];
+                let reference_length = dot(reference, reference).sqrt();
+                assert!(dot(row, reference) / (length * reference_length) > 0.99999);
+            }
+            if let Some(prev) = previous {
+                let a = [prev[0], prev[4], prev[8]];
+                let b = [clips[0][0], clips[0][4], clips[0][8]];
+                assert!(dot(a, b) / (dot(a, a) * dot(b, b)).sqrt() > 0.99999);
+            }
+            previous = Some(clips[0]);
+        }
+    }
 
     #[test]
     fn projection_is_stable_within_a_texel_and_faces_the_light() {

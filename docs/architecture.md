@@ -3898,3 +3898,10 @@ available memory and a reserved headroom. It reduces budgets immediately and
 recovers in delayed steps. Resident byte ledgers update on installation, edits
 and eviction, keeping budget reads constant time. The governor does not account
 for GPU or transient allocations. See the [streaming evidence](engineering-evidence/observer-streaming.md).
+
+Directional shadow projections retain a transported light frame in the editor
+and player. Animated light directions cross reference poles without abruptly
+rotating the shadow grid. All cascades share the same frame. Static projection
+helpers remain available for callers without animation state. Abrupt opposite
+directions preserve the previous roll where possible. Invalid directions leave
+the frame unchanged. Shadow cache keys include the transported axes.

@@ -32,6 +32,7 @@ struct Map {
     bias_scale: f32,
 }
 thread_local! {
+    static LIGHT_FRAME: RefCell<gana_core::DirectionalLightFrame> = RefCell::new(Default::default());
     static MAPS: RefCell<Option<Vec<Map>>> = const { RefCell::new(None) };
     static FAILED_SIZE: Cell<Option<i32>> = const { Cell::new(None) };
     static STATS: Cell<Stats> = const { Cell::new(Stats { input_hits: 0, fits: 0, rebuilds: 0 }) };
@@ -145,8 +146,12 @@ fn projected_bounds(transform: Affine, [lo, hi]: [[f32; 3]; 2], axes: [V3; 3]) -
 
 type Caster = ([[f32; 3]; 2], Affine);
 
-fn fit(scene: &Scene, transforms: &[Affine], vegetation: &[Caster]) -> Option<[f32; 16]> {
-    let axes = light_axes(V3::from(scene.lighting.direction))?;
+fn fit_with_axes(
+    scene: &Scene,
+    transforms: &[Affine],
+    vegetation: &[Caster],
+    axes: [V3; 3],
+) -> Option<[f32; 16]> {
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     let assets: HashMap<_, _> = scene.assets.iter().map(|a| (a.id, a)).collect();
@@ -229,21 +234,28 @@ pub struct Binding {
     pub count: i32,
 }
 
+#[cfg(test)]
 fn light_axes(direction: V3) -> Option<[V3; 3]> {
     gana_core::directional_light_basis(direction.array()).map(|axes| axes.map(V3::from))
 }
 
-fn cascade_clip(
+#[derive(Clone, Copy)]
+struct CascadeView {
+    camera: Camera,
+    aspect: f32,
+}
+
+fn cascade_clip_with_axes(
     scene: &Scene,
     transforms: &[Affine],
     vegetation: &[Caster],
-    camera: Camera,
-    aspect: f32,
+    view: CascadeView,
     range: [f32; 2],
     size: i32,
+    axes: [V3; 3],
 ) -> Option<[f32; 16]> {
+    let CascadeView { camera, aspect } = view;
     let [near, far] = range;
-    let axes = light_axes(V3::from(scene.lighting.direction))?;
     if !aspect.is_finite() || aspect <= 0. || size <= 0 || far <= near {
         return None;
     }
@@ -326,6 +338,37 @@ fn cascade_clip(
     matrix.iter().all(|v| v.is_finite()).then_some(matrix)
 }
 
+#[cfg(test)]
+fn fit(scene: &Scene, transforms: &[Affine], vegetation: &[Caster]) -> Option<[f32; 16]> {
+    fit_with_axes(
+        scene,
+        transforms,
+        vegetation,
+        light_axes(V3::from(scene.lighting.direction))?,
+    )
+}
+
+#[cfg(test)]
+fn cascade_clip(
+    scene: &Scene,
+    transforms: &[Affine],
+    vegetation: &[Caster],
+    camera: Camera,
+    aspect: f32,
+    range: [f32; 2],
+    size: i32,
+) -> Option<[f32; 16]> {
+    cascade_clip_with_axes(
+        scene,
+        transforms,
+        vegetation,
+        CascadeView { camera, aspect },
+        range,
+        size,
+        light_axes(V3::from(scene.lighting.direction))?,
+    )
+}
+
 /// Normalized depth change for one light-space texel.
 fn depth_per_texel(clip: [f32; 16], size: i32) -> f32 {
     let row_length = |row: usize| V3(clip[row], clip[4 + row], clip[8 + row]).length();
@@ -381,9 +424,15 @@ pub fn update(
             *state = Some(maps);
         }
         let maps = state.as_mut().unwrap();
+        let Some(axes) = LIGHT_FRAME.with(|frame| frame.borrow_mut().update(scene.lighting.direction)) else {
+            for map in maps { map.key = None; map.input_key = None; }
+            return;
+        };
+        let axes = axes.map(V3::from);
         let mut hash = DefaultHasher::new();
         visibility_key.hash(&mut hash);
         for v in scene.lighting.direction { v.to_bits().hash(&mut hash); }
+        for v in axes.into_iter().flat_map(V3::array) { v.to_bits().hash(&mut hash); }
         for (object, transform) in scene.objects.iter().zip(transforms) {
             object.mesh.hash(&mut hash);
             object.material.map(|m| m.base_color[3].to_bits()).hash(&mut hash);
@@ -411,9 +460,9 @@ pub fn update(
             let near = if index == 0 { Frustum::NEAR } else { SPLITS[index - 1] * 0.9 };
             record(|s| s.fits += 1);
             let clip = if count == 1 {
-                fit(scene, transforms, vegetation)
+                fit_with_axes(scene, transforms, vegetation, axes)
             } else {
-                cascade_clip(scene, transforms, vegetation, camera, aspect, [near, SPLITS[index]], size)
+                cascade_clip_with_axes(scene, transforms, vegetation, CascadeView { camera, aspect }, [near, SPLITS[index]], size, axes)
             };
             let Some(clip) = clip else {
                 map.key = None;
