@@ -9,7 +9,8 @@ in place.
 The first texture probes the current context. An unsupported enum disables
 further attempts for that device. Other GL errors are reported. The driver
 may clamp the request to its supported maximum. Shadow maps, virtual texture
-atlases, render targets and UI glyph textures retain their existing filters.
+atlases use explicit cross-page filtering instead. Render targets and UI glyph
+textures retain their existing filters.
 See the [Khronos extension specification](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_filter_anisotropic.txt).
 
 ## Verification
@@ -24,3 +25,18 @@ The fixture uses a synthetic 64 by 64 stripe texture and an eight-to-one
 texture footprint. This result does not establish performance or quality on
 representative terrain, across motion, or for virtual textures. Measure those
 workloads before qualification under X02.
+
+## Virtual textures
+
+The shared material and directional depth shaders estimate the principal axes
+of the UV footprint and use up to four trilinear taps along its major axis.
+Each bilinear tap resolves its own page table entry, including across atlas
+slots and wrapped UV boundaries. The request planner uses the same fourfold
+footprint ratio for axis-aligned projected estimates and pads page bounds for
+the filter. Existing residency budgets still apply.
+
+The editor GPU smoke test includes a grazing stripe fixture with shuffled
+atlas pages. The fixture checks the sampled pixels against the expected
+stripes. It does not establish real-world performance or streaming quality.
+The planner estimates projected bounds and cannot recover per-fragment UV
+shear. Representative scenes and camera motion remain part of X02.

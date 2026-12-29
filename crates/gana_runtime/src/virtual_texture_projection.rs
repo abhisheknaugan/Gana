@@ -51,7 +51,7 @@ impl TopRequests {
     }
 }
 
-// Include a texel of padding for bilinear filtering and wrap across UV seams.
+// Cover the four-tap footprint and bilinear neighbors across wrapped UV seams.
 fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32, limit: usize) -> Option<Vec<u32>> {
     let count = dimension.div_ceil(tile);
     let span = max - min;
@@ -64,8 +64,8 @@ fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32, limit: usize) -> Op
     let tile = i64::from(tile);
     let mut pages = BTreeSet::new();
     for shift in [-1., 0., 1.] {
-        let lo = ((start + shift) * dimension as f64 - 1.).floor() as i64;
-        let hi = ((end + shift) * dimension as f64 + 1.).floor() as i64;
+        let lo = ((start + shift) * dimension as f64 - 3.).floor() as i64;
+        let hi = ((end + shift) * dimension as f64 + 3.).floor() as i64;
         let lo = lo.max(0);
         let hi = hi.min(dimension - 1);
         if lo <= hi {
@@ -81,8 +81,11 @@ fn axis_pages(min: f32, max: f32, dimension: u32, tile: u32, limit: usize) -> Op
 }
 
 fn requested_mip(info: VirtualTextureInfo, pixels: [f32; 2]) -> u8 {
-    let footprint =
-        (info.width as f32 / pixels[0].max(1.)).max(info.height as f32 / pixels[1].max(1.));
+    // Match the four-tap virtual sampler for axis-aligned projected footprints.
+    // The projection is conservative and cannot recover per-fragment UV shear.
+    let x = info.width as f32 / pixels[0].max(1.);
+    let y = info.height as f32 / pixels[1].max(1.);
+    let footprint = x.min(y).max(x.max(y) / 4.);
     footprint.max(1.).log2().floor().min(f32::from(info.root())) as u8
 }
 
@@ -381,7 +384,7 @@ mod tests {
 
     #[test]
     fn wrapped_bounds_include_filter_neighbors_and_non_power_of_two_edges() {
-        assert_eq!(axis_pages(0.98, 1.02, 100, 32, 4), Some(vec![0, 3]));
+        assert_eq!(axis_pages(0.98, 1.02, 100, 32, 4), Some(vec![0, 2, 3]));
         assert_eq!(axis_pages(-2., 0., 100, 32, 4), Some(vec![0, 1, 2, 3]));
         assert_eq!(axis_pages(0.4, 0.41, 100, 32, 4), Some(vec![1]));
         assert_eq!(axis_pages(-2., 0., 1 << 20, 4, 16), None);
@@ -397,6 +400,8 @@ mod tests {
         };
         assert_eq!(requested_mip(info, [4096., 2048.]), 0);
         assert_eq!(requested_mip(info, [1024., 512.]), 2);
+        assert_eq!(requested_mip(info, [4096., 512.]), 0);
+        assert_eq!(requested_mip(info, [4096., 128.]), 2);
         assert_eq!(requested_mip(info, [1., 1.]), 4);
     }
 

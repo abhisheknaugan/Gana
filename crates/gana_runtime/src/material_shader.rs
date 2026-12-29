@@ -71,6 +71,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             body(depth).lines().collect::<Vec<_>>()
         );
+        assert_eq!(
+            body(depth).lines().collect::<Vec<_>>(),
+            include_str!("../shaders/virtual_sampling.glsl")
+                .split_once("// Resolve each bilinear tap independently so filtering crosses page boundaries.")
+                .unwrap()
+                .1
+                .trim()
+                .lines()
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

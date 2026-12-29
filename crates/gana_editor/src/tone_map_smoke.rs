@@ -2536,6 +2536,168 @@ unsafe fn anisotropy_smoke(target: &mut GlHdrTarget, api: GlMaterialApi) -> Resu
     result
 }
 
+/// Read back a grazing virtual texture with deliberately shuffled atlas pages.
+unsafe fn virtual_anisotropy_smoke(
+    target: &mut GlHdrTarget,
+    api: GlMaterialApi,
+) -> Result<(), String> {
+    use crate::native::*;
+    #[link(name = "opengl32")]
+    unsafe extern "system" {
+        fn glGenTextures(count: i32, names: *mut u32);
+        fn glDeleteTextures(count: i32, names: *const u32);
+        fn glTexImage2D(
+            target: u32,
+            level: i32,
+            internal: i32,
+            width: i32,
+            height: i32,
+            border: i32,
+            format: u32,
+            kind: u32,
+            pixels: *const c_void,
+        );
+        fn glTexParameteri(target: u32, name: u32, value: i32);
+        fn glGetIntegerv(name: u32, value: *mut i32);
+    }
+    let active: unsafe extern "system" fn(u32) =
+        gl!("glActiveTexture", unsafe extern "system" fn(u32));
+    let vertex = "#version 330 compatibility\nvoid main() { gl_Position = gl_Vertex; gl_TexCoord[0] = gl_MultiTexCoord0; }";
+    let fragment = format!(
+        "#version 330 compatibility\nuniform sampler2D atlas;\nuniform sampler2D pages;\n{}\nvoid main() {{ gl_FragColor = virtual_sample(gl_TexCoord[0].xy, atlas, pages, vec3(64,64,32), vec3(0,2,0)); }}",
+        include_str!("../../gana_runtime/shaders/virtual_sampling.glsl")
+    );
+    let sources = [vertex, fragment.as_str()];
+    let mut shaders = [0; 2];
+    let mut compiled = true;
+    for (i, source) in sources.into_iter().enumerate() {
+        let source = std::ffi::CString::new(source).map_err(|e| e.to_string())?;
+        let ptr = source.as_ptr().cast::<u8>();
+        let mut status = 0;
+        unsafe {
+            shaders[i] = (api.create_shader)([0x8b31, 0x8b30][i]);
+            (api.shader_source)(shaders[i], 1, &ptr, std::ptr::null());
+            (api.compile_shader)(shaders[i]);
+            (api.shader_iv)(shaders[i], 0x8b81, &mut status);
+        }
+        compiled &= status != 0;
+    }
+    let program = unsafe { (api.create_program)() };
+    let mut linked = 0;
+    unsafe {
+        for shader in shaders {
+            (api.attach_shader)(program, shader);
+        }
+        (api.link_program)(program);
+        (api.program_iv)(program, 0x8b82, &mut linked);
+        for shader in shaders {
+            (api.delete_shader)(shader);
+        }
+    }
+    if !compiled || linked == 0 {
+        unsafe { (api.delete_program)(program) };
+        return Err("Virtual anisotropy shader failed to compile or link".into());
+    }
+    let mut names = [0; 2];
+    let mut old_active = 0;
+    let mut old_bindings = [0; 2];
+    unsafe {
+        glGetIntegerv(0x84e0, &mut old_active);
+        for (unit, binding) in old_bindings.iter_mut().enumerate() {
+            active(0x84c0 + unit as u32);
+            glGetIntegerv(0x8069, binding);
+        }
+        glGenTextures(2, names.as_mut_ptr());
+    }
+    let result = (|| {
+        // Reverse the page order to ensure neighboring virtual texels can
+        // reside in unrelated atlas slots.
+        let mut atlas = vec![0u8; 64 * 64 * 4];
+        let mut table = Vec::new();
+        for py in 0..2usize {
+            for px in 0..2usize {
+                let slot = 3 - (py * 2 + px);
+                table.extend_from_slice(&[slot as u8, 0, 0, 255]);
+                for y in 0..32 {
+                    for x in 0..32 {
+                        let value = if ((py * 32 + y) / 2) % 2 == 0 { 255 } else { 0 };
+                        let index = ((slot / 2 * 32 + y) * 64 + slot % 2 * 32 + x) * 4;
+                        atlas[index..index + 4].copy_from_slice(&[value, value, value, 255]);
+                    }
+                }
+            }
+        }
+        target.resize(64, 64)?;
+        unsafe {
+            for (unit, (size, data)) in [(64, &atlas), (2, &table)].into_iter().enumerate() {
+                active(0x84c0 + unit as u32);
+                glBindTexture(0x0de1, names[unit]);
+                glTexImage2D(
+                    0x0de1,
+                    0,
+                    0x8058,
+                    size,
+                    size,
+                    0,
+                    0x1908,
+                    0x1401,
+                    data.as_ptr().cast(),
+                );
+                glTexParameteri(0x0de1, 0x2801, 0x2600);
+                glTexParameteri(0x0de1, 0x2800, 0x2600);
+            }
+            (api.use_program)(program);
+            (api.uniform_1i)((api.uniform_location)(program, c"atlas".as_ptr().cast()), 0);
+            (api.uniform_1i)((api.uniform_location)(program, c"pages".as_ptr().cast()), 1);
+            glDisable(0x0b71);
+            glDisable(0x0be2);
+            glDisable(0x0b44);
+            glDisable(0x0c11);
+        }
+        target.begin()?;
+        let mut pixels = [0f32; 64 * 64 * 4];
+        unsafe {
+            glBegin(0x0007);
+            for (x, y, u, v) in [
+                (-1., -1., 0.0078125, 0.),
+                (1., -1., 8.0078125, 0.),
+                (1., 1., 8.0078125, 1.),
+                (-1., 1., 0.0078125, 1.),
+            ] {
+                glTexCoord2f(u, v);
+                glVertex3f(x, y, 0.);
+            }
+            glEnd();
+            glReadPixels(0, 0, 64, 64, 0x1908, 0x1406, pixels.as_mut_ptr().cast());
+        }
+        target.end([64, 64])?;
+        let error: f32 = (0..64 * 64)
+            .map(|i| {
+                let expected = if (i / 64 / 2) % 2 == 0 { 1. } else { 0. };
+                (pixels[i * 4] - expected).abs()
+            })
+            .sum::<f32>()
+            / (64 * 64) as f32;
+        if !error.is_finite() || error > 0.05 || unsafe { glGetError() } != 0 {
+            return Err(format!("Virtual grazing texture readback error {error}"));
+        }
+        println!("Virtual grazing texture shuffled-page mean error: {error}");
+        Ok(())
+    })();
+    unsafe {
+        (api.use_program)(0);
+        (api.delete_program)(program);
+        for (unit, binding) in old_bindings.into_iter().enumerate() {
+            active(0x84c0 + unit as u32);
+            glBindTexture(0x0de1, binding as u32);
+        }
+        active(old_active as u32);
+        glDeleteTextures(2, names.as_ptr());
+        glEnable(0x0b71);
+    }
+    result
+}
+
 /// Exercise the editor's ordinary and instanced alpha-tested shadow draws.
 unsafe fn editor_shadow_cutout_smoke(
     target: &mut GlHdrTarget,
@@ -3312,6 +3474,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     unsafe { editor_shadow_cutout_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     unsafe { anisotropy_smoke(&mut target, material_api)? };
+    unsafe { virtual_anisotropy_smoke(&mut target, material_api)? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
         "Runtime GPU tone-map timing -- 24 draws, minimum {:.1} us, median {:.1} us",

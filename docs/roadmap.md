@@ -1,5 +1,10 @@
 # Development roadmap
 
+Virtual material textures now use bounded four-tap anisotropic filtering.
+The page planner accounts for grazing footprints and filter neighbors.
+The [sampling evidence](engineering-evidence/texture-anisotropy.md) records
+the GPU fixture and remaining scene qualification.
+
 Material textures now request hardware anisotropy in the editor and runtime.
 The [GPU sampling evidence](engineering-evidence/texture-anisotropy.md) covers
 the supported path and the remaining qualification work.
