@@ -26,6 +26,7 @@ pub struct TerrainSurfaceBake {
     last_paint_color: Option<([u8; 4], [u8; 4])>,
     layer_color: Option<layers::LayerColorBake>,
     map_bake: Option<maps::MapBake>,
+    weight_sampler: Option<layers::WeightSampler>,
 }
 
 fn paint_color(pixel: [u8; 4]) -> [u8; 4] {
@@ -77,6 +78,7 @@ impl TerrainSurfaceBake {
         if !stages.is_empty() {
             stages.push_back(Stage::Weights);
         }
+        let (width, depth, _) = field.dimensions();
         Self {
             field: field.clone(),
             stages,
@@ -89,6 +91,9 @@ impl TerrainSurfaceBake {
             last_paint_color: None,
             layer_color: None,
             map_bake: None,
+            weight_sampler: field
+                .has_layer_maps()
+                .then(|| layers::WeightSampler::new(width, depth)),
         }
     }
 
@@ -142,16 +147,17 @@ impl TerrainSurfaceBake {
                 .unwrap()
                 .append_with(|pixels| -> Result<(), String> {
                     match stage {
-                        Stage::LayerColor => self
-                            .layer_color
-                            .as_ref()
-                            .unwrap()
-                            .bake_rows(weights, width, height, rows, pixels),
+                        Stage::LayerColor => self.layer_color.as_ref().unwrap().bake_rows(
+                            weights,
+                            self.weight_sampler.as_ref().unwrap(),
+                            rows,
+                            pixels,
+                        ),
                         Stage::Normal | Stage::Roughness => {
                             let normal = matches!(stage, Stage::Normal);
                             self.map_bake.as_ref().unwrap().bake_rows(
                                 weights,
-                                (width, height),
+                                self.weight_sampler.as_ref().unwrap(),
                                 normal,
                                 rows,
                                 pixels,

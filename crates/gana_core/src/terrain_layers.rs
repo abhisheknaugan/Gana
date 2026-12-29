@@ -151,6 +151,70 @@ fn sample_axis(size: u32, tiles: u8) -> Vec<SampleAxis> {
         .collect()
 }
 
+/// Grid coordinates for interpolating paint weights into a preview texture.
+pub(super) struct WeightSampler {
+    width: usize,
+    x: Vec<(usize, f32)>,
+    z: Vec<(usize, f32)>,
+}
+
+impl WeightSampler {
+    pub(super) fn new(width: usize, depth: usize) -> Self {
+        let axis = |size: usize| {
+            (0..PREVIEW_SIDE)
+                .map(|i| {
+                    let u = i as f32 / (PREVIEW_SIDE - 1) as f32;
+                    let grid = u * (size - 1) as f32;
+                    let index = (grid as usize).min(size - 2);
+                    (index, grid - index as f32)
+                })
+                .collect()
+        };
+        Self {
+            width,
+            x: axis(width),
+            z: axis(depth),
+        }
+    }
+
+    pub(super) fn sample(&self, weights: Option<&[[u8; 4]]>, x: usize, z: usize) -> [f32; 4] {
+        let (ix, tx) = self.x[x];
+        let (iz, tz) = self.z[z];
+        let corner =
+            |dx: usize, dz: usize| super::terrain_weight(weights, (iz + dz) * self.width + ix + dx);
+        let (a, b, c, d) = (corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1));
+        std::array::from_fn(|layer| {
+            let decode = |v: u8| f32::from(v) / 255.;
+            (decode(a[layer]) * (1. - tx) + decode(b[layer]) * tx) * (1. - tz)
+                + (decode(c[layer]) * (1. - tx) + decode(d[layer]) * tx) * tz
+        })
+    }
+}
+
+#[cfg(test)]
+pub(super) fn reference_weights(
+    weights: Option<&[[u8; 4]]>,
+    (width, depth): (usize, usize),
+    x: usize,
+    z: usize,
+) -> [f32; 4] {
+    let u = x as f32 / (PREVIEW_SIDE - 1) as f32;
+    let v = z as f32 / (PREVIEW_SIDE - 1) as f32;
+    let gx = u * (width - 1) as f32;
+    let gz = v * (depth - 1) as f32;
+    let ix = (gx as usize).min(width - 2);
+    let iz = (gz as usize).min(depth - 2);
+    let tx = gx - ix as f32;
+    let tz = gz - iz as f32;
+    std::array::from_fn(|layer| {
+        let weight = |dx: usize, dz: usize| {
+            f32::from(super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer]) / 255.
+        };
+        (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
+            + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz
+    })
+}
+
 pub(super) struct TextureSampler {
     texture: Arc<Texture>,
     x: Vec<SampleAxis>,
@@ -207,31 +271,16 @@ impl LayerColorBake {
     pub(super) fn bake_rows(
         &self,
         weights: Option<&[[u8; 4]]>,
-        width: usize,
-        depth: usize,
+        sampler: &WeightSampler,
         rows: std::ops::Range<usize>,
         pixels: &mut Vec<u8>,
     ) {
         let linear = linear_table();
         for z in rows {
             for x in 0..PREVIEW_SIDE {
-                let u = x as f32 / (PREVIEW_SIDE - 1) as f32;
-                let v = z as f32 / (PREVIEW_SIDE - 1) as f32;
-                let gx = u * (width - 1) as f32;
-                let gz = v * (depth - 1) as f32;
-                let ix = (gx as usize).min(width - 2);
-                let iz = (gz as usize).min(depth - 2);
-                let tx = gx - ix as f32;
-                let tz = gz - iz as f32;
+                let blends = sampler.sample(weights, x, z);
                 let mut color = [0.; 3];
-                for layer in 0..4 {
-                    let weight = |dx: usize, dz: usize| {
-                        f32::from(
-                            super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer],
-                        ) / 255.
-                    };
-                    let blend = (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
-                        + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz;
+                for (layer, blend) in blends.into_iter().enumerate() {
                     if blend == 0. {
                         continue;
                     }
@@ -319,6 +368,29 @@ fn bake_rows_reference(
 mod tests {
     use super::*;
 
+    #[test]
+    fn weight_sampler_matches_reference_bits() {
+        for (width, depth) in [(2, 2), (7, 5), (257, 129), (1025, 3)] {
+            let weights: Vec<_> = (0..width * depth)
+                .map(|i| {
+                    let a = (i % 256) as u8;
+                    [a, 255 - a, 0, 0]
+                })
+                .collect();
+            let sampler = WeightSampler::new(width, depth);
+            for source in [None, Some(weights.as_slice())] {
+                for z in (0..PREVIEW_SIDE).step_by(7) {
+                    for x in (0..PREVIEW_SIDE).step_by(5) {
+                        assert_eq!(
+                            sampler.sample(source, x, z).map(f32::to_bits),
+                            reference_weights(source, (width, depth), x, z).map(f32::to_bits),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn test_layers() -> Layers {
         let sizes = [(3, 7), (1, 5), (8, 2)];
         let mut layers: Layers = Default::default();
@@ -347,12 +419,12 @@ mod tests {
                 &mut reference,
             );
             let sampler = LayerColorBake::new(&layers, tiles);
+            let weight_sampler = WeightSampler::new(7, 5);
             let mut actual = Vec::new();
             for start in (0..PREVIEW_SIDE).step_by(13) {
                 sampler.bake_rows(
                     Some(&weights),
-                    7,
-                    5,
+                    &weight_sampler,
                     start..(start + 13).min(PREVIEW_SIDE),
                     &mut actual,
                 );
@@ -381,8 +453,14 @@ mod tests {
         let full = start.elapsed();
         let start = Instant::now();
         let sampler = LayerColorBake::new(&layers, 4);
+        let weight_sampler = WeightSampler::new(64, 64);
         let mut actual = Vec::new();
-        sampler.bake_rows(Some(&weights), 64, 64, 0..PREVIEW_SIDE, &mut actual);
+        sampler.bake_rows(
+            Some(&weights),
+            &weight_sampler,
+            0..PREVIEW_SIDE,
+            &mut actual,
+        );
         let cached = start.elapsed();
         assert_eq!(actual, reference);
         eprintln!("256 by 256 layered color bake, debug assertions {}: reference {full:?}, cached including setup {cached:?}", cfg!(debug_assertions));

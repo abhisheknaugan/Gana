@@ -4017,3 +4017,10 @@ interpolation and normal normalization. Tests compare both outputs against
 direct sampling across incremental rows and multiple texture sizes and tiling
 values. A synthetic Windows release normal bake measured 14.45 ms for direct
 sampling and 4.27 ms with cached coordinates including setup.
+
+Layered color, normal and roughness bakes share precomputed heightfield grid
+coordinates for paint-weight interpolation. Each preview texel reads its four
+weight corners once. Tests compare interpolated float bits against the direct
+calculation and compare complete baked outputs. Synthetic Windows release
+tests measured 4.03 ms versus 2.15 ms for color and 17.06 ms versus 3.71 ms for
+normals, including sampler setup. Full editor stroke latency remains unmeasured.

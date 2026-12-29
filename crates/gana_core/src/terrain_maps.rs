@@ -41,20 +41,23 @@ impl MapBake {
     pub(super) fn bake_rows(
         &self,
         weights: Option<&[[u8; 4]]>,
-        dimensions: (usize, usize),
+        sampler: &super::layers::WeightSampler,
         normals: bool,
         rows: std::ops::Range<usize>,
         pixels: &mut Vec<u8>,
     ) {
-        bake_rows_with(weights, dimensions, normals, rows, pixels, |layer, x, z| {
-            self.maps[layer].as_ref().map(|map| map.sample_data(x, z))
-        });
+        bake_rows_with(
+            |x, z| sampler.sample(weights, x, z),
+            normals,
+            rows,
+            pixels,
+            |layer, x, z| self.maps[layer].as_ref().map(|map| map.sample_data(x, z)),
+        );
     }
 }
 
 fn bake_rows_with(
-    weights: Option<&[[u8; 4]]>,
-    (width, depth): (usize, usize),
+    blends: impl Fn(usize, usize) -> [f32; 4],
     normals: bool,
     rows: std::ops::Range<usize>,
     pixels: &mut Vec<u8>,
@@ -63,18 +66,9 @@ fn bake_rows_with(
     const SIDE: usize = super::layers::PREVIEW_SIDE;
     for z in rows {
         for x in 0..SIDE {
-            let (u, v) = (x as f32 / (SIDE - 1) as f32, z as f32 / (SIDE - 1) as f32);
-            let (gx, gz) = (u * (width - 1) as f32, v * (depth - 1) as f32);
-            let (ix, iz) = ((gx as usize).min(width - 2), (gz as usize).min(depth - 2));
-            let (tx, tz) = (gx - ix as f32, gz - iz as f32);
+            let blends = blends(x, z);
             let mut result = [0.; 3];
-            for layer in 0..4 {
-                let weight = |dx: usize, dz: usize| {
-                    f32::from(super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer])
-                        / 255.
-                };
-                let blend = (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
-                    + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz;
+            for (layer, blend) in blends.into_iter().enumerate() {
                 if blend == 0. {
                     continue;
                 }
@@ -127,8 +121,7 @@ mod tests {
         let start = Instant::now();
         let mut expected = Vec::new();
         bake_rows_with(
-            Some(&weights),
-            (64, 64),
+            |x, z| super::super::layers::reference_weights(Some(&weights), (64, 64), x, z),
             true,
             0..side,
             &mut expected,
@@ -147,7 +140,8 @@ mod tests {
         let start = Instant::now();
         let sampler = MapBake::new(&maps, 4);
         let mut actual = Vec::new();
-        sampler.bake_rows(Some(&weights), (64, 64), true, 0..side, &mut actual);
+        let weight_sampler = super::super::layers::WeightSampler::new(64, 64);
+        sampler.bake_rows(Some(&weights), &weight_sampler, true, 0..side, &mut actual);
         let cached = start.elapsed();
         assert_eq!(actual, expected);
         eprintln!("256 by 256 normal bake, debug assertions {}: reference {reference:?}, cached including setup {cached:?}", cfg!(debug_assertions));
@@ -167,8 +161,7 @@ mod tests {
             for normals in [false, true] {
                 let mut expected = Vec::new();
                 bake_rows_with(
-                    Some(&weights),
-                    (7, 5),
+                    |x, z| super::super::layers::reference_weights(Some(&weights), (7, 5), x, z),
                     normals,
                     0..super::super::layers::PREVIEW_SIDE,
                     &mut expected,
@@ -185,12 +178,13 @@ mod tests {
                     },
                 );
                 let sampler = MapBake::new(&maps, tiles);
+                let weight_sampler = super::super::layers::WeightSampler::new(7, 5);
                 let mut actual = Vec::new();
                 let side = super::super::layers::PREVIEW_SIDE;
                 for start in (0..side).step_by(17) {
                     sampler.bake_rows(
                         Some(&weights),
-                        (7, 5),
+                        &weight_sampler,
                         normals,
                         start..(start + 17).min(side),
                         &mut actual,
