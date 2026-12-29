@@ -114,18 +114,9 @@ fn srgb(linear: f32) -> u8 {
     value as u8
 }
 
-/// Append selected rows of a preview with repeating source images.
-pub(super) fn bake_rows(
-    layers: &Layers,
-    weights: Option<&[[u8; 4]]>,
-    width: usize,
-    depth: usize,
-    tiles: u8,
-    rows: std::ops::Range<usize>,
-    pixels: &mut Vec<u8>,
-) {
+fn linear_table() -> &'static [f32; 256] {
     static LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
-    let linear = LINEAR.get_or_init(|| {
+    LINEAR.get_or_init(|| {
         std::array::from_fn(|i| {
             let v = i as f32 / 255.;
             if v <= 0.04045 {
@@ -134,7 +125,130 @@ pub(super) fn bake_rows(
                 ((v + 0.055) / 1.055).powf(2.4)
             }
         })
-    });
+    })
+}
+
+#[derive(Clone, Copy)]
+struct SampleAxis {
+    low: usize,
+    high: usize,
+    fraction: f32,
+}
+
+fn sample_axis(size: u32, tiles: u8) -> Vec<SampleAxis> {
+    (0..PREVIEW_SIDE)
+        .map(|i| {
+            let u = i as f32 / (PREVIEW_SIDE - 1) as f32;
+            let coordinate = u * f32::from(tiles) * size as f32 - 0.5;
+            let floor = coordinate.floor();
+            let low = floor as isize;
+            SampleAxis {
+                low: low.rem_euclid(size as isize) as usize,
+                high: (low + 1).rem_euclid(size as isize) as usize,
+                fraction: coordinate - floor,
+            }
+        })
+        .collect()
+}
+
+struct ColorLayerSampler {
+    texture: Arc<Texture>,
+    x: Vec<SampleAxis>,
+    z: Vec<SampleAxis>,
+}
+
+impl ColorLayerSampler {
+    fn sample(&self, x: usize, z: usize, linear: &[f32; 256]) -> [f32; 3] {
+        let (x, z) = (self.x[x], self.z[z]);
+        let width = self.texture.width() as usize;
+        let texel = |px: usize, pz: usize, c: usize| {
+            linear[self.texture.pixels()[(pz * width + px) * 4 + c] as usize]
+        };
+        let (fx, fz) = (x.fraction, z.fraction);
+        std::array::from_fn(|c| {
+            (texel(x.low, z.low, c) * (1. - fx) + texel(x.high, z.low, c) * fx) * (1. - fz)
+                + (texel(x.low, z.high, c) * (1. - fx) + texel(x.high, z.high, c) * fx) * fz
+        })
+    }
+}
+
+/// Sampling coordinates are shared across all steps of a color bake.
+pub(super) struct LayerColorBake {
+    layers: [Option<ColorLayerSampler>; 4],
+}
+
+impl LayerColorBake {
+    pub(super) fn new(layers: &Layers, tiles: u8) -> Self {
+        Self {
+            layers: std::array::from_fn(|i| {
+                layers[i].as_ref().map(|texture| ColorLayerSampler {
+                    texture: texture.clone(),
+                    x: sample_axis(texture.width(), tiles),
+                    z: sample_axis(texture.height(), tiles),
+                })
+            }),
+        }
+    }
+
+    pub(super) fn bake_rows(
+        &self,
+        weights: Option<&[[u8; 4]]>,
+        width: usize,
+        depth: usize,
+        rows: std::ops::Range<usize>,
+        pixels: &mut Vec<u8>,
+    ) {
+        let linear = linear_table();
+        for z in rows {
+            for x in 0..PREVIEW_SIDE {
+                let u = x as f32 / (PREVIEW_SIDE - 1) as f32;
+                let v = z as f32 / (PREVIEW_SIDE - 1) as f32;
+                let gx = u * (width - 1) as f32;
+                let gz = v * (depth - 1) as f32;
+                let ix = (gx as usize).min(width - 2);
+                let iz = (gz as usize).min(depth - 2);
+                let tx = gx - ix as f32;
+                let tz = gz - iz as f32;
+                let mut color = [0.; 3];
+                for layer in 0..4 {
+                    let weight = |dx: usize, dz: usize| {
+                        f32::from(
+                            super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer],
+                        ) / 255.
+                    };
+                    let blend = (weight(0, 0) * (1. - tx) + weight(1, 0) * tx) * (1. - tz)
+                        + (weight(0, 1) * (1. - tx) + weight(1, 1) * tx) * tz;
+                    if blend == 0. {
+                        continue;
+                    }
+                    let sample = self.layers[layer]
+                        .as_ref()
+                        .map_or(TERRAIN_LAYER_COLORS[layer], |sampler| {
+                            sampler.sample(x, z, linear)
+                        });
+                    for c in 0..3 {
+                        color[c] += sample[c] * blend;
+                    }
+                }
+                pixels.extend(color.map(srgb));
+                pixels.push(255);
+            }
+        }
+    }
+}
+
+/// Original sampling path retained for equivalence tests and benchmarks.
+#[cfg(test)]
+fn bake_rows_reference(
+    layers: &Layers,
+    weights: Option<&[[u8; 4]]>,
+    width: usize,
+    depth: usize,
+    tiles: u8,
+    rows: std::ops::Range<usize>,
+    pixels: &mut Vec<u8>,
+) {
+    let linear = linear_table();
     for z in rows {
         for x in 0..PREVIEW_SIDE {
             let u = x as f32 / (PREVIEW_SIDE - 1) as f32;
@@ -190,6 +304,75 @@ pub(super) fn bake_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_layers() -> Layers {
+        let sizes = [(3, 7), (1, 5), (8, 2)];
+        let mut layers: Layers = Default::default();
+        for (i, (w, h)) in sizes.into_iter().enumerate() {
+            let pixels = (0..w * h * 4)
+                .map(|n| ((n * 37 + i as u32 * 17) % 256) as u8)
+                .collect();
+            layers[i] = Some(Arc::new(Texture::new(w, h, pixels).unwrap()));
+        }
+        layers
+    }
+
+    #[test]
+    fn cached_sampling_matches_reference_with_partial_rows() {
+        let layers = test_layers();
+        let weights: Vec<_> = (0..35).map(|i| [i * 3, 75, 75, 105 - i * 3]).collect();
+        for tiles in [1, 4, 16] {
+            let mut reference = Vec::new();
+            bake_rows_reference(
+                &layers,
+                Some(&weights),
+                7,
+                5,
+                tiles,
+                0..PREVIEW_SIDE,
+                &mut reference,
+            );
+            let sampler = LayerColorBake::new(&layers, tiles);
+            let mut actual = Vec::new();
+            for start in (0..PREVIEW_SIDE).step_by(13) {
+                sampler.bake_rows(
+                    Some(&weights),
+                    7,
+                    5,
+                    start..(start + 13).min(PREVIEW_SIDE),
+                    &mut actual,
+                );
+            }
+            assert_eq!(actual, reference);
+        }
+    }
+
+    #[test]
+    #[ignore = "manual textured terrain color bake timing"]
+    fn benchmark_cached_layer_sampling() {
+        use std::time::Instant;
+        let layers = test_layers();
+        let weights = vec![[80, 70, 65, 40]; 64 * 64];
+        let start = Instant::now();
+        let mut reference = Vec::new();
+        bake_rows_reference(
+            &layers,
+            Some(&weights),
+            64,
+            64,
+            4,
+            0..PREVIEW_SIDE,
+            &mut reference,
+        );
+        let full = start.elapsed();
+        let start = Instant::now();
+        let sampler = LayerColorBake::new(&layers, 4);
+        let mut actual = Vec::new();
+        sampler.bake_rows(Some(&weights), 64, 64, 0..PREVIEW_SIDE, &mut actual);
+        let cached = start.elapsed();
+        assert_eq!(actual, reference);
+        eprintln!("256 by 256 layered color bake, debug assertions {}: reference {full:?}, cached including setup {cached:?}", cfg!(debug_assertions));
+    }
 
     #[test]
     fn quantized_srgb_matches_reference_at_every_transition() {

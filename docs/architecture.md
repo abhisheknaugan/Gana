@@ -4002,3 +4002,11 @@ per process and preserves the conversion thresholds. Tests compare every
 output transition and 100,000 sampled float bit patterns. A synthetic Windows
 release test of 196,608 channels measured 1.58 ms for direct conversion and
 0.40 ms for lookup after initialization. This excludes sampling and blending.
+
+Layered terrain color baking precomputes wrapped sampling coordinates for each
+source image and retains them across incremental rows. Bilinear interpolation
+and color conversion retain their existing order. Tests compare complete output
+with the original sampler for different image dimensions and tiling values.
+A synthetic Windows release bake of 256 by 256 pixels measured 4.11 ms with
+per-pixel coordinate calculation and 2.81 ms with cached coordinates, including
+sampler setup. Normal and roughness baking retain their existing sampling path.

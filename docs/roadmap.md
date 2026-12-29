@@ -1505,3 +1505,4 @@ Terrain meshes now reuse their geometry hash during asset identification.
 Surface hashing and representative edit qualification remain open under T04.
 Untextured terrain paint baking now reuses repeated weight conversions.
 Textured terrain color baking uses a quantization table for sRGB conversion.
+Layered color baking also retains wrapped sampling coordinates across rows.

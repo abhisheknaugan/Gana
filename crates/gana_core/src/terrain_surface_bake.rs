@@ -24,6 +24,7 @@ pub struct TerrainSurfaceBake {
     roughness: Option<Texture>,
     weights: Option<Texture>,
     last_paint_color: Option<([u8; 4], [u8; 4])>,
+    layer_color: Option<layers::LayerColorBake>,
 }
 
 fn paint_color(pixel: [u8; 4]) -> [u8; 4] {
@@ -85,6 +86,7 @@ impl TerrainSurfaceBake {
             roughness: None,
             weights: None,
             last_paint_color: None,
+            layer_color: None,
         }
     }
 
@@ -114,6 +116,12 @@ impl TerrainSurfaceBake {
             };
             if self.row == 0 {
                 self.builder = Some(TextureBuilder::new(out_width as u32, out_height as u32)?);
+                if matches!(stage, Stage::LayerColor) {
+                    self.layer_color = Some(layers::LayerColorBake::new(
+                        &self.field.layers,
+                        self.field.layer_tiles,
+                    ));
+                }
             }
             let end = self.row + remaining.min(out_height - self.row);
             let rows = self.row..end;
@@ -124,15 +132,11 @@ impl TerrainSurfaceBake {
                 .unwrap()
                 .append_with(|pixels| -> Result<(), String> {
                     match stage {
-                        Stage::LayerColor => layers::bake_rows(
-                            &self.field.layers,
-                            weights,
-                            width,
-                            height,
-                            self.field.layer_tiles,
-                            rows,
-                            pixels,
-                        ),
+                        Stage::LayerColor => self
+                            .layer_color
+                            .as_ref()
+                            .unwrap()
+                            .bake_rows(weights, width, height, rows, pixels),
                         Stage::Normal | Stage::Roughness => {
                             let normal = matches!(stage, Stage::Normal);
                             let maps = if normal {
@@ -182,7 +186,11 @@ impl TerrainSurfaceBake {
             if self.row == out_height {
                 let texture = self.builder.take().unwrap().finish()?;
                 match stage {
-                    Stage::LayerColor | Stage::PaintColor => self.color = Some(texture),
+                    Stage::LayerColor => {
+                        self.color = Some(texture);
+                        self.layer_color = None;
+                    }
+                    Stage::PaintColor => self.color = Some(texture),
                     Stage::Normal => self.normal = Some(texture),
                     Stage::Roughness => self.roughness = Some(texture),
                     Stage::Weights => self.weights = Some(texture),
