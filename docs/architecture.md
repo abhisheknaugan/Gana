@@ -4105,3 +4105,9 @@ preserves accumulation order for overlapping targets. Dense morphs retain the
 sequential array path. A synthetic Windows release test of five poses with
 100,000 vertices and 1,000 deltas measured 15.60 ms versus 18.32 ms for the
 two-stage path. Tests compare overlapping sparse output against the reference.
+
+Skinning directly transforms vertices whose first joint has full weight and
+whose remaining weights are zero. Other vertices use the general weighted path.
+Tests cover mixed influences and nonuniform transforms. Five synthetic Windows
+release poses of 100,000 rigid vertices measured 6.23 ms versus 14.64 ms for
+general weighted evaluation. This measures CPU skinning only.

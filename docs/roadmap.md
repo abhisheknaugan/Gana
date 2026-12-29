@@ -1528,3 +1528,5 @@ Animated mesh poses defer geometry hashing and face shading until requested.
 Inactive morphs now skin directly from bind data without intermediate arrays.
 Sparse active morphs are applied during skinning, with dense targets retaining
 the sequential evaluation path.
+Rigid single-joint vertices now use direct CPU skinning, with weighted vertices
+retaining general evaluation.

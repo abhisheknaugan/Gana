@@ -422,6 +422,12 @@ impl SkinWeights {
             .filter(|(_, w)| *w > 0.)
             .map(|(j, w)| (usize::from(j), w))
     }
+
+    /// Return the joint for a rigid vertex with a single full-weight influence.
+    pub fn rigid_joint(self) -> Option<usize> {
+        (self.weights[0] == 1. && self.weights[1..].iter().all(|&w| w == 0.))
+            .then_some(usize::from(self.joints[0]))
+    }
 }
 
 #[cfg(test)]

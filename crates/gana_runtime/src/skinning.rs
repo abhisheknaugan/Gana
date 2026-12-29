@@ -14,7 +14,7 @@ pub fn skin_vertices(
     weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
-    skin_vertices_impl::<false, false>(positions, normals, weights, matrices, &[])
+    skin_vertices_impl::<false, false, true>(positions, normals, weights, matrices, &[])
 }
 
 /// Skin the bind pose with the same input normalization used by morphing.
@@ -24,7 +24,7 @@ pub(crate) fn skin_normalized_vertices(
     weights: &[SkinWeights],
     matrices: &[Affine],
 ) -> Result<SkinnedVertices, String> {
-    skin_vertices_impl::<true, false>(positions, normals, weights, matrices, &[])
+    skin_vertices_impl::<true, false, true>(positions, normals, weights, matrices, &[])
 }
 
 /// Apply sorted sparse morph deltas while traversing the bind vertices.
@@ -35,10 +35,10 @@ pub(crate) fn skin_sparse_morphed_vertices(
     matrices: &[Affine],
     deltas: &[(f32, &MorphDelta)],
 ) -> Result<SkinnedVertices, String> {
-    skin_vertices_impl::<true, true>(positions, normals, weights, matrices, deltas)
+    skin_vertices_impl::<true, true, true>(positions, normals, weights, matrices, deltas)
 }
 
-fn skin_vertices_impl<const NORMALIZE: bool, const SPARSE: bool>(
+fn skin_vertices_impl<const NORMALIZE: bool, const SPARSE: bool, const RIGID: bool>(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
     weights: &[SkinWeights],
@@ -95,15 +95,31 @@ fn skin_vertices_impl<const NORMALIZE: bool, const SPARSE: bool>(
         }
         let mut p = [0.; 3];
         let mut n = [0.; 3];
-        for (joint, weight) in influences.influences() {
+        if let Some(joint) = if RIGID {
+            influences.rigid_joint()
+        } else {
+            None
+        } {
             let point = matrices
                 .get(joint)
                 .ok_or("Skin joint out of range")?
                 .point(position);
             let direction = normal_matrices[joint].vector(normal);
             for i in 0..3 {
-                p[i] += point[i] * weight;
-                n[i] += direction[i] * weight;
+                p[i] += point[i];
+                n[i] += direction[i];
+            }
+        } else {
+            for (joint, weight) in influences.influences() {
+                let point = matrices
+                    .get(joint)
+                    .ok_or("Skin joint out of range")?
+                    .point(position);
+                let direction = normal_matrices[joint].vector(normal);
+                for i in 0..3 {
+                    p[i] += point[i] * weight;
+                    n[i] += direction[i] * weight;
+                }
             }
         }
         let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -122,6 +138,77 @@ fn skin_vertices_impl<const NORMALIZE: bool, const SPARSE: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rigid_fast_path_matches_weighted_skinning() {
+        let rigid = SkinWeights::new([1, 0, 0, 0], [1., 0., 0., 0.], 2).unwrap();
+        let shifted = SkinWeights::new([0, 1, 0, 0], [0., 1., 0., 0.], 2).unwrap();
+        let blended = SkinWeights::new([0, 1, 0, 0], [1., 3., 0., 0.], 2).unwrap();
+        assert_eq!(rigid.rigid_joint(), Some(1));
+        assert_eq!(shifted.rigid_joint(), None);
+        assert_eq!(blended.rigid_joint(), None);
+        let positions = [[1., 2., 3.], [-2., 0., 4.], [0.; 3]];
+        let normals = [[0., 1., 0.], [1., 0., 0.], [0., 0., 1.]];
+        let matrices = [
+            Affine::default(),
+            Affine {
+                basis: [[2., 0., 0.], [0., 1., 0.], [0., 0., 0.5]],
+                translation: [3., -1., 2.],
+            },
+        ];
+        let weights = [rigid, shifted, blended];
+        assert_eq!(
+            skin_vertices(&positions, &normals, &weights, &matrices).unwrap(),
+            skin_vertices_impl::<false, false, false>(
+                &positions,
+                &normals,
+                &weights,
+                &matrices,
+                &[]
+            )
+            .unwrap()
+        );
+        assert!(skin_vertices(
+            &positions[..1],
+            &normals[..1],
+            &[rigid],
+            &[Affine::default()]
+        )
+        .is_err());
+    }
+
+    #[test]
+    #[ignore = "manual rigid skinning benchmark"]
+    fn benchmark_rigid_skinning() {
+        use std::{hint::black_box, time::Instant};
+        let positions = vec![[1., 2., 3.]; 100_000];
+        let normals = vec![[0., 1., 0.]; positions.len()];
+        let rigid = SkinWeights::new([0; 4], [1., 0., 0., 0.], 1).unwrap();
+        let weights = vec![rigid; positions.len()];
+        let matrices = [Affine::default()];
+        let start = Instant::now();
+        for _ in 0..5 {
+            black_box(
+                skin_vertices_impl::<false, false, false>(
+                    black_box(&positions),
+                    &normals,
+                    &weights,
+                    &matrices,
+                    &[],
+                )
+                .unwrap(),
+            );
+        }
+        let general = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..5 {
+            black_box(skin_vertices(black_box(&positions), &normals, &weights, &matrices).unwrap());
+        }
+        eprintln!(
+            "100k rigid vertices, five poses: general {general:?}, rigid {:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn weighted_skinning_and_normalization() {
         let matrices = [
