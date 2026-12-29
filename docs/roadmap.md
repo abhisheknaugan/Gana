@@ -1506,3 +1506,5 @@ Surface hashing and representative edit qualification remain open under T04.
 Untextured terrain paint baking now reuses repeated weight conversions.
 Textured terrain color baking uses a quantization table for sRGB conversion.
 Layered color baking also retains wrapped sampling coordinates across rows.
+Normal and roughness bakes now reuse the same coordinate sampling. T04
+representative editing qualification remains open.

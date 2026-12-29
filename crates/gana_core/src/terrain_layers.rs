@@ -151,18 +151,26 @@ fn sample_axis(size: u32, tiles: u8) -> Vec<SampleAxis> {
         .collect()
 }
 
-struct ColorLayerSampler {
+pub(super) struct TextureSampler {
     texture: Arc<Texture>,
     x: Vec<SampleAxis>,
     z: Vec<SampleAxis>,
 }
 
-impl ColorLayerSampler {
-    fn sample(&self, x: usize, z: usize, linear: &[f32; 256]) -> [f32; 3] {
+impl TextureSampler {
+    pub(super) fn new(texture: &Arc<Texture>, tiles: u8) -> Self {
+        Self {
+            texture: texture.clone(),
+            x: sample_axis(texture.width(), tiles),
+            z: sample_axis(texture.height(), tiles),
+        }
+    }
+
+    fn sample_with(&self, x: usize, z: usize, decode: impl Fn(u8) -> f32) -> [f32; 3] {
         let (x, z) = (self.x[x], self.z[z]);
         let width = self.texture.width() as usize;
         let texel = |px: usize, pz: usize, c: usize| {
-            linear[self.texture.pixels()[(pz * width + px) * 4 + c] as usize]
+            decode(self.texture.pixels()[(pz * width + px) * 4 + c])
         };
         let (fx, fz) = (x.fraction, z.fraction);
         std::array::from_fn(|c| {
@@ -170,22 +178,28 @@ impl ColorLayerSampler {
                 + (texel(x.low, z.high, c) * (1. - fx) + texel(x.high, z.high, c) * fx) * fz
         })
     }
+
+    pub(super) fn sample_data(&self, x: usize, z: usize) -> [f32; 3] {
+        self.sample_with(x, z, |byte| f32::from(byte) / 255.)
+    }
+
+    fn sample_color(&self, x: usize, z: usize, linear: &[f32; 256]) -> [f32; 3] {
+        self.sample_with(x, z, |byte| linear[byte as usize])
+    }
 }
 
 /// Sampling coordinates are shared across all steps of a color bake.
 pub(super) struct LayerColorBake {
-    layers: [Option<ColorLayerSampler>; 4],
+    layers: [Option<TextureSampler>; 4],
 }
 
 impl LayerColorBake {
     pub(super) fn new(layers: &Layers, tiles: u8) -> Self {
         Self {
             layers: std::array::from_fn(|i| {
-                layers[i].as_ref().map(|texture| ColorLayerSampler {
-                    texture: texture.clone(),
-                    x: sample_axis(texture.width(), tiles),
-                    z: sample_axis(texture.height(), tiles),
-                })
+                layers[i]
+                    .as_ref()
+                    .map(|texture| TextureSampler::new(texture, tiles))
             }),
         }
     }
@@ -224,7 +238,7 @@ impl LayerColorBake {
                     let sample = self.layers[layer]
                         .as_ref()
                         .map_or(TERRAIN_LAYER_COLORS[layer], |sampler| {
-                            sampler.sample(x, z, linear)
+                            sampler.sample_color(x, z, linear)
                         });
                     for c in 0..3 {
                         color[c] += sample[c] * blend;

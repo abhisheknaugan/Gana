@@ -4009,4 +4009,11 @@ and color conversion retain their existing order. Tests compare complete output
 with the original sampler for different image dimensions and tiling values.
 A synthetic Windows release bake of 256 by 256 pixels measured 4.11 ms with
 per-pixel coordinate calculation and 2.81 ms with cached coordinates, including
-sampler setup. Normal and roughness baking retain their existing sampling path.
+sampler setup.
+
+Normal and roughness terrain bakes now share the wrapped coordinate sampler
+with color baking. Data channels retain linear decoding and the existing
+interpolation and normal normalization. Tests compare both outputs against
+direct sampling across incremental rows and multiple texture sizes and tiling
+values. A synthetic Windows release normal bake measured 14.45 ms for direct
+sampling and 4.27 ms with cached coordinates including setup.

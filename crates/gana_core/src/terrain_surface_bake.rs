@@ -25,6 +25,7 @@ pub struct TerrainSurfaceBake {
     weights: Option<Texture>,
     last_paint_color: Option<([u8; 4], [u8; 4])>,
     layer_color: Option<layers::LayerColorBake>,
+    map_bake: Option<maps::MapBake>,
 }
 
 fn paint_color(pixel: [u8; 4]) -> [u8; 4] {
@@ -87,6 +88,7 @@ impl TerrainSurfaceBake {
             weights: None,
             last_paint_color: None,
             layer_color: None,
+            map_bake: None,
         }
     }
 
@@ -122,6 +124,14 @@ impl TerrainSurfaceBake {
                         self.field.layer_tiles,
                     ));
                 }
+                if matches!(stage, Stage::Normal | Stage::Roughness) {
+                    let maps = if matches!(stage, Stage::Normal) {
+                        &self.field.normal_layers
+                    } else {
+                        &self.field.roughness_layers
+                    };
+                    self.map_bake = Some(maps::MapBake::new(maps, self.field.layer_tiles));
+                }
             }
             let end = self.row + remaining.min(out_height - self.row);
             let rows = self.row..end;
@@ -139,16 +149,9 @@ impl TerrainSurfaceBake {
                             .bake_rows(weights, width, height, rows, pixels),
                         Stage::Normal | Stage::Roughness => {
                             let normal = matches!(stage, Stage::Normal);
-                            let maps = if normal {
-                                &self.field.normal_layers
-                            } else {
-                                &self.field.roughness_layers
-                            };
-                            maps::bake_rows(
-                                maps,
+                            self.map_bake.as_ref().unwrap().bake_rows(
                                 weights,
                                 (width, height),
-                                self.field.layer_tiles,
                                 normal,
                                 rows,
                                 pixels,
@@ -191,8 +194,14 @@ impl TerrainSurfaceBake {
                         self.layer_color = None;
                     }
                     Stage::PaintColor => self.color = Some(texture),
-                    Stage::Normal => self.normal = Some(texture),
-                    Stage::Roughness => self.roughness = Some(texture),
+                    Stage::Normal => {
+                        self.normal = Some(texture);
+                        self.map_bake = None;
+                    }
+                    Stage::Roughness => {
+                        self.roughness = Some(texture);
+                        self.map_bake = None;
+                    }
                     Stage::Weights => self.weights = Some(texture),
                 }
                 self.stages.pop_front();

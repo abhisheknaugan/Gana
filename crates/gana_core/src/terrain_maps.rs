@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 pub(super) type Maps = [Option<Arc<Texture>>; 4];
 
+#[cfg(test)]
 fn sample(texture: &Texture, u: f32, v: f32, tiles: u8) -> [f32; 3] {
     let w = texture.width() as isize;
     let h = texture.height() as isize;
@@ -22,14 +23,42 @@ fn sample(texture: &Texture, u: f32, v: f32, tiles: u8) -> [f32; 3] {
     })
 }
 
-pub(super) fn bake_rows(
-    maps: &Maps,
+pub(super) struct MapBake {
+    maps: [Option<super::layers::TextureSampler>; 4],
+}
+
+impl MapBake {
+    pub(super) fn new(maps: &Maps, tiles: u8) -> Self {
+        Self {
+            maps: std::array::from_fn(|i| {
+                maps[i]
+                    .as_ref()
+                    .map(|texture| super::layers::TextureSampler::new(texture, tiles))
+            }),
+        }
+    }
+
+    pub(super) fn bake_rows(
+        &self,
+        weights: Option<&[[u8; 4]]>,
+        dimensions: (usize, usize),
+        normals: bool,
+        rows: std::ops::Range<usize>,
+        pixels: &mut Vec<u8>,
+    ) {
+        bake_rows_with(weights, dimensions, normals, rows, pixels, |layer, x, z| {
+            self.maps[layer].as_ref().map(|map| map.sample_data(x, z))
+        });
+    }
+}
+
+fn bake_rows_with(
     weights: Option<&[[u8; 4]]>,
     (width, depth): (usize, usize),
-    tiles: u8,
     normals: bool,
     rows: std::ops::Range<usize>,
     pixels: &mut Vec<u8>,
+    sample: impl Fn(usize, usize, usize) -> Option<[f32; 3]>,
 ) {
     const SIDE: usize = super::layers::PREVIEW_SIDE;
     for z in rows {
@@ -39,7 +68,7 @@ pub(super) fn bake_rows(
             let (ix, iz) = ((gx as usize).min(width - 2), (gz as usize).min(depth - 2));
             let (tx, tz) = (gx - ix as f32, gz - iz as f32);
             let mut result = [0.; 3];
-            for (layer, map) in maps.iter().enumerate() {
+            for layer in 0..4 {
                 let weight = |dx: usize, dz: usize| {
                     f32::from(super::terrain_weight(weights, (iz + dz) * width + ix + dx)[layer])
                         / 255.
@@ -49,14 +78,11 @@ pub(super) fn bake_rows(
                 if blend == 0. {
                     continue;
                 }
-                let sample = map.as_ref().map_or(
-                    if normals {
-                        [128. / 255., 128. / 255., 1.]
-                    } else {
-                        [0.7; 3]
-                    },
-                    |texture| sample(texture, u, v, tiles),
-                );
+                let sample = sample(layer, x, z).unwrap_or(if normals {
+                    [128. / 255., 128. / 255., 1.]
+                } else {
+                    [0.7; 3]
+                });
                 if normals {
                     for c in 0..3 {
                         result[c] += ((sample[c] * 255. - 128.) / 127.).clamp(-1., 1.) * blend;
@@ -77,6 +103,100 @@ pub(super) fn bake_rows(
             } else {
                 // Match the renderer's packed metallic-roughness convention.
                 pixels.extend([255, (result[1].clamp(0., 1.) * 255.).round() as u8, 0, 255]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "manual terrain data map bake timing"]
+    fn benchmark_cached_data_sampling() {
+        use std::time::Instant;
+        let maps: Maps = std::array::from_fn(|layer| {
+            let pixels = (0..128 * 256 * 4)
+                .map(|i| ((i * 31 + layer * 17) % 256) as u8)
+                .collect();
+            Some(Arc::new(Texture::new(128, 256, pixels).unwrap()))
+        });
+        let weights = vec![[80, 70, 65, 40]; 64 * 64];
+        let side = super::super::layers::PREVIEW_SIDE;
+        let start = Instant::now();
+        let mut expected = Vec::new();
+        bake_rows_with(
+            Some(&weights),
+            (64, 64),
+            true,
+            0..side,
+            &mut expected,
+            |layer, x, z| {
+                maps[layer].as_ref().map(|texture| {
+                    sample(
+                        texture,
+                        x as f32 / (side - 1) as f32,
+                        z as f32 / (side - 1) as f32,
+                        4,
+                    )
+                })
+            },
+        );
+        let reference = start.elapsed();
+        let start = Instant::now();
+        let sampler = MapBake::new(&maps, 4);
+        let mut actual = Vec::new();
+        sampler.bake_rows(Some(&weights), (64, 64), true, 0..side, &mut actual);
+        let cached = start.elapsed();
+        assert_eq!(actual, expected);
+        eprintln!("256 by 256 normal bake, debug assertions {}: reference {reference:?}, cached including setup {cached:?}", cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn cached_maps_match_reference_sampling() {
+        let mut maps: Maps = Default::default();
+        for (i, (w, h)) in [(3, 7), (1, 4), (8, 2)].into_iter().enumerate() {
+            let pixels = (0..w * h * 4)
+                .map(|n| ((n * 31 + i as u32 * 19) % 256) as u8)
+                .collect();
+            maps[i] = Some(Arc::new(Texture::new(w, h, pixels).unwrap()));
+        }
+        let weights: Vec<_> = (0..35).map(|i| [i * 3, 75, 75, 105 - i * 3]).collect();
+        for tiles in [1, 4, 16] {
+            for normals in [false, true] {
+                let mut expected = Vec::new();
+                bake_rows_with(
+                    Some(&weights),
+                    (7, 5),
+                    normals,
+                    0..super::super::layers::PREVIEW_SIDE,
+                    &mut expected,
+                    |layer, x, z| {
+                        let side = super::super::layers::PREVIEW_SIDE;
+                        maps[layer].as_ref().map(|texture| {
+                            sample(
+                                texture,
+                                x as f32 / (side - 1) as f32,
+                                z as f32 / (side - 1) as f32,
+                                tiles,
+                            )
+                        })
+                    },
+                );
+                let sampler = MapBake::new(&maps, tiles);
+                let mut actual = Vec::new();
+                let side = super::super::layers::PREVIEW_SIDE;
+                for start in (0..side).step_by(17) {
+                    sampler.bake_rows(
+                        Some(&weights),
+                        (7, 5),
+                        normals,
+                        start..(start + 17).min(side),
+                        &mut actual,
+                    );
+                }
+                assert_eq!(actual, expected);
             }
         }
     }
