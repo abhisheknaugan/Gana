@@ -30,6 +30,11 @@ impl UploadBudget {
         self.used = self.used.saturating_add(bytes);
         true
     }
+
+    /// Live edits must fit a frame without relying on the oversized-upload escape.
+    pub fn fits_frame(&self, bytes: usize) -> bool {
+        bytes <= self.limit
+    }
 }
 
 /// Start with a small but complete set of coarse mip levels.
@@ -38,6 +43,17 @@ pub fn first_resident_level(levels: &[(u32, u32)]) -> usize {
         .iter()
         .position(|&(w, h)| w <= 64 && h <= 64)
         .unwrap_or(0)
+}
+
+/// Dimensions of the complete mip chain, including non-power-of-two images.
+pub fn mip_dimensions(mut width: u32, mut height: u32) -> Vec<(u32, u32)> {
+    let mut levels = vec![(width, height)];
+    while width > 1 || height > 1 {
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+        levels.push((width, height));
+    }
+    levels
 }
 
 use gana_core::{Texture, TextureUsage};
@@ -245,6 +261,20 @@ impl Drop for MipWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mip_dimensions_match_texture_mipmaps() {
+        for (width, height) in [(1, 1), (13, 7), (128, 65), (1, 19)] {
+            let texture =
+                Texture::new(width, height, vec![0; (width * height * 4) as usize]).unwrap();
+            let actual: Vec<_> = texture
+                .mipmaps(TextureUsage::Data)
+                .iter()
+                .map(|mip| (mip.width(), mip.height()))
+                .collect();
+            assert_eq!(mip_dimensions(width, height), actual);
+        }
+    }
 
     #[test]
     fn changed_rect_covers_only_changed_texels_and_packs_rows() {

@@ -4147,3 +4147,14 @@ data and normal mip contents for both power-of-two and odd dimensions.
 The synthetic terrain profile reports texture transfers and completed updates.
 Continuous edits can outrun mip preparation. Representative latency and texture
 upload qualification remain open under T04.
+
+During terrain painting the Windows editor publishes changed base texels immediately
+when the upload budget permits. New edited textures allocate their mip storage and
+publish the base level first. Sampling stays at the base level until matching mips
+are ready, then the full mip range is restored. This can increase distant aliasing
+while painting. Existing shared textures are never modified in place.
+
+The synthetic four-tile RTX 4070 profile published 24 base updates during 24
+strokes in both brush modes. Median synchronized frames measured 5.19 ms with the
+brush active and 24.25 ms inactive. The profile also verifies base and mip readback.
+Representative painting latency, large textures and other hardware remain open.

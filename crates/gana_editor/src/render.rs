@@ -32,8 +32,10 @@ thread_local! {
     static PARTICLE_VIEW: RefCell<crate::particle_view::ParticleView> = RefCell::new(Default::default());
     static TEXTURES: RefCell<HashMap<(u64, TextureUsage), GpuTexture>> = RefCell::new(HashMap::new());
     static TERRAIN_TEXTURES: RefCell<HashMap<u64, Vec<gana_core::Texture>>> = RefCell::new(HashMap::new());
+    static TERRAIN_EDIT_TEXTURES: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
     static TEXTURE_REUSES: Cell<usize> = const { Cell::new(0) };
     static TEXTURE_TRANSFERS: Cell<usize> = const { Cell::new(0) };
+    static TEXTURE_BASE_UPDATES: Cell<usize> = const { Cell::new(0) };
     static UPLOAD: RefCell<UploadBudget> = RefCell::new(UploadBudget::new(8 * 1024 * 1024));
     static MIPS: RefCell<Option<Result<MipWorker, String>>> = const { RefCell::new(None) };
     static LOD_HISTORY: RefCell<gana_runtime::MeshLodSelector> = RefCell::new(Default::default());
@@ -91,6 +93,10 @@ pub fn texture_reuses() -> usize {
 
 pub fn texture_transfers() -> usize {
     TEXTURE_TRANSFERS.get()
+}
+
+pub fn texture_base_updates() -> usize {
+    TEXTURE_BASE_UPDATES.get()
 }
 
 /// Validate in-place texture revisions against the CPU mip chain on the GL device.
@@ -151,7 +157,47 @@ pub fn texture_update_smoke() -> Result<(), String> {
             result?;
         }
     }
-    Ok(())
+    // A newly edited large texture must be visible before its mip job completes.
+    let before = gana_core::Texture::new(128, 65, vec![80; 128 * 65 * 4])?;
+    let mut pixels = before.pixels().to_vec();
+    pixels[4 * 129..4 * 129 + 4].copy_from_slice(&[20, 80, 160, 255]);
+    let after = gana_core::Texture::new(128, 65, pixels)?;
+    TERRAIN_EDIT_TEXTURES.with(|ids| {
+        ids.borrow_mut().insert(before.content_id());
+    });
+    UPLOAD.with(|budget| budget.borrow_mut().begin_frame());
+    let id =
+        texture_resource_id(&before, TextureUsage::Data).ok_or("Live texture allocation failed")?;
+    let old_key = (before.content_id(), TextureUsage::Data);
+    let new_key = (after.content_id(), TextureUsage::Data);
+    TEXTURES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let gpu = cache.remove(&old_key).unwrap();
+        cache.insert(new_key, gpu);
+    });
+    let result = (|| {
+        if texture_resource_id(&after, TextureUsage::Data) != Some(id) {
+            return Err("Live texture allocation was not reused".into());
+        }
+        let mut readback = vec![0; after.pixels().len()];
+        unsafe {
+            glBindTexture(TEXTURE_2D, id);
+            glGetTexImage(TEXTURE_2D, 0, 0x1908, 0x1401, readback.as_mut_ptr().cast());
+        }
+        if readback != after.pixels() || unsafe { glGetError() } != 0 {
+            return Err("Live texture base readback failed".into());
+        }
+        Ok(())
+    })();
+    TEXTURES.with(|cache| cache.borrow_mut().remove(&new_key));
+    TERRAIN_EDIT_TEXTURES.with(|ids| ids.borrow_mut().remove(&before.content_id()));
+    MIPS.with(|worker| {
+        if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
+            worker.retain(&HashSet::new());
+        }
+    });
+    unsafe { glDeleteTextures(1, &id) };
+    result
 }
 
 pub fn terrain_shadow_draw_count() -> usize {
@@ -501,34 +547,19 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                 gpu.last_used = budget.frame;
                 gpu.blocked = false;
                 if gpu.pending_update {
-                    let Some(levels) = prepare_mips(texture, usage) else {
-                        budget.deferred = true;
-                        // Keep the previous surface visible until its replacement is ready.
-                        return Some(gpu.id);
-                    };
-                    let rect = texture_upload::changed_rect(&gpu.source, texture);
-                    let base = gpu.base;
-                    let bytes = levels
-                        .iter()
-                        .skip(base)
-                        .enumerate()
-                        .map(|(i, level)| {
-                            if base + i == 0 {
-                                rect.map_or(0, |r| r.width as usize * r.height as usize * 4)
-                            } else {
-                                level.pixels().len()
-                            }
-                        })
-                        .sum();
-                    if !budget.reserve(bytes) {
-                        return Some(gpu.id);
-                    }
-                    unsafe {
-                        glBindTexture(TEXTURE_2D, gpu.id);
-                        for (level, mip) in levels.iter().enumerate().skip(base) {
-                            if level == 0 {
-                                if let Some(r) = rect {
-                                    let pixels = texture_upload::rect_pixels(mip, r);
+                    // Publish the new base level immediately during painting.
+                    // Restrict sampling to it until the matching mips are ready.
+                    if gpu.base == 0 {
+                        if let Some(r) = texture_upload::changed_rect(&gpu.source, texture) {
+                            let bytes = r.width as usize * r.height as usize * 4;
+                            if budget.fits_frame(bytes) {
+                                if !budget.reserve(bytes) {
+                                    return Some(gpu.id);
+                                }
+                                let pixels = texture_upload::rect_pixels(texture, r);
+                                unsafe {
+                                    glBindTexture(TEXTURE_2D, gpu.id);
+                                    glTexParameteri(TEXTURE_2D, 0x813d, 0);
                                     glTexSubImage2D(
                                         TEXTURE_2D,
                                         0,
@@ -541,20 +572,47 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                                         pixels.as_ptr().cast(),
                                     );
                                 }
-                            } else {
-                                glTexSubImage2D(
-                                    TEXTURE_2D,
-                                    level as i32,
-                                    0,
-                                    0,
-                                    mip.width() as i32,
-                                    mip.height() as i32,
-                                    0x1908,
-                                    0x1401,
-                                    mip.pixels().as_ptr().cast(),
-                                );
+                                gpu.source = texture.clone();
+                                TEXTURE_BASE_UPDATES.set(TEXTURE_BASE_UPDATES.get() + 1);
                             }
                         }
+                    }
+                    let Some(levels) = prepare_mips(texture, usage) else {
+                        budget.deferred = true;
+                        // The updated base remains visible while mips are prepared.
+                        return Some(gpu.id);
+                    };
+                    let base = gpu.base;
+                    let first_level =
+                        if base == 0 && gpu.source.content_id() != texture.content_id() {
+                            0
+                        } else {
+                            base.max(1)
+                        };
+                    let bytes = levels
+                        .iter()
+                        .skip(first_level)
+                        .map(|level| level.pixels().len())
+                        .sum();
+                    if !budget.reserve(bytes) {
+                        return Some(gpu.id);
+                    }
+                    unsafe {
+                        glBindTexture(TEXTURE_2D, gpu.id);
+                        for (level, mip) in levels.iter().enumerate().skip(first_level) {
+                            glTexSubImage2D(
+                                TEXTURE_2D,
+                                level as i32,
+                                0,
+                                0,
+                                mip.width() as i32,
+                                mip.height() as i32,
+                                0x1908,
+                                0x1401,
+                                mip.pixels().as_ptr().cast(),
+                            );
+                        }
+                        glTexParameteri(TEXTURE_2D, 0x813d, (levels.len() - 1) as i32);
                     }
                     gpu.source = texture.clone();
                     gpu.pending_update = false;
@@ -589,6 +647,73 @@ fn texture_resource_id(texture: &gana_core::Texture, usage: TextureUsage) -> Opt
                 if next == 0 {
                     gpu.levels.clear();
                 }
+                return Some(id);
+            }
+            if budget.fits_frame(texture.pixels().len())
+                && TERRAIN_EDIT_TEXTURES.with(|ids| ids.borrow().contains(&key.0))
+            {
+                // Allocate the complete chain, then publish the edited base now.
+                // Mips are filled by the normal background preparation path.
+                let dimensions = texture_upload::mip_dimensions(texture.width(), texture.height());
+                let bytes: usize = dimensions
+                    .iter()
+                    .map(|&(w, h)| w as usize * h as usize * 4)
+                    .sum();
+                let base_bytes = texture.pixels().len();
+                if !budget.reserve(base_bytes)
+                    || !reserve_gpu_textures(&mut cache, bytes, budget.frame)
+                {
+                    return None;
+                }
+                let mut id = 0;
+                unsafe {
+                    glGenTextures(1, &mut id);
+                    glBindTexture(TEXTURE_2D, id);
+                    glTexParameteri(TEXTURE_2D, 0x2801, 0x2703);
+                    glTexParameteri(TEXTURE_2D, 0x2800, 0x2601);
+                    glTexParameteri(TEXTURE_2D, 0x813c, 0);
+                    glTexParameteri(TEXTURE_2D, 0x813d, 0);
+                    for (level, &(w, h)) in dimensions.iter().enumerate() {
+                        glTexImage2D(
+                            TEXTURE_2D,
+                            level as i32,
+                            0x1908,
+                            w as i32,
+                            h as i32,
+                            0,
+                            0x1908,
+                            0x1401,
+                            std::ptr::null(),
+                        );
+                    }
+                    glTexSubImage2D(
+                        TEXTURE_2D,
+                        0,
+                        0,
+                        0,
+                        texture.width() as i32,
+                        texture.height() as i32,
+                        0x1908,
+                        0x1401,
+                        texture.pixels().as_ptr().cast(),
+                    );
+                }
+                cache.insert(
+                    key,
+                    GpuTexture {
+                        id,
+                        source: texture.clone(),
+                        pending_update: true,
+                        levels: Vec::new(),
+                        base: 0,
+                        last_used: budget.frame,
+                        last_upload: budget.frame,
+                        bytes,
+                        blocked: false,
+                    },
+                );
+                budget.deferred = true;
+                TEXTURE_BASE_UPDATES.set(TEXTURE_BASE_UPDATES.get() + 1);
                 return Some(id);
             }
             let Some(levels) = prepare_mips(texture, usage) else {
@@ -740,6 +865,7 @@ pub fn shutdown() {
         }
     });
     TERRAIN_TEXTURES.with(|versions| versions.borrow_mut().clear());
+    TERRAIN_EDIT_TEXTURES.with(|ids| ids.borrow_mut().clear());
 }
 
 const COLOR: u32 = 0x4000;
@@ -3146,6 +3272,7 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
         })
         .chain(VIRTUAL_PREVIEW.with(|preview| preview.borrow().texture_ids().collect::<Vec<_>>()))
         .collect();
+    TERRAIN_EDIT_TEXTURES.with(|ids| ids.borrow_mut().retain(|id| active_textures.contains(id)));
     MIPS.with(|worker| {
         if let Some(Ok(worker)) = worker.borrow_mut().as_mut() {
             worker.retain(&active_textures);
@@ -3174,6 +3301,11 @@ fn retain_resources(e: &Editor, terrain: &BTreeMap<usize, Vec<gana_core::MeshAss
                     for (old, new) in previous.iter().zip(textures) {
                         let old_id = old.content_id();
                         let new_id = new.content_id();
+                        if old_id != new_id {
+                            TERRAIN_EDIT_TEXTURES.with(|ids| {
+                                ids.borrow_mut().insert(new_id);
+                            });
+                        }
                         if old_id == new_id
                             || active_textures.contains(&old_id)
                             || (old.width(), old.height()) != (new.width(), new.height())

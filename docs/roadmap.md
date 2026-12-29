@@ -1543,3 +1543,7 @@ changed texture uploads and representative scene and hardware qualification.
 T04 now includes terrain texture allocation reuse, changed base rectangle uploads
 and cancellation of obsolete mip jobs. GL readback covers mip correctness.
 Continuous painting latency and representative hardware qualification remain open.
+
+T04 now publishes edited terrain base texels while matching mips are prepared.
+The synthetic profile recorded 24 live base updates across 24 strokes. Temporary
+base-only sampling and representative hardware latency still need qualification.
