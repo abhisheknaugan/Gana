@@ -38,11 +38,25 @@ keep local normals. Tiles incident to a bad border are excluded while other
 matching connected areas retain shared normals. Rotated, scaled, parented and vertically offset terrain
 remains outside the aligned path.
 
-Discovery currently runs synchronously when inputs change. Streaming transitions
+Discovery runs on a single worker using shared height snapshots. New requests
+cancel older searches at checkpoints, and stale results are discarded.
+Unchanged published groups remain usable during rediscovery. Snapshot capture
+and worker scheduling still run on the render thread. Streaming transitions
 and large-world rediscovery need frame-time qualification. The runtime test
 `automatic_seams_publish_reuse_and_recover_after_edits` covers publication,
 reuse, mismatch fallback and recovery. A connected-world test also checks
 that a bad border does not disable distant matching tiles.
+
+The synthetic Windows debug test `benchmark_automatic_seam_discovery` used
+1,024 flat tiles on a Ryzen 9 7900X with Rust 1.100.1. One run measured
+0.895 ms to schedule discovery, 17.017 ms to observe completion, and
+0.339 ms p50 and 0.354 ms p95 for unchanged-input checks over 100 calls.
+Completion includes polling delay. This run excludes rendering and does not
+qualify release-build frame times or streaming under sustained movement.
+
+~~~text
+cargo test -p gana_runtime benchmark_automatic_seam_discovery --lib -- --ignored --nocapture
+~~~
 
 The editor test covers shared normals, cache reuse, sculpt invalidation and
 placement changes. Large individual neighborhoods can still exceed the core

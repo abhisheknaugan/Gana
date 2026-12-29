@@ -113,6 +113,7 @@ pub struct SceneTerrain {
     surface_bakes: HashMap<TerrainSurfaceKey, TerrainSurfaceBake>,
     seam_groups: Vec<Vec<u64>>,
     automatic_seams: Option<automatic::AutomaticSeams>,
+    seam_discovery: Option<automatic::DiscoveryWorker>,
     seam_indices: Vec<usize>,
     seam_field_indices: Vec<usize>,
     seam_signature: Option<SeamSignature>,
@@ -217,6 +218,7 @@ impl SceneTerrain {
             surface_bakes: HashMap::new(),
             seam_groups: Vec::new(),
             automatic_seams: None,
+            seam_discovery: None,
             seam_indices: Vec::new(),
             seam_field_indices: Vec::new(),
             seam_signature: None,
@@ -425,6 +427,9 @@ impl SceneTerrain {
         }
         self.seam_groups = groups;
         self.automatic_seams = None;
+        if let Some(worker) = &mut self.seam_discovery {
+            worker.request(None);
+        }
         self.seam_group_cache = vec![None; self.seam_groups.len()];
         self.seam_work = (0..self.seam_groups.len()).map(|_| None).collect();
         self.seam_pending_objects.clear();
@@ -436,22 +441,61 @@ impl SceneTerrain {
 
     /// Discover matching aligned terrain neighborhoods for a runtime scene.
     /// Invalid, overlapping or mismatched neighborhoods retain local normals.
-    /// Unchanged scene inputs reuse the previous discovery result.
+    /// Discovery runs on a worker. Unchanged scene inputs reuse its result.
     pub fn prepare_automatic_seams(&mut self, scene: &Scene) -> Result<bool, String> {
-        if self
+        let changed = !self
             .automatic_seams
             .as_ref()
-            .is_some_and(|inputs| inputs.matches(scene))
-        {
-            return Ok(false);
+            .is_some_and(|inputs| inputs.matches(scene));
+        if changed {
+            let inputs = automatic::AutomaticSeams::capture(scene);
+            let snapshot = inputs.snapshot_scene(scene);
+            // Retain safe published borders while discovery runs.
+            let retained = self
+                .automatic_seams
+                .as_ref()
+                .map_or_else(Vec::new, |previous| {
+                    previous.retain_unchanged_groups(scene, &self.seam_groups)
+                });
+            if retained != self.seam_groups {
+                self.set_seam_groups(retained)?;
+            }
+            if self.seam_discovery.is_none() {
+                self.seam_discovery = automatic::DiscoveryWorker::start().ok();
+            }
+            if let Some(worker) = &mut self.seam_discovery {
+                worker.request(Some(snapshot));
+            } else {
+                // Keep rendering usable if the OS cannot start a worker.
+                let groups =
+                    automatic::AutomaticSeams::discover(&snapshot, &|| false).unwrap_or_default();
+                self.set_seam_groups(groups)?;
+            }
+            self.automatic_seams = Some(inputs);
         }
-        let inputs = automatic::AutomaticSeams::capture(scene);
-        let groups = inputs.groups(scene);
-        if groups != self.seam_groups {
-            self.set_seam_groups(groups)?;
+        let result = self.seam_discovery.as_mut().map(|worker| worker.poll());
+        match result {
+            Some(Ok(Some(groups))) => {
+                if groups != self.seam_groups {
+                    let inputs = self.automatic_seams.take();
+                    self.set_seam_groups(groups)?;
+                    self.automatic_seams = inputs;
+                }
+                Ok(true)
+            }
+            Some(Err(_)) => {
+                self.seam_discovery = None;
+                let inputs = automatic::AutomaticSeams::capture(scene);
+                let groups =
+                    automatic::AutomaticSeams::discover(scene, &|| false).unwrap_or_default();
+                if groups != self.seam_groups {
+                    self.set_seam_groups(groups)?;
+                }
+                self.automatic_seams = Some(inputs);
+                Ok(true)
+            }
+            _ => Ok(changed),
         }
-        self.automatic_seams = Some(inputs);
-        Ok(true)
     }
 
     /// Discover connected tiles in the supplied selection and enable their shared
@@ -1198,6 +1242,25 @@ mod tests {
         }
     }
 
+    fn settle_automatic_seams(terrain: &mut SceneTerrain, scene: &Scene) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            terrain.prepare_automatic_seams(scene).unwrap();
+            if !terrain
+                .seam_discovery
+                .as_ref()
+                .is_some_and(|worker| worker.pending())
+            {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "terrain discovery timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn terrain_instances_share_surfaces_and_replace_them_after_paint() {
         let mut scene = scene();
@@ -1504,6 +1567,77 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "synthetic terrain discovery timing"]
+    fn benchmark_automatic_seam_discovery() {
+        use std::{hint::black_box, time::Instant};
+        let mut bytes = b"P5\n65 65\n255\n".to_vec();
+        bytes.resize(bytes.len() + 65 * 65, 0);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        let start = Instant::now();
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        let scheduled = start.elapsed();
+        settle_automatic_seams(&mut terrain, &scene);
+        let completed = start.elapsed();
+        assert_eq!(terrain.seam_groups[0].len(), ids.len());
+        let mut idle = Vec::new();
+        for _ in 0..100 {
+            let start = Instant::now();
+            assert!(!black_box(terrain.prepare_automatic_seams(&scene).unwrap()));
+            idle.push(start.elapsed());
+        }
+        idle.sort_unstable();
+        eprintln!(
+            "{} tiles, scheduling {scheduled:?}, completion {completed:?}, idle p50 {:?}, p95 {:?}",
+            ids.len(),
+            idle[50],
+            idle[95]
+        );
+    }
+
+    #[test]
+    fn automatic_seams_discard_obsolete_requests_and_keep_published_groups() {
+        let mut bytes = b"P5\n5 3\n255\n".to_vec();
+        bytes.extend(0..15);
+        let map = gana_core::TiledHeightmap::decode(&bytes).unwrap();
+        let mut scene = Scene::default();
+        let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
+        let mut terrain = SceneTerrain::new(4).unwrap();
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        // Replace the request before consuming its result.
+        scene.objects[1].transform.rotation[1] = 20.;
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        settle_automatic_seams(&mut terrain, &scene);
+        assert!(terrain.seam_groups.is_empty());
+        scene.objects[1].transform.rotation[1] = 0.;
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        settle_automatic_seams(&mut terrain, &scene);
+        assert_eq!(terrain.seam_groups, vec![ids.clone()]);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        let normals = terrain.seam_normals[&ids[0]].clone();
+
+        // An unrelated terrain addition leaves the existing group usable.
+        let mut extra = b"P5\n3 3\n255\n".to_vec();
+        extra.extend(20..29);
+        let extra = gana_core::TiledHeightmap::decode(&extra).unwrap();
+        let added = scene.append_tiled_heightmap("Other", &extra, 3).unwrap();
+        scene
+            .objects
+            .iter_mut()
+            .find(|o| o.id == added[0])
+            .unwrap()
+            .transform
+            .position[0] += 100.;
+        terrain.prepare_automatic_seams(&scene).unwrap();
+        assert_eq!(terrain.seam_groups, vec![ids.clone()]);
+        settle_automatic_seams(&mut terrain, &scene);
+        terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
+        assert!(normals.shares_storage(&terrain.seam_normals[&ids[0]]));
+    }
+
+    #[test]
     fn automatic_seams_isolate_a_bad_border_in_a_connected_world() {
         let mut bytes = b"P5\n13 3\n255\n".to_vec();
         bytes.extend((0..39).map(|i| i as u8));
@@ -1534,6 +1668,8 @@ mod tests {
             .unwrap();
         let mut terrain = SceneTerrain::new(4).unwrap();
         terrain.prepare_automatic_seams(&scene).unwrap();
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert_eq!(terrain.seam_groups, vec![ids[2..].to_vec()]);
         terrain.prepare(&scene, [0.; 3], 100., view(), 20).unwrap();
         assert_eq!(terrain.seam_normals.len(), 4);
@@ -1579,6 +1715,8 @@ mod tests {
             .unwrap();
         let mut terrain = SceneTerrain::new(4).unwrap();
         terrain.prepare_automatic_seams(&scene).unwrap();
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert_eq!(terrain.seam_groups, vec![valid.clone()]);
         terrain.prepare(&scene, [0.; 3], 200., view(), 10).unwrap();
         assert!(valid.iter().all(|id| terrain.seam_normals.contains_key(id)));
@@ -1596,6 +1734,10 @@ mod tests {
         let ids = scene.append_tiled_heightmap("Ground", &map, 3).unwrap();
         let mut terrain = SceneTerrain::new(4).unwrap();
         assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert_eq!(terrain.seam_groups, vec![ids.clone()]);
         terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
         assert_eq!(
@@ -1603,6 +1745,7 @@ mod tests {
             terrain.seam_normals[&ids[1]][&[0, 1]]
         );
         assert!(!terrain.prepare_automatic_seams(&scene).unwrap());
+        settle_automatic_seams(&mut terrain, &scene);
 
         let mesh = scene
             .objects
@@ -1629,6 +1772,10 @@ mod tests {
             )
             .unwrap();
         assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert!(terrain.seam_groups.is_empty());
         terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
         assert!(terrain.seam_normals.is_empty());
@@ -1640,6 +1787,10 @@ mod tests {
             .unwrap()
             .field = original;
         assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert_eq!(terrain.seam_groups, vec![ids.clone()]);
         terrain.prepare(&scene, [0.; 3], 100., view(), 10).unwrap();
         assert_eq!(terrain.seam_normals.len(), 2);
@@ -1651,6 +1802,10 @@ mod tests {
             .transform
             .rotation[1] = 15.;
         assert!(terrain.prepare_automatic_seams(&scene).unwrap());
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
+        settle_automatic_seams(&mut terrain, &scene);
         assert!(terrain.seam_groups.is_empty());
     }
 

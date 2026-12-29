@@ -2,6 +2,10 @@
 use super::seam_signature_entry;
 use gana_core::{Scene, TerrainHeightSnapshot, TerrainSeamSetup};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc, Arc, Condvar, Mutex,
+};
 
 type Signature = (u64, Option<u64>, Option<u64>, [u32; 9]);
 
@@ -132,7 +136,62 @@ impl AutomaticSeams {
                 .map(seam_signature_entry))
     }
 
-    pub(super) fn groups(&self, scene: &Scene) -> Vec<Vec<u64>> {
+    /// Capture only terrain data. Height samples retain their shared storage.
+    pub(super) fn snapshot_scene(&self, scene: &Scene) -> Scene {
+        Scene {
+            objects: scene
+                .objects
+                .iter()
+                .filter(|o| o.mesh.is_some_and(|m| self.meshes.contains(&m)))
+                .cloned()
+                .collect(),
+            terrains: scene.terrains.clone(),
+            ..Scene::default()
+        }
+    }
+
+    /// Keep previously published groups where the remaining inputs are unchanged.
+    pub(super) fn retain_unchanged_groups(
+        &self,
+        scene: &Scene,
+        groups: &[Vec<u64>],
+    ) -> Vec<Vec<u64>> {
+        let signatures: HashMap<_, _> = self.objects.iter().map(|s| (s.0, *s)).collect();
+        let old_fields: HashMap<_, _> =
+            self.fields.iter().map(|(id, field)| (*id, field)).collect();
+        let fields: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, &t.field)).collect();
+        let objects: HashMap<_, _> = scene
+            .objects
+            .iter()
+            .filter(|o| o.mesh.is_some_and(|m| self.meshes.contains(&m)))
+            .map(|o| (o.id, o))
+            .collect();
+        groups
+            .iter()
+            .filter_map(|group| {
+                let retained: Vec<_> = group
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        let Some(object) = objects.get(id) else {
+                            return false;
+                        };
+                        let Some(mesh) = object.mesh else {
+                            return false;
+                        };
+                        signatures.get(id) == Some(&seam_signature_entry(object))
+                            && old_fields
+                                .get(&mesh)
+                                .zip(fields.get(&mesh))
+                                .is_some_and(|(old, field)| old.matches_field(field))
+                    })
+                    .collect();
+                (retained.len() >= 2).then_some(retained)
+            })
+            .collect()
+    }
+
+    pub(super) fn discover(scene: &Scene, cancelled: &impl Fn() -> bool) -> Option<Vec<Vec<u64>>> {
         let fields: HashMap<_, _> = scene.terrains.iter().map(|t| (t.mesh, t)).collect();
         let objects: HashMap<_, _> = scene
             .objects
@@ -142,6 +201,9 @@ impl AutomaticSeams {
             .collect();
         let mut by_spacing = BTreeMap::<u32, Vec<Bounds>>::new();
         for object in &scene.objects {
+            if cancelled() {
+                return None;
+            }
             let Some(terrain) = object.mesh.and_then(|m| fields.get(&m)) else {
                 continue;
             };
@@ -169,8 +231,14 @@ impl AutomaticSeams {
         }
         let mut neighbors = BTreeMap::<u64, Vec<u64>>::new();
         for (spacing, mut tiles) in by_spacing {
+            if cancelled() {
+                return None;
+            }
             let index = Index::build(&mut tiles);
             for tile in tiles {
+                if cancelled() {
+                    return None;
+                }
                 index.neighbors(tile, f64::from(f32::from_bits(spacing)), &mut |other| {
                     neighbors.entry(tile.id).or_default().push(other);
                     neighbors.entry(other).or_default().push(tile.id);
@@ -190,6 +258,9 @@ impl AutomaticSeams {
         let mut visited = HashSet::new();
         let mut groups = Vec::new();
         for &start in neighbors.keys() {
+            if cancelled() {
+                return None;
+            }
             if !visited.insert(start) {
                 continue;
             }
@@ -212,6 +283,9 @@ impl AutomaticSeams {
             // other connected neighborhoods in the same large terrain.
             let mut invalid = HashSet::new();
             for &id in &group {
+                if cancelled() {
+                    return None;
+                }
                 for &other in &neighbors[&id] {
                     if id < other && !matches(&[id, other]) {
                         invalid.insert(id);
@@ -221,6 +295,9 @@ impl AutomaticSeams {
             }
             let mut retained = HashSet::new();
             for id in group {
+                if cancelled() {
+                    return None;
+                }
                 if invalid.contains(&id) || !retained.insert(id) {
                     continue;
                 }
@@ -240,6 +317,102 @@ impl AutomaticSeams {
                 }
             }
         }
-        groups
+        (!cancelled()).then_some(groups)
+    }
+}
+
+#[derive(Default)]
+struct Request {
+    scene: Option<(u64, Scene)>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    generation: AtomicU64,
+    request: Mutex<Request>,
+    ready: Condvar,
+}
+
+/// A single worker processes the latest terrain snapshot. Replaced requests
+/// cancel work at discovery checkpoints and can never publish stale groups.
+pub(super) struct DiscoveryWorker {
+    shared: Arc<Shared>,
+    results: mpsc::Receiver<(u64, Vec<Vec<u64>>)>,
+    pending: bool,
+}
+
+impl DiscoveryWorker {
+    pub(super) fn start() -> std::io::Result<Self> {
+        let shared = Arc::new(Shared::default());
+        let worker = shared.clone();
+        let (send, results) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("runtime-terrain-neighbors".into())
+            .spawn(move || loop {
+                let mut request = worker.request.lock().unwrap();
+                while request.scene.is_none() && !request.closed {
+                    request = worker.ready.wait(request).unwrap();
+                }
+                if request.closed {
+                    break;
+                }
+                let (generation, scene) = request.scene.take().unwrap();
+                drop(request);
+                let cancelled = || worker.generation.load(Ordering::Acquire) != generation;
+                if let Some(groups) = AutomaticSeams::discover(&scene, &cancelled) {
+                    if !cancelled() && send.send((generation, groups)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            shared,
+            results,
+            pending: false,
+        })
+    }
+
+    pub(super) fn request(&mut self, scene: Option<Scene>) {
+        let mut request = self.shared.request.lock().unwrap();
+        let generation = self
+            .shared
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        self.pending = scene.is_some();
+        request.scene = scene.map(|scene| (generation, scene));
+        self.shared.ready.notify_one();
+    }
+
+    pub(super) fn poll(&mut self) -> Result<Option<Vec<Vec<u64>>>, mpsc::TryRecvError> {
+        let generation = self.shared.generation.load(Ordering::Acquire);
+        let mut latest = None;
+        loop {
+            match self.results.try_recv() {
+                Ok((g, groups)) if g == generation => {
+                    latest = Some(groups);
+                    self.pending = false;
+                }
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => return Ok(latest),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending(&self) -> bool {
+        self.pending
+    }
+}
+
+impl Drop for DiscoveryWorker {
+    fn drop(&mut self) {
+        let mut request = self.shared.request.lock().unwrap();
+        request.closed = true;
+        request.scene = None;
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
+        self.shared.ready.notify_one();
     }
 }
