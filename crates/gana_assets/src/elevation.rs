@@ -1,5 +1,100 @@
 //! Projected GeoTIFF elevation import for terrain authoring.
-use std::{collections::HashMap, path::Path};
+use std::{borrow::Cow, collections::HashMap, path::Path};
+
+// TIFF compression is applied independently to each strip or tile.
+fn decode_block(
+    source: &[u8],
+    expected: usize,
+    compression: u32,
+    predictor: u32,
+    sample_size: usize,
+    row_samples: usize,
+    little: bool,
+) -> Result<Cow<'_, [u8]>, String> {
+    let invalid = || "Invalid or unsupported GeoTIFF block".to_owned();
+    let mut decoded = match compression {
+        1 => Cow::Borrowed(source.get(..expected).ok_or_else(invalid)?),
+        8 | 32946 if expected <= source.len().saturating_mul(1032) => Cow::Owned(
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(source, expected)
+                .map_err(|_| invalid())?,
+        ),
+        _ => return Err(invalid()),
+    };
+    if decoded.len() != expected {
+        return Err(invalid());
+    }
+    if predictor == 1 {
+        return Ok(decoded);
+    }
+    if !matches!(predictor, 2 | 3) || !matches!(sample_size, 1 | 2 | 4) {
+        return Err(invalid());
+    }
+    let stride = row_samples.checked_mul(sample_size).ok_or_else(invalid)?;
+    if stride == 0 || !expected.is_multiple_of(stride) {
+        return Err(invalid());
+    }
+    if predictor == 3 {
+        let mut scratch = vec![0; stride];
+        for row in decoded.to_mut().chunks_exact_mut(stride) {
+            for i in 1..stride {
+                row[i] = row[i].wrapping_add(row[i - 1]);
+            }
+            scratch.copy_from_slice(row);
+            for x in 0..row_samples {
+                for byte in 0..sample_size {
+                    let plane = if little { sample_size - 1 - byte } else { byte };
+                    row[x * sample_size + byte] = scratch[plane * row_samples + x];
+                }
+            }
+        }
+        return Ok(decoded);
+    }
+    for row in decoded.to_mut().chunks_exact_mut(stride) {
+        for x in 1..row_samples {
+            let at = x * sample_size;
+            let prev = at - sample_size;
+            match sample_size {
+                1 => row[at] = row[at].wrapping_add(row[prev]),
+                2 => {
+                    let read = |p: usize| {
+                        let b = [row[p], row[p + 1]];
+                        if little {
+                            u16::from_le_bytes(b)
+                        } else {
+                            u16::from_be_bytes(b)
+                        }
+                    };
+                    let value = read(at).wrapping_add(read(prev));
+                    let b = if little {
+                        value.to_le_bytes()
+                    } else {
+                        value.to_be_bytes()
+                    };
+                    row[at..at + 2].copy_from_slice(&b);
+                }
+                4 => {
+                    let read = |p: usize| {
+                        let b = [row[p], row[p + 1], row[p + 2], row[p + 3]];
+                        if little {
+                            u32::from_le_bytes(b)
+                        } else {
+                            u32::from_be_bytes(b)
+                        }
+                    };
+                    let value = read(at).wrapping_add(read(prev));
+                    let b = if little {
+                        value.to_le_bytes()
+                    } else {
+                        value.to_be_bytes()
+                    };
+                    row[at..at + 4].copy_from_slice(&b);
+                }
+                _ => return Err(invalid()),
+            }
+        }
+    }
+    Ok(decoded)
+}
 
 /// A north-up, square-pixel elevation raster in projected meter coordinates.
 /// Samples are retained in source order and units. Reprojection is not performed.
@@ -18,7 +113,7 @@ impl ElevationRaster {
         Self::decode(&std::fs::read(path).map_err(|e| e.to_string())?)
     }
 
-    /// Decode an uncompressed, single-band classic TIFF with projected meter
+    /// Decode a single-band classic TIFF with projected meter
     /// GeoKeys and square north-up pixels. Reject missing data and unsupported
     /// layouts rather than silently treating them as valid elevations.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
@@ -84,11 +179,12 @@ impl ElevationRaster {
             }
         };
         let one = |tag| integers(tag).and_then(|v| v.first().copied());
-        if one(259) != Some(1)
+        let compression = one(259).ok_or_else(invalid)?;
+        let predictor = one(317).unwrap_or(1);
+        if !matches!(compression, 1 | 8 | 32946)
             || one(277).unwrap_or(1) != 1
             || one(274).unwrap_or(1) != 1
             || one(284).unwrap_or(1) != 1
-            || one(317).unwrap_or(1) != 1
             || one(262).unwrap_or(1) != 1
             || tags.contains_key(&34264)
         {
@@ -104,12 +200,20 @@ impl ElevationRaster {
             (1, 8) => 1,
             _ => return Err(invalid()),
         };
+        if !matches!(predictor, 1..=3)
+            || (predictor == 2 && format == 3)
+            || (predictor == 3 && format != 3)
+        {
+            return Err("Unsupported GeoTIFF predictor".into());
+        }
         let count = width.checked_mul(depth).ok_or_else(invalid)?;
         if width < 2
             || depth < 2
-            || count
-                .checked_mul(sample_size)
-                .is_none_or(|n| n > bytes.len())
+            || count.checked_mul(sample_size).is_none_or(|n| {
+                n > bytes
+                    .len()
+                    .saturating_mul(if compression == 1 { 1 } else { 1032 })
+            })
         {
             return Err(invalid());
         }
@@ -195,16 +299,32 @@ impl ElevationRaster {
         let mut samples = Vec::new();
         samples
             .try_reserve_exact(count)
-            .map_err(|_| "Insufficient memory for elevation raster")?;
+            .map_err(|_| "Not enough memory for elevation raster")?;
         samples.resize(count, f32::NAN);
-        let mut pixel = |x: usize, y: usize, p: usize| -> Result<(), String> {
+        let mut pixel = |x: usize, y: usize, data: &[u8], p: usize| -> Result<(), String> {
+            let read16 = || -> Option<u16> {
+                let b = data.get(p..p.checked_add(2)?)?.try_into().ok()?;
+                Some(if little {
+                    u16::from_le_bytes(b)
+                } else {
+                    u16::from_be_bytes(b)
+                })
+            };
+            let read32 = || -> Option<u32> {
+                let b = data.get(p..p.checked_add(4)?)?.try_into().ok()?;
+                Some(if little {
+                    u32::from_le_bytes(b)
+                } else {
+                    u32::from_be_bytes(b)
+                })
+            };
             let h = match (format, bits) {
-                (1, 8) => f32::from(*bytes.get(p).ok_or_else(invalid)?),
-                (1, 16) => u16_at(p).ok_or_else(invalid)? as f32,
-                (2, 16) => u16_at(p).ok_or_else(invalid)? as i16 as f32,
-                (1, 32) => u32_at(p).ok_or_else(invalid)? as f32,
-                (2, 32) => u32_at(p).ok_or_else(invalid)? as i32 as f32,
-                (3, 32) => f32::from_bits(u32_at(p).ok_or_else(invalid)?),
+                (1, 8) => f32::from(*data.get(p).ok_or_else(invalid)?),
+                (1, 16) => read16().ok_or_else(invalid)? as f32,
+                (2, 16) => read16().ok_or_else(invalid)? as i16 as f32,
+                (1, 32) => read32().ok_or_else(invalid)? as f32,
+                (2, 32) => read32().ok_or_else(invalid)? as i32 as f32,
+                (3, 32) => f32::from_bits(read32().ok_or_else(invalid)?),
                 _ => return Err(invalid()),
             };
             if !h.is_finite() || h.abs() > 10000. || nodata.is_some_and(|n| n == h) {
@@ -230,17 +350,29 @@ impl ElevationRaster {
                     .checked_mul(th)
                     .and_then(|n| n.checked_mul(sample_size))
                     .ok_or_else(invalid)?;
-                if (size as usize) < needed {
+                if compression == 1 && (size as usize) < needed {
                     return Err(invalid());
                 }
+                let start = offset as usize;
+                let source = bytes
+                    .get(start..start.checked_add(size as usize).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let block = decode_block(
+                    source,
+                    needed,
+                    compression,
+                    predictor,
+                    sample_size,
+                    tw,
+                    little,
+                )?;
                 for dy in 0..th.min(depth - i / across * th) {
                     for dx in 0..tw.min(width - i % across * tw) {
                         pixel(
                             i % across * tw + dx,
                             i / across * th + dy,
-                            (offset as usize)
-                                .checked_add((dy * tw + dx) * sample_size)
-                                .ok_or_else(invalid)?,
+                            &block,
+                            (dy * tw + dx) * sample_size,
                         )?;
                     }
                 }
@@ -258,17 +390,29 @@ impl ElevationRaster {
                     .checked_mul(rows)
                     .and_then(|n| n.checked_mul(sample_size))
                     .ok_or_else(invalid)?;
-                if (size as usize) < needed {
+                if compression == 1 && (size as usize) < needed {
                     return Err(invalid());
                 }
+                let start = offset as usize;
+                let source = bytes
+                    .get(start..start.checked_add(size as usize).ok_or_else(invalid)?)
+                    .ok_or_else(invalid)?;
+                let block = decode_block(
+                    source,
+                    needed,
+                    compression,
+                    predictor,
+                    sample_size,
+                    width,
+                    little,
+                )?;
                 for dy in 0..rows {
                     for x in 0..width {
                         pixel(
                             x,
                             i * one(278).unwrap() as usize + dy,
-                            (offset as usize)
-                                .checked_add((dy * width + x) * sample_size)
-                                .ok_or_else(invalid)?,
+                            &block,
+                            (dy * width + x) * sample_size,
                         )?;
                     }
                 }
@@ -461,5 +605,56 @@ mod tests {
         let mut truncated = fixture(true, false, 9001, 1, false);
         truncated.pop();
         assert!(ElevationRaster::decode(&truncated).is_err());
+    }
+
+    #[test]
+    fn reads_independently_encoded_deflate_predictors() {
+        let fixtures: &[(&[u8], bool)] = &[
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p2-le-strip.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p2-be-strip.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p2-le-tile.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p2-be-tile.tif"),
+                false,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p3-le-strip.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p3-be-strip.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p3-le-tile.tif"),
+                true,
+            ),
+            (
+                include_bytes!("../../../examples/assets/elevation-deflate-p3-be-tile.tif"),
+                true,
+            ),
+        ];
+        for &(bytes, floating) in fixtures {
+            let raster = ElevationRaster::decode(bytes).unwrap();
+            assert_eq!(raster.dimensions(), (16, 16));
+            for (i, &sample) in raster.samples().iter().enumerate() {
+                let expected = if floating {
+                    i as f32 * 0.125 - 3.25
+                } else {
+                    i as f32
+                };
+                assert_eq!(sample, expected);
+            }
+            assert!(ElevationRaster::decode(&bytes[..bytes.len() - 5]).is_err());
+        }
     }
 }
