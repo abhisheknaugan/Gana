@@ -4025,6 +4025,17 @@ calculation and compare complete baked outputs. Synthetic Windows release
 tests measured 4.03 ms versus 2.15 ms for color and 17.06 ms versus 3.71 ms for
 normals, including sampler setup. Full editor stroke latency remains unmeasured.
 
+Mesh vertices, triangles, shades and normals now use immutable shared storage.
+Surface-only terrain edits retain the verified geometry across asset versions.
+Memory estimates count shared backing allocations once. Replacing normals creates
+new storage, leaving the previous mesh unchanged.
+
+A synthetic Windows release test on a 257 by 257 tile avoided copying
+3,682,328 geometry bytes per surface refresh. Nine complete CPU paint strokes
+on one textured tile measured 6.80 to 7.12 ms with shared geometry and 6.84 to
+7.32 ms previously. The ranges overlap. This includes scene updates and asset
+identification and excludes editor rendering and GPU upload.
+
 Roughness baking samples only the red source channel, which supplies the packed
 roughness value. The normal path still samples all three channels. A synthetic
 Windows release bake of 256 by 256 pixels measured 2.84 to 2.90 ms for three

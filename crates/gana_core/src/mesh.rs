@@ -8,13 +8,13 @@ pub const MAX_TRIANGLES: usize = 300_000;
 /// Static triangle geometry in Gana's coordinate system.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mesh {
-    vertices: Vec<[f32; 3]>,
-    triangles: Vec<[u32; 3]>,
+    vertices: Arc<[[f32; 3]]>,
+    triangles: Arc<[[u32; 3]]>,
     geometry_hash: u64,
     bounds: [[f32; 3]; 2],
-    shades: Vec<f32>,
-    face_normals: Vec<[f32; 3]>,
-    vertex_normals: Vec<[f32; 3]>,
+    shades: Arc<[f32]>,
+    face_normals: Arc<[[f32; 3]]>,
+    vertex_normals: Arc<[[f32; 3]]>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
     used_material_slots: Vec<u32>,
@@ -27,7 +27,7 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// Copy geometry and lighting data without copying the source surface.
+    /// Share geometry and lighting data without retaining the source surface.
     pub(crate) fn geometry_only(&self) -> Self {
         Self {
             vertices: self.vertices.clone(),
@@ -50,11 +50,14 @@ impl Mesh {
     }
 
     pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
-        heap.vec(&self.vertices);
-        heap.vec(&self.triangles);
-        heap.vec(&self.shades);
-        heap.vec(&self.face_normals);
-        heap.vec(&self.vertex_normals);
+        fn shared_slice<T>(heap: &mut crate::memory::HeapEstimate, data: &Arc<[T]>) {
+            heap.shared(data.as_ptr() as usize, std::mem::size_of_val(&**data));
+        }
+        shared_slice(heap, &self.vertices);
+        shared_slice(heap, &self.triangles);
+        shared_slice(heap, &self.shades);
+        shared_slice(heap, &self.face_normals);
+        shared_slice(heap, &self.vertex_normals);
         heap.vec(&self.materials);
         heap.vec(&self.triangle_materials);
         heap.vec(&self.used_material_slots);
@@ -72,7 +75,7 @@ impl Mesh {
     /// Supply area-weighted normals for vertices without imported normals.
     pub fn smooth_normals(&self) -> Vec<[f32; 3]> {
         let mut normals = vec![[0.; 3]; self.vertices.len()];
-        for triangle in &self.triangles {
+        for triangle in self.triangles.iter() {
             let [a, b, c] = triangle.map(|i| self.vertices[i as usize]);
             let u: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
             let v: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
@@ -111,7 +114,8 @@ impl Mesh {
         if positions.len() != self.vertices.len() || normals.len() != positions.len() {
             return Err("Deformed mesh vertex count mismatch".into());
         }
-        let mut result = Self::new_with_vertex_normals(positions, self.triangles.clone(), normals)?;
+        let mut result =
+            Self::new_with_vertex_normals(positions, self.triangles.to_vec(), normals)?;
         result.materials = self.materials.clone();
         result.triangle_materials = self.triangle_materials.clone();
         result.used_material_slots = self.used_material_slots.clone();
@@ -193,12 +197,12 @@ impl Mesh {
         }
         let mesh = Self {
             geometry_hash: Self::hash_geometry(&vertices, &triangles),
-            vertices,
-            triangles,
+            vertices: vertices.into(),
+            triangles: triangles.into(),
             bounds,
-            shades,
-            face_normals,
-            vertex_normals: Vec::new(),
+            shades: shades.into(),
+            face_normals: face_normals.into(),
+            vertex_normals: Arc::from([]),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             used_material_slots: Vec::new(),
@@ -353,7 +357,8 @@ impl Mesh {
             normals
         } else {
             Vec::new()
-        };
+        }
+        .into();
         self.update_face_normals();
         Ok(self)
     }
@@ -362,7 +367,7 @@ impl Mesh {
         if needs_faces && !self.face_normals.is_empty() {
             return;
         }
-        self.face_normals = if !needs_faces {
+        let faces: Vec<[f32; 3]> = if !needs_faces {
             Vec::new()
         } else {
             self.triangles
@@ -385,6 +390,7 @@ impl Mesh {
                 })
                 .collect()
         };
+        self.face_normals = faces.into();
     }
     pub fn vertex_normals(&self) -> &[[f32; 3]] {
         &self.vertex_normals
@@ -459,7 +465,7 @@ impl Mesh {
         };
         let dot = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
         let mut best = f32::INFINITY;
-        for t in &self.triangles {
+        for t in self.triangles.iter() {
             let [a, b, c] = t.map(|i| self.vertices[i as usize]);
             let e1 = sub(b, a);
             let e2 = sub(c, a);
@@ -614,7 +620,7 @@ impl Mesh {
         }
         if !self.vertex_normals.is_empty() {
             byte(0xfc);
-            for normal in &self.vertex_normals {
+            for normal in self.vertex_normals.iter() {
                 for value in normal {
                     for b in value.to_bits().to_le_bytes() {
                         byte(b);
@@ -816,6 +822,50 @@ mod tests {
             ))
         );
         assert_eq!(surfaced.geometry_only().content_id(), mesh.content_id());
+    }
+
+    #[test]
+    fn surface_copies_share_immutable_geometry() {
+        let mesh = crate::HeightField::flat(17, 13, 1., 0.)
+            .unwrap()
+            .to_mesh()
+            .unwrap();
+        let copy = mesh.geometry_only();
+        assert!(Arc::ptr_eq(&mesh.vertices, &copy.vertices));
+        assert!(Arc::ptr_eq(&mesh.triangles, &copy.triangles));
+        assert!(Arc::ptr_eq(&mesh.shades, &copy.shades));
+        assert!(Arc::ptr_eq(&mesh.vertex_normals, &copy.vertex_normals));
+        assert!(copy.materials.is_empty());
+        assert_eq!(copy.content_id(), mesh.content_id());
+        let changed = copy
+            .with_vertex_normals(vec![[0., 0., 1.]; mesh.vertices.len()])
+            .unwrap();
+        assert!(!Arc::ptr_eq(&mesh.vertex_normals, &changed.vertex_normals));
+        assert_ne!(mesh.vertex_normals(), changed.vertex_normals());
+    }
+
+    #[test]
+    #[ignore = "manual terrain geometry copy timing"]
+    fn benchmark_shared_terrain_geometry() {
+        use std::{hint::black_box, time::Instant};
+        let mesh = crate::HeightField::flat(257, 257, 1., 0.)
+            .unwrap()
+            .to_mesh()
+            .unwrap();
+        let start = Instant::now();
+        let deep = (
+            black_box(mesh.vertices()).to_vec(),
+            black_box(mesh.triangles()).to_vec(),
+            black_box(mesh.shades()).to_vec(),
+            black_box(mesh.vertex_normals()).to_vec(),
+        );
+        let copy_time = start.elapsed();
+        let start = Instant::now();
+        let shared = black_box(mesh.geometry_only());
+        let shared_time = start.elapsed();
+        assert_eq!(deep.0, shared.vertices());
+        assert_eq!(deep.1, shared.triangles());
+        eprintln!("257 by 257 terrain geometry copy {copy_time:?}, shared {shared_time:?}; copied bytes {}", deep.0.len() * 12 + deep.1.len() * 12 + deep.2.len() * 4 + deep.3.len() * 12);
     }
 
     #[test]

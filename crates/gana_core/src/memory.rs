@@ -184,9 +184,12 @@ mod tests {
         scene.assets.push(asset);
         let shared = scene.estimated_heap_bytes();
         scene.assets[1].mesh = Arc::new((*scene.assets[1].mesh).clone());
-        let separate = scene.estimated_heap_bytes();
+        let cloned = scene.estimated_heap_bytes();
         assert!(shared >= single);
         assert!(shared - single < 1024);
-        assert!(separate - shared >= 12_000);
+        assert!(cloned - shared < 1024);
+        scene.assets[1].mesh = Arc::new(Mesh::new(vec![[0.; 3]; 1000], vec![[0, 1, 2]]).unwrap());
+        let separate = scene.estimated_heap_bytes();
+        assert!(separate - cloned >= 12_000);
     }
 }

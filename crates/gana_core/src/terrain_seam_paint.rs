@@ -276,6 +276,56 @@ impl crate::Scene {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "manual complete terrain paint stroke timing"]
+    fn benchmark_complete_paint_stroke() {
+        use std::time::Instant;
+        let mut field = HeightField::flat(257, 257, 1., 0.).unwrap();
+        field
+            .set_layer_texture(0, Some(crate::Texture::new(2, 2, vec![128; 16]).unwrap()))
+            .unwrap();
+        let mesh = crate::MeshAsset::new("Ground".into(), field.to_mesh().unwrap()).unwrap();
+        let id = mesh.id;
+        let mut scene = crate::Scene::default();
+        scene.add_asset(mesh).unwrap();
+        scene.terrains.push(crate::TerrainAsset { mesh: id, field });
+        scene.objects.push(crate::SceneObject {
+            id: 1,
+            parent: None,
+            mesh: Some(id),
+            material: None,
+            name: "Ground".into(),
+            transform: Default::default(),
+        });
+        for _ in 0..3 {
+            let mut edited = scene.clone();
+            let start = Instant::now();
+            let result = edited
+                .paint_terrain_tiles(&[1], [0., 0.], 4., 1., 1)
+                .unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(result.changed_objects, vec![1]);
+            eprintln!("257 by 257 textured tile, complete paint stroke {elapsed:?}");
+        }
+    }
+
+    #[test]
+    fn paint_shares_geometry_with_previous_mesh() {
+        let (mut scene, ids, _) = fixture();
+        let old = scene
+            .asset(scene.objects[0].mesh.unwrap())
+            .unwrap()
+            .mesh
+            .clone();
+        scene
+            .paint_terrain_tiles(&ids, [0., 0.], 2., 1., 2)
+            .unwrap();
+        let new = &scene.asset(scene.objects[0].mesh.unwrap()).unwrap().mesh;
+        assert_eq!(old.vertices().as_ptr(), new.vertices().as_ptr());
+        assert_eq!(old.triangles().as_ptr(), new.triangles().as_ptr());
+        assert_eq!(old.vertex_normals().as_ptr(), new.vertex_normals().as_ptr());
+    }
+
     fn fixture() -> (crate::Scene, Vec<u64>, HeightField) {
         let mut bytes = b"P5\n5 5\n255\n".to_vec();
         bytes.extend([0; 25]);
