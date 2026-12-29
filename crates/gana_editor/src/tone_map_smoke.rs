@@ -2357,6 +2357,310 @@ fn expected_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Compare shadow filtering and cascade selection in both HDR renderers.
+unsafe fn editor_shadow_parity_smoke(
+    target: &mut GlHdrTarget,
+    material_api: GlMaterialApi,
+) -> Result<(), String> {
+    use crate::{native::*, normal_preview, shadows};
+    use gana_core::SceneLighting;
+    use gana_runtime::{DirectionalShadow, DirectionalShadowCascades};
+
+    const SIZE: i32 = 16;
+    const MAP: i32 = 32;
+    target.resize(SIZE as u32, SIZE as u32)?;
+    let (buffers, draws, textures) = unsafe { draw_apis()? };
+    let program = unsafe { GlMaterialProgram::new(material_api)? };
+    let mut renderer = unsafe { GlSceneRenderer::new(buffers, draws, 1024 * 1024, 1024 * 1024)? };
+    let mut device = unsafe { GlTextureDevice::new(textures, 1024 * 1024) };
+    let active_texture: unsafe extern "system" fn(u32) = unsafe { load(b"glActiveTexture\0")? };
+    let vertices = [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)]
+        .map(|(x, y)| [x, y, -0.5 + 0.12 * x + 0.08 * y]);
+    let normal = {
+        let n = [-0.12_f32, -0.08, 1.];
+        let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+        n.map(|v| v / length)
+    };
+    let mesh = Mesh::new(vertices.to_vec(), vec![[0, 1, 2], [0, 2, 3]])?
+        .with_vertex_normals(vec![normal; 4])?;
+    let mut scene = Scene::default();
+    let id = scene.add_asset(MeshAsset::new("Shadow parity".into(), mesh)?)?;
+    let material = Material {
+        base_color: [0.6, 0.4, 0.2, 1.],
+        emissive: [0.; 3],
+        metallic: 0.,
+        roughness: 1.,
+    };
+    scene.objects.push(SceneObject {
+        id: 1,
+        parent: None,
+        mesh: Some(id),
+        material: Some(material),
+        name: "Shadow parity".into(),
+        transform: Transform::default(),
+    });
+    let identity: [f32; 16] = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+    let texture_matrix: [f32; 16] = [
+        0.5, 0., 0., 0., 0., 0.5, 0., 0., 0., 0., 0.5, 0., 0.5085, 0.5115, 0.5, 1.,
+    ];
+    let mut shadow_clip = identity;
+    shadow_clip[12] = 0.017;
+    shadow_clip[13] = 0.023;
+    let light = SceneLighting {
+        direction: [0., 0., 1.],
+        ambient: 0.,
+        intensity: 1.,
+        environment: gana_core::EnvironmentLighting {
+            reflection: 0.,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut maps = [0u32; 4];
+    unsafe {
+        active_texture(0x84c0);
+        glGenTextures(4, maps.as_mut_ptr());
+    }
+    let pixel = |tile: usize, x: i32, y: i32| -> [u8; 4] {
+        let lit = match tile {
+            0 => (x / 3 + y / 4) % 2 == 0,
+            1 => (x / 5 + y / 3) % 2 == 0,
+            _ => (x / 4) % 3 == 0,
+        };
+        // Store the receiver plane at texel centers, with a deliberate
+        // occluder offset in alternating regions.
+        let world_x = 2. * ((x as f32 + 0.5) / MAP as f32 - 0.5085);
+        let world_y = 2. * ((y as f32 + 0.5) / MAP as f32 - 0.5115);
+        let depth = 0.25 + 0.06 * world_x + 0.04 * world_y;
+        let d = ((depth - if lit { 0.0 } else { 0.06 }) * 255.).round() as u8;
+        [d, d, d, 255]
+    };
+    for (index, &map) in maps.iter().enumerate() {
+        let width = if index == 3 { MAP * 3 } else { MAP };
+        let mut data = Vec::new();
+        for y in 0..MAP {
+            for x in 0..width {
+                let tile = if index == 3 {
+                    (x / MAP) as usize
+                } else {
+                    index
+                };
+                data.extend_from_slice(&pixel(tile, x % MAP, y));
+            }
+        }
+        unsafe {
+            glBindTexture(0x0de1, map);
+            glTexImage2D(
+                0x0de1,
+                0,
+                0x8058,
+                width,
+                MAP,
+                0,
+                0x1908,
+                0x1401,
+                data.as_ptr().cast(),
+            );
+            for param in [0x2800, 0x2801] {
+                glTexParameteri(0x0de1, param, 0x2600);
+            }
+            for param in [0x2802, 0x2803] {
+                glTexParameteri(0x0de1, param, 0x812f);
+            }
+        }
+    }
+    normal_preview::set_reflection_probe(
+        None,
+        crate::math::Camera {
+            position: crate::math::V3(0., 0., 0.),
+            yaw: std::f32::consts::PI,
+            pitch: 0.,
+            roll: 0.,
+            ..Default::default()
+        },
+    );
+    normal_preview::set_view_up([0., 1., 0.], 0.);
+    normal_preview::set_point_lights(&[], identity);
+    normal_preview::set_spot_lights(&[], identity);
+    normal_preview::set_surface_wetness(0.);
+    unsafe {
+        glMatrixMode(0x1701);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(0x1700);
+        glPushMatrix();
+        glLoadIdentity();
+        for state in [0x0b71, 0x0b44, 0x0be2, 0x0c11, 0x0b90] {
+            glDisable(state);
+        }
+        glColorMask(1, 1, 1, 1);
+    }
+    let result = (|| {
+        let mut max_error = 0.0_f32;
+        let mut unshadowed = [0_f32; (SIZE * SIZE * 4) as usize];
+        let mut max_shadow_difference = 0.0_f32;
+        let mut min_shadow_difference = f32::MAX;
+        program.set_directional_shadow(None);
+        target.begin()?;
+        unsafe {
+            glDisable(0x0b71);
+            glClearColor(0., 0., 0., 0.);
+            glClear(0x4000 | 0x0100);
+        }
+        renderer.render_culled(
+            &scene,
+            &mut device,
+            &program,
+            GlSceneView {
+                max_instances: 16,
+                material_frame: MaterialFrame::from_scene_lighting(identity, [0.; 3], light)?,
+            },
+        )?;
+        unsafe {
+            glReadPixels(
+                0,
+                0,
+                SIZE,
+                SIZE,
+                0x1908,
+                0x1406,
+                unshadowed.as_mut_ptr().cast(),
+            );
+        }
+        target.end([SIZE as u32; 2])?;
+        for (count, splits) in [
+            (1, [0.6, 0.9, 1.5]),
+            (3, [0.6, 0.9, 1.5]),
+            (3, [0.5, 0.7, 1.0]),
+            (3, [0.2, 0.3, 0.8]),
+            (3, [0.2, 0.3, 0.45]),
+        ] {
+            let binding = shadows::Binding {
+                textures: [maps[0], maps[1], maps[2]],
+                matrices: [texture_matrix; 3],
+                texel: 1. / MAP as f32,
+                bias_scales: [1. / MAP as f32; 3],
+                splits,
+                count,
+            };
+            if !crate::bloom::begin(SIZE, SIZE, false, false) {
+                return Err("Editor HDR target unavailable for shadow comparison".into());
+            }
+            unsafe {
+                glDisable(0x0b71);
+                active_texture(0x84c0);
+                glBindTexture(0x0de1, 0);
+            }
+            normal_preview::invalidate_shadow_bindings();
+            if !normal_preview::enable(Default::default(), material, light, Some(binding), false) {
+                return Err("Editor shadow shader unavailable".into());
+            }
+            unsafe {
+                glBegin(0x0007);
+                glNormal3f(normal[0], normal[1], normal[2]);
+                for (x, y) in [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)] {
+                    glVertex3f(x, y, -0.5 + 0.12 * x + 0.08 * y);
+                }
+                glEnd();
+            }
+            normal_preview::disable();
+            let mut editor = [0_f32; (SIZE * SIZE * 4) as usize];
+            unsafe {
+                glReadPixels(0, 0, SIZE, SIZE, 0x1908, 0x1406, editor.as_mut_ptr().cast());
+            }
+            crate::bloom::finish(
+                0,
+                0,
+                SIZE,
+                SIZE,
+                gana_core::PostProcessing {
+                    bloom: false,
+                    ..Default::default()
+                },
+                [0.; 2],
+            );
+            target.begin()?;
+            unsafe {
+                glDisable(0x0b71);
+                glClearColor(0., 0., 0., 0.);
+                glClear(0x4000 | 0x0100);
+                active_texture(0x84c0 + gana_runtime::SHADOW_TEXTURE_UNIT);
+                glBindTexture(0x0de1, if count == 1 { maps[0] } else { maps[3] });
+                active_texture(0x84c0);
+            }
+            program.set_directional_shadow(Some(DirectionalShadow {
+                clip: shadow_clip,
+                cascades: if count == 3 {
+                    Some(DirectionalShadowCascades {
+                        clips: [shadow_clip; 3],
+                        splits,
+                    })
+                } else {
+                    None
+                },
+            }));
+            renderer.render_culled(
+                &scene,
+                &mut device,
+                &program,
+                GlSceneView {
+                    max_instances: 16,
+                    material_frame: MaterialFrame::from_scene_lighting(identity, [0.; 3], light)?,
+                },
+            )?;
+            let mut runtime = [0_f32; (SIZE * SIZE * 4) as usize];
+            unsafe {
+                glReadPixels(
+                    0,
+                    0,
+                    SIZE,
+                    SIZE,
+                    0x1908,
+                    0x1406,
+                    runtime.as_mut_ptr().cast(),
+                );
+            }
+            target.end([SIZE as u32; 2])?;
+            for y in 2..SIZE - 2 {
+                for x in 2..SIZE - 2 {
+                    let offset = ((y * SIZE + x) * 4) as usize;
+                    if editor[offset + 3] < 0.99 || runtime[offset + 3] < 0.99 {
+                        return Err(format!("Shadow parity sample missing at {x},{y}"));
+                    }
+                    let shadow_difference = unshadowed[offset] - runtime[offset];
+                    max_shadow_difference = max_shadow_difference.max(shadow_difference);
+                    min_shadow_difference = min_shadow_difference.min(shadow_difference);
+                    for channel in 0..3 {
+                        let a = editor[offset + channel];
+                        let b = runtime[offset + channel];
+                        let error = (a - b).abs();
+                        max_error = max_error.max(error);
+                        if !a.is_finite() || !b.is_finite() || error > 0.004 + b.abs() * 0.02 {
+                            return Err(format!("Shadow parity mismatch count {count}, splits {splits:?}, pixel {x},{y}: editor {a}, runtime {b}"));
+                        }
+                    }
+                }
+            }
+        }
+        if max_shadow_difference < 0.01 || min_shadow_difference > 0.001 {
+            return Err(format!("Shadow fixture lacks lit or shadowed samples: {min_shadow_difference} to {max_shadow_difference}"));
+        }
+        println!("Editor/runtime shadow parity: 5 configurations, max HDR error {max_error}, shadow response {min_shadow_difference} to {max_shadow_difference}");
+        Ok(())
+    })();
+    unsafe {
+        active_texture(0x84c0);
+        glDeleteTextures(4, maps.as_ptr());
+        glMatrixMode(0x1700);
+        glPopMatrix();
+        glMatrixMode(0x1701);
+        glPopMatrix();
+        glMatrixMode(0x1700);
+        glEnable(0x0b71);
+    }
+    result
+}
+
 /// Render a floating-point HDR value through the runtime shader on the current
 /// editor WGL context and compare the display pixel against the CPU reference.
 pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
@@ -2595,6 +2899,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     unsafe { clustered_light_smoke(&target, &mapper, material_api, width, height)? };
     unsafe { material_response_smoke(&mut target, material_api)? };
     unsafe { editor_material_parity_smoke(&mut target, material_api)? };
+    unsafe { editor_shadow_parity_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(

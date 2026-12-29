@@ -236,7 +236,7 @@ float shadow_compare(sampler2D map, vec2 uv, vec3 p, vec2 gradient, float bias) 
     vec2 center = clamp(uv, vec2(shadow_texel * 0.5), vec2(1.0 - shadow_texel * 0.5));
     float depth = texture2D(map, center).r;
     float receiver = p.z + dot(gradient, center - p.xy) - bias;
-    return (depth >= 0.99999 || receiver <= depth) ? 1.0 : 0.0;
+    return receiver <= depth ? 1.0 : 0.0;
 }
 float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale, vec3 eye_dx, vec3 eye_dy) {
     vec3 p = (matrix * vec4(eye_pos, 1.0)).xyz;
@@ -247,16 +247,18 @@ float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale, v
     vec2 gradient = abs(det) > 1e-12
         ? vec2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dx.z * dy.x) / det
         : vec2(0.0);
-    float bias = max(0.000002, bias_scale * (0.5 + 1.5 * (1.0 - slope)));
-    // Bilinear comparison filtering keeps the four taps continuous across texel edges.
-    vec2 texel_position = p.xy / shadow_texel - 0.5;
-    vec2 fraction = fract(texel_position);
-    vec2 origin = (floor(texel_position) + 0.5) * shadow_texel;
-    float a = shadow_compare(map, origin, p, gradient, bias);
-    float b = shadow_compare(map, origin + vec2(shadow_texel, 0.0), p, gradient, bias);
-    float c = shadow_compare(map, origin + vec2(0.0, shadow_texel), p, gradient, bias);
-    float d = shadow_compare(map, origin + vec2(shadow_texel), p, gradient, bias);
-    float visibility = mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
+    float bias = max(0.000002, bias_scale * (0.5 + 1.5 * (1.0 - clamp(slope, 0.0, 1.0))));
+    // Match the runtime's nine nearest comparison taps and receiver plane.
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 tap = clamp(p.xy + vec2(float(x), float(y)) * shadow_texel,
+                             vec2(0.0), vec2(1.0) - shadow_texel * 0.5);
+            vec2 center = (floor(tap / shadow_texel) + 0.5) * shadow_texel;
+            visibility += shadow_compare(map, center, p, gradient, bias);
+        }
+    }
+    visibility /= 9.0;
     // The fitted map can move across the scene as the camera moves.
     // Fade its outer border to prevent a hard shadow cutoff.
     float edge = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
@@ -265,7 +267,8 @@ float sample_shadow(sampler2D map, mat4 matrix, float slope, float bias_scale, v
 float visibility(float slope) {
     if (has_shadow == 0) return 1.0;
     vec3 eye_dx = dFdx(eye_pos), eye_dy = dFdy(eye_pos);
-    float depth = -eye_pos.z;
+    float depth = length(eye_pos);
+    if (shadow_count > 1 && depth >= shadow_splits.z) return 1.0;
     if (shadow_count < 2) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x, eye_dx, eye_dy);
     if (depth < shadow_splits.x * 0.9) return sample_shadow(shadow_map, world_shadow, slope, shadow_bias_scales.x, eye_dx, eye_dy);
     if (depth < shadow_splits.x) {

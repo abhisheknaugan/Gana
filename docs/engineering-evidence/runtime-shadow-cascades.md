@@ -43,14 +43,14 @@ Scene and resource changes still invalidate every tile. Independent caster
 bounds and GPU timing on representative worlds remain open. The 180 unit
 limit is the shadow coverage distance, not a world or asset size limit.
 Distant shadows currently fade out.
-The editor uses receiver-plane correction for its four bilinear depth comparisons.
+The editor uses the same nine nearest depth comparisons and radial cascade
+selection as the runtime. It uses receiver-plane correction for each comparison.
 It transforms eye-position derivatives into each cascade's texture coordinates
 before comparison, with a zero-gradient fallback for degenerate projections.
 Sample centers are clamped to the depth map.
 The editor also fades visibility near the fitted map's XY boundary, reducing
 hard cutoffs as the projection moves. The fade can soften shadows at the map edge.
-Matching editor and player
-images under motion and qualification of thin geometry, grazing light and
+Matching editor and player images under motion and qualification of thin geometry, grazing light and
 large terrain scenes remain open. No claim of production frame time or
 artifact-free rendering follows from the smoke tests.
 
@@ -64,6 +64,11 @@ readback checks. The exported player package smoke test also exercises the
 runtime shadow cache and virtual texture path.
 
 The local Windows GPU smoke and exported player package smoke passed.
+The editor GPU smoke also compares five shadow configurations against the
+runtime using a sloped receiver and distinct synthetic cascade depth maps.
+It checks linear HDR pixels, transition ranges, map borders and a single-map
+fallback. The fixture checks for both lit and shadowed samples. The test
+invalidates editor texture bindings when switching between renderers.
 Representative motion captures and GPU timing remain required for the
 [scalable lighting goal](../engineering-goals.tsv). See also the
 [local reflection probe evidence](local-reflection-probes.md).

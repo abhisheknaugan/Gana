@@ -1,9 +1,13 @@
 # Development roadmap
 
+Editor and runtime shadows now share nine-tap filtering and radial cascade
+selection. The [shadow evidence](engineering-evidence/runtime-shadow-cascades.md)
+includes GPU comparisons on sloped receivers. Motion qualification remains open.
+
 Editor reflections now use the runtime's directional cloud field. The
 [HDR material comparison](engineering-evidence/material-ggx.md) checks 768
 settings across texture channels, local lights, fog, wetness and camera rotation.
-Shadowed and moving scene parity remains open.
+Moving scene parity remains open.
 
 Direct and HDR sky rendering now share the same highlight compression.
 The [GPU comparison](engineering-evidence/sky-tone-parity.md) covers editor and
