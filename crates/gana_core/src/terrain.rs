@@ -116,6 +116,13 @@ impl TerrainHeightSnapshot {
     pub fn matches_field(&self, field: &HeightField) -> bool {
         self.dimensions() == field.dimensions() && Arc::ptr_eq(&self.heights, &field.heights)
     }
+
+    pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
+        heap.shared(
+            self.heights.as_ptr() as usize,
+            std::mem::size_of_val(&*self.heights),
+        );
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -934,7 +941,8 @@ impl HeightField {
                 triangles.extend([[a, c, a + 1], [a + 1, c, c + 1]]);
             }
         }
-        let mesh = Mesh::new_with_vertex_normals(vertices, triangles, normals)?;
+        let mesh = Mesh::new_with_vertex_normals(vertices, triangles, normals)?
+            .with_terrain_grid(self.height_snapshot());
         self.apply_mesh_surface(mesh)
     }
 
@@ -951,6 +959,9 @@ impl HeightField {
             || mesh.triangles().len() != (self.width - 1) * (self.depth - 1) * 2
         {
             return self.to_mesh();
+        }
+        if mesh.matches_terrain_grid(self) {
+            return self.apply_mesh_surface(mesh.geometry_only());
         }
         for z in 0..self.depth {
             for x in 0..self.width {
@@ -973,7 +984,10 @@ impl HeightField {
                 return self.to_mesh();
             }
         }
-        self.apply_mesh_surface(mesh.geometry_only())
+        self.apply_mesh_surface(
+            mesh.geometry_only()
+                .with_terrain_grid(self.height_snapshot()),
+        )
     }
 
     fn apply_mesh_surface(&self, mesh: Mesh) -> Result<Mesh, String> {
@@ -1143,6 +1157,13 @@ mod tests {
             )
             .unwrap();
         let original = previous.to_mesh().unwrap();
+        assert!(original.matches_terrain_grid(&previous));
+        let without_provenance = original
+            .clone()
+            .with_vertex_normals(original.vertex_normals().to_vec())
+            .unwrap();
+        assert!(!without_provenance.matches_terrain_grid(&previous));
+        assert_eq!(original, without_provenance);
         let mut painted = previous.clone();
         painted
             .set_layer_texture(2, Some(Texture::new(2, 2, vec![100; 16]).unwrap()))
@@ -1152,6 +1173,11 @@ mod tests {
         let rebuilt = painted.to_mesh().unwrap();
         assert_eq!(refreshed, rebuilt);
         assert_eq!(refreshed.content_id(), rebuilt.content_id());
+        let validated = painted
+            .refresh_surface_mesh(&previous, &without_provenance)
+            .unwrap();
+        assert_eq!(validated, rebuilt);
+        assert!(validated.matches_terrain_grid(&painted));
 
         let mut stale = original.vertices().to_vec();
         stale[0][1] += 1.;

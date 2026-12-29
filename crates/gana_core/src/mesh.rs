@@ -6,7 +6,7 @@ pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 300_000;
 
 /// Static triangle geometry in Gana's coordinate system.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Mesh {
     vertices: Arc<[[f32; 3]]>,
     triangles: Arc<[[u32; 3]]>,
@@ -15,6 +15,7 @@ pub struct Mesh {
     shades: Arc<[f32]>,
     face_normals: Arc<[[f32; 3]]>,
     vertex_normals: Arc<[[f32; 3]]>,
+    terrain_grid: Option<crate::terrain::TerrainHeightSnapshot>,
     materials: Vec<Material>,
     triangle_materials: Vec<u32>,
     used_material_slots: Vec<u32>,
@@ -24,6 +25,28 @@ pub struct Mesh {
     normal_textures: Vec<Option<NormalTexture>>,
     metallic_roughness_textures: Vec<Option<u32>>,
     surface_textures: Vec<SurfaceTextures>,
+}
+
+// Provenance is a cache hint and does not affect mesh value equality.
+impl PartialEq for Mesh {
+    fn eq(&self, other: &Self) -> bool {
+        self.vertices == other.vertices
+            && self.triangles == other.triangles
+            && self.geometry_hash == other.geometry_hash
+            && self.bounds == other.bounds
+            && self.shades == other.shades
+            && self.face_normals == other.face_normals
+            && self.vertex_normals == other.vertex_normals
+            && self.materials == other.materials
+            && self.triangle_materials == other.triangle_materials
+            && self.used_material_slots == other.used_material_slots
+            && self.texcoords == other.texcoords
+            && self.textures == other.textures
+            && self.material_textures == other.material_textures
+            && self.normal_textures == other.normal_textures
+            && self.metallic_roughness_textures == other.metallic_roughness_textures
+            && self.surface_textures == other.surface_textures
+    }
 }
 
 impl Mesh {
@@ -37,6 +60,7 @@ impl Mesh {
             shades: self.shades.clone(),
             face_normals: self.face_normals.clone(),
             vertex_normals: self.vertex_normals.clone(),
+            terrain_grid: self.terrain_grid.clone(),
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             used_material_slots: Vec::new(),
@@ -49,6 +73,17 @@ impl Mesh {
         }
     }
 
+    pub(crate) fn with_terrain_grid(mut self, grid: crate::terrain::TerrainHeightSnapshot) -> Self {
+        self.terrain_grid = Some(grid);
+        self
+    }
+
+    pub(crate) fn matches_terrain_grid(&self, field: &crate::HeightField) -> bool {
+        self.terrain_grid
+            .as_ref()
+            .is_some_and(|grid| grid.matches_field(field))
+    }
+
     pub(crate) fn account_heap(&self, heap: &mut crate::memory::HeapEstimate) {
         fn shared_slice<T>(heap: &mut crate::memory::HeapEstimate, data: &Arc<[T]>) {
             heap.shared(data.as_ptr() as usize, std::mem::size_of_val(&**data));
@@ -58,6 +93,9 @@ impl Mesh {
         shared_slice(heap, &self.shades);
         shared_slice(heap, &self.face_normals);
         shared_slice(heap, &self.vertex_normals);
+        if let Some(grid) = &self.terrain_grid {
+            grid.account_heap(heap);
+        }
         heap.vec(&self.materials);
         heap.vec(&self.triangle_materials);
         heap.vec(&self.used_material_slots);
@@ -203,6 +241,7 @@ impl Mesh {
             shades: shades.into(),
             face_normals: face_normals.into(),
             vertex_normals: Arc::from([]),
+            terrain_grid: None,
             materials: Vec::new(),
             triangle_materials: Vec::new(),
             used_material_slots: Vec::new(),
@@ -353,6 +392,7 @@ impl Mesh {
         {
             return Err("Invalid vertex normals".into());
         }
+        self.terrain_grid = None;
         self.vertex_normals = if normals.iter().any(|n| *n != [0.; 3]) {
             normals
         } else {

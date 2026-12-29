@@ -1512,3 +1512,5 @@ Layered terrain bakes share precomputed paint-weight grid coordinates.
 Roughness baking samples only its required source channel under T04.
 Terrain surface edits share immutable mesh geometry across asset versions.
 Complete editor frame and GPU upload qualification remain open under T04.
+Canonical terrain snapshots now avoid repeated geometry validation on surface
+edits. External meshes retain validation and changed heights trigger rebuilds.

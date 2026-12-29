@@ -4040,3 +4040,13 @@ Roughness baking samples only the red source channel, which supplies the packed
 roughness value. The normal path still samples all three channels. A synthetic
 Windows release bake of 256 by 256 pixels measured 2.84 to 2.90 ms for three
 channels and 1.58 to 1.65 ms for red only over three runs. The baked bytes matched.
+
+Generated terrain meshes retain an immutable height snapshot identifying their
+canonical grid. Surface refresh can reuse that geometry without scanning every
+vertex and triangle when the height storage and dimensions match. Changing
+vertex normals invalidates the hint. External meshes still undergo validation,
+and changed heights trigger a rebuild. Heap accounting deduplicates the shared
+height allocation. A synthetic Windows release test of a complete CPU paint
+stroke on one textured 257 by 257 tile measured 5.71 to 5.85 ms versus 6.42 to
+6.47 ms before this change, over three runs. Editor rendering and GPU upload
+are excluded.
