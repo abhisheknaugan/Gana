@@ -1029,6 +1029,21 @@ fn streamed_layers_restore_collision_and_keep_history_atomic() {
     let saves = gana_runtime::SaveStore::new(scratch.0.join("layer-saves"), 1).unwrap();
     game.save_checkpoint_with_layers(&mut session, &saves, "enabled", 42, &layers)
         .unwrap();
+    let expected_play = session
+        .encode_origin_game_checkpoint(42, layers.resolved(), &bundle.catalog, game.origin())
+        .unwrap();
+    let expected_layers = layers.encode().unwrap();
+    assert_eq!(
+        saves.load("enabled").unwrap().1,
+        format!(
+            "gana-layered-play 1\nlayers {}\n{}play {}\n{}",
+            expected_layers.len(),
+            expected_layers,
+            expected_play.len(),
+            expected_play
+        )
+        .as_bytes()
+    );
     game.edit_world_layers(
         &mut layers,
         &mut history,

@@ -395,28 +395,71 @@ pub(crate) fn session_section<'a>(rest: &mut &'a str, label: &str) -> Result<&'a
     Ok(data)
 }
 
-pub(crate) fn encode_game_payload(
-    world_id: u128,
-    changes: &crate::WorldChanges,
-    catalog: &gana_core::WorldCellCatalog,
-    behavior: Option<&crate::SceneBehaviorRuntime>,
-) -> Result<String, String> {
-    if world_id == 0 {
-        return Err("World identity must be nonzero".into());
+#[derive(Default)]
+pub(crate) struct ByteCount(pub u64);
+
+impl Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| io::Error::other("Checkpoint size overflow"))?;
+        Ok(bytes.len())
     }
-    changes.validate_catalog(catalog)?;
-    let changes = changes.encode()?;
-    let behavior = behavior
-        .map(|b| b.encode_checkpoint())
-        .transpose()?
-        .unwrap_or_default();
-    let mut payload = format!("gana-game-session 1\nworld {world_id:032x}\n");
-    use std::fmt::Write as _;
-    for (label, section) in [("world-changes", changes), ("behavior", behavior)] {
-        writeln!(&mut payload, "{label} {}", section.len()).map_err(|e| e.to_string())?;
-        payload.push_str(&section);
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
-    Ok(payload)
+}
+
+pub(crate) struct GamePayload<'a> {
+    header: String,
+    changes: &'a crate::WorldChanges,
+    behavior: String,
+    changes_size: u64,
+}
+
+impl<'a> GamePayload<'a> {
+    pub(crate) fn new(
+        world_id: u128,
+        changes: &'a crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        behavior: Option<&crate::SceneBehaviorRuntime>,
+    ) -> Result<Self, String> {
+        if world_id == 0 {
+            return Err("World identity must be nonzero".into());
+        }
+        changes.validate_catalog(catalog)?;
+        let mut count = ByteCount::default();
+        changes.write_to(&mut count)?;
+        let behavior = behavior
+            .map(|b| b.encode_checkpoint())
+            .transpose()?
+            .unwrap_or_default();
+        let header = format!(
+            "gana-game-session 1\nworld {world_id:032x}\nworld-changes {}\n",
+            count.0
+        );
+        Ok(Self {
+            header,
+            changes,
+            behavior,
+            changes_size: count.0,
+        })
+    }
+
+    pub(crate) fn write_to(&self, writer: &mut (impl Write + ?Sized)) -> io::Result<()> {
+        writer.write_all(self.header.as_bytes())?;
+        self.changes.write_to(writer).map_err(io::Error::other)?;
+        writeln!(writer, "behavior {}", self.behavior.len())?;
+        writer.write_all(self.behavior.as_bytes())
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.header.len() as u64
+            + self.changes_size
+            + format!("behavior {}\n", self.behavior.len()).len() as u64
+            + self.behavior.len() as u64
+    }
 }
 
 pub(crate) fn decode_game_payload<'a>(
@@ -483,27 +526,25 @@ impl SaveStore {
         if !play.starts_with("gana-origin-play 1\n") {
             return Err("Layered checkpoints require an origin play payload".into());
         }
-        // Count once for the existing length-prefixed envelope, then stream it.
-        struct Count(u64);
-        impl Write for Count {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.0 = self
-                    .0
-                    .checked_add(bytes.len() as u64)
-                    .ok_or_else(|| io::Error::other("Layer size overflow"))?;
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut count = Count(0);
+        self.save_layered_checkpoint_with(slot, layers, play.len() as u64, |writer| {
+            writer.write_all(play.as_bytes())
+        })
+    }
+
+    pub(crate) fn save_layered_checkpoint_with(
+        &self,
+        slot: &str,
+        layers: &crate::WorldChangeLayers,
+        play_len: u64,
+        write_play: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<(), String> {
+        let mut count = ByteCount::default();
         layers.write_to(&mut count)?;
         self.save_with_writer(slot, |writer| {
             writeln!(writer, "gana-layered-play 1\nlayers {}", count.0)?;
             layers.write_to(writer).map_err(io::Error::other)?;
-            writeln!(writer, "play {}", play.len())?;
-            writer.write_all(play.as_bytes())
+            writeln!(writer, "play {play_len}")?;
+            write_play(writer)
         })
     }
 
@@ -896,8 +937,8 @@ impl SaveStore {
         catalog: &gana_core::WorldCellCatalog,
         behavior: &crate::SceneBehaviorRuntime,
     ) -> Result<(), String> {
-        let payload = encode_game_payload(world_id, changes, catalog, Some(behavior))?;
-        self.save(slot, payload.as_bytes())
+        let payload = GamePayload::new(world_id, changes, catalog, Some(behavior))?;
+        self.save_with_writer(slot, |writer| payload.write_to(writer))
     }
 
     /// Validate the world and restore behavior atomically. The caller applies

@@ -12,6 +12,38 @@ use std::sync::Arc;
 const MAX_PENDING_TRIGGERS: usize = 65_536;
 const MAX_UI_EVENTS: usize = 1024;
 
+struct PlayCheckpoint<'a> {
+    header: String,
+    game: crate::save_game::GamePayload<'a>,
+    sections: Vec<(&'static str, Cow<'a, str>)>,
+}
+
+impl PlayCheckpoint<'_> {
+    fn len(&self) -> u64 {
+        self.header.len() as u64
+            + format!("game {}\n", self.game.len()).len() as u64
+            + self.game.len()
+            + self
+                .sections
+                .iter()
+                .map(|(label, data)| {
+                    format!("{label} {}\n", data.len()).len() as u64 + data.len() as u64
+                })
+                .sum::<u64>()
+    }
+
+    fn write_to(&self, writer: &mut (impl std::io::Write + ?Sized)) -> std::io::Result<()> {
+        writer.write_all(self.header.as_bytes())?;
+        writeln!(writer, "game {}", self.game.len())?;
+        self.game.write_to(writer)?;
+        for (label, data) in &self.sections {
+            writeln!(writer, "{label} {}", data.len())?;
+            writer.write_all(data.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
 /// TriggerEvent::other for the play-session character, which has no scene object ID.
 pub const PLAYER_TRIGGER_ID: u64 = 0;
 
@@ -272,8 +304,11 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         origin: gana_core::WorldOrigin,
     ) -> Result<(), String> {
-        let payload = self.encode_origin_game_checkpoint(world_id, changes, catalog, origin)?;
-        store.save(slot, payload.as_bytes())
+        let (header, play) = self.prepare_origin_checkpoint(world_id, changes, catalog, origin)?;
+        store.save_with_writer(slot, |writer| {
+            writer.write_all(header.as_bytes())?;
+            play.write_to(writer)
+        })
     }
 
     /// Encode an origin-aware checkpoint for a host-managed save envelope.
@@ -284,19 +319,55 @@ impl PlaySession {
         catalog: &gana_core::WorldCellCatalog,
         origin: gana_core::WorldOrigin,
     ) -> Result<String, String> {
+        let (header, play) = self.prepare_origin_checkpoint(world_id, changes, catalog, origin)?;
+        let mut bytes = header.into_bytes();
+        play.write_to(&mut bytes).map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    }
+
+    fn prepare_origin_checkpoint<'a>(
+        &'a self,
+        world_id: u128,
+        changes: &'a crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: gana_core::WorldOrigin,
+    ) -> Result<(String, PlayCheckpoint<'a>), String> {
         if self.streamed_bodies.is_some() && origin.position() != self.streamed_origin {
             return Err("Checkpoint origin does not match the streamed session".into());
         }
         let origin = origin.encode_checkpoint();
         gana_core::WorldOrigin::decode_checkpoint(&origin)?;
-        let play = self.encode_game_checkpoint(world_id, changes, catalog)?;
-        Ok(format!(
-            "gana-origin-play 1\norigin {}\n{}play {}\n{}",
+        let play = self.prepare_game_checkpoint(world_id, changes, catalog)?;
+        let header = format!(
+            "gana-origin-play 1\norigin {}\n{}play {}\n",
             origin.len(),
             origin,
-            play.len(),
-            play
-        ))
+            play.len()
+        );
+        Ok((header, play))
+    }
+
+    /// Save a layered, origin-aware checkpoint without materializing the play payload.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_layered_game_checkpoint_with_origin(
+        &self,
+        store: &crate::SaveStore,
+        slot: &str,
+        world_id: u128,
+        changes: &crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+        origin: gana_core::WorldOrigin,
+        layers: &crate::WorldChangeLayers,
+    ) -> Result<(), String> {
+        if layers.resolved() != changes {
+            return Err("World layers do not match the live checkpoint overrides".into());
+        }
+        let (header, play) = self.prepare_origin_checkpoint(world_id, changes, catalog, origin)?;
+        let length = header.len() as u64 + play.len();
+        store.save_layered_checkpoint_with(slot, layers, length, |writer| {
+            writer.write_all(header.as_bytes())?;
+            play.write_to(writer)
+        })
     }
 
     /// Restore at a frame boundary, coordinating caller-owned spatial effects.
@@ -466,13 +537,8 @@ impl PlaySession {
                 self.streamed_bodies.as_ref().map(|_| target.position()),
             )?;
         }
-        let inner = crate::LoadedSave {
-            source: loaded.source,
-            original_version: loaded.original_version,
-            version: loaded.version,
-            data: play.as_bytes().to_vec(),
-        };
-        let result = candidate.restore_game_checkpoint(inner, world_id, catalog)?;
+        let result =
+            candidate.restore_game_checkpoint_data(&loaded, play.as_bytes(), world_id, catalog)?;
         let world_position = target.to_world(candidate.character.position)?;
         install(&result.changes, world_position)?;
         if shifted {
@@ -555,16 +621,29 @@ impl PlaySession {
         if self.streamed_origin != [0.; 3] {
             return Err("Use an origin checkpoint for a rebased streamed session".into());
         }
-        let payload = self.encode_game_checkpoint(world_id, changes, catalog)?;
-        store.save(slot, payload.as_bytes())
+        let payload = self.prepare_game_checkpoint(world_id, changes, catalog)?;
+        store.save_with_writer(slot, |writer| payload.write_to(writer))
     }
 
+    #[cfg(test)]
     fn encode_game_checkpoint(
         &self,
         world_id: u128,
         changes: &crate::WorldChanges,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<String, String> {
+        let payload = self.prepare_game_checkpoint(world_id, changes, catalog)?;
+        let mut bytes = Vec::new();
+        payload.write_to(&mut bytes).map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    }
+
+    fn prepare_game_checkpoint<'a>(
+        &'a self,
+        world_id: u128,
+        changes: &'a crate::WorldChanges,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<PlayCheckpoint<'a>, String> {
         let streamed_physics = if let Some(archive) = &self.streamed_bodies {
             let mut solver = self.dynamics.clone().unwrap_or_default();
             if self.dynamics.is_none() {
@@ -619,7 +698,7 @@ impl PlaySession {
         {
             return Err("Invalid player state".into());
         }
-        let game = crate::save_game::encode_game_payload(
+        let game = crate::save_game::GamePayload::new(
             world_id,
             changes,
             catalog,
@@ -656,33 +735,30 @@ impl PlaySession {
         } else {
             2
         };
-        let mut payload = format!(
+        let header = format!(
             "gana-play-checkpoint {version}\nplayer {:08x} {:08x} {:08x} {:08x} {} {} {:08x} {:08x} {} {}\n",
             x.to_bits(), y.to_bits(), z.to_bits(), self.character.vertical_velocity.to_bits(),
             u8::from(self.character.grounded), yaw, self.view_pitch.to_bits(),
             self.scene.lighting.intensity.to_bits(), self.clock.tick(), self.water_ticks
         );
-        use std::fmt::Write as _;
-        for (label, data) in [
-            ("game", game.as_str()),
+        let mut sections = vec![
             (
                 "graph-definition",
-                self.graph_definition.as_deref().unwrap_or(""),
+                Cow::Borrowed(self.graph_definition.as_deref().unwrap_or("")),
             ),
-            ("graph-state", graph.as_str()),
-            ("locale", self.locale.as_deref().unwrap_or("")),
-            ("dynamics", dynamics.as_str()),
-            ("cinematic", cinematic.as_str()),
-        ] {
-            writeln!(&mut payload, "{label} {}", data.len()).map_err(|e| e.to_string())?;
-            payload.push_str(data);
-        }
+            ("graph-state", Cow::Owned(graph)),
+            (
+                "locale",
+                Cow::Borrowed(self.locale.as_deref().unwrap_or("")),
+            ),
+            ("dynamics", Cow::Owned(dynamics)),
+            ("cinematic", Cow::Owned(cinematic)),
+        ];
         if let Some(physics) = streamed_physics {
-            writeln!(&mut payload, "streamed-physics {}", physics.len())
-                .map_err(|e| e.to_string())?;
-            payload.push_str(&physics);
+            sections.push(("streamed-physics", Cow::Owned(physics)));
         }
         if version == 4 {
+            use std::fmt::Write as _;
             let mut owners = String::from("gana-streamed-migrations 1\n");
             for (id, source) in migrations {
                 if catalog.coverage(source).is_none() {
@@ -691,11 +767,13 @@ impl PlaySession {
                 writeln!(&mut owners, "{} {} {}", id, source.x, source.z)
                     .map_err(|e| e.to_string())?;
             }
-            writeln!(&mut payload, "streamed-migrations {}", owners.len())
-                .map_err(|e| e.to_string())?;
-            payload.push_str(&owners);
+            sections.push(("streamed-migrations", Cow::Owned(owners)));
         }
-        Ok(payload)
+        Ok(PlayCheckpoint {
+            header,
+            game,
+            sections,
+        })
     }
 
     /// Restore supported state at a frame boundary. Returned world changes
@@ -722,7 +800,17 @@ impl PlaySession {
         world_id: u128,
         catalog: &gana_core::WorldCellCatalog,
     ) -> Result<crate::LoadedGameSession, String> {
-        let text = std::str::from_utf8(&loaded.data).map_err(|e| e.to_string())?;
+        self.restore_game_checkpoint_data(&loaded, &loaded.data, world_id, catalog)
+    }
+
+    fn restore_game_checkpoint_data(
+        &mut self,
+        loaded: &crate::LoadedSave,
+        data: &[u8],
+        world_id: u128,
+        catalog: &gana_core::WorldCellCatalog,
+    ) -> Result<crate::LoadedGameSession, String> {
+        let text = std::str::from_utf8(data).map_err(|e| e.to_string())?;
         let (body, version) = if let Some(body) = text.strip_prefix("gana-play-checkpoint 4\n") {
             if self.streamed_bodies.is_none() {
                 return Err("Streamed checkpoint requires a streamed session".into());
@@ -3863,6 +3951,16 @@ mod tests {
             .is_err());
         play.save_game_checkpoint_with_origin(&store, "framed", 42, &changes, &catalog, origin)
             .unwrap();
+        let encoded = play
+            .encode_origin_game_checkpoint(42, &changes, &catalog, origin)
+            .unwrap();
+        assert_eq!(store.load("framed").unwrap().1, encoded.as_bytes());
+        let prepared = play
+            .prepare_game_checkpoint(42, &changes, &catalog)
+            .unwrap();
+        let mut streamed = Vec::new();
+        prepared.write_to(&mut streamed).unwrap();
+        assert_eq!(prepared.len(), streamed.len() as u64);
         let mut fresh_origin = WorldOrigin::new(1024., 2048.).unwrap();
         let mut fresh =
             PlaySession::new_streamed_with_colliders(&scene, [0., 20., 0.], &[1, 2].into())

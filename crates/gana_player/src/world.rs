@@ -557,13 +557,15 @@ impl StreamedGame {
         if layers.resolved() != changes {
             return Err("World layers do not match the live checkpoint overrides".into());
         }
-        let play = session.encode_origin_game_checkpoint(
+        session.save_layered_game_checkpoint_with_origin(
+            store,
+            slot,
             world_id,
             changes,
             self.preview.world.catalog(),
             self.origin,
-        )?;
-        store.save_layered_checkpoint(slot, &play, layers)
+            layers,
+        )
     }
 
     /// Restore a layered or legacy checkpoint, committing the stack after validation.

@@ -25,10 +25,14 @@ lines. Layer and patch files also stream their sections. Layered slot saves
 count encoded bytes for the existing section lengths, then stream the sections
 into the atomic slot. The player decodes layers directly from the verified slot
 and checks their resolved overrides against the play checkpoint before installation.
-Tests cover 300 layers, small read buffers, legacy unlayered payloads and truncated
-sections. Decoded overrides and play payloads remain resident, and older-version
-migrations still materialize documents. Large-scale IO and crash-recovery
-qualification remain open.
+Play saves stream world overrides into the checkpoint without building a complete
+game or play document. Origin-aware and layered saves use the same writer.
+Restoration borrows the play section instead of copying it again. Other state
+sections are still encoded individually in memory. Tests cover byte compatibility,
+section lengths, 300 layers, small read buffers, legacy unlayered payloads and
+truncated sections. Decoded overrides and the play payload remain resident on
+load, and older-version migrations still materialize documents. Large-scale IO
+and crash-recovery qualification remain open.
 
 The release-mode synthetic patch benchmark on an AMD Ryzen 9 7900X with
 Rust 1.100.1 serialized 100,000 records to 3,788,970 bytes. One run measured
