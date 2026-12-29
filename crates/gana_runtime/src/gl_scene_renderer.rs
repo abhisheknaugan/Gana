@@ -205,7 +205,7 @@ pub(crate) fn prepare_scene_textures<'a>(
     textures: &mut GlTextureDevice,
     depth: bool,
 ) -> Result<crate::GlTexturePins, String> {
-    prepare_scene_textures_with(scene, batches, textures, |_, _, surface| {
+    prepare_scene_textures_with(scene, batches, textures, depth, |_, _, surface| {
         if depth {
             surface.depth_textures()
         } else {
@@ -218,16 +218,27 @@ fn prepare_scene_textures_with<'a>(
     scene: &'a Scene,
     batches: impl Iterator<Item = &'a RenderBatch>,
     textures: &mut GlTextureDevice,
+    depth: bool,
     mut filter: impl FnMut(u64, u32, RenderSurface) -> RenderSurface,
 ) -> Result<crate::GlTexturePins, String> {
-    let ids: std::collections::BTreeSet<_> = batches
-        .filter(|b| !b.instances.is_empty())
-        .map(|b| b.mesh)
-        .collect();
+    // Overrides change opacity while retaining source texture references.
+    // An opaque override needs every slot, even a blended source slot.
+    let mut ids = std::collections::BTreeMap::<u64, (bool, bool)>::new();
+    for batch in batches.filter(|b| !b.instances.is_empty()) {
+        if depth && batch.material.is_some_and(|m| m.base_color[3] < 1.) {
+            continue;
+        }
+        let flags = ids.entry(batch.mesh).or_default();
+        if depth && batch.material.is_some() {
+            flags.0 = true;
+        } else {
+            flags.1 = true;
+        }
+    }
     let assets: std::collections::BTreeMap<_, _> =
         scene.assets.iter().map(|a| (a.id, &a.mesh)).collect();
     let mut images = Vec::new();
-    for id in ids {
+    for (id, (all_slots, source_slots)) in ids {
         let mesh = assets
             .get(&id)
             .copied()
@@ -237,6 +248,13 @@ fn prepare_scene_textures_with<'a>(
             })
             .ok_or("Missing scene mesh source")?;
         for &slot in mesh.used_material_slots() {
+            if depth
+                && !all_slots
+                && source_slots
+                && crate::render_order::transparent_range(id, mesh, Some(slot), None)
+            {
+                continue;
+            }
             let surface = filter(
                 id,
                 slot,
@@ -950,6 +968,7 @@ impl GlSceneRenderer {
             scene,
             plan.batches(),
             surfaces.textures,
+            program.is_depth(),
             |mesh, slot, surface| {
                 virtual_fallback_surface(
                     surfaces.scene_textures,
@@ -995,6 +1014,7 @@ impl GlSceneRenderer {
                 scene,
                 batches.iter(),
                 surfaces.textures,
+                program.is_depth(),
                 |mesh, slot, surface| {
                     virtual_fallback_surface(
                         surfaces.scene_textures,
@@ -1327,15 +1347,18 @@ impl GlSceneRenderer {
                 instances.device(),
                 batches,
                 |key, range, material| {
-                    transparent.is_none_or(|pass| {
-                        sources.source(key.mesh).is_some_and(|mesh| {
-                            crate::render_order::transparent_range(
-                                key.mesh,
-                                mesh,
-                                range.material,
-                                material,
-                            ) == pass
-                        })
+                    if transparent.is_none() && !program.is_depth() {
+                        return true;
+                    }
+                    sources.source(key.mesh).is_some_and(|mesh| {
+                        crate::render_order::draw_range_selected(
+                            key.mesh,
+                            mesh,
+                            range.material,
+                            material,
+                            transparent,
+                            program.is_depth(),
+                        )
                     })
                 },
                 |key, range, override_material| {

@@ -76,6 +76,10 @@ terrain tiles and HLOD proxies as well as vegetation. Instanced draws retain
 material overrides and submit each material run. Blended runs are discarded
 individually by the depth shader. The GPU smoke checks single and instanced
 cutouts and blended opacity, including a mixed-material mesh.
+The runtime also filters blended material ranges before submitting depth draws
+and avoids preparing their base textures for the shadow pass. Opaque overrides
+retain the source texture bindings. GPU depth readback checks mixed materials
+and overrides, including the number of submitted draw calls.
 The editor GPU smoke also compares five shadow configurations against the
 runtime using a sloped receiver and distinct synthetic cascade depth maps.
 It checks linear HDR pixels, transition ranges, map borders and a single-map

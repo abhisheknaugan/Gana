@@ -1,5 +1,8 @@
 # Development roadmap
 
+Runtime shadow submission now skips blended material ranges and their texture
+preparation. GPU depth readback verifies mixed materials and overrides.
+
 Editor directional shadows now respect base-texture cutouts and blended
 material runs on ordinary and instanced meshes. GPU readback covers both paths.
 

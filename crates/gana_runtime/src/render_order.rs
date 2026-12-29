@@ -133,6 +133,19 @@ pub(crate) fn transparent_range(
         .is_some_and(|m| m.base_color[3] < 1.)
 }
 
+/// Depth draws only opaque ranges. Color draws retain the requested pass.
+pub(crate) fn draw_range_selected(
+    mesh_id: u64,
+    mesh: &Mesh,
+    slot: Option<u32>,
+    material: Option<Material>,
+    pass: Option<bool>,
+    depth: bool,
+) -> bool {
+    let blended = transparent_range(mesh_id, mesh, slot, material);
+    (!depth || !blended) && pass.is_none_or(|transparent| transparent == blended)
+}
+
 fn single_instance_batch(
     mesh: u64,
     material: Option<gana_core::Material>,
@@ -399,6 +412,40 @@ mod tests {
             mesh,
             Some(1),
             Some(Material::default())
+        ));
+        assert!(draw_range_selected(id, mesh, Some(0), None, None, true));
+        assert!(!draw_range_selected(id, mesh, Some(1), None, None, true));
+        assert!(draw_range_selected(
+            id,
+            mesh,
+            Some(1),
+            Some(Material::default()),
+            None,
+            true
+        ));
+        assert!(!draw_range_selected(
+            id,
+            mesh,
+            Some(1),
+            Some(alpha),
+            None,
+            true
+        ));
+        assert!(draw_range_selected(
+            id,
+            mesh,
+            Some(1),
+            None,
+            Some(true),
+            false
+        ));
+        assert!(!draw_range_selected(
+            id,
+            mesh,
+            Some(1),
+            None,
+            Some(false),
+            false
         ));
     }
 

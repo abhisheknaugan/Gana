@@ -2358,7 +2358,10 @@ fn expected_byte(value: f32) -> u8 {
 }
 
 /// Exercise the editor's ordinary and instanced alpha-tested shadow draws.
-unsafe fn editor_shadow_cutout_smoke(target: &mut GlHdrTarget) -> Result<(), String> {
+unsafe fn editor_shadow_cutout_smoke(
+    target: &mut GlHdrTarget,
+    material_api: GlMaterialApi,
+) -> Result<(), String> {
     use crate::{instancing, mesh_buffer, native::*, normal_preview, render};
     use gana_core::Affine;
 
@@ -2503,6 +2506,72 @@ unsafe fn editor_shadow_cutout_smoke(target: &mut GlHdrTarget) -> Result<(), Str
         target.end([WIDTH as u32, HEIGHT as u32])?;
         if mixed_samples[0][0] != 255 || mixed_samples[1][0] != 0 {
             return Err(format!("Mixed shadow material mismatch: {mixed_samples:?}"));
+        }
+        let (buffers, draws, texture_api) = unsafe { draw_apis()? };
+        let depth = unsafe { GlMaterialProgram::new_depth(material_api)? };
+        let mut renderer =
+            unsafe { GlSceneRenderer::new(buffers, draws, 1024 * 1024, 1024 * 1024)? };
+        let mut textures = unsafe { GlTextureDevice::new(texture_api, 1024 * 1024) };
+        let mut scene = Scene::default();
+        let id = scene.add_asset(mixed.clone())?;
+        let identity = std::array::from_fn(|i| if i % 5 == 0 { 1. } else { 0. });
+        let frame = MaterialFrame::from_scene_lighting(identity, [0.; 3], scene.lighting)?;
+        for (material, expected, expected_draws) in [
+            (None, [0.5_f32, 1.], 1),
+            (Some(Material::default()), [0.5, 0.5], 2),
+            (
+                Some(Material {
+                    base_color: [1., 1., 1., 0.5],
+                    ..Default::default()
+                }),
+                [1., 1.],
+                0,
+            ),
+        ] {
+            let batch = gana_runtime::RenderBatch {
+                mesh: id,
+                material,
+                mirrored: false,
+                instances: vec![gana_runtime::RenderInstance {
+                    object: 1,
+                    world: Affine::default(),
+                }],
+            };
+            target.begin()?;
+            unsafe {
+                glEnable(0x0b71);
+                glClear(0x4000 | 0x0100);
+            }
+            let stats = renderer.render(&scene, &[batch], &mut textures, &depth, &frame)?;
+            let mut depths = [0_f32; 2];
+            for (i, x) in [8, 24].into_iter().enumerate() {
+                unsafe {
+                    glReadPixels(
+                        x,
+                        8,
+                        1,
+                        1,
+                        0x1902,
+                        0x1406,
+                        (&mut depths[i] as *mut f32).cast(),
+                    );
+                }
+            }
+            target.end([WIDTH as u32, HEIGHT as u32])?;
+            unsafe {
+                glDisable(0x0b71);
+            }
+            if stats.draws.draw_calls != expected_draws
+                || depths
+                    .iter()
+                    .zip(expected)
+                    .any(|(a, b)| (a - b).abs() > 0.001)
+            {
+                return Err(format!(
+                    "Runtime shadow depth mismatch: {depths:?}, expected {expected:?}, draws {:?}",
+                    stats.draws
+                ));
+            }
         }
         println!("Editor shadow cutouts and blended opacity verified: {samples:?}");
         Ok(())
@@ -3061,7 +3130,7 @@ pub unsafe fn run(width: i32, height: i32) -> Result<(), String> {
     unsafe { material_response_smoke(&mut target, material_api)? };
     unsafe { editor_material_parity_smoke(&mut target, material_api)? };
     unsafe { editor_shadow_parity_smoke(&mut target, material_api)? };
-    unsafe { editor_shadow_cutout_smoke(&mut target)? };
+    unsafe { editor_shadow_cutout_smoke(&mut target, material_api)? };
     unsafe { crate::render::virtual_texture_smoke()? };
     let (minimum_ns, median_ns) = unsafe { time_composites(&mapper, &target, width, height)? };
     println!(
