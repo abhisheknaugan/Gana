@@ -4050,3 +4050,12 @@ height allocation. A synthetic Windows release test of a complete CPU paint
 stroke on one textured 257 by 257 tile measured 5.71 to 5.85 ms versus 6.42 to
 6.47 ms before this change, over three runs. Editor rendering and GPU upload
 are excluded.
+
+Mesh content IDs are cached after their first calculation. Surface and normal
+changes invalidate the cache, and geometry-only copies start with an empty cache.
+Tests compare cached IDs with the original hash after each supported mutation.
+This avoids rehashing the same immutable mesh during asset insertion and
+validation without changing persisted IDs. A synthetic Windows release test of
+three complete CPU paint strokes on one textured 257 by 257 tile measured 3.94
+to 4.50 ms versus 5.71 to 5.85 ms before caching. The first ID calculation still
+scans surface data. Editor rendering and GPU upload are excluded.

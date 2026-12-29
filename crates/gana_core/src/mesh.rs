@@ -1,5 +1,8 @@
 use crate::{Material, NormalTexture, Scene, SurfaceTextures, Texture};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+};
 
 /// Default section targets for importers that partition geometry.
 pub const MAX_VERTICES: usize = 200_000;
@@ -11,6 +14,7 @@ pub struct Mesh {
     vertices: Arc<[[f32; 3]]>,
     triangles: Arc<[[u32; 3]]>,
     geometry_hash: u64,
+    content_hash: OnceLock<u64>,
     bounds: [[f32; 3]; 2],
     shades: Arc<[f32]>,
     face_normals: Arc<[[f32; 3]]>,
@@ -56,6 +60,7 @@ impl Mesh {
             vertices: self.vertices.clone(),
             triangles: self.triangles.clone(),
             geometry_hash: self.geometry_hash,
+            content_hash: OnceLock::new(),
             bounds: self.bounds,
             shades: self.shades.clone(),
             face_normals: self.face_normals.clone(),
@@ -235,6 +240,7 @@ impl Mesh {
         }
         let mesh = Self {
             geometry_hash: Self::hash_geometry(&vertices, &triangles),
+            content_hash: OnceLock::new(),
             vertices: vertices.into(),
             triangles: triangles.into(),
             bounds,
@@ -284,6 +290,7 @@ impl Mesh {
             .enumerate()
             .filter_map(|(slot, &present)| present.then_some(slot as u32))
             .collect();
+        self.content_hash.take();
         self.materials = materials;
         self.triangle_materials = slots;
         Ok(self)
@@ -309,6 +316,7 @@ impl Mesh {
         {
             return Err("Invalid mesh texture data".into());
         }
+        self.content_hash.take();
         self.texcoords = texcoords;
         self.textures = textures;
         self.material_textures = material_textures;
@@ -331,6 +339,7 @@ impl Mesh {
         {
             return Err("Invalid metallic-roughness texture data".into());
         }
+        self.content_hash.take();
         self.metallic_roughness_textures = if slots.iter().any(Option::is_some) {
             slots
         } else {
@@ -353,6 +362,7 @@ impl Mesh {
         {
             return Err("Invalid surface texture data".into());
         }
+        self.content_hash.take();
         self.surface_textures = if slots.iter().any(|s| *s != SurfaceTextures::default()) {
             slots
         } else {
@@ -374,6 +384,7 @@ impl Mesh {
         {
             return Err("Invalid normal texture data".into());
         }
+        self.content_hash.take();
         self.normal_textures = if normals.iter().any(Option::is_some) {
             normals
         } else {
@@ -392,6 +403,7 @@ impl Mesh {
         {
             return Err("Invalid vertex normals".into());
         }
+        self.content_hash.take();
         self.terrain_grid = None;
         self.vertex_normals = if normals.iter().any(|n| *n != [0.; 3]) {
             normals
@@ -561,7 +573,9 @@ impl Mesh {
 
     /// Content hash used for scene-local asset references. Collisions are checked on insertion.
     pub fn content_id(&self) -> u64 {
-        self.content_id_from_geometry(self.geometry_hash)
+        *self
+            .content_hash
+            .get_or_init(|| self.content_id_from_geometry(self.geometry_hash))
     }
 
     fn content_id_from_geometry(&self, mut hash: u64) -> u64 {
@@ -741,6 +755,86 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_hash_cache_is_invalidated_by_surface_and_normal_edits() {
+        fn verify(mesh: &Mesh) {
+            assert_eq!(
+                mesh.content_id(),
+                mesh.content_id_from_geometry(mesh.geometry_hash)
+            );
+            assert!(mesh.content_hash.get().is_some());
+        }
+        let mesh = Mesh::new(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]).unwrap();
+        verify(&mesh);
+        let original_id = mesh.content_id();
+        let mesh = mesh
+            .with_materials(vec![Material::default()], vec![0])
+            .unwrap();
+        verify(&mesh);
+        let mesh = mesh
+            .with_textures(
+                vec![[0.; 2]; 3],
+                vec![Texture::new(1, 1, vec![255; 4]).unwrap()],
+                vec![Some(0)],
+            )
+            .unwrap();
+        verify(&mesh);
+        let mesh = mesh
+            .with_normal_textures(vec![Some(NormalTexture {
+                texture: 0,
+                scale: 1.,
+            })])
+            .unwrap();
+        verify(&mesh);
+        let mesh = mesh
+            .with_metallic_roughness_textures(vec![Some(0)])
+            .unwrap();
+        verify(&mesh);
+        let mesh = mesh
+            .with_surface_textures(vec![SurfaceTextures {
+                emissive: Some(0),
+                ..SurfaceTextures::default()
+            }])
+            .unwrap();
+        verify(&mesh);
+        let mesh = mesh.with_vertex_normals(vec![[0., 0., 1.]; 3]).unwrap();
+        verify(&mesh);
+        assert_ne!(mesh.content_id(), original_id);
+        let bare = mesh.geometry_only();
+        assert!(bare.content_hash.get().is_none());
+        verify(&bare);
+        let posed = mesh
+            .deformed(mesh.vertices().to_vec(), vec![[0., 1., 0.]; 3])
+            .unwrap();
+        verify(&posed);
+    }
+
+    #[test]
+    #[ignore = "manual repeated content identification benchmark"]
+    fn benchmark_cached_mesh_content_id() {
+        use std::{hint::black_box, time::Instant};
+        let mut field = crate::HeightField::flat(257, 257, 1., 0.).unwrap();
+        field.paint([0., 0.], 4., 1., 1).unwrap();
+        let mesh = field.to_mesh().unwrap();
+        let expected = mesh.content_id();
+        let start = Instant::now();
+        for _ in 0..10 {
+            assert_eq!(
+                black_box(&mesh).content_id_from_geometry(mesh.geometry_hash),
+                expected
+            );
+        }
+        let full = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..1_000_000 {
+            assert_eq!(black_box(&mesh).content_id(), expected);
+        }
+        eprintln!(
+            "257 by 257 terrain: 10 uncached IDs {full:?}, 1 million cached IDs {:?}",
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn used_material_slots_track_assignment_and_deformation() {
